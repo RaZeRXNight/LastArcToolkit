@@ -3,35 +3,16 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from typing import Any
 
 from lastarctoolkit.labelCatalogue import (
     MonsterDefenseData,
     MonsterMetaData,
+    MonsterSizes,
+    SectionNames,
     monsterLeader,
 )
-
-_MONSTER_METADATA = set(MonsterMetaData)
-_SIZES = {
-    "Fine",
-    "Diminutive",
-    "Tiny",
-    "Small",
-    "Medium",
-    "Large",
-    "Huge",
-    "Gargantuan",
-    "Colossal",
-}
-_SECTION_NAMES = {
-    "defence": "Defence",
-    "defense": "Defence",
-    "offence": "Offence",
-    "offense": "Offence",
-    "statistics": "Statistics",
-    "abilities": "Abilities",
-    "items": "Items",
-}
 
 
 def _starts_with_label(line: str, label: str) -> bool:
@@ -40,7 +21,7 @@ def _starts_with_label(line: str, label: str) -> bool:
     return re.match(rf"^{re.escape(label)}(?:\s|:|$)", line, re.IGNORECASE) is not None
 
 
-def _label_value(line: str, labels: set[str]) -> tuple[str, str] | None:
+def _label_value(line: str, labels: Collection[str]) -> tuple[str, str] | None:
     """Split a labelled line into its canonical label and value."""
 
     for label in labels:
@@ -69,7 +50,11 @@ def _parse_header_traits(lines: list[str], header: dict[str, Any]) -> None:
 
     tokens = classification.split()
     size_index = next(
-        (index for index, token in enumerate(tokens) if token.rstrip(",") in _SIZES),
+        (
+            index
+            for index, token in enumerate(tokens)
+            if token.rstrip(",") in MonsterSizes
+        ),
         None,
     )
     if size_index is None or size_index + 2 > len(tokens):
@@ -304,16 +289,16 @@ def MonsterParser(text: str) -> list[dict[str, Any]]:
                 if cr_value:
                     header["cr"] = cr_value
             elif _starts_with_label(line, "XP"):
-                parsed = _label_value(line, _MONSTER_METADATA)
+                parsed = _label_value(line, MonsterMetaData)
                 if parsed:
                     header[parsed[0].lower()] = parsed[1]
                 _parse_header_traits(header_traits, header)
                 header_traits = []
                 after_xp = True
-            elif line.casefold() in _SECTION_NAMES:
-                current_section = _SECTION_NAMES[line.casefold()]
+            elif line.casefold() in SectionNames:
+                current_section = SectionNames[line.casefold()]
             elif after_xp:
-                parsed = _label_value(line, _MONSTER_METADATA)
+                parsed = _label_value(line, MonsterMetaData)
                 if parsed:
                     header[parsed[0].lower()] = parsed[1]
                 else:
@@ -321,14 +306,14 @@ def MonsterParser(text: str) -> list[dict[str, Any]]:
             else:
                 header_traits.append(line)
 
-        elif line.casefold() in _SECTION_NAMES:
-            current_section = _SECTION_NAMES[line.casefold()]
+        elif line.casefold() in SectionNames:
+            current_section = SectionNames[line.casefold()]
 
         elif current_section == "Defence":
             if not _parse_defence_line(line, monster["defence"]):
                 # Metadata occasionally appears after the section heading in
                 # alternate PDF layouts; keep it rather than discarding it.
-                parsed = _label_value(line, _MONSTER_METADATA)
+                parsed = _label_value(line, MonsterMetaData)
                 if parsed:
                     header[parsed[0].lower()] = parsed[1]
 
