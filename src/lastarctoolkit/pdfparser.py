@@ -21,7 +21,7 @@ class pdfparser:
 
         for page in doc.pages(pages[0], pages[1]):
             text = page.get_text()
-            monsterParser.MonsterParser(text)
+            print(monsterParser.MonsterParser(text))
 
         doc.close()
 
