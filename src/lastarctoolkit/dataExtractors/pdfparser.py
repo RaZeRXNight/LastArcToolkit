@@ -1,9 +1,8 @@
 from copy import Error
 
 import pymupdf
-from lastarctoolkit.dataExtrators import monsterParser
-from lastarctoolkit.labelCatalogue import MonsterDefenseData, monsterLeader
-import lastarctoolkit.dataExtrators.monsterParser
+
+from lastarctoolkit.dataExtractors import monsterParser
 
 
 class pdfparser:
@@ -15,15 +14,17 @@ class pdfparser:
 
     def parsePDF(self):
         doc = pymupdf.open(self.pdfPath)
-        sectionHashMap = self.createSectionHashMap(doc)
 
-        pages = sectionHashMap["undead"]
+        doc.close()
+
+    def retrieveSection(self, section: str):
+        doc = pymupdf.open(self.pdfPath)
+        sectionHashMap = self.createSectionHashMap(doc)
+        pages = sectionHashMap[section.lower()]
 
         for page in doc.pages(pages[0], pages[1]):
             text = page.get_text()
             print(monsterParser.MonsterParser(text))
-
-        doc.close()
 
     def createSectionHashMap(self, doc: pymupdf.Document) -> dict[str, tuple[int, int]]:
         sections = self._getSections(doc)

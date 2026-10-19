@@ -6,7 +6,7 @@ import re
 from collections.abc import Collection
 from typing import Any
 
-from lastarctoolkit.labelCatalogue import (
+from lastarctoolkit.dataExtractors.labelCatalogue import (
     MonsterDefenseData,
     MonsterMetaData,
     MonsterSizes,
