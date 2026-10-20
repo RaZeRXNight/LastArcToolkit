@@ -62,7 +62,7 @@ def _parse_header_traits(lines: list[str], header: dict[str, Any]) -> None:
 
     # A level is always the final token.  It is intentionally kept as text so
     # fractional levels such as 1/2 remain intact.
-    type_tokens = tokens[size_index + 1 : -1]
+    type_tokens = tokens[size_index + 1: -1]
     if not type_tokens:
         return
 
@@ -197,7 +197,8 @@ def _parse_ability_line(line: str, abilities: list[dict[str, str]]) -> None:
     match = re.match(r"^([^:]+):\s*(.*)$", line)
     if match:
         name, description = match.groups()
-        abilities.append({"name": name.strip(), "description": description.strip()})
+        abilities.append(
+            {"name": name.strip(), "description": description.strip()})
     elif abilities:
         description = abilities[-1]["description"]
         abilities[-1]["description"] = " ".join(
@@ -285,7 +286,7 @@ def MonsterParser(text: str) -> list[dict[str, Any]]:
 
         if current_section == "Header":
             if _starts_with_label(line, monsterLeader):
-                cr_value = line[len(monsterLeader) :].strip(" :")
+                cr_value = line[len(monsterLeader):].strip(" :")
                 if cr_value:
                     header["cr"] = cr_value
             elif _starts_with_label(line, "XP"):

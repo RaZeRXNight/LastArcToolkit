@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
-from sqlalchemy import JSON, Column, ForeignKey, String, Table, Text
+from sqlalchemy import JSON, Column, ForeignKey, String, Table, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base
+from .books import Book
 
 if TYPE_CHECKING:
     from .technicks_skills import MonsterSkill, Skill, Technick
@@ -35,8 +37,12 @@ class Monster(Base):
     """
 
     __tablename__ = "monsters"
+    __table_args__ = (UniqueConstraint("source_id", "name"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(
+        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+    )
     name: Mapped[str] = mapped_column(String(255), index=True)
 
     # Header
@@ -72,6 +78,7 @@ class Monster(Base):
     # The parser emits attributes as arbitrary name/modifier pairs.
     attributes: Mapped[dict[str, str] | None] = mapped_column(JSON)
 
+    source: Mapped[Book] = relationship(back_populates="monsters")
     abilities: Mapped[list[Ability]] = relationship(
         secondary=monster_abilities, back_populates="monsters"
     )
@@ -87,11 +94,16 @@ class Ability(Base):
     """A reusable named ability that can be assigned to many monsters."""
 
     __tablename__ = "abilities"
+    __table_args__ = (UniqueConstraint("source_id", "name"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    name: Mapped[str] = mapped_column(String(255), unique=True)
+    source_id: Mapped[UUID] = mapped_column(
+        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str] = mapped_column(Text)
 
+    source: Mapped[Book] = relationship(back_populates="abilities")
     monsters: Mapped[list[Monster]] = relationship(
         secondary=monster_abilities, back_populates="abilities"
     )
@@ -99,4 +111,4 @@ class Ability(Base):
 
 # Import these models when this module is imported as well.  This keeps all
 # relationship targets registered for callers that import ``Monster`` directly.
-from .technicks_skills import MonsterSkill, Skill, Technick  # noqa: E402, F401
+from .technicks_skills import MonsterSkill, Skill, Technick  # noqa: F401
