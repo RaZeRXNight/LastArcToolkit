@@ -28,7 +28,7 @@ monster_abilities = Table(
 
 
 class Monster(Base):
-    """A monster stat block returned by :func:`MonsterParser`.
+    """A monster stat block returned by :meth:`monsterParser.monsterParser`.
 
     The parser intentionally preserves several source values as text because
     they can contain fractional values or rule annotations.  The JSON fields

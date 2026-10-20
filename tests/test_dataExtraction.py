@@ -2,13 +2,13 @@
 
 import json
 
-from lastarctoolkit.dataExtractors.parsers.monsterParser import MonsterParser
+from lastarctoolkit.dataExtractors.parsers.monsterParser import monsterParser
 
 
 def parse_monster(stat_block: str) -> dict[str, object]:
     """Parse exactly one synthetic monster stat block."""
 
-    monsters = MonsterParser(stat_block)
+    monsters = monsterParser(stat_block).parse()
     assert len(monsters) == 1
     return monsters[0]
 

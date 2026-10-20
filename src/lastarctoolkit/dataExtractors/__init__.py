@@ -1,22 +1,19 @@
+from abc import ABC, abstractmethod
 from copy import Error
 
 import pymupdf
 
-from lastarctoolkit.dataExtractors.parsers import monsterParser
+from lastarctoolkit.dataExtractors.parsers.monsterParser import monsterParser
 
 
-class pdfparser:
+class pdfparser(ABC):
+    """Base interface for PDF parser implementations."""
+
     doc: pymupdf.Document
 
-    def __new__(cls, path=""):
-        cls.pdfPath = path
-        cls.doc = pymupdf.open(path)
-        return super().__new__(cls)
-
-    def parseMonsters(self):
-        bookHash = self.createSectionHashMap()
-        npcs = self.retrieveSection("Chapter 15: Allies and Adversaries")
-        bestiary = self.retrieveSection("Chapter 16: Bestiary")
+    def __init__(self, path: str = ""):
+        self.pdfPath = path
+        self.doc = pymupdf.open(path)
 
     def retrieveSection(self, section: str) -> tuple[str, tuple[int, int]]:
 
@@ -93,3 +90,23 @@ class pdfparser:
             return (startPage, startPage)
 
         return (startPage, endPage)
+
+
+class pdfParserV1(pdfparser):
+    """First-edition parser for Last Arc source PDFs."""
+
+    def __init__(self, path: str = ""):
+        super().__init__(path)
+
+    def parseMonsters(self):
+        bookHash = self.createSectionHashMap()
+        npcs = bookHash["chapter 15: allies and adversaries"]
+        bestiary = bookHash["chapter 16: bestiary"]
+
+        startPage = min(npcs[0], bestiary[0])
+        endPage = max(npcs[1], bestiary[1])
+        text = "\n".join(
+            page.get_text() for page in self.doc.pages(startPage, endPage)
+        )
+
+        return monsterParser(text).parse()

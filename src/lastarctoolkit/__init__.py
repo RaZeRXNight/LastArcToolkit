@@ -1,11 +1,11 @@
 import sys
 
 from lastarctoolkit.cli import lastArcCLI
-from lastarctoolkit.dataExtractors import pdfparser
+from lastarctoolkit.dataExtractors import pdfParserV1
 
 
 def main() -> None:
-    parser = pdfparser(
+    parser = pdfParserV1(
         "/home/ricardom/Downloads/Last_Arc_Tactics_Analogue_(Demo_Version).pdf"
     )
-    print(parser.retrieveSection("Chapter 16: Bestiary"))
+    print(parser.parseMonsters())
