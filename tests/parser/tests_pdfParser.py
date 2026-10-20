@@ -60,6 +60,41 @@ def test_parse_classes_uses_the_chapter_three_range() -> None:
     assert classes[0]["progression"] == [{"level": 1, "features": ["Talent"]}]
 
 
+def test_parse_equipage_uses_the_chapter_seven_range() -> None:
+    parser = pdfParserV1.__new__(pdfParserV1)
+    parser.doc = _Document(
+        [
+            _Page(
+                "AXES\nName\nCost\nAtk Bonus\nDamage\nType\nSize\nAvailability\n"
+                "Stone Hatchet\n50\n-\n2d6-1\nSlashing\nSmall\nCommon"
+            ),
+            _Page(
+                "SHIELDS\nName\nCost\nAtk Bonus\nSize\nAvailability\n"
+                "Targe\n300\n-\nSmall\nCommon"
+            ),
+            _Page("Targe\nA round shield, larger than a buckler.\nSmithing: DC 15"),
+            _Page(
+                "MOUNTS\nName\nCost\nSize\nAvailability\n"
+                "Horse\n200\nLarge\nCommon"
+            ),
+        ]
+    )
+    parser.createSectionHashMap = lambda: {"chapter 7: equipage": (1, 3)}
+
+    assert parser.parseEquipage() == [
+        {
+            "name": "Targe",
+            "category": "Shields",
+            "cost": "300",
+            "attack_bonus": "-",
+            "size": "Small",
+            "availability": "Common",
+            "description": "A round shield, larger than a buckler.",
+            "crafting": "Smithing: DC 15",
+        }
+    ]
+
+
 def test_sanitize_removes_demo_and_purchaser_lines() -> None:
     parser = pdfParserV1.__new__(pdfParserV1)
     parser.doc = _Document(

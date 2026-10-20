@@ -1,12 +1,13 @@
+import re
 from abc import ABC
 from copy import Error
-import re
 
 import pymupdf
 
+from lastarctoolkit.dataExtractors.parsers.classParser import classParser
+from lastarctoolkit.dataExtractors.parsers.equipageParser import equipageParser
 from lastarctoolkit.dataExtractors.parsers.monsterParser import monsterParser
 from lastarctoolkit.dataExtractors.parsers.raceParser import raceParser
-from lastarctoolkit.dataExtractors.parsers.classParser import classParser
 
 
 class pdfparser(ABC):
@@ -43,7 +44,7 @@ class pdfparser(ABC):
 
         return (section, pages)
 
-    def createSectionHashMap(self) -> dict[str, tuple[int, int]]:
+    def createSectionHashMap(self, minimumLevel=1) -> dict[str, tuple[int, int]]:
         sections = self.getSections()
         sectionHashMap = {}
 
@@ -55,8 +56,11 @@ class pdfparser(ABC):
 
         return sectionHashMap
 
-    def getSections(self) -> list[str]:
-        sections = [x[1] for x in self.doc.get_toc()]
+    def getSections(self, minimumLevel=1) -> list[str]:
+        sections = []
+        for x in self.doc.get_toc():
+            if x and x[0] <= minimumLevel:
+                sections.append(x[1])
         return sections
 
     def sanitize(
@@ -65,7 +69,7 @@ class pdfparser(ABC):
         """Extract a page range without purchaser data or page furniture."""
 
         text = "\n".join(page.get_text()
-                          for page in self.doc.pages(startPage, endPage))
+                         for page in self.doc.pages(startPage, endPage))
         furniture = (
             self._page_furniture_lines[1:]
             if preserve_numbers
@@ -75,8 +79,7 @@ class pdfparser(ABC):
             line
             for line in text.splitlines()
             if not any(
-                pattern.fullmatch(line)
-                for pattern in (*self._pii_lines, *furniture)
+                pattern.fullmatch(line) for pattern in (*self._pii_lines, *furniture)
             )
         )
 
@@ -166,3 +169,11 @@ class pdfParserV1(pdfparser):
         # meaningful lines containing only numbers.
         text = self.sanitize(classes[0], classes[1], preserve_numbers=True)
         return classParser(text).parse()
+
+    def parseEquipage(self):
+        """Extract the Chapter 7 equipage entries from this source book."""
+
+        bookHash = self.createSectionHashMap()
+        equipage = bookHash["chapter 7: equipage"]
+        text = self.sanitize(equipage[0], equipage[1], preserve_numbers=True)
+        return equipageParser(text).parse()

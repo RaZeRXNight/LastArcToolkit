@@ -11,3 +11,4 @@ def main() -> None:
     print(parser.parseMonsters())
     print(parser.parseRaces())
     print(parser.parseClasses())
+    print(parser.parseEquipage())
