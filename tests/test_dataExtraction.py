@@ -1,28 +1,145 @@
-"""Known PDF monster-extraction edge cases to cover with tests later."""
+"""Regression tests for PDF monster-stat-block extraction edge cases."""
 
-import pytest
-from lastarctoolkit.dataExtractors import pdfparser
+import json
 
-PARSER_EDGE_CASES = [
-    "Header senses are sometimes extracted into header.description instead of header.senses.",
-    "Header language declarations are sometimes extracted into header.description.",
-    "Wrapped technick names can be split into multiple list entries, such as "
-    "'Skill' and 'Focus (unarmed)'.",
-    "Wrapped technick names can split compound names, such as 'Weapon Proficiency', "
-    "'Rapid Counter', and 'Shake it Off'.",
-    "Wrapped skills can become malformed key/value pairs, such as 'light': 'Weapon'.",
-    "Wrapped skill names can be split from their specialisation, such as "
-    "'lore': '(terrestrial)' or '(oratory)': '+18'.",
-    "A skill value can contain its skill name and bonus together, such as "
-    "'lore': '(occult) +8'.",
-    "Some valid stat blocks omit Fort and Will defences, as with Owlbear.",
-    "Displayed parser output is Python-repr style rather than valid JSON.",
-    "Rendered or copied output may appear to omit delimiters, such as the comma "
-    "between Djinn, Thunder MP and Init.",
-]
+from lastarctoolkit.dataExtractors.parsers.monsterParser import MonsterParser
 
 
-def test_largeSection():
-    parser = pdfparser(
-        "/home/ricardom/Downloads/Last_Arc_Tactics_Analogue_(Demo_Version).pdf"
+def parse_monster(stat_block: str) -> dict[str, object]:
+    """Parse exactly one synthetic monster stat block."""
+
+    monsters = MonsterParser(stat_block)
+    assert len(monsters) == 1
+    return monsters[0]
+
+
+def test_header_senses_are_not_added_to_description() -> None:
+    monster = parse_monster(
+        """Night Stalker
+CR 4
+neutral Medium outsider 5
+XP 1,200
+Senses darkvision 60 ft., low-light vision
+Defence
+AC 18
+"""
     )
+
+    assert monster["header"]["senses"] == "darkvision 60 ft., low-light vision"
+    assert "description" not in monster["header"]
+
+
+def test_header_languages_are_not_added_to_description() -> None:
+    monster = parse_monster(
+        """Stone Giant
+CR 8
+neutral Large giant 9
+XP 4,800
+Languages Common, Giant
+Defence
+AC 21
+"""
+    )
+
+    assert monster["header"]["languages"] == "Common, Giant"
+    assert "description" not in monster["header"]
+
+
+def test_wrapped_technicks_are_rejoined_into_full_names() -> None:
+    monster = parse_monster(
+        """Combat Instructor
+CR 3
+lawful Medium humanoid 4
+XP 800
+Defence
+AC 16
+Statistics
+Technicks Skill
+Focus (unarmed), Weapon
+Proficiency, Rapid
+Counter, Shake it
+Off
+"""
+    )
+
+    assert monster["statistics"]["technicks"] == [
+        "Skill Focus (unarmed)",
+        "Weapon Proficiency",
+        "Rapid Counter",
+        "Shake it Off",
+    ]
+
+
+def test_wrapped_skills_keep_name_specialisation_and_bonus_together() -> None:
+    monster = parse_monster(
+        """Sage
+CR 2
+neutral Small humanoid 3
+XP 600
+Defence
+AC 14
+Statistics
+Skills light Weapon +11, lore
+(terrestrial) +10, lore
+(oratory) +18, lore (occult) +8
+"""
+    )
+
+    assert monster["statistics"]["skills"] == {
+        "light weapon": "+11",
+        "lore (terrestrial)": "+10",
+        "lore (oratory)": "+18",
+        "lore (occult)": "+8",
+    }
+
+
+def test_owlbear_can_omit_fort_and_will_defences() -> None:
+    monster = parse_monster(
+        """Owlbear
+CR 4
+neutral Large magical beast 5
+XP 1,200
+Defence
+AC 17, Ref +4
+Offence
+Melee bite +9 (1d8+5)
+"""
+    )
+
+    assert monster["defence"] == {"ac": "17", "ref": "+4"}
+
+
+def test_parser_output_can_be_serialised_as_json() -> None:
+    monster = parse_monster(
+        """Djinn, Thunder
+CR 7
+chaotic Large outsider 8
+XP 3,200
+MP 40
+Init +9
+Defence
+AC 20
+"""
+    )
+
+    rendered = json.dumps(monster)
+
+    assert json.loads(rendered) == monster
+
+
+def test_commas_and_adjacent_header_fields_are_preserved() -> None:
+    monster = parse_monster(
+        """Djinn, Thunder
+CR 7
+chaotic Large outsider 8
+XP 3,200
+MP 40
+Init +9
+Defence
+AC 20
+"""
+    )
+
+    assert monster["name"] == "Djinn, Thunder"
+    assert monster["header"]["mp"] == "40"
+    assert monster["header"]["init"] == "+9"

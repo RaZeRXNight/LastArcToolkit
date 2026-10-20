@@ -2,7 +2,7 @@ from copy import Error
 
 import pymupdf
 
-from lastarctoolkit.dataExtractors import monsterParser
+from lastarctoolkit.dataExtractors.parsers import monsterParser
 
 
 class pdfparser:
