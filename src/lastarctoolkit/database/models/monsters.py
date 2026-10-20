@@ -1,0 +1,102 @@
+"""SQLAlchemy models for monster stat blocks extracted from the source PDF."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from sqlalchemy import JSON, Column, ForeignKey, String, Table, Text
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .base import Base
+
+if TYPE_CHECKING:
+    from .technicks_skills import MonsterSkill, Skill, Technick
+
+
+monster_abilities = Table(
+    "monster_abilities",
+    Base.metadata,
+    Column(
+        "monster_id", ForeignKey("monsters.id", ondelete="CASCADE"), primary_key=True
+    ),
+    Column(
+        "ability_id", ForeignKey("abilities.id", ondelete="CASCADE"), primary_key=True
+    ),
+)
+
+
+class Monster(Base):
+    """A monster stat block returned by :func:`MonsterParser`.
+
+    The parser intentionally preserves several source values as text because
+    they can contain fractional values or rule annotations.  The JSON fields
+    retain variable-shaped portions of the stat block while the relationships
+    model its repeatable statistics.
+    """
+
+    __tablename__ = "monsters"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), index=True)
+
+    # Header
+    challenge_rating: Mapped[str | None] = mapped_column("cr", String(32))
+    experience: Mapped[str | None] = mapped_column("xp", String(32))
+    hit_points: Mapped[str | None] = mapped_column("hp", String(64))
+    magic_points: Mapped[str | None] = mapped_column("mp", String(64))
+    initiative: Mapped[str | None] = mapped_column("init", String(64))
+    speed: Mapped[str | None] = mapped_column(String(255))
+    senses: Mapped[str | None] = mapped_column(String(255))
+    alignment: Mapped[str | None] = mapped_column(String(64))
+    size: Mapped[str | None] = mapped_column(String(32))
+    monster_type: Mapped[str | None] = mapped_column("type", String(128))
+    level: Mapped[str | None] = mapped_column(String(32))
+    behavior: Mapped[str | None] = mapped_column(Text)
+    description: Mapped[str | None] = mapped_column(Text)
+
+    # Defence and offence. Lists and parser-defined keys are retained in JSON
+    # so stat blocks with non-standard defences or attacks are not discarded.
+    armour_class: Mapped[str | None] = mapped_column("ac", String(64))
+    reflex: Mapped[str | None] = mapped_column("ref", String(64))
+    fortitude: Mapped[str | None] = mapped_column("fort", String(64))
+    will: Mapped[str | None] = mapped_column(String(64))
+    damage_reduction: Mapped[str | None] = mapped_column("dr", String(255))
+    immunities: Mapped[list[str] | None] = mapped_column(JSON)
+    weaknesses: Mapped[list[str] | None] = mapped_column(JSON)
+    defence_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    attacks: Mapped[list[dict[str, str]] | None] = mapped_column(JSON)
+    space: Mapped[str | None] = mapped_column(String(64))
+    reach: Mapped[str | None] = mapped_column(String(64))
+    offence_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+    # The parser emits attributes as arbitrary name/modifier pairs.
+    attributes: Mapped[dict[str, str] | None] = mapped_column(JSON)
+
+    abilities: Mapped[list[Ability]] = relationship(
+        secondary=monster_abilities, back_populates="monsters"
+    )
+    technicks: Mapped[list[Technick]] = relationship(
+        secondary="monster_technicks", back_populates="monsters"
+    )
+    skill_links: Mapped[list[MonsterSkill]] = relationship(
+        back_populates="monster", cascade="all, delete-orphan"
+    )
+
+
+class Ability(Base):
+    """A reusable named ability that can be assigned to many monsters."""
+
+    __tablename__ = "abilities"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), unique=True)
+    description: Mapped[str] = mapped_column(Text)
+
+    monsters: Mapped[list[Monster]] = relationship(
+        secondary=monster_abilities, back_populates="abilities"
+    )
+
+
+# Import these models when this module is imported as well.  This keeps all
+# relationship targets registered for callers that import ``Monster`` directly.
+from .technicks_skills import MonsterSkill, Skill, Technick  # noqa: E402, F401

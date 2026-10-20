@@ -1,2 +1,0 @@
-class lastArcCLI:
-    pass
