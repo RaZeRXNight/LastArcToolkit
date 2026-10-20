@@ -7,7 +7,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Collection
 from typing import Any
 
-from lastarctoolkit.dataExtractors.labelCatalogue import (
+from lastarctoolkit.dataExtractors.labels.monster import (
     MonsterDefenseData,
     MonsterMetaData,
     MonsterSizes,

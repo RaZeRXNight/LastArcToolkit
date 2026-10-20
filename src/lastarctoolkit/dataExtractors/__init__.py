@@ -105,8 +105,7 @@ class pdfParserV1(pdfparser):
 
         startPage = min(npcs[0], bestiary[0])
         endPage = max(npcs[1], bestiary[1])
-        text = "\n".join(
-            page.get_text() for page in self.doc.pages(startPage, endPage)
-        )
+        text = "\n".join(page.get_text()
+                         for page in self.doc.pages(startPage, endPage))
 
         return monsterParser(text).parse()
