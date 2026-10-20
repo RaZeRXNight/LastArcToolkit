@@ -1,15 +1,36 @@
-from abc import ABC, abstractmethod
+from abc import ABC
 from copy import Error
+import re
 
 import pymupdf
 
 from lastarctoolkit.dataExtractors.parsers.monsterParser import monsterParser
+from lastarctoolkit.dataExtractors.parsers.raceParser import raceParser
+from lastarctoolkit.dataExtractors.parsers.classParser import classParser
 
 
 class pdfparser(ABC):
     """Base interface for PDF parser implementations."""
 
     doc: pymupdf.Document
+    _pii_lines = (
+        re.compile(
+            r"^\s*demo\s+v(?:ersion)?\.?\d+(?:\.\d+)*\s+"
+            r"\d{1,2}/\d{1,2}/\d{2,4}\s*$",
+            re.IGNORECASE,
+        ),
+        re.compile(r"^\s*demo\s+version\s*$", re.IGNORECASE),
+        re.compile(r"^.*\(\s*order\s*#\s*[\w-]+\s*\)\s*$", re.IGNORECASE),
+    )
+    _page_furniture_lines = (
+        re.compile(r"^\s*\d{1,3}\s*$"),
+        re.compile(r"^\s*chapter\s+\d+\s*:?\s*$", re.IGNORECASE),
+        re.compile(r"^\s*races(?:\s+\d{1,3})?\s*$", re.IGNORECASE),
+        re.compile(
+            r"^\s*chapter\s+\d+\s*:?\s+races(?:\s+\d{1,3})?\s*$",
+            re.IGNORECASE,
+        ),
+    )
 
     def __init__(self, path: str = ""):
         self.pdfPath = path
@@ -19,9 +40,6 @@ class pdfparser(ABC):
 
         sectionHashMap = self.createSectionHashMap()
         pages = sectionHashMap[section.lower()]
-
-        for page in self.doc.pages(pages[0], pages[1]):
-            text = page.get_text()
 
         return (section, pages)
 
@@ -40,6 +58,27 @@ class pdfparser(ABC):
     def getSections(self) -> list[str]:
         sections = [x[1] for x in self.doc.get_toc()]
         return sections
+
+    def sanitize(
+        self, startPage: int, endPage: int, *, preserve_numbers: bool = False
+    ) -> str:
+        """Extract a page range without purchaser data or page furniture."""
+
+        text = "\n".join(page.get_text()
+                          for page in self.doc.pages(startPage, endPage))
+        furniture = (
+            self._page_furniture_lines[1:]
+            if preserve_numbers
+            else self._page_furniture_lines
+        )
+        return "\n".join(
+            line
+            for line in text.splitlines()
+            if not any(
+                pattern.fullmatch(line)
+                for pattern in (*self._pii_lines, *furniture)
+            )
+        )
 
     def _getSection(self, section="") -> tuple[int, int]:
         """
@@ -105,7 +144,25 @@ class pdfParserV1(pdfparser):
 
         startPage = min(npcs[0], bestiary[0])
         endPage = max(npcs[1], bestiary[1])
-        text = "\n".join(page.get_text()
-                         for page in self.doc.pages(startPage, endPage))
+        text = self.sanitize(startPage, endPage)
 
         return monsterParser(text).parse()
+
+    def parseRaces(self):
+        """Extract the Chapter 2 race entries from this source book."""
+
+        bookHash = self.createSectionHashMap()
+        races = bookHash["chapter 2: races"]
+        text = self.sanitize(races[0], races[1])
+
+        return raceParser(text).parse()
+
+    def parseClasses(self):
+        """Extract the Chapter 3 base-class entries from this source book."""
+
+        bookHash = self.createSectionHashMap()
+        classes = bookHash["chapter 3: base classes"]
+        # Unlike ordinary page furniture, the progression table's levels are
+        # meaningful lines containing only numbers.
+        text = self.sanitize(classes[0], classes[1], preserve_numbers=True)
+        return classParser(text).parse()

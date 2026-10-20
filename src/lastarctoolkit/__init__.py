@@ -9,3 +9,5 @@ def main() -> None:
         "/home/ricardom/Downloads/Last_Arc_Tactics_Analogue_(Demo_Version).pdf"
     )
     print(parser.parseMonsters())
+    print(parser.parseRaces())
+    print(parser.parseClasses())
