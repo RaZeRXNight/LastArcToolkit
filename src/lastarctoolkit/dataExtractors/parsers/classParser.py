@@ -58,6 +58,13 @@ class classParser:
                 if expected_level is None or int(line) != expected_level:
                     continue
                 expected_level = expected_level + 1 if expected_level < 20 else None
+            elif expected_level is not None and (
+                cls._is_section_heading(line)
+                or cls._class_heading.fullmatch(line) is not None
+                or line.casefold() in cls._canonical_names
+                or "." in line
+            ):
+                expected_level = None
             lines.append(line)
         return lines
 
@@ -114,16 +121,18 @@ class classParser:
                 values[-1] = f"{values[-1]} {line}"
         return values
 
-    def _description_before_heading(
+    def _preamble_before_heading(
         self, lines: list[str], heading_index: int, name: str
-    ) -> str:
-        """Recover prose placed before a class heading by PDF column order."""
+    ) -> tuple[int, str]:
+        """Return the start index and prose placed before a class heading."""
 
         title_index = heading_index - 1
         while title_index >= 0 and lines[title_index].casefold() != name.casefold():
+            if self._class_heading.fullmatch(lines[title_index]):
+                return heading_index, ""
             title_index -= 1
         if title_index < 0:
-            return ""
+            return heading_index, ""
 
         start = title_index
         while start > 0:
@@ -137,15 +146,49 @@ class classParser:
             # Two-column extraction can place the preceding class's final
             # talent immediately before this prose. Class introductions name
             # their class, allowing the final paragraph to be recovered.
-            tail = preamble[-10:]
+            tail_start = max(start, title_index - 10)
+            tail = lines[tail_start:title_index]
             class_name = re.compile(
                 rf"\b{re.escape(name)}(?:s|es)?\b", re.IGNORECASE
             )
             for index, line in enumerate(tail):
                 if class_name.search(line):
-                    return self._join(tail[index:])
-            return ""
-        return self._join(preamble)
+                    return tail_start + index, self._join(tail[index:])
+            boundary = title_index if title_index == heading_index - 1 else heading_index
+            return boundary, ""
+        return start, self._join(preamble)
+
+    def _description_before_heading(
+        self, lines: list[str], heading_index: int, name: str
+    ) -> str:
+        """Recover prose placed before a class heading by PDF column order."""
+
+        _, description = self._preamble_before_heading(lines, heading_index, name)
+        return description
+
+    @classmethod
+    def _is_progression_boundary(cls, line: str) -> bool:
+        return (
+            cls._is_section_heading(line)
+            or cls._class_heading.fullmatch(line) is not None
+            or line.casefold() in cls._canonical_names
+            or "." in line
+        )
+
+    @classmethod
+    def _has_next_level(
+        cls, lines: list[str], start: int, next_level: int
+    ) -> bool:
+        if next_level > 20:
+            return False
+        target = str(next_level)
+        for index in range(start, len(lines)):
+            line = lines[index]
+            if line == target:
+                return True
+            if re.fullmatch(r"(?:[1-9]|1\d|20)", line) or cls._is_progression_boundary(line):
+                return False
+        return False
 
     def _parse_progression(self, lines: list[str], record: dict[str, Any]) -> int:
         try:
@@ -160,13 +203,23 @@ class classParser:
 
         index = start + 2
         while index + 1 < len(lines) and re.fullmatch(r"(?:[1-9]|1\d|20)", lines[index]):
+            level = int(lines[index])
+            feature_lines = [lines[index + 1]]
+            index += 2
+            has_next = self._has_next_level(lines, index, level + 1)
+            while index < len(lines) and not self._is_progression_boundary(lines[index]):
+                if re.fullmatch(r"(?:[1-9]|1\d|20)", lines[index]):
+                    break
+                if not has_next and not feature_lines[-1].rstrip().endswith(","):
+                    break
+                feature_lines.append(lines[index])
+                index += 1
             record["progression"].append(
                 {
-                    "level": int(lines[index]),
-                    "features": self._split_values(lines[index + 1]),
+                    "level": level,
+                    "features": self._split_values(self._join(feature_lines)),
                 }
             )
-            index += 2
         return index
 
     def _parse_skills(self, lines: list[str], record: dict[str, Any]) -> None:
@@ -252,8 +305,25 @@ class classParser:
                     finish_prerequisites()
                     prerequisite_lines = [prerequisite.group(1)]
                 elif prerequisite_lines is not None:
-                    prerequisite_lines.append(line)
+                    if line.casefold() in self._canonical_names:
+                        finish_prerequisites()
+                        break
+                    prev_prereq = prerequisite_lines[-1].rstrip()
+                    if (
+                        prev_prereq.endswith(",")
+                        or re.search(r"\b(?:Trained|in)$", prev_prereq, re.IGNORECASE)
+                        or "." not in line
+                    ):
+                        prerequisite_lines.append(line)
+                    else:
+                        finish_prerequisites()
+                        if talent is not None:
+                            talent["description"] = self._join(
+                                [talent["description"], line]
+                            )
                 elif talent is not None:
+                    if line.casefold() in self._canonical_names:
+                        break
                     talent["description"] = self._join([talent["description"], line])
                 else:
                     description.append(line)
@@ -310,10 +380,22 @@ class classParser:
             for index, line in enumerate(lines)
             if (match := self._class_heading.fullmatch(line)) is not None
         ]
+        preambles = [
+            self._preamble_before_heading(
+                lines,
+                start,
+                self._canonical_names[heading.group("name").casefold()],
+            )
+            for start, heading in headings
+        ]
         classes: list[dict[str, Any]] = []
         for position, (start, heading) in enumerate(headings):
-            end = headings[position + 1][0] if position + 1 < len(headings) else len(lines)
+            end = (
+                preambles[position + 1][0]
+                if position + 1 < len(headings)
+                else len(lines)
+            )
             name = self._canonical_names[heading.group("name").casefold()]
-            description = self._description_before_heading(lines, start, name)
+            description = preambles[position][1]
             classes.append(self._parse_chunk(lines[start:end], name, description))
         return classes

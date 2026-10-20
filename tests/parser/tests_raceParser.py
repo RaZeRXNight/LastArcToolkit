@@ -135,3 +135,32 @@ def test_parser_preserves_wrapped_metadata_and_normalises_language_label() -> No
             ],
         }
     ]
+
+
+def test_parser_preserves_wrapped_known_languages_and_colons_in_trait_prose() -> None:
+    races = raceParser(
+        """Dwarven Racial Traits
+        Hardy: Dwarves are stout and stubborn.
+        They receive the following bonus: +1 to all defences.
+        Known Languages: Dwarven and
+        Common. Dwarf 19
+        Personality: Dwarves are proud.
+        """
+    ).parse()
+
+    assert races == [
+        {
+            "name": "Dwarven",
+            "metadata": {},
+            "traits": [
+                {
+                    "name": "Hardy",
+                    "description": (
+                        "Dwarves are stout and stubborn. "
+                        "They receive the following bonus: +1 to all defences."
+                    ),
+                },
+                {"name": "Known Languages", "description": "Dwarven and Common."},
+            ],
+        }
+    ]

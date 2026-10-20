@@ -101,3 +101,70 @@ def test_parser_detects_multiple_classes() -> None:
 def test_parser_requires_text_input() -> None:
     with pytest.raises(TypeError, match="text must be a string"):
         classParser(None)  # type: ignore[arg-type]
+
+
+def test_final_talent_does_not_absorb_next_class_preamble() -> None:
+    text = """The Rogue
+Level
+Class Features
+1
+Talent
+Starting Gold
+A 1st level rogue begins play with 750 gold pieces.
+Saboteur Talent Tree
+Experts at disabling gear.
+◆ Shear: Elemental damage ignores 5 points of DR.
+Prerequisites: Expose,
+Sabotage, Trained
+in Disable
+Be they savage barbarians or shining knights, warriors are the frontline.
+Warrior
+The Warrior
+Level
+Class Features
+1
+Talent
+"""
+    classes = classParser(text).parse()
+
+    assert [record["name"] for record in classes] == ["Rogue", "Warrior"]
+    assert classes[0]["talent_trees"][0]["talents"] == [
+        {
+            "name": "Shear",
+            "description": "Elemental damage ignores 5 points of DR.",
+            "prerequisites": ["Expose", "Sabotage", "Trained in Disable"],
+        }
+    ]
+    assert (
+        classes[1]["description"]
+        == "Be they savage barbarians or shining knights, warriors are the frontline."
+    )
+
+
+def test_progression_handles_wrapped_features_and_discards_later_page_numbers() -> None:
+    text = """The Bard
+Level
+Class Features
+1
+Defence Bonuses, Starting
+Technicks, Talent
+2
+Bonus Technick
+Bards support their allies through words and music.
+3
+Bard
+Starting Gold
+3
+A 1st level bard begins play with 750 gold pieces.
+"""
+    bard = classParser(text).parse()[0]
+
+    assert bard["progression"] == [
+        {
+            "level": 1,
+            "features": ["Defence Bonuses", "Starting Technicks", "Talent"],
+        },
+        {"level": 2, "features": ["Bonus Technick"]},
+    ]
+    assert bard["description"] == "Bards support their allies through words and music."
+    assert bard["starting_gold"] == "A 1st level bard begins play with 750 gold pieces."
