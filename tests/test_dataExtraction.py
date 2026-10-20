@@ -1,5 +1,8 @@
 """Known PDF monster-extraction edge cases to cover with tests later."""
 
+import pytest
+from lastarctoolkit.dataExtractors import pdfparser
+
 PARSER_EDGE_CASES = [
     "Header senses are sometimes extracted into header.description instead of header.senses.",
     "Header language declarations are sometimes extracted into header.description.",
@@ -17,3 +20,9 @@ PARSER_EDGE_CASES = [
     "Rendered or copied output may appear to omit delimiters, such as the comma "
     "between Djinn, Thunder MP and Init.",
 ]
+
+
+def test_largeSection():
+    parser = pdfparser(
+        "/home/ricardom/Downloads/Last_Arc_Tactics_Analogue_(Demo_Version).pdf"
+    )

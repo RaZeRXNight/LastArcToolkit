@@ -1,6 +1,6 @@
 """Commands for retrieving monster sections from the source PDF."""
 
-from lastarctoolkit.dataExtractors.pdfparser import pdfparser
+from lastarctoolkit.dataExtractors import pdfparser
 
 
 def list_monsters(parser: pdfparser, section: str):

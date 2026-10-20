@@ -34,18 +34,24 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "pymupdf" },
-    { name = "pytest" },
     { name = "regex" },
     { name = "sqlalchemy" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "pymupdf", specifier = ">=2.0" },
-    { name = "pytest", specifier = ">=9.1.1" },
     { name = "regex", specifier = ">=2026.9.29" },
     { name = "sqlalchemy", specifier = ">=2.1.5" },
 ]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=9.1.1" }]
 
 [[package]]
 name = "networkx"

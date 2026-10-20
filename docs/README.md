@@ -2,7 +2,8 @@
 
 ## Data Extractors
 
-This lib uses the `pymupdf` dependency, and centers around the pdfparser class.
+This lib uses the `pymupdf` dependency, and centers around the
+`lastarctoolkit.dataExtractors.pdfparser` class.
 These are pretty fragile, they currently work for the Demo pdf.
 
 ## Database
