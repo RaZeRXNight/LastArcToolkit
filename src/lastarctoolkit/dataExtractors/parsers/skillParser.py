@@ -34,7 +34,8 @@ class skillParser:
         re.IGNORECASE,
     )
     _labelled_line = re.compile(r"^(?P<label>[^:]+):\s*(?P<value>.*)$")
-    _trained_only_suffix = re.compile(r"\s*\(Trained Only\)\s*$", re.IGNORECASE)
+    _trained_only_suffix = re.compile(
+        r"\s*\(Trained Only\)\s*$", re.IGNORECASE)
     _parenthetical_suffix = re.compile(r"\s*\([^)]+\)\s*$")
     _action_word = re.compile(
         r"^(?:[A-Z0-9][A-Za-z0-9'-]*(?:/[A-Z0-9][A-Za-z0-9'-]*)*"
@@ -53,10 +54,10 @@ class skillParser:
     _canonical_attributes: ClassVar[dict[str, str]] = {
         attr.casefold(): attr for attr in SkillAttributes
     }
-    _weapon_skills: ClassVar[set[str]] = {name.casefold() for name in WeaponSkillNames}
+    _weapon_skills: ClassVar[set[str]] = {
+        name.casefold() for name in WeaponSkillNames}
     _header_flags: ClassVar[set[str]] = {
-        flag.casefold() for flag in SkillHeaderFlags
-    }
+        flag.casefold() for flag in SkillHeaderFlags}
     _footer_labels: ClassVar[set[str]] = {
         label.casefold() for label in SkillFooterLabels
     }
@@ -137,7 +138,8 @@ class skillParser:
             if any(pattern.fullmatch(line) for pattern in cls._furniture):
                 continue
 
-            next_line = non_empty[index + 1] if index + 1 < len(non_empty) else ""
+            next_line = non_empty[index + 1] if index + \
+                1 < len(non_empty) else ""
             if line.casefold() == "skills":
                 if next_line.casefold() == "skill (attribute)":
                     lines.append(line)
@@ -212,7 +214,7 @@ class skillParser:
                     break
                 untrained = lines[cursor + 1]
                 acp = lines[cursor + 2]
-                class_cells = lines[cursor + 3 : cursor + 3 + num_classes]
+                class_cells = lines[cursor + 3: cursor + 3 + num_classes]
                 if (
                     cls._untrained_cell.fullmatch(untrained) is None
                     or cls._acp_cell.fullmatch(acp) is None
@@ -221,7 +223,8 @@ class skillParser:
                     break
 
                 name = cls._normalise_name(heading.group("name"))
-                attribute = cls._normalise_attribute(heading.group("attribute"))
+                attribute = cls._normalise_attribute(
+                    heading.group("attribute"))
                 classes = [
                     class_name
                     for class_name, marker in zip(SkillClasses, class_cells)
@@ -357,7 +360,8 @@ class skillParser:
                     trained_only = (
                         cls._trained_only_suffix.search(raw_label) is not None
                     )
-                    action_name = cls._trained_only_suffix.sub("", raw_label).strip()
+                    action_name = cls._trained_only_suffix.sub(
+                        "", raw_label).strip()
                     current_action = {
                         "name": action_name,
                         "trained_only": trained_only,
@@ -399,7 +403,8 @@ class skillParser:
             for idx in range(start, min(end, len(lines))):
                 in_table[idx] = True
 
-        prose_lines = [line for idx, line in enumerate(lines) if not in_table[idx]]
+        prose_lines = [line for idx, line in enumerate(
+            lines) if not in_table[idx]]
 
         markers: list[tuple[int, str, str | None, str | None]] = []
         for idx, line in enumerate(prose_lines):
@@ -417,14 +422,12 @@ class skillParser:
         weapon_additional = ""
 
         for pos, (start, kind, name, attribute) in enumerate(markers):
-            end = (
-                markers[pos + 1][0]
-                if pos + 1 < len(markers)
-                else len(prose_lines)
-            )
-            section = prose_lines[start + 1 : end]
+            end = markers[pos + 1][0] if pos + \
+                1 < len(markers) else len(prose_lines)
+            section = prose_lines[start + 1: end]
             if kind == "weapon_group":
-                weapon_acp, weapon_additional = self._parse_weapon_preamble(section)
+                weapon_acp, weapon_additional = self._parse_weapon_preamble(
+                    section)
                 continue
 
             assert name is not None and attribute is not None
@@ -443,8 +446,7 @@ class skillParser:
         if not skills and summary_order:
             for key in summary_order:
                 entry = summary[key]
-                skills.append(
-                    self._new_skill(entry["name"], entry["attribute"], entry)
-                )
+                skills.append(self._new_skill(
+                    entry["name"], entry["attribute"], entry))
 
         return skills

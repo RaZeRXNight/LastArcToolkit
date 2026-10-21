@@ -1,16 +1,20 @@
-# from lastarctoolkit.cli import lastArcCLI
-from lastarctoolkit.dataExtractors import pdfParserV1
+"""Package entry point for Last Arc Toolkit."""
+
+import sys
+from collections.abc import Sequence
+
+from lastarctoolkit.cli import lastArcCLI
 
 
-def main() -> None:
-    parser = pdfParserV1(
-        "/home/ricardom/Downloads/Last_Arc_Tactics_Analogue_(Demo_Version).pdf"
-    )
-    print(parser.parseMonsters())
-    print(parser.parseRaces())
-    print(parser.parseClasses())
-    print(parser.parseEquipage())
-    print(parser.parseTechnicks())
-    print(parser.parseSkills())
-    print(parser.parseMagick())
-    print(parser.parsePerformances())
+def main(argv: Sequence[str] | None = None) -> None:
+    """Parse command-line arguments and dispatch the requested CLI command."""
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    cli = lastArcCLI()
+
+    if not args:
+        cli.runCommand("help")
+        return
+
+    command, *command_args = args
+    cli.runCommand(command, *command_args)

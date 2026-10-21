@@ -116,8 +116,7 @@ class technickParser:
         record["description"] = cls._join(description_lines)
         if prerequisite_lines:
             record["prerequisites"] = cls._split_values(
-                cls._join(prerequisite_lines)
-            )
+                cls._join(prerequisite_lines))
         record["special"] = cls._join(special_lines)
         return record
 
@@ -133,11 +132,8 @@ class technickParser:
 
         technicks: list[dict[str, Any]] = []
         for pos, (start, name) in enumerate(headings):
-            end = (
-                headings[pos + 1][0]
-                if pos + 1 < len(headings)
-                else len(lines)
-            )
-            technicks.append(self._parse_section(name, lines[start + 1 : end]))
+            end = headings[pos + 1][0] if pos + \
+                1 < len(headings) else len(lines)
+            technicks.append(self._parse_section(name, lines[start + 1: end]))
 
         return technicks
