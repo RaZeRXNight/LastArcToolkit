@@ -8,6 +8,8 @@ from lastarctoolkit.dataExtractors.parsers.classParser import classParser
 from lastarctoolkit.dataExtractors.parsers.equipageParser import equipageParser
 from lastarctoolkit.dataExtractors.parsers.monsterParser import monsterParser
 from lastarctoolkit.dataExtractors.parsers.raceParser import raceParser
+from lastarctoolkit.dataExtractors.parsers.skillParser import skillParser
+from lastarctoolkit.dataExtractors.parsers.technickParser import technickParser
 
 
 class pdfparser(ABC):
@@ -169,6 +171,22 @@ class pdfParserV1(pdfparser):
         # meaningful lines containing only numbers.
         text = self.sanitize(classes[0], classes[1], preserve_numbers=True)
         return classParser(text).parse()
+
+    def parseSkills(self):
+        """Extract the Chapter 5 skill entries from this source book."""
+
+        bookHash = self.createSectionHashMap()
+        skills = bookHash["chapter 5: skills"]
+        text = self.sanitize(skills[0], skills[1], preserve_numbers=True)
+        return skillParser(text).parse()
+
+    def parseTechnicks(self):
+        """Extract the Chapter 6 technick entries from this source book."""
+
+        bookHash = self.createSectionHashMap()
+        technicks = bookHash["chapter 6: technicks"]
+        text = self.sanitize(technicks[0], technicks[1])
+        return technickParser(text).parse()
 
     def parseEquipage(self):
         """Extract the Chapter 7 equipage entries from this source book."""

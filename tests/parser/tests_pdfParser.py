@@ -60,6 +60,79 @@ def test_parse_classes_uses_the_chapter_three_range() -> None:
     assert classes[0]["progression"] == [{"level": 1, "features": ["Talent"]}]
 
 
+def test_parse_skills_uses_the_chapter_five_range() -> None:
+    parser = pdfParserV1.__new__(pdfParserV1)
+    parser.doc = _Document(
+        [
+            _Page(
+                "Stealth (Agi)\nArmour Check Penalty\n"
+                "Creep past a guard without being heard."
+            ),
+            _Page(
+                "Alchemy (Int)\nArmour Check Penalty\n"
+                "You must be trained in this skill to use it.\n"
+                "Craft poisons, potions, accessories, and other magickal items."
+            ),
+            _Page(
+                "Identify Item: Make a DC 15 Alchemy check against an item.\n"
+                "Alchemy Additional: You may Take 10 but you can’t take 20.\n"
+                "Time: Crafting items with Alchemy requires 8 days.\n"
+                "Retry: You may attempt to redo Alchemy checks."
+            ),
+            _Page("Survival (Mnd)\nForage, hunt, or guide a group safely."),
+        ]
+    )
+    parser.createSectionHashMap = lambda: {"chapter 5: skills": (1, 3)}
+
+    assert parser.parseSkills() == [
+        {
+            "name": "Alchemy",
+            "attribute": "Int",
+            "trained_only": True,
+            "armour_check_penalty": True,
+            "classes": [],
+            "description": (
+                "Craft poisons, potions, accessories, and other magickal items."
+            ),
+            "actions": [
+                {
+                    "name": "Identify Item",
+                    "trained_only": False,
+                    "description": "Make a DC 15 Alchemy check against an item.",
+                }
+            ],
+            "additional": "You may Take 10 but you can’t take 20.",
+            "time": "Crafting items with Alchemy requires 8 days.",
+            "retry": "You may attempt to redo Alchemy checks.",
+        }
+    ]
+
+
+def test_parse_technicks_uses_the_chapter_six_range() -> None:
+    parser = pdfParserV1.__new__(pdfParserV1)
+    parser.doc = _Document(
+        [
+            _Page("Dodge\nAvoid a successful attack.\nPrerequisites: Agility 13"),
+            _Page(
+                "Mighty Strikes\nTake a penalty to melee attacks to gain damage.\n"
+                "Special: Two-handed weapons add double the bonus."
+            ),
+            _Page("Prerequisites: Strength 13"),
+            _Page("Trip\nKnock a grappled target prone."),
+        ]
+    )
+    parser.createSectionHashMap = lambda: {"chapter 6: technicks": (1, 3)}
+
+    assert parser.parseTechnicks() == [
+        {
+            "name": "Mighty Strikes",
+            "description": "Take a penalty to melee attacks to gain damage.",
+            "prerequisites": ["Strength 13"],
+            "special": "Two-handed weapons add double the bonus.",
+        }
+    ]
+
+
 def test_parse_equipage_uses_the_chapter_seven_range() -> None:
     parser = pdfParserV1.__new__(pdfParserV1)
     parser.doc = _Document(

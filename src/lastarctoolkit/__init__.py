@@ -1,6 +1,4 @@
-import sys
-
-from lastarctoolkit.cli import lastArcCLI
+# from lastarctoolkit.cli import lastArcCLI
 from lastarctoolkit.dataExtractors import pdfParserV1
 
 
@@ -12,3 +10,5 @@ def main() -> None:
     print(parser.parseRaces())
     print(parser.parseClasses())
     print(parser.parseEquipage())
+    print(parser.parseTechnicks())
+    print(parser.parseSkills())
