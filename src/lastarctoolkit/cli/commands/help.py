@@ -33,12 +33,24 @@ class helpCommand(Command):
 
         return COMMANDS
 
-    def execute(self, command_name: str | None = None) -> str:
+    def _format_command_list(self, commands: Mapping[str, CommandEntry]) -> str:
+        """Build a summary listing every registered command and its description."""
+
+        lines = ["Available commands:"]
+        for name, entry in commands.items():
+            description = getattr(entry, "description", "")
+            if not description and entry.__doc__:
+                description = entry.__doc__.strip().splitlines()[0]
+            lines.append(f"  {name}: {description}" if description else f"  {name}")
+        return "\n".join(lines)
+
+    def execute(self, command_name: str | None = None) -> str | None:
         """Print and return descriptions for all registered commands.
 
         If ``command_name`` is provided, displays the detailed help for that
         specific command; otherwise iterates through every registered command
-        and formats its name and ``description``.
+        and formats its name and ``description``. Fails gracefully if an
+        unknown command name is requested.
         """
 
         commands = self._get_commands()
@@ -46,9 +58,11 @@ class helpCommand(Command):
         if command_name is not None:
             if command_name not in commands:
                 available = ", ".join(sorted(commands))
-                raise ValueError(
+                self.handle_error(
                     f"Unknown command '{command_name}'. Available commands: {available}"
                 )
+                return None
+
             entry = commands[command_name]
             instance = (
                 entry()
@@ -64,13 +78,6 @@ class helpCommand(Command):
             print(message)
             return message
 
-        lines = ["Available commands:"]
-        for name, entry in commands.items():
-            description = getattr(entry, "description", "")
-            if not description and entry.__doc__:
-                description = entry.__doc__.strip().splitlines()[0]
-            lines.append(f"  {name}: {description}" if description else f"  {name}")
-
-        message = "\n".join(lines)
+        message = self._format_command_list(commands)
         print(message)
         return message

@@ -11,11 +11,27 @@ class list_monsters(Command):
 
     name: str = "list_monsters"
     description: str = "Retrieve and print monster entries from the source PDF."
-    usage: str = "lastarctoolkit list_monsters <parser> <section>"
+    usage: str = "lastarctoolkit list_monsters <path>"
 
-    def execute(self, parser: pdfParserV1, section: str = "") -> list[dict[str, Any]]:
-        """Retrieve the monsters in *section* from ``parser``'s PDF."""
+    def execute(self, path: str = "") -> list[dict[str, Any]] | None:
+        """Open the PDF at ``path`` and retrieve its monster entries.
 
-        monsters = parser.parseMonsters()
+        Creates a :class:`~lastarctoolkit.dataExtractors.pdfParserV1` instance
+        for ``path``, parses the monster sections, prints the results, and
+        returns the parsed monster list. Fails gracefully if ``path`` is
+        missing or cannot be parsed.
+        """
+
+        if not path:
+            self.handle_error("A path to a source PDF is required.")
+            return None
+
+        try:
+            parser = pdfParserV1(path)
+            monsters = parser.parseMonsters()
+        except Exception as exc:
+            self.handle_error(exc)
+            return None
+
         print(monsters)
         return monsters

@@ -28,17 +28,26 @@ class lastArcCLI:
         self.commands: dict[str, CommandEntry] = (
             dict(COMMANDS) if commands is None else dict(commands)
         )
-        if "help" in self.commands and isinstance(self.commands["help"], helpCommand):
+        if "help" in self.commands and isinstance(
+            self.commands["help"], helpCommand
+        ):
             self.commands["help"] = helpCommand(self.commands)
 
-    def _resolve_command(self, command: str) -> Command | Callable[..., Any]:
-        """Look up ``command`` and instantiate it if registered as a class."""
+    def _resolve_command(
+        self, command: str
+    ) -> Command | Callable[..., Any] | None:
+        """Look up ``command`` and instantiate it if registered as a class.
+
+        Returns ``None`` and prints a helpful error message if ``command`` is
+        not found in the registered commands dictionary.
+        """
 
         if command not in self.commands:
             available = ", ".join(sorted(self.commands))
-            raise ValueError(
+            print(
                 f"Unknown command '{command}'. Available commands: {available}"
             )
+            return None
 
         entry = self.commands[command]
         if isinstance(entry, type) and issubclass(entry, Command):
@@ -51,9 +60,20 @@ class lastArcCLI:
         """Look up ``command`` in the command dictionary and execute it.
 
         Resolves the registered :class:`~lastarctoolkit.cli.commands.Command`
-        (or callable), forwards all positional and keyword arguments to it, or
-        raises :class:`ValueError` if the command name is not registered.
+        (or callable) and forwards all positional and keyword arguments to it.
+        Fails gracefully by printing an error message and returning ``None`` if
+        the command is unknown or raises an unexpected exception.
         """
 
         handler = self._resolve_command(command)
-        return handler(*args, **kwargs)
+        if handler is None:
+            return None
+
+        try:
+            return handler(*args, **kwargs)
+        except Exception as exc:
+            if isinstance(handler, Command):
+                handler.handle_error(exc)
+            else:
+                print(f"Error running '{command}': {exc}")
+            return None

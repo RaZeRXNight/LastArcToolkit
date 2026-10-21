@@ -15,25 +15,34 @@ class parsePDF(Command):
     )
     usage: str = "lastarctoolkit parsePDF <path>"
 
-    def execute(self, path: str) -> dict[str, Any]:
+    def execute(self, path: str = "") -> dict[str, Any] | None:
         """Open the PDF at ``path`` and extract all supported game-data sections.
 
         Instantiates :class:`~lastarctoolkit.dataExtractors.pdfParserV1`, runs
         each chapter parser against the source document, prints the extracted
-        entries, and returns them keyed by section name.
+        entries, and returns them keyed by section name. Fails gracefully if no
+        path is provided or the PDF cannot be parsed.
         """
 
-        parser = pdfParserV1(path)
-        parsed_data = {
-            "monsters": parser.parseMonsters(),
-            "races": parser.parseRaces(),
-            "classes": parser.parseClasses(),
-            "equipage": parser.parseEquipage(),
-            "technicks": parser.parseTechnicks(),
-            "skills": parser.parseSkills(),
-            "magick": parser.parseMagick(),
-            "performances": parser.parsePerformances(),
-        }
+        if not path:
+            self.handle_error("A path to a source PDF is required.")
+            return None
+
+        try:
+            parser = pdfParserV1(path)
+            parsed_data = {
+                "monsters": parser.parseMonsters(),
+                "races": parser.parseRaces(),
+                "classes": parser.parseClasses(),
+                "equipage": parser.parseEquipage(),
+                "technicks": parser.parseTechnicks(),
+                "skills": parser.parseSkills(),
+                "magick": parser.parseMagick(),
+                "performances": parser.parsePerformances(),
+            }
+        except Exception as exc:
+            self.handle_error(exc)
+            return None
 
         for section_data in parsed_data.values():
             print(section_data)

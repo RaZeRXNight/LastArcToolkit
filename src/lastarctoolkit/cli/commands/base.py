@@ -40,9 +40,22 @@ class Command(ABC):
         print(message)
         return message
 
+    def handle_error(self, error: Exception | str) -> None:
+        """Print a user-friendly error message and usage information."""
+
+        command_name = self.name or self.__class__.__name__
+        print(f"Error running '{command_name}': {error}")
+        if self.usage:
+            print(f"Usage: {self.usage}")
+
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
-        """Allow command instances to be invoked directly like functions."""
+        """Invoke the command and handle runtime or argument errors gracefully."""
 
         if args in (("--help",), ("-h",)) and not kwargs:
             return self.help()
-        return self.execute(*args, **kwargs)
+
+        try:
+            return self.execute(*args, **kwargs)
+        except Exception as exc:
+            self.handle_error(exc)
+            return None

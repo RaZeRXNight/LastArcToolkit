@@ -11,6 +11,7 @@ from lastarctoolkit.cli.commands import (
     database,
     helpCommand,
     list_monsters,
+    monster,
     parsePDF,
 )
 
@@ -86,6 +87,7 @@ def test_help_command_lists_all_available_commands_and_descriptions(
     output = cli.runCommand("help")
     captured = capsys.readouterr()
 
+    assert output is not None
     assert "Available commands:" in output
     assert "help: List all available commands and their descriptions." in output
     assert (
@@ -108,8 +110,22 @@ def test_help_command_for_specific_command_prints_detailed_help(
     output = cli.runCommand("help", "parsePDF")
     captured = capsys.readouterr()
 
+    assert output is not None
     assert "Usage: lastarctoolkit parsePDF <path>" in output
     assert captured.out.strip() == output
+
+
+def test_help_command_fails_gracefully_for_unknown_command(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """helpCommand prints an error and returns None for an unknown command."""
+
+    cli = lastArcCLI()
+    output = cli.runCommand("help", "nonexistent")
+    captured = capsys.readouterr()
+
+    assert output is None
+    assert "Unknown command 'nonexistent'" in captured.out
 
 
 def test_command_call_invokes_help_on_help_flag(
@@ -139,7 +155,7 @@ def test_parse_pdf_command_runs_all_section_parsers(
     monkeypatch.setattr(database, "pdfParserV1", _factory)
 
     command = parsePDF()
-    result = command.execute("demo.pdf")
+    result = command("demo.pdf")
     captured = capsys.readouterr()
 
     assert created_paths == ["demo.pdf"]
@@ -155,6 +171,51 @@ def test_parse_pdf_command_runs_all_section_parsers(
     }
     assert "Goblin" in captured.out
     assert "Mage's Ballad" in captured.out
+
+
+def test_parse_pdf_fails_gracefully_when_path_missing_or_invalid(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """parsePDF prints a helpful message and returns None on missing or bad paths."""
+
+    command = parsePDF()
+    assert command() is None
+    captured = capsys.readouterr()
+    assert "Error running 'parsePDF'" in captured.out
+    assert "Usage: lastarctoolkit parsePDF <path>" in captured.out
+
+    def _failing_factory(path: str) -> _StubParser:
+        raise FileNotFoundError(f"No such file: {path}")
+
+    monkeypatch.setattr(database, "pdfParserV1", _failing_factory)
+    assert command("missing.pdf") is None
+    captured = capsys.readouterr()
+    assert "No such file: missing.pdf" in captured.out
+
+
+def test_list_monsters_creates_parser_internally_and_fails_gracefully(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """list_monsters takes a PDF path, creates pdfParserV1 inside, and handles errors."""
+
+    created_paths: list[str] = []
+
+    def _factory(path: str) -> _StubParser:
+        created_paths.append(path)
+        return _StubParser(path)
+
+    monkeypatch.setattr(monster, "pdfParserV1", _factory)
+
+    command = list_monsters()
+    assert command("demo.pdf") == [{"name": "Goblin"}]
+    assert created_paths == ["demo.pdf"]
+    captured = capsys.readouterr()
+    assert "Goblin" in captured.out
+
+    assert command() is None
+    captured = capsys.readouterr()
+    assert "Error running 'list_monsters'" in captured.out
+    assert "Usage: lastarctoolkit list_monsters <path>" in captured.out
 
 
 def test_last_arc_cli_registers_default_command_instances() -> None:
@@ -196,12 +257,29 @@ def test_run_command_dispatches_to_command_subclass_and_instance() -> None:
     ]
 
 
-def test_run_command_raises_for_unknown_command() -> None:
-    """runCommand raises a clear ValueError when given an unmapped command."""
+def test_run_command_fails_gracefully_for_unknown_or_failing_command(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """runCommand prints an error and returns None for unknown or failing commands."""
 
-    cli = lastArcCLI()
-    with pytest.raises(ValueError, match="Unknown command 'missing'"):
-        cli.runCommand("missing")
+    class BrokenCommand(Command):
+        name: str = "broken"
+        description: str = "Always raises."
+        usage: str = "lastarctoolkit broken"
+
+        def execute(self) -> None:
+            raise RuntimeError("boom")
+
+    cli = lastArcCLI(commands={"broken": BrokenCommand()})
+
+    assert cli.runCommand("missing") is None
+    captured = capsys.readouterr()
+    assert "Unknown command 'missing'" in captured.out
+
+    assert cli.runCommand("broken") is None
+    captured = capsys.readouterr()
+    assert "Error running 'broken': boom" in captured.out
+    assert "Usage: lastarctoolkit broken" in captured.out
 
 
 def test_main_dispatches_cli_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
