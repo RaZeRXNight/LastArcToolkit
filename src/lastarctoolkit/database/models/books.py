@@ -37,4 +37,5 @@ class Book(Base):
     abilities: Mapped[list[Ability]] = relationship(back_populates="source")
     technicks: Mapped[list[Technick]] = relationship(back_populates="source")
     skills: Mapped[list[Skill]] = relationship(back_populates="source")
-    monster_skills: Mapped[list[MonsterSkill]] = relationship(back_populates="source")
+    monster_skills: Mapped[list[MonsterSkill]
+                           ] = relationship(back_populates="source")

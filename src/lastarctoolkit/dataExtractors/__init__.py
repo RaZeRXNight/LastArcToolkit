@@ -6,7 +6,9 @@ import pymupdf
 
 from lastarctoolkit.dataExtractors.parsers.classParser import classParser
 from lastarctoolkit.dataExtractors.parsers.equipageParser import equipageParser
+from lastarctoolkit.dataExtractors.parsers.magickParser import magickParser
 from lastarctoolkit.dataExtractors.parsers.monsterParser import monsterParser
+from lastarctoolkit.dataExtractors.parsers.performanceParser import performanceParser
 from lastarctoolkit.dataExtractors.parsers.raceParser import raceParser
 from lastarctoolkit.dataExtractors.parsers.skillParser import skillParser
 from lastarctoolkit.dataExtractors.parsers.technickParser import technickParser
@@ -195,3 +197,19 @@ class pdfParserV1(pdfparser):
         equipage = bookHash["chapter 7: equipage"]
         text = self.sanitize(equipage[0], equipage[1], preserve_numbers=True)
         return equipageParser(text).parse()
+
+    def parseMagick(self):
+        """Extract the Chapter 8 magick entries from this source book."""
+
+        bookHash = self.createSectionHashMap()
+        magick = bookHash["chapter 8: magick"]
+        text = self.sanitize(magick[0], magick[1])
+        return magickParser(text).parse()
+
+    def parsePerformances(self):
+        """Extract the Chapter 9 performance entries from this source book."""
+
+        bookHash = self.createSectionHashMap()
+        performances = bookHash["chapter 9: performances"]
+        text = self.sanitize(performances[0], performances[1])
+        return performanceParser(text).parse()

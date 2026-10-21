@@ -26,6 +26,17 @@ monster_abilities = Table(
     ),
 )
 
+monster_behaviors = Table(
+    "monster_behaviors",
+    Base.metadata,
+    Column(
+        "monster_id", ForeignKey("monsters.id", ondelete="CASCADE"), primary_key=True
+    ),
+    Column(
+        "behavior_id", ForeignKey("behaviors.id", ondelete="CASCADE"), primary_key=True
+    ),
+)
+
 
 class Monster(Base):
     """A monster stat block returned by :meth:`monsterParser.monsterParser`.
@@ -57,7 +68,6 @@ class Monster(Base):
     size: Mapped[str | None] = mapped_column(String(32))
     monster_type: Mapped[str | None] = mapped_column("type", String(128))
     level: Mapped[str | None] = mapped_column(String(32))
-    behavior: Mapped[str | None] = mapped_column(Text)
     description: Mapped[str | None] = mapped_column(Text)
 
     # Defence and offence. Lists and parser-defined keys are retained in JSON
@@ -79,6 +89,9 @@ class Monster(Base):
     attributes: Mapped[dict[str, str] | None] = mapped_column(JSON)
 
     source: Mapped[Book] = relationship(back_populates="monsters")
+    behavior: Mapped[Behavior | None] = relationship(
+        secondary=monster_behaviors, back_populates="monsters"
+    )
     abilities: Mapped[list[Ability]] = relationship(
         secondary=monster_abilities, back_populates="monsters"
     )
@@ -106,6 +119,25 @@ class Ability(Base):
     source: Mapped[Book] = relationship(back_populates="abilities")
     monsters: Mapped[list[Monster]] = relationship(
         secondary=monster_abilities, back_populates="abilities"
+    )
+
+
+class Behavior(Base):
+    """A reusable named ability that can be assigned to many monsters."""
+
+    __tablename__ = "behaviors"
+    __table_args__ = (UniqueConstraint("source_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(
+        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str] = mapped_column(Text)
+
+    source: Mapped[Book] = relationship(back_populates="behaviors")
+    monsters: Mapped[list[Monster]] = relationship(
+        secondary=monster_behaviors, back_populates="behaviors"
     )
 
 

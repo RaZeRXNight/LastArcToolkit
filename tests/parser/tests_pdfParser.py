@@ -168,6 +168,123 @@ def test_parse_equipage_uses_the_chapter_seven_range() -> None:
     ]
 
 
+def test_parse_magick_uses_the_chapter_eight_range() -> None:
+    parser = pdfParserV1.__new__(pdfParserV1)
+    parser.doc = _Document(
+        [
+            _Page(
+                "Black Magick\nAphasia (4)\nYou silence your target. "
+                "Time: Primary Action. Target: One creature.\n"
+                "Make a Spellcraft check."
+            ),
+            _Page(
+                "Schools of Magick\n"
+                "◆White Magick: Holy magick, used to restore the vitality of allies.\n"
+                "White Magick\nCure (6)\nYou restore the vitality of a nearby ally. "
+                "Time: Primary Action. Target: You, or a single living creature.\n"
+                "Make a Spellcraft check. The result of the check determines the effect.\n"
+                "◆DC 15: The target is healed 5+ your character level."
+            ),
+            _Page(
+                "High Arcana\nDistant Spell\n"
+                "When casting a Distant Spell, double the spell’s range."
+            ),
+            _Page(
+                "Red Magick\nEmber (6)\nYou throw a small bolt of fire. "
+                "Time: Primary Action. Target: One creature.\n"
+                "Make a Spellcraft check."
+            ),
+        ]
+    )
+    parser.createSectionHashMap = lambda: {"chapter 8: magick": (1, 3)}
+
+    assert parser.parseMagick() == {
+        "schools": [
+            {
+                "name": "White Magick",
+                "description": "Holy magick, used to restore the vitality of allies.",
+            }
+        ],
+        "spells": [
+            {
+                "name": "Cure",
+                "school": "White Magick",
+                "mp_cost": 6,
+                "description": "You restore the vitality of a nearby ally.",
+                "time": "Primary Action",
+                "target": "You, or a single living creature.",
+                "check": (
+                    "Make a Spellcraft check. The result of the check "
+                    "determines the effect."
+                ),
+                "dc_effects": [
+                    {
+                        "dc": 15,
+                        "description": "The target is healed 5+ your character level.",
+                    }
+                ],
+                "special": "",
+            }
+        ],
+        "high_arcana": [
+            {
+                "name": "Distant Spell",
+                "description": (
+                    "When casting a Distant Spell, double the spell’s range."
+                ),
+            }
+        ],
+    }
+
+
+def test_parse_performances_uses_the_chapter_nine_range() -> None:
+    parser = pdfParserV1.__new__(pdfParserV1)
+    parser.doc = _Document(
+        [
+            _Page(
+                "Beau Capriccio\nAn elegant tune.\n"
+                "Make a Perform check. Allies use your check for Will Defence."
+            ),
+            _Page(
+                "Mage’s Ballad\nA magickal melody that empowers spellcasters.\n"
+                "Make a Perform check. The result of the check determines "
+                "the effect, if any.\n"
+                "DC 15: Allies gain a +1 bonus to all Spellcraft checks."
+            ),
+            _Page("DC 20: As DC 15, but the bonus is +2."),
+            _Page(
+                "Vigil’s Overture\nA song that fortifies your ally’s constitution.\n"
+                "Make a Perform check. Allies use your check for Fort defence."
+            ),
+        ]
+    )
+    parser.createSectionHashMap = lambda: {"chapter 9: performances": (1, 3)}
+
+    assert parser.parsePerformances() == [
+        {
+            "name": "Mage’s Ballad",
+            "description": "A magickal melody that empowers spellcasters.",
+            "check": (
+                "Make a Perform check. The result of the check determines "
+                "the effect, if any."
+            ),
+            "dc_effects": [
+                {
+                    "dc": 15,
+                    "description": (
+                        "Allies gain a +1 bonus to all Spellcraft checks."
+                    ),
+                },
+                {
+                    "dc": 20,
+                    "description": "As DC 15, but the bonus is +2.",
+                },
+            ],
+            "special": "",
+        }
+    ]
+
+
 def test_sanitize_removes_demo_and_purchaser_lines() -> None:
     parser = pdfParserV1.__new__(pdfParserV1)
     parser.doc = _Document(

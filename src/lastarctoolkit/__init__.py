@@ -12,3 +12,5 @@ def main() -> None:
     print(parser.parseEquipage())
     print(parser.parseTechnicks())
     print(parser.parseSkills())
+    print(parser.parseMagick())
+    print(parser.parsePerformances())
