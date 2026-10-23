@@ -144,8 +144,12 @@ def test_command_call_invokes_help_on_help_flag(
 def test_parse_pdf_command_runs_all_section_parsers(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """parsePDF instantiates pdfParserV1 and extracts every supported section."""
+    """parsePDF instantiates pdfParserV1, extracts every supported section, and populates the database."""
 
+    from lastarctoolkit.database import configure_database, get_session
+    from lastarctoolkit.database.query.monster import get_monster_by_name
+
+    configure_database("sqlite://")
     created_paths: list[str] = []
 
     def _factory(path: str) -> _StubParser:
@@ -171,6 +175,11 @@ def test_parse_pdf_command_runs_all_section_parsers(
     }
     assert "Goblin" in captured.out
     assert "Mage's Ballad" in captured.out
+
+    with get_session() as session:
+        stored_goblin = get_monster_by_name(session, "Goblin")
+        assert stored_goblin is not None
+        assert stored_goblin.source.name == "demo.pdf"
 
 
 def test_parse_pdf_fails_gracefully_when_path_missing_or_invalid(

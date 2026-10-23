@@ -346,3 +346,114 @@ def test_full_database_schema_round_trip() -> None:
             == "+1 morale bonus."
         )
 
+
+def test_monster_queries_create_and_read_from_parser_output() -> None:
+    """create_monster, create_monsters, and read helpers persist parsed monster dicts."""
+
+    from lastarctoolkit.database import (
+        configure_database,
+        get_session,
+        init_db,
+        populate_database,
+    )
+    from lastarctoolkit.database.query.monster import (
+        create_monster,
+        get_monster_by_id,
+        get_monster_by_name,
+        get_monsters,
+    )
+
+    test_engine = configure_database("sqlite://")
+    init_db(test_engine)
+
+    parsed_monster = {
+        "name": "Owlbear",
+        "header": {
+            "cr": "4",
+            "xp": "1,200",
+            "hp": "52",
+            "mp": "10",
+            "init": "+5",
+            "speed": "30 ft.",
+            "senses": "darkvision 60 ft.",
+            "alignment": "neutral",
+            "size": "Large",
+            "type": "magical beast",
+            "level": "5",
+            "behavior": "Aggressive, Territorial",
+            "description": "A ferocious feathered beast.",
+        },
+        "defence": {
+            "ac": "17",
+            "ref": "+4",
+            "fort": "+8",
+            "will": "+3",
+            "dr": "5/slashing",
+            "immunity": ["fear"],
+            "weakness": ["fire"],
+            "sr": "15",
+        },
+        "offence": {
+            "attacks": [
+                {
+                    "type": "Melee",
+                    "name": "bite",
+                    "bonus": "+9",
+                    "damage": "1d8+5",
+                }
+            ],
+            "space": "10 ft.",
+            "reach": "5 ft.",
+        },
+        "statistics": {
+            "attributes": {"str": "+5", "vit": "+4"},
+            "technicks": ["Power Attack"],
+            "skills": {"perception": "+8"},
+        },
+        "abilities": [
+            {"name": "Rend", "description": "Deals extra damage on two hits."}
+        ],
+    }
+
+    book = populate_database(
+        {"monsters": [parsed_monster]},
+        source_name="Last Arc Demo PDF",
+    )
+
+    with get_session() as session:
+        all_monsters = get_monsters(session, source_id=book.uuid)
+        assert len(all_monsters) == 1
+
+        by_name = get_monster_by_name(
+            session, "Owlbear", source_id=book.uuid
+        )
+        assert by_name is not None
+        assert by_name.challenge_rating == "4"
+        assert by_name.armour_class == "17"
+        assert by_name.immunities == ["fear"]
+        assert by_name.weaknesses == ["fire"]
+        assert by_name.defence_data == {"sr": "15"}
+        assert [b.name for b in by_name.behaviors] == [
+            "Aggressive",
+            "Territorial",
+        ]
+        assert [a.name for a in by_name.abilities] == ["Rend"]
+        assert [t.name for t in by_name.technicks] == ["Power Attack"]
+        assert [(s.skill.name, s.modifier) for s in by_name.skill_links] == [
+            ("perception", "+8")
+        ]
+
+        by_id = get_monster_by_id(session, by_name.id)
+        assert by_id is not None
+        assert by_id.name == "Owlbear"
+
+        updated = create_monster(
+            session,
+            book.uuid,
+            {"name": "Owlbear", "header": {"cr": "5"}},
+        )
+        session.commit()
+        assert updated.id == by_name.id
+        assert updated.challenge_rating == "5"
+
+

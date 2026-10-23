@@ -4,6 +4,7 @@ from typing import Any
 
 from lastarctoolkit.cli.commands.base import Command
 from lastarctoolkit.dataExtractors import pdfParserV1
+from lastarctoolkit.database import get_source_name, populate_database
 
 
 class parsePDF(Command):
@@ -19,9 +20,10 @@ class parsePDF(Command):
         """Open the PDF at ``path`` and extract all supported game-data sections.
 
         Instantiates :class:`~lastarctoolkit.dataExtractors.pdfParserV1`, runs
-        each chapter parser against the source document, prints the extracted
-        entries, and returns them keyed by section name. Fails gracefully if no
-        path is provided or the PDF cannot be parsed.
+        each chapter parser against the source document, persists the extracted
+        monster entries into the database, prints the extracted entries, and
+        returns them keyed by section name. Fails gracefully if no path is
+        provided or the PDF cannot be parsed.
         """
 
         if not path:
@@ -40,6 +42,7 @@ class parsePDF(Command):
                 "magick": parser.parseMagick(),
                 "performances": parser.parsePerformances(),
             }
+            populate_database(parsed_data, source_name=get_source_name(path))
         except Exception as exc:
             self.handle_error(exc)
             return None

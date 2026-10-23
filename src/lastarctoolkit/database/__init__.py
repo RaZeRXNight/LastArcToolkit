@@ -1,3 +1,101 @@
-"""
-Database models and persistence helpers for Last Arc Toolkit.
-"""
+"""Database connection and persistence helpers for Last Arc Toolkit."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import Engine, create_engine, select
+from sqlalchemy.orm import Session, sessionmaker
+
+from lastarctoolkit.database.models import Base, Book
+
+DEFAULT_DATABASE_URL = os.environ.get(
+    "LASTARC_DATABASE_URL", "sqlite:///lastarctoolkit.db"
+)
+
+engine: Engine = create_engine(DEFAULT_DATABASE_URL)
+SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+
+
+def configure_database(url: str = DEFAULT_DATABASE_URL) -> Engine:
+    """Configure the module-level SQLAlchemy engine and session factory."""
+
+    global engine, SessionLocal
+    engine = create_engine(url)
+    SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+    return engine
+
+
+def init_db(target_engine: Engine | None = None) -> Engine:
+    """Create all declared database tables on *target_engine* (or the default engine)."""
+
+    active_engine = target_engine or engine
+    Base.metadata.create_all(active_engine)
+    return active_engine
+
+
+@contextmanager
+def get_session(target_engine: Engine | None = None) -> Iterator[Session]:
+    """Yield a SQLAlchemy :class:`~sqlalchemy.orm.Session`."""
+
+    if target_engine is not None:
+        with Session(target_engine, expire_on_commit=False) as session:
+            yield session
+    else:
+        with SessionLocal() as session:
+            yield session
+
+
+def populate_database(
+    parsed_data: dict[str, Any],
+    source_name: str = "Unknown Source",
+    session: Session | None = None,
+) -> Book:
+    """Persist extracted PDF data (currently monsters) under a :class:`Book` source."""
+
+    from lastarctoolkit.database.query.monster import create_monsters
+
+    def _populate(active_session: Session) -> Book:
+        book = active_session.scalar(
+            select(Book).where(Book.name == source_name)
+        )
+        if book is None:
+            book = Book(name=source_name)
+            active_session.add(book)
+            active_session.flush()
+
+        monsters = parsed_data.get("monsters") or []
+        if monsters:
+            create_monsters(active_session, book, monsters)
+
+        active_session.commit()
+        return book
+
+    if session is not None:
+        return _populate(session)
+
+    init_db()
+    with get_session() as managed_session:
+        return _populate(managed_session)
+
+
+def get_source_name(path: str) -> str:
+    """Derive a canonical book name from a PDF file path."""
+
+    return Path(path).name or path
+
+
+__all__ = [
+    "DEFAULT_DATABASE_URL",
+    "SessionLocal",
+    "configure_database",
+    "engine",
+    "get_session",
+    "get_source_name",
+    "init_db",
+    "populate_database",
+]
