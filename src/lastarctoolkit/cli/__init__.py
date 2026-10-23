@@ -5,19 +5,19 @@ from typing import Any
 
 from lastarctoolkit.cli.commands import (
     Command,
+    databaseCommand,
     helpCommand,
-    list_monsters,
-    parsePDF,
-    reset_db,
+    monstersCommand,
+    parseCommand,
 )
 
 CommandEntry = Command | type[Command] | Callable[..., Any]
 
 COMMANDS: dict[str, CommandEntry] = {
     "help": helpCommand(),
-    "parsePDF": parsePDF(),
-    "list_monsters": list_monsters(),
-    "reset_db": reset_db(),
+    "parse": parseCommand(),
+    "monsters": monstersCommand(),
+    "database": databaseCommand(),
 }
 
 
@@ -66,6 +66,12 @@ class lastArcCLI:
         Fails gracefully by printing an error message and returning ``None`` if
         the command is unknown or raises an unexpected exception.
         """
+
+        if command not in self.commands and " " in command:
+            base_command, action = command.split(None, 1)
+            if base_command in self.commands:
+                command = base_command
+                args = (action, *args)
 
         handler = self._resolve_command(command)
         if handler is None:

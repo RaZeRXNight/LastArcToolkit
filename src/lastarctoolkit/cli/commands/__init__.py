@@ -1,15 +1,14 @@
 """Command classes for :mod:`lastarctoolkit.cli`."""
 
 from .base import Command
-from .database import parsePDF, reset_db, resetDB
+from .database import databaseCommand, parseCommand
 from .help import helpCommand
-from .monster import list_monsters
+from .monster import monstersCommand
 
 __all__ = [
     "Command",
+    "databaseCommand",
     "helpCommand",
-    "list_monsters",
-    "parsePDF",
-    "resetDB",
-    "reset_db",
+    "monstersCommand",
+    "parseCommand",
 ]

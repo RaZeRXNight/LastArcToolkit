@@ -11,15 +11,16 @@ from lastarctoolkit.database import (
 )
 
 
-class parsePDF(Command):
+class parseCommand(Command):
     """Extract all supported game-data sections from a Last Arc source PDF."""
 
-    name: str = "parsePDF"
+    name: str = "parse"
     description: str = "Open a source PDF and extract all supported game-data sections."
-    usage: str = "lastarctoolkit parsePDF <path>"
+    usage: str = "lastarctoolkit parse populate <path>"
+    actions: dict[str, str] = {"populate": "populate"}
 
-    def execute(self, path: str = "") -> dict[str, Any] | None:
-        """Open the PDF at ``path`` and extract all supported game-data sections.
+    def populate(self, path: str = "") -> dict[str, Any] | None:
+        """Open a source PDF and extract all supported game-data sections.
 
         Instantiates :class:`~lastarctoolkit.dataExtractors.pdfParserV1`, runs
         each chapter parser against the source document, persists the extracted
@@ -29,7 +30,9 @@ class parsePDF(Command):
         """
 
         if not path:
-            self.handle_error("A path to a source PDF is required.")
+            self.handle_error(
+                "A path to a source PDF is required.", action="populate"
+            )
             return None
 
         try:
@@ -46,7 +49,7 @@ class parsePDF(Command):
             }
             populate_database(parsed_data, source_name=get_source_name(path))
         except Exception as exc:
-            self.handle_error(exc)
+            self.handle_error(exc, action="populate")
             return None
 
         for section_data in parsed_data.values():
@@ -54,17 +57,23 @@ class parsePDF(Command):
 
         return parsed_data
 
+    def execute(self, action: str = "", *args: Any, **kwargs: Any) -> Any:
+        """Dispatch the requested parse action."""
 
-class resetDB(Command):
-    """Drop and recreate all database tables after interactive confirmation."""
+        return self.dispatch_action(action, *args, **kwargs)
 
-    name: str = "reset_db"
+
+class databaseCommand(Command):
+    """Manage and reset the local database."""
+
+    name: str = "database"
     description: str = "[DANGEROUS] Drop all tables and reset the local database."
-    usage: str = "lastarctoolkit reset_db"
+    usage: str = "lastarctoolkit database reset"
     dangerous: bool = True
+    actions: dict[str, str] = {"reset": "reset"}
 
-    def execute(self) -> bool:
-        """Prompt the user for y/n confirmation and reset the database if confirmed."""
+    def reset(self) -> bool:
+        """[DANGEROUS] Drop all tables and reset the local database."""
 
         response = input(
             "WARNING: This is a dangerous operation that will permanently "
@@ -78,5 +87,7 @@ class resetDB(Command):
         print("Database has been reset.")
         return True
 
+    def execute(self, action: str = "", *args: Any, **kwargs: Any) -> Any:
+        """Dispatch the requested database action."""
 
-reset_db = resetDB
+        return self.dispatch_action(action, *args, **kwargs)
