@@ -1,13 +1,19 @@
 # Documentation
 
-## PDF Parsing
+## Data Extractors
 
-Creates a db record of the pdf name
+This lib uses the `pymupdf` dependency, and centers around the
+`lastarctoolkit.dataExtractors.pdfParserV1` class.
+These are pretty fragile, they currently work for the Demo pdf.
 
-### Entity Extractor
+## Database
 
-#### Tag Extraction
+The project uses SQLAlchemy as an ORM.
 
-#### SQL Queries
+## Backend API
 
-## SQL
+Not Implemented
+
+## Dependencies
+
+- [SQLAlchemy](https://docs.sqlalchemy.org/en/21/orm/quickstart.html)
