@@ -6,15 +6,17 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models import (
     Ability,
     Behavior,
     Book,
+    Magick,
     Monster,
     MonsterSkill,
+    Performance,
     Skill,
     Technick,
 )
@@ -119,7 +121,7 @@ def _get_or_create_technick(
     technick = session.scalar(
         select(Technick).where(
             Technick.source_id == book.uuid,
-            Technick.name == name,
+            func.lower(Technick.name) == key,
         )
     )
     if technick is None:
@@ -145,7 +147,7 @@ def _get_or_create_skill(
     skill = session.scalar(
         select(Skill).where(
             Skill.source_id == book.uuid,
-            Skill.name == name,
+            func.lower(Skill.name) == key,
         )
     )
     if skill is None:
@@ -156,6 +158,58 @@ def _get_or_create_skill(
     if cache is not None:
         cache[key] = skill
     return skill
+
+
+def _get_or_create_magick(
+    session: Session,
+    book: Book,
+    name: str,
+    cache: dict[str, Magick] | None = None,
+) -> Magick:
+    key = name.casefold()
+    if cache is not None and key in cache:
+        return cache[key]
+
+    magick = session.scalar(
+        select(Magick).where(
+            Magick.source_id == book.uuid,
+            func.lower(Magick.name) == key,
+        )
+    )
+    if magick is None:
+        magick = Magick(source=book, name=name)
+        session.add(magick)
+        session.flush()
+
+    if cache is not None:
+        cache[key] = magick
+    return magick
+
+
+def _get_or_create_performance(
+    session: Session,
+    book: Book,
+    name: str,
+    cache: dict[str, Performance] | None = None,
+) -> Performance:
+    key = name.casefold()
+    if cache is not None and key in cache:
+        return cache[key]
+
+    performance = session.scalar(
+        select(Performance).where(
+            Performance.source_id == book.uuid,
+            func.lower(Performance.name) == key,
+        )
+    )
+    if performance is None:
+        performance = Performance(source=book, name=name)
+        session.add(performance)
+        session.flush()
+
+    if cache is not None:
+        cache[key] = performance
+    return performance
 
 
 def create_monster(
@@ -236,6 +290,8 @@ def create_monster(
     behavior_cache = _caches.get("behaviors") if _caches else None
     technick_cache = _caches.get("technicks") if _caches else None
     skill_cache = _caches.get("skills") if _caches else None
+    magick_cache = _caches.get("magicks") if _caches else None
+    performance_cache = _caches.get("performances") if _caches else None
 
     behavior_value = header.get("behavior")
     behaviors: list[Behavior] = []
@@ -283,6 +339,48 @@ def create_monster(
         )
     monster.technicks = technicks
 
+    raw_magicks = statistics.get("magicks") or data.get("magicks") or []
+    if raw_magicks:
+        magicks: list[Magick] = []
+        seen_magicks: set[str] = set()
+        for m_entry in raw_magicks:
+            m_name = (
+                str(m_entry.get("name", "")).strip()
+                if isinstance(m_entry, dict)
+                else str(m_entry).strip()
+            )
+            if not m_name or m_name.casefold() in seen_magicks:
+                continue
+            seen_magicks.add(m_name.casefold())
+            magicks.append(
+                _get_or_create_magick(
+                    session, book, m_name, cache=magick_cache
+                )
+            )
+        monster.magicks = magicks
+
+    raw_performances = (
+        statistics.get("performances") or data.get("performances") or []
+    )
+    if raw_performances:
+        performances: list[Performance] = []
+        seen_performances: set[str] = set()
+        for p_entry in raw_performances:
+            p_name = (
+                str(p_entry.get("name", "")).strip()
+                if isinstance(p_entry, dict)
+                else str(p_entry).strip()
+            )
+            if not p_name or p_name.casefold() in seen_performances:
+                continue
+            seen_performances.add(p_name.casefold())
+            performances.append(
+                _get_or_create_performance(
+                    session, book, p_name, cache=performance_cache
+                )
+            )
+        monster.performances = performances
+
     raw_skills = statistics.get("skills") or {}
     monster.skill_links.clear()
     session.flush()
@@ -321,6 +419,8 @@ def create_monsters(
         "behaviors": {},
         "technicks": {},
         "skills": {},
+        "magicks": {},
+        "performances": {},
     }
     created: list[Monster] = []
     for item in monsters_data:

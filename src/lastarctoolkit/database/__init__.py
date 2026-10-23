@@ -55,9 +55,18 @@ def populate_database(
     source_name: str = "Unknown Source",
     session: Session | None = None,
 ) -> Book:
-    """Persist extracted PDF data (currently monsters) under a :class:`Book` source."""
+    """Persist extracted PDF sections under a :class:`Book` source."""
 
-    from lastarctoolkit.database.query.monster import create_monsters
+    from lastarctoolkit.database.query import (
+        create_classes,
+        create_equipage,
+        create_magicks,
+        create_monsters,
+        create_performances,
+        create_races,
+        create_skills,
+        create_technicks,
+    )
 
     def _populate(active_session: Session) -> Book:
         book = active_session.scalar(
@@ -67,6 +76,36 @@ def populate_database(
             book = Book(name=source_name)
             active_session.add(book)
             active_session.flush()
+
+        # Persist foundational definitions first so relationships from classes,
+        # races, equipage, and monsters link to canonical records.
+        skills = parsed_data.get("skills") or []
+        if skills:
+            create_skills(active_session, book, skills)
+
+        technicks = parsed_data.get("technicks") or []
+        if technicks:
+            create_technicks(active_session, book, technicks)
+
+        magick = parsed_data.get("magick")
+        if magick:
+            create_magicks(active_session, book, magick)
+
+        performances = parsed_data.get("performances") or []
+        if performances:
+            create_performances(active_session, book, performances)
+
+        races = parsed_data.get("races") or []
+        if races:
+            create_races(active_session, book, races)
+
+        classes = parsed_data.get("classes") or []
+        if classes:
+            create_classes(active_session, book, classes)
+
+        equipage = parsed_data.get("equipage")
+        if equipage:
+            create_equipage(active_session, book, equipage)
 
         monsters = parsed_data.get("monsters") or []
         if monsters:

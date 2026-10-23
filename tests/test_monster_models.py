@@ -457,3 +457,263 @@ def test_monster_queries_create_and_read_from_parser_output() -> None:
         assert updated.challenge_rating == "5"
 
 
+def test_all_entity_queries_and_populate_database() -> None:
+    """populate_database and entity query modules persist and retrieve every category."""
+
+    from lastarctoolkit.database import (
+        configure_database,
+        get_session,
+        init_db,
+        populate_database,
+    )
+    from lastarctoolkit.database.query import (
+        get_class_by_id,
+        get_class_by_name,
+        get_classes,
+        get_equipage,
+        get_equipage_by_id,
+        get_equipage_by_name,
+        get_high_arcana,
+        get_magick_by_id,
+        get_magick_by_name,
+        get_magick_schools,
+        get_magicks,
+        get_monster_by_name,
+        get_performance_by_id,
+        get_performance_by_name,
+        get_performances,
+        get_race_by_id,
+        get_race_by_name,
+        get_races,
+        get_skill_by_id,
+        get_skill_by_name,
+        get_skills,
+        get_technick_by_id,
+        get_technick_by_name,
+        get_technicks,
+    )
+
+    test_engine = configure_database("sqlite://")
+    init_db(test_engine)
+
+    parsed_payload = {
+        "races": [
+            {
+                "name": "Dwarven",
+                "metadata": {"attribute_adjustments": "+2 Vit, -2 Agi"},
+                "traits": [
+                    {"name": "Hardy", "description": "+1 to all defences."},
+                    {
+                        "name": "Known Languages",
+                        "description": "Dwarven and Common.",
+                    },
+                ],
+                "technicks": ["Power Attack"],
+            }
+        ],
+        "classes": [
+            {
+                "name": "Bard",
+                "description": "Support allies through song.",
+                "progression": [
+                    {
+                        "level": 1,
+                        "features": ["Defence Bonuses", "Starting Technicks"],
+                    }
+                ],
+                "class_skills": {
+                    "trained": "6+Int modifier",
+                    "skills": ["Acrobatics"],
+                },
+                "hit_points": "24+Vit modifier.",
+                "mana_points": "6+Mnd modifier.",
+                "defence_bonuses": "+2 Ref and +1 Will.",
+                "initiative": "1d6.",
+                "starting_technicks": ["Bardic Study"],
+                "talent_trees": [
+                    {
+                        "name": "Academic",
+                        "description": "Learned scholars.",
+                        "talents": [
+                            {
+                                "name": "Educated",
+                                "description": "Roll Lore untrained.",
+                                "prerequisites": ["Int 13"],
+                            }
+                        ],
+                    }
+                ],
+                "bonus_technicks": ["Power Attack"],
+                "starting_gold": "750 gold pieces.",
+            }
+        ],
+        "skills": [
+            {
+                "name": "Acrobatics",
+                "attribute": "Agi",
+                "trained_only": False,
+                "armour_check_penalty": True,
+                "classes": ["Bard"],
+                "description": "Keep balance and tumble.",
+                "actions": [
+                    {
+                        "name": "Balance",
+                        "trained_only": False,
+                        "description": "Cross narrow surfaces.",
+                    }
+                ],
+                "additional": "Cannot Take 10.",
+                "time": "Part of movement.",
+                "retry": "None",
+            }
+        ],
+        "technicks": [
+            {
+                "name": "Power Attack",
+                "description": "Trade accuracy for melee damage.",
+                "prerequisites": ["Strength 13"],
+                "special": "Doubled with two-handed weapons.",
+            }
+        ],
+        "magick": {
+            "schools": [
+                {
+                    "name": "Green Magick",
+                    "description": "Terrestrial magick.",
+                }
+            ],
+            "spells": [
+                {
+                    "name": "Boulder",
+                    "school": "Green Magick",
+                    "mp_cost": 6,
+                    "description": "Hurl a boulder.",
+                    "time": "Primary Action",
+                    "target": "One creature within 6 squares.",
+                    "check": "Make a Spellcraft check.",
+                    "dc_effects": [
+                        {"dc": 15, "description": "2d6 blunt damage."}
+                    ],
+                    "special": "Stuns on secondary effect.",
+                }
+            ],
+            "high_arcana": [
+                {
+                    "name": "Adamant Spell",
+                    "description": "Ignore Break Gauge penalties.",
+                }
+            ],
+        },
+        "performances": [
+            {
+                "name": "Savage Scherzo",
+                "description": "A blustering tune.",
+                "check": "Make a Perform check.",
+                "dc_effects": [
+                    {"dc": 20, "description": "1d4 unaspected damage."}
+                ],
+                "special": "Mind effect.",
+            }
+        ],
+        "equipage": [
+            {
+                "name": "Battleaxe",
+                "category": "Axes",
+                "cost": "400",
+                "attack_bonus": "-",
+                "damage": "2d8",
+                "damage_type": "Slashing",
+                "size": "Medium",
+                "availability": "Common",
+                "description": "A versatile war axe.",
+                "crafting": "Smithing: DC 15",
+                "magicks": ["Boulder"],
+            }
+        ],
+        "monsters": [
+            {
+                "name": "Goblin Chanter",
+                "header": {"cr": "1"},
+                "statistics": {
+                    "skills": {"acrobatics": "+6"},
+                    "technicks": ["Power Attack"],
+                    "magicks": ["Boulder"],
+                    "performances": ["Savage Scherzo"],
+                },
+            }
+        ],
+    }
+
+    book = populate_database(parsed_payload, source_name="Demo Source")
+
+    with get_session() as session:
+        race = get_race_by_name(session, "Dwarven", source_id=book.uuid)
+        assert race is not None
+        assert get_race_by_id(session, race.id) == race
+        assert len(get_races(session, source_id=book.uuid)) == 1
+        assert [t.name for t in race.traits] == ["Hardy", "Known Languages"]
+
+        bard = get_class_by_name(session, "Bard", source_id=book.uuid)
+        assert bard is not None
+        assert get_class_by_id(session, bard.id) == bard
+        assert len(get_classes(session, source_id=book.uuid)) == 1
+        assert bard.level_perks[0].features == [
+            "Defence Bonuses",
+            "Starting Technicks",
+        ]
+        assert bard.talent_trees[0].talents[0].name == "Educated"
+
+        skill = get_skill_by_name(session, "Acrobatics", source_id=book.uuid)
+        assert skill is not None
+        assert get_skill_by_id(session, skill.id) == skill
+        assert len(get_skills(session, source_id=book.uuid)) == 1
+        assert [a.name for a in skill.actions] == ["Balance"]
+
+        tech = get_technick_by_name(
+            session, "Power Attack", source_id=book.uuid
+        )
+        assert tech is not None
+        assert get_technick_by_id(session, tech.id) == tech
+        assert len(get_technicks(session, source_id=book.uuid)) == 2
+        assert tech.prerequisites == ["Strength 13"]
+
+        spell = get_magick_by_name(session, "Boulder", source_id=book.uuid)
+        assert spell is not None
+        assert get_magick_by_id(session, spell.id) == spell
+        assert len(get_magicks(session, source_id=book.uuid)) == 1
+        assert len(get_magick_schools(session, source_id=book.uuid)) == 1
+        assert len(get_high_arcana(session, source_id=book.uuid)) == 1
+        assert spell.dc_effects[0].dc == 15
+
+        perf = get_performance_by_name(
+            session, "Savage Scherzo", source_id=book.uuid
+        )
+        assert perf is not None
+        assert get_performance_by_id(session, perf.id) == perf
+        assert len(get_performances(session, source_id=book.uuid)) == 1
+        assert perf.dc_effects[0].dc == 20
+
+        axe = get_equipage_by_name(
+            session, "Battleaxe", source_id=book.uuid, category="Axes"
+        )
+        assert axe is not None
+        assert get_equipage_by_id(session, axe.id) == axe
+        assert len(get_equipage(session, source_id=book.uuid)) == 1
+        assert axe.properties == {
+            "attack_bonus": "-",
+            "damage": "2d8",
+            "damage_type": "Slashing",
+            "size": "Medium",
+        }
+        assert [m.name for m in axe.magicks] == ["Boulder"]
+
+        goblin = get_monster_by_name(
+            session, "Goblin Chanter", source_id=book.uuid
+        )
+        assert goblin is not None
+        assert goblin.skill_links[0].skill.id == skill.id
+        assert [m.name for m in goblin.magicks] == ["Boulder"]
+        assert [p.name for p in goblin.performances] == ["Savage Scherzo"]
+
+
+
