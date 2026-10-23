@@ -15,9 +15,7 @@ class parsePDF(Command):
     """Extract all supported game-data sections from a Last Arc source PDF."""
 
     name: str = "parsePDF"
-    description: str = (
-        "Open a source PDF and extract all supported game-data sections."
-    )
+    description: str = "Open a source PDF and extract all supported game-data sections."
     usage: str = "lastarctoolkit parsePDF <path>"
 
     def execute(self, path: str = "") -> dict[str, Any] | None:
@@ -61,9 +59,7 @@ class resetDB(Command):
     """Drop and recreate all database tables after interactive confirmation."""
 
     name: str = "reset_db"
-    description: str = (
-        "[DANGEROUS] Drop all tables and reset the local database."
-    )
+    description: str = "[DANGEROUS] Drop all tables and reset the local database."
     usage: str = "lastarctoolkit reset_db"
     dangerous: bool = True
 
