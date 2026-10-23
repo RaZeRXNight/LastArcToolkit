@@ -6,10 +6,28 @@ from sqlalchemy.orm import Session
 from lastarctoolkit.database.models import (
     Ability,
     Base,
+    BaseClass,
+    Behavior,
     Book,
+    ClassLevelPerk,
+    ClassSkill,
+    ClassTalent,
+    ClassTalentTree,
+    ClassTechnick,
+    Equipage,
+    HighArcana,
+    Magick,
+    MagickDCEffect,
+    MagickEquipage,
+    MagickSchool,
     Monster,
     MonsterSkill,
+    Performance,
+    PerformanceDCEffect,
+    Race,
+    RacialTrait,
     Skill,
+    SkillAction,
     Technick,
 )
 
@@ -86,3 +104,245 @@ def test_entries_with_the_same_name_can_belong_to_different_sources() -> None:
             "Last Arc, first edition",
             "Last Arc, revised edition",
         }
+
+
+def test_full_database_schema_round_trip() -> None:
+    """Races, classes, skills, technicks, magick, performances, and equipage persist."""
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+
+    source = Book(name="Last Arc Core Rulebook")
+    acrobatics = Skill(
+        source=source,
+        name="Acrobatics",
+        attribute="Agi",
+        trained_only=False,
+        armour_check_penalty=True,
+        description="Maintain balance and tumble.",
+        additional="Special notes.",
+        time="Move action.",
+        retry="No.",
+        actions=[
+            SkillAction(
+                name="Balance",
+                trained_only=False,
+                description="Move across a narrow surface.",
+                sort_order=0,
+            ),
+            SkillAction(
+                name="Tumble",
+                trained_only=True,
+                description="Move through threatened squares.",
+                sort_order=1,
+            ),
+        ],
+    )
+    power_attack = Technick(
+        source=source,
+        name="Power Attack",
+        description="Trade accuracy for damage.",
+        prerequisites=["Str 13"],
+        special="Can be used with two-handed weapons.",
+    )
+    cleave = Technick(
+        source=source,
+        name="Cleave",
+        description="Strike an adjacent foe.",
+        prerequisites=["Power Attack"],
+    )
+    dwarf = Race(
+        source=source,
+        name="Dwarven",
+        metadata={"attribute_adjustments": "+2 Vit, -2 Agi"},
+        traits=[
+            RacialTrait(
+                name="Hardy",
+                description="Resilient against toxins.",
+                sort_order=0,
+            ),
+            RacialTrait(
+                name="Known Languages",
+                description="Common, Dwarven.",
+                sort_order=1,
+            ),
+        ],
+        technicks=[power_attack],
+    )
+    warrior = BaseClass(
+        source=source,
+        name="Warrior",
+        description="A frontline combatant.",
+        hit_points="12 + Vit at 1st level.",
+        mana_points="2 + Wil at 1st level.",
+        defence_bonuses="+2 Fortitude.",
+        initiative="1d6.",
+        starting_gold="150 gold pieces.",
+        level_perks=[
+            ClassLevelPerk(level=1, features=["Talent", "Bonus Technick"]),
+            ClassLevelPerk(level=2, features=["Talent"]),
+        ],
+        class_skills=[
+            ClassSkill(skill=acrobatics, trained="4 + Int modifier skills")
+        ],
+        talent_trees=[
+            ClassTalentTree(
+                name="Juggernaut",
+                description="Unstoppable force.",
+                sort_order=0,
+                talents=[
+                    ClassTalent(
+                        name="Unyielding",
+                        description="Gain DR 2/-.",
+                        prerequisites=["Vit 15"],
+                        sort_order=0,
+                    )
+                ],
+            )
+        ],
+        class_technicks=[
+            ClassTechnick(
+                technick=power_attack, grant_type="starting", sort_order=0
+            ),
+            ClassTechnick(technick=cleave, grant_type="bonus", sort_order=0),
+        ],
+    )
+    pyromancy = MagickSchool(
+        source=source,
+        name="Pyromancy",
+        description="The art of fire magick.",
+    )
+    fireball = Magick(
+        source=source,
+        school=pyromancy,
+        name="Fireball",
+        mp_cost=3,
+        description="Hurl a fiery orb.",
+        time="Standard Action",
+        target="Area 3x3.",
+        check="Make a Magick check.",
+        special="Ignites combustibles.",
+        dc_effects=[
+            MagickDCEffect(dc=15, description="2d6 fire damage.", sort_order=0),
+            MagickDCEffect(dc=20, description="4d6 fire damage.", sort_order=1),
+        ],
+    )
+    arcana = HighArcana(
+        source=source,
+        name="Meteor Swarm",
+        description="Call down blazing meteors.",
+    )
+    ballad = Performance(
+        source=source,
+        name="Ballad of Courage",
+        description="Bolster allies' resolve.",
+        check="Make a Perform check.",
+        special="Lasts while maintained.",
+        dc_effects=[
+            PerformanceDCEffect(
+                dc=15, description="+1 morale bonus.", sort_order=0
+            )
+        ],
+    )
+    staff = Equipage(
+        source=source,
+        name="Flame Staff",
+        category="weapons",
+        cost="500",
+        availability="Rare",
+        description="A staff wreathed in embers.",
+        crafting="Smithing: DC 20",
+        cursed_item=None,
+        bulk="Takes up 1 bulk",
+        properties={"damage": "1d6", "size": "Medium"},
+        magick_links=[
+            MagickEquipage(
+                magick=fireball,
+                relationship_type="grants",
+                description="Allows casting Fireball.",
+            )
+        ],
+    )
+    dragon = Monster(
+        source=source,
+        name="Red Dragon",
+        behaviors=[
+            Behavior(
+                source=source,
+                name="Aggressive",
+                description="Attacks the nearest threat.",
+            )
+        ],
+        magicks=[fireball],
+        performances=[ballad],
+    )
+
+    with Session(engine) as session:
+        session.add_all([dwarf, warrior, arcana, staff, dragon])
+        session.commit()
+
+        stored_race = session.scalar(select(Race).where(Race.name == "Dwarven"))
+        assert stored_race is not None
+        assert stored_race.race_metadata == {
+            "attribute_adjustments": "+2 Vit, -2 Agi"
+        }
+        assert [t.name for t in stored_race.traits] == [
+            "Hardy",
+            "Known Languages",
+        ]
+        assert [t.name for t in stored_race.technicks] == ["Power Attack"]
+
+        stored_class = session.scalar(
+            select(BaseClass).where(BaseClass.name == "Warrior")
+        )
+        assert stored_class is not None
+        assert [(p.level, p.features) for p in stored_class.level_perks] == [
+            (1, ["Talent", "Bonus Technick"]),
+            (2, ["Talent"]),
+        ]
+        assert [s.name for s in stored_class.skills] == ["Acrobatics"]
+        assert stored_class.class_skills[0].trained == "4 + Int modifier skills"
+        assert (
+            stored_class.talent_trees[0].talents[0].prerequisites == ["Vit 15"]
+        )
+        assert [
+            (ct.technick.name, ct.grant_type)
+            for ct in stored_class.class_technicks
+        ] == [
+            ("Power Attack", "starting"),
+            ("Cleave", "bonus"),
+        ]
+
+        stored_magick = session.scalar(
+            select(Magick).where(Magick.name == "Fireball")
+        )
+        assert stored_magick is not None
+        assert stored_magick.school is not None
+        assert stored_magick.school.name == "Pyromancy"
+        assert [(e.dc, e.description) for e in stored_magick.dc_effects] == [
+            (15, "2d6 fire damage."),
+            (20, "4d6 fire damage."),
+        ]
+
+        stored_item = session.scalar(
+            select(Equipage).where(Equipage.name == "Flame Staff")
+        )
+        assert stored_item is not None
+        assert stored_item.properties == {"damage": "1d6", "size": "Medium"}
+        assert [m.name for m in stored_item.magicks] == ["Fireball"]
+        assert stored_item.magick_links[0].relationship_type == "grants"
+
+        stored_monster = session.scalar(
+            select(Monster).where(Monster.name == "Red Dragon")
+        )
+        assert stored_monster is not None
+        assert [b.name for b in stored_monster.behaviors] == ["Aggressive"]
+        assert [m.name for m in stored_monster.magicks] == ["Fireball"]
+        assert [p.name for p in stored_monster.performances] == [
+            "Ballad of Courage"
+        ]
+        assert (
+            stored_monster.performances[0].dc_effects[0].description
+            == "+1 morale bonus."
+        )
+

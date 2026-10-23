@@ -5,14 +5,24 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import JSON, Column, ForeignKey, String, Table, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Column,
+    ForeignKey,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base
 from .books import Book
 
 if TYPE_CHECKING:
-    from .skills import MonsterSkill, Skill
+    from .magick import Magick
+    from .performances import Performance
+    from .skills import MonsterSkill
     from .technicks import Technick
 
 
@@ -99,6 +109,12 @@ class Monster(Base):
     technicks: Mapped[list[Technick]] = relationship(
         secondary="monster_technicks", back_populates="monsters"
     )
+    magicks: Mapped[list[Magick]] = relationship(
+        secondary="monster_magicks", back_populates="monsters"
+    )
+    performances: Mapped[list[Performance]] = relationship(
+        secondary="monster_performances", back_populates="monsters"
+    )
     skill_links: Mapped[list[MonsterSkill]] = relationship(
         back_populates="monster", cascade="all, delete-orphan"
     )
@@ -124,7 +140,7 @@ class Ability(Base):
 
 
 class Behavior(Base):
-    """A reusable named ability that can be assigned to many monsters."""
+    """A reusable named behavior that can be assigned to many monsters."""
 
     __tablename__ = "behaviors"
     __table_args__ = (UniqueConstraint("source_id", "name"),)
@@ -144,5 +160,7 @@ class Behavior(Base):
 
 # Import these models when this module is imported as well.  This keeps all
 # relationship targets registered for callers that import ``Monster`` directly.
-from .skills import MonsterSkill, Skill  # noqa: F401
-from .technicks import Technick  # noqa: F401
+from .magick import Magick, monster_magicks  # noqa: E402, F401
+from .performances import Performance, monster_performances  # noqa: E402, F401
+from .skills import MonsterSkill, Skill  # noqa: E402, F401
+from .technicks import Technick, monster_technicks  # noqa: E402, F401

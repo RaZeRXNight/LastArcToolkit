@@ -1,23 +1,29 @@
-"""Future SQLAlchemy schema for parsed technick entries.
-
-The technick persistence model is intentionally a stub while the extraction
-format is being established in
-:mod:`lastarctoolkit.dataExtractors.parsers.technickParser`.
-"""
+"""SQLAlchemy models for parsed technick entries."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from sqlalchemy import Column, ForeignKey, String, Table, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    Column,
+    ForeignKey,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base
 from .books import Book
+from .races import racial_technicks
 
 if TYPE_CHECKING:
+    from .classes import BaseClass, ClassTechnick
     from .monsters import Monster
+    from .races import Race
 
 monster_technicks = Table(
     "monster_technicks",
@@ -32,7 +38,7 @@ monster_technicks = Table(
 
 
 class Technick(Base):
-    """A reusable technick available to monsters and player characters."""
+    """A reusable technick available to races, classes, and monsters."""
 
     __tablename__ = "technicks"
     __table_args__ = (UniqueConstraint("source_id", "name"),)
@@ -42,8 +48,20 @@ class Technick(Base):
         ForeignKey("books.uuid", ondelete="CASCADE"), index=True
     )
     name: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text, default="")
+    prerequisites: Mapped[list[str] | None] = mapped_column(JSON, default=list)
+    special: Mapped[str | None] = mapped_column(Text, default="")
 
     source: Mapped[Book] = relationship(back_populates="technicks")
+    races: Mapped[list[Race]] = relationship(
+        secondary=racial_technicks, back_populates="technicks"
+    )
+    class_technicks: Mapped[list[ClassTechnick]] = relationship(
+        back_populates="technick", cascade="all, delete-orphan"
+    )
+    base_classes: Mapped[list[BaseClass]] = relationship(
+        secondary="class_technicks", viewonly=True
+    )
     monsters: Mapped[list[Monster]] = relationship(
         secondary=monster_technicks, back_populates="technicks"
     )

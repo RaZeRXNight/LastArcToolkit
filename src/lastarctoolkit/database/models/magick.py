@@ -1,6 +1,128 @@
-"""Future SQLAlchemy schema for parsed magick entries.
+"""SQLAlchemy models for parsed magick schools, spells, DC effects, and High Arcana."""
 
-The magick persistence model is intentionally a stub while the extraction
-format is being established in
-:mod:`lastarctoolkit.dataExtractors.parsers.magickParser`.
-"""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+from uuid import UUID
+
+from sqlalchemy import (
+    Column,
+    ForeignKey,
+    Integer,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .base import Base
+from .books import Book
+
+if TYPE_CHECKING:
+    from .equipage import Equipage, MagickEquipage
+    from .monsters import Monster
+
+
+monster_magicks = Table(
+    "monster_magicks",
+    Base.metadata,
+    Column(
+        "monster_id", ForeignKey("monsters.id", ondelete="CASCADE"), primary_key=True
+    ),
+    Column(
+        "magick_id", ForeignKey("magicks.id", ondelete="CASCADE"), primary_key=True
+    ),
+    Column("sort_order", Integer, nullable=True),
+)
+
+
+class MagickSchool(Base):
+    """A school of magick defined in ``Chapter 8: Magick``."""
+
+    __tablename__ = "magick_schools"
+    __table_args__ = (UniqueConstraint("source_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(
+        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str] = mapped_column(Text, default="")
+
+    source: Mapped[Book] = relationship(back_populates="magick_schools")
+    magicks: Mapped[list[Magick]] = relationship(back_populates="school")
+
+
+class Magick(Base):
+    """A spell entry extracted from ``Chapter 8: Magick``."""
+
+    __tablename__ = "magicks"
+    __table_args__ = (UniqueConstraint("source_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(
+        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+    )
+    school_id: Mapped[int | None] = mapped_column(
+        ForeignKey("magick_schools.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    mp_cost: Mapped[int] = mapped_column(Integer, default=0)
+    description: Mapped[str | None] = mapped_column(Text, default="")
+    time: Mapped[str | None] = mapped_column(Text, default="")
+    target: Mapped[str | None] = mapped_column(Text, default="")
+    check: Mapped[str | None] = mapped_column(Text, default="")
+    special: Mapped[str | None] = mapped_column(Text, default="")
+
+    source: Mapped[Book] = relationship(back_populates="magicks")
+    school: Mapped[MagickSchool | None] = relationship(back_populates="magicks")
+    dc_effects: Mapped[list[MagickDCEffect]] = relationship(
+        back_populates="magick",
+        cascade="all, delete-orphan",
+        order_by="MagickDCEffect.sort_order",
+    )
+    monsters: Mapped[list[Monster]] = relationship(
+        secondary=monster_magicks, back_populates="magicks"
+    )
+    equipage_links: Mapped[list[MagickEquipage]] = relationship(
+        back_populates="magick", cascade="all, delete-orphan"
+    )
+    equipage: Mapped[list[Equipage]] = relationship(
+        secondary="magick_equipage", viewonly=True
+    )
+
+
+class MagickDCEffect(Base):
+    """A DC threshold outcome for a :class:`Magick` spell check."""
+
+    __tablename__ = "magick_dc_effects"
+    __table_args__ = (UniqueConstraint("magick_id", "sort_order"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    magick_id: Mapped[int] = mapped_column(
+        ForeignKey("magicks.id", ondelete="CASCADE"), index=True
+    )
+    dc: Mapped[int] = mapped_column(Integer)
+    description: Mapped[str] = mapped_column(Text, default="")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+
+    magick: Mapped[Magick] = relationship(back_populates="dc_effects")
+
+
+class HighArcana(Base):
+    """A High Arcana entry extracted from ``Chapter 8: Magick``."""
+
+    __tablename__ = "high_arcana"
+    __table_args__ = (UniqueConstraint("source_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(
+        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str] = mapped_column(Text, default="")
+
+    source: Mapped[Book] = relationship(back_populates="high_arcana")

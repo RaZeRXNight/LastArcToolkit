@@ -12,7 +12,12 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .base import Base
 
 if TYPE_CHECKING:
+    from .classes import BaseClass
+    from .equipage import Equipage
+    from .magick import HighArcana, Magick, MagickSchool
     from .monsters import Ability, Behavior, Monster
+    from .performances import Performance
+    from .races import Race
     from .skills import MonsterSkill, Skill
     from .technicks import Technick
 
@@ -34,10 +39,22 @@ class Book(Base):
         nullable=False,
     )
 
+    races: Mapped[list[Race]] = relationship(back_populates="source")
+    base_classes: Mapped[list[BaseClass]] = relationship(back_populates="source")
     monsters: Mapped[list[Monster]] = relationship(back_populates="source")
     abilities: Mapped[list[Ability]] = relationship(back_populates="source")
     behaviors: Mapped[list[Behavior]] = relationship(back_populates="source")
     technicks: Mapped[list[Technick]] = relationship(back_populates="source")
     skills: Mapped[list[Skill]] = relationship(back_populates="source")
-    monster_skills: Mapped[list[MonsterSkill]
-                           ] = relationship(back_populates="source")
+    monster_skills: Mapped[list[MonsterSkill]] = relationship(
+        back_populates="source"
+    )
+    magick_schools: Mapped[list[MagickSchool]] = relationship(
+        back_populates="source"
+    )
+    magicks: Mapped[list[Magick]] = relationship(back_populates="source")
+    high_arcana: Mapped[list[HighArcana]] = relationship(back_populates="source")
+    performances: Mapped[list[Performance]] = relationship(
+        back_populates="source"
+    )
+    equipage: Mapped[list[Equipage]] = relationship(back_populates="source")
