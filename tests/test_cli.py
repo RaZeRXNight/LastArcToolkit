@@ -316,3 +316,42 @@ def test_main_with_no_arguments_runs_help(
 
     assert "Available commands:" in captured.out
     assert "parsePDF:" in captured.out
+
+
+def test_reset_db_is_marked_dangerous_and_requires_confirmation(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """reset_db prompts for y/n confirmation and only clears data when confirmed."""
+
+    from lastarctoolkit.cli.commands import reset_db
+    from lastarctoolkit.database import (
+        configure_database,
+        get_session,
+        populate_database,
+    )
+    from lastarctoolkit.database.query.monster import get_monsters
+
+    configure_database("sqlite://")
+    populate_database({"monsters": [{"name": "Goblin"}]}, source_name="demo.pdf")
+
+    command = reset_db()
+    assert command.dangerous is True
+    assert "Warning: This command is dangerous" in command.help()
+    capsys.readouterr()
+
+    monkeypatch.setattr("builtins.input", lambda _prompt: "n")
+    assert command() is False
+    captured = capsys.readouterr()
+    assert "cancelled" in captured.out.lower()
+
+    with get_session() as session:
+        assert len(get_monsters(session)) == 1
+
+    monkeypatch.setattr("builtins.input", lambda _prompt: "y")
+    assert command() is True
+    captured = capsys.readouterr()
+    assert "reset" in captured.out.lower()
+
+    with get_session() as session:
+        assert get_monsters(session) == []
+

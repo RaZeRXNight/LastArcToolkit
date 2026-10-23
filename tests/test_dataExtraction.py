@@ -162,3 +162,139 @@ AC 20
     assert monster["name"] == "Djinn, Thunder"
     assert monster["header"]["mp"] == "40"
     assert monster["header"]["init"] == "+9"
+
+
+def test_npc_talents_and_wrapped_attacks_do_not_corrupt_attributes_or_offence() -> None:
+    monster = parse_monster(
+        """Vampyre
+CR 7
+Corrupt Evil Medium Human
+Vampyre Rogue 4/Initiate 3
+XP
+XP 1,400
+Languages Common, Infernal
+The most devout acolytes may even receive the Blood Kiss.
+HP 84
+MP 35
+Init d10
+Speed 6
+Senses Dark Vision; Passive Perception 20
+Defence
+Ref 24 (flat-footed 20), Fort 21, Will 21
+DR 8; Threshold 21
+Immunity Cold, Confusion, Dark, Death Effects,
+Disease, Fear Effects, Paralysis, Poison, Stuns
+Toad, Zombify
+Weakness Holy, Fire
+Offence
+Melee Mythril Blade +18 (3d6+9) with rapid strike
+Spells (Spellcraft +15) Maim, Torpor
+Statistics
+Attributes Str 16, Agi 18, Vit 17, Int 12, Mnd 14, Chr 18
+Talents Dark Renewal, Enfeeble, Evasive,
+Vampyric Seduction
+Technicks Arcane Study, Armour Proficiency (light)
+Skills Acrobatics +12, Light Weapon +17, Spellcraft +15/+17*
+"""
+    )
+
+    assert monster["header"]["xp"] == "1,400"
+    assert monster["defence"]["immunity"] == [
+        "Cold",
+        "Confusion",
+        "Dark",
+        "Death Effects",
+        "Disease",
+        "Fear Effects",
+        "Paralysis",
+        "Poison",
+        "Stuns",
+        "Toad",
+        "Zombify",
+    ]
+    assert monster["offence"]["attacks"] == [
+        {
+            "type": "Melee",
+            "name": "Mythril Blade",
+            "bonus": "+18",
+            "damage": "3d6+9",
+            "notes": "with rapid strike",
+        }
+    ]
+    assert monster["offence"]["spells"] == ["Maim", "Torpor"]
+    assert monster["statistics"]["attributes"] == {
+        "str": "16",
+        "agi": "18",
+        "vit": "17",
+        "int": "12",
+        "mnd": "14",
+        "chr": "18",
+    }
+    assert monster["statistics"]["talents"] == [
+        "Dark Renewal",
+        "Enfeeble",
+        "Evasive",
+        "Vampyric Seduction",
+    ]
+    assert monster["statistics"]["skills"] == {
+        "acrobatics": "+12",
+        "light weapon": "+17",
+        "spellcraft": "+15/+17*",
+    }
+
+
+def test_wrapped_attacks_shield_bash_and_semicolon_senses_are_parsed() -> None:
+    monster = parse_monster(
+        """Cleric
+CR 5
+Pure Good Medium Human Initiate 5
+XP
+1,000
+Languages Celestial, Common,
+Infernal
+In the name of the goddess, these humble healers labor day and night.
+HP 39
+MP 49
+Init d12
+Speed 6
+Senses; Passive Perception 20
+Defence
+Ref 14 (flat-footed 14),
+Fort 17, Will 20; DR 5; Threshold 17
+Block Targe +11
+Offence
+Melee
+Faerie\xa0Wand +15 (3d4+2), or
+Shield Bash Orcish Madu +11** (2d4+7**)
+Spells
+(Spellcraft\xa0+15/+17*)
+Cleanse, Cure, Dispel
+Statistics
+Attributes Str 11, Agi 8, Vit 13, Int 15, Mnd 17, Chr 14
+Talents Divine Caress, Healer’s Blessing I, Lay on Hands
+"""
+    )
+
+    assert monster["header"]["xp"] == "1,000"
+    assert monster["header"]["languages"] == "Celestial, Common, Infernal"
+    assert monster["header"]["senses"] == "Passive Perception 20"
+    assert "Senses" not in monster["header"]["description"]
+    assert monster["defence"]["dr"] == "5"
+    assert monster["defence"]["threshold"] == "17"
+    assert monster["defence"]["block"] == "Targe +11"
+    assert monster["offence"]["attacks"] == [
+        {
+            "type": "Melee",
+            "name": "Faerie Wand",
+            "bonus": "+15",
+            "damage": "3d4+2",
+        },
+        {
+            "type": "Shield Bash",
+            "name": "Orcish Madu",
+            "bonus": "+11**",
+            "damage": "2d4+7**",
+        },
+    ]
+    assert monster["offence"]["spells"] == ["Cleanse", "Cure", "Dispel"]
+

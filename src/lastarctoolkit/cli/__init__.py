@@ -8,6 +8,7 @@ from lastarctoolkit.cli.commands import (
     helpCommand,
     list_monsters,
     parsePDF,
+    reset_db,
 )
 
 CommandEntry = Command | type[Command] | Callable[..., Any]
@@ -16,6 +17,7 @@ COMMANDS: dict[str, CommandEntry] = {
     "help": helpCommand(),
     "parsePDF": parsePDF(),
     "list_monsters": list_monsters(),
+    "reset_db": reset_db(),
 }
 
 

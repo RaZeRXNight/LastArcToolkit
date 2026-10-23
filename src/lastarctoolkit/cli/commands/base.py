@@ -15,6 +15,7 @@ class Command(ABC):
     name: str = ""
     description: str = ""
     usage: str = ""
+    dangerous: bool = False
 
     def __init__(self) -> None:
         """Initialize the command metadata from class attributes."""
@@ -22,6 +23,7 @@ class Command(ABC):
         self.name = self.name or self.__class__.__name__
         self.description = self.description
         self.usage = self.usage
+        self.dangerous = self.dangerous
 
     @abstractmethod
     def execute(self, *args: Any, **kwargs: Any) -> Any:
@@ -33,6 +35,8 @@ class Command(ABC):
         command_name = self.name or self.__class__.__name__
         summary = self.description or (self.__doc__ or "").strip().splitlines()[0]
         lines = [f"{command_name}: {summary}" if summary else command_name]
+        if self.dangerous:
+            lines.append("Warning: This command is dangerous and destructive.")
         if self.usage:
             lines.append(f"Usage: {self.usage}")
 

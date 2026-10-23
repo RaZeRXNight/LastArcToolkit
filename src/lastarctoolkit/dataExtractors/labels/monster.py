@@ -1,6 +1,13 @@
 MonsterLabels = ["Technicks", "Immunity"]
 MonsterMetaData = ["XP", "HP", "MP", "Init", "Speed", "Senses"]
-MonsterDefenseData = ["DR", "Immunity", "Weakness"]
+MonsterDefenseData = [
+    "DR",
+    "Immunity",
+    "Resistance",
+    "Weakness",
+    "Threshold",
+    "Block",
+]
 monsterLeader = "CR"
 MonsterSizes = {
     "Fine",

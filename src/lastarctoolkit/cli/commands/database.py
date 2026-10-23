@@ -1,10 +1,14 @@
-"""Database-related CLI commands for parsing and importing source PDFs."""
+"""Database-related CLI commands for parsing, importing, and resetting data."""
 
 from typing import Any
 
 from lastarctoolkit.cli.commands.base import Command
 from lastarctoolkit.dataExtractors import pdfParserV1
-from lastarctoolkit.database import get_source_name, populate_database
+from lastarctoolkit.database import (
+    get_source_name,
+    populate_database,
+    reset_database,
+)
 
 
 class parsePDF(Command):
@@ -21,9 +25,9 @@ class parsePDF(Command):
 
         Instantiates :class:`~lastarctoolkit.dataExtractors.pdfParserV1`, runs
         each chapter parser against the source document, persists the extracted
-        monster entries into the database, prints the extracted entries, and
-        returns them keyed by section name. Fails gracefully if no path is
-        provided or the PDF cannot be parsed.
+        entries into the database, prints the extracted entries, and returns
+        them keyed by section name. Fails gracefully if no path is provided or
+        the PDF cannot be parsed.
         """
 
         if not path:
@@ -51,3 +55,32 @@ class parsePDF(Command):
             print(section_data)
 
         return parsed_data
+
+
+class resetDB(Command):
+    """Drop and recreate all database tables after interactive confirmation."""
+
+    name: str = "reset_db"
+    description: str = (
+        "[DANGEROUS] Drop all tables and reset the local database."
+    )
+    usage: str = "lastarctoolkit reset_db"
+    dangerous: bool = True
+
+    def execute(self) -> bool:
+        """Prompt the user for y/n confirmation and reset the database if confirmed."""
+
+        response = input(
+            "WARNING: This is a dangerous operation that will permanently "
+            "delete all data in the database. Continue? (y/n): "
+        )
+        if response.strip().casefold() not in {"y", "yes"}:
+            print("Database reset cancelled.")
+            return False
+
+        reset_database()
+        print("Database has been reset.")
+        return True
+
+
+reset_db = resetDB

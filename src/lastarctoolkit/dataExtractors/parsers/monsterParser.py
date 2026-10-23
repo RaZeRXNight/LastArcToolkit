@@ -18,7 +18,41 @@ from lastarctoolkit.dataExtractors.labels.monster import (
 # These fields appear in the header alongside the catalogue metadata.  Keep
 # them here because the catalogue currently only records the fields shared by
 # every extraction layout.
-_HEADER_METADATA = (*MonsterMetaData, "Languages")
+_HEADER_METADATA = (*MonsterMetaData, "Sense", "Languages", "Language")
+
+_ALIGNMENT_WORDS = {
+    "pure",
+    "corrupt",
+    "neutral",
+    "good",
+    "evil",
+    "lawful",
+    "chaotic",
+}
+
+_ATTACK_START = re.compile(
+    r"^(Melee|Ranged|Shield\s+Bash)\b", re.IGNORECASE
+)
+_ATTACK_LINE = re.compile(
+    r"^(?P<type>Melee|Ranged|Shield\s+Bash)\s+"
+    r"(?P<name>.+?)\s+"
+    r"(?P<bonus>[+-]\d+(?:/[+-]?\d+)*\*{0,2})\s+"
+    r"\((?P<damage>[^)]+)\)"
+    r"(?:\s+(?P<notes>(?:with|while)\s+.+?))?"
+    r"(?:,?\s+or)?$",
+    re.IGNORECASE,
+)
+_SPELLS_START = re.compile(r"^Spells\b", re.IGNORECASE)
+_PERFORMANCES_START = re.compile(r"^Performances\b", re.IGNORECASE)
+_SPACE_REACH_START = re.compile(r"^(?:Space|Reach)\b", re.IGNORECASE)
+_STATISTICS_LABEL = re.compile(
+    r"^(Attributes|Class\s+Features|Talents|Technicks|Skills)(?:\s*:\s*|\s+)(.*)$",
+    re.IGNORECASE,
+)
+_STATISTICS_BARE_LABEL = re.compile(
+    r"^(?:Attributes|Class\s+Features|Talents|Technicks|Skills)$",
+    re.IGNORECASE,
+)
 
 
 class BaseMonsterParser(ABC):
@@ -33,12 +67,21 @@ class BaseMonsterParser(ABC):
     def parse(self) -> list[dict[str, Any]]:
         """Parse this parser's source text into monster records."""
 
+    @staticmethod
+    def _clean_text(value: str) -> str:
+        """Normalise non-breaking/en spaces and collapse runs of whitespace."""
+
+        return re.sub(r"\s+", " ", value.replace("\xa0", " ").replace("\u2002", " ")).strip()
+
     def _starts_with_label(self, line: str, label: str) -> bool:
         """Return whether *line* starts with a complete matching label."""
 
-        return re.match(
-            rf"^{re.escape(label)}(?:\s|:|$)", line, re.IGNORECASE
-        ) is not None
+        return (
+            re.match(
+                rf"^{re.escape(label)}(?:\s|:|;|$)", line, re.IGNORECASE
+            )
+            is not None
+        )
 
     def _label_value(
         self, line: str, labels: Collection[str]
@@ -47,22 +90,26 @@ class BaseMonsterParser(ABC):
 
         for label in labels:
             match = re.match(
-                rf"^{re.escape(label)}(?:\s*:\s*|\s+)(.*)$",
+                rf"^{re.escape(label)}(?:\s*[:;]\s*|,?\s+)(.*)$",
                 line,
                 re.IGNORECASE,
             )
             if match:
-                return label, match.group(1).strip()
+                canonical = label.lower()
+                if canonical == "language":
+                    canonical = "languages"
+                elif canonical == "sense":
+                    canonical = "senses"
+                return canonical, self._clean_text(match.group(1))
 
         return None
-
 
     def _parse_header_traits(
         self, lines: list[str], header: dict[str, Any]
     ) -> None:
         """Parse the classification and behavior line before XP."""
 
-        trait_text = " ".join(line.strip() for line in lines if line.strip())
+        trait_text = self._clean_text(" ".join(lines))
         if not trait_text:
             return
 
@@ -72,6 +119,9 @@ class BaseMonsterParser(ABC):
             header["behavior"] = parts[1].strip()
 
         tokens = classification.split()
+        if len(tokens) < 2:
+            return
+
         size_index = next(
             (
                 index
@@ -80,36 +130,55 @@ class BaseMonsterParser(ABC):
             ),
             None,
         )
-        if size_index is None or size_index + 2 > len(tokens):
+        if size_index is not None:
+            if size_index + 2 > len(tokens):
+                return
+            type_tokens = tokens[size_index + 1 : -1]
+            if not type_tokens:
+                return
+            alignment = " ".join(tokens[:size_index]).strip()
+            if alignment:
+                header["alignment"] = alignment
+            header["size"] = tokens[size_index].rstrip(",")
+            header["type"] = " ".join(type_tokens)
+            header["level"] = tokens[-1].rstrip(",")
             return
 
-        # A level is always the final token. It is intentionally kept as text
-        # fractional levels such as 1/2 remain intact.
-        type_tokens = tokens[size_index + 1: -1]
+        # Fallback for stat blocks that omit the size token (for example,
+        # ``Neutral Good Human Mage 4``).
+        align_end = 0
+        while (
+            align_end < len(tokens) - 2
+            and tokens[align_end].rstrip(",").casefold() in _ALIGNMENT_WORDS
+        ):
+            align_end += 1
+        type_tokens = tokens[align_end:-1]
         if not type_tokens:
             return
-
-        alignment = " ".join(tokens[:size_index]).strip()
+        alignment = " ".join(tokens[:align_end]).strip()
         if alignment:
             header["alignment"] = alignment
-        header["size"] = tokens[size_index].rstrip(",")
         header["type"] = " ".join(type_tokens)
         header["level"] = tokens[-1].rstrip(",")
-
 
     def _parse_comma_values(self, value: str) -> list[str]:
         """Return comma-separated values without splitting parenthesised text."""
 
         values: list[str] = []
         item: list[str] = []
-        depth = 0
-        for character in value.replace("\xa0", " "):
+        paren_depth = 0
+        bracket_depth = 0
+        for character in self._clean_text(value):
             if character == "(":
-                depth += 1
-            elif character == ")" and depth:
-                depth -= 1
+                paren_depth += 1
+            elif character == ")" and paren_depth:
+                paren_depth -= 1
+            elif character == "[":
+                bracket_depth += 1
+            elif character == "]" and bracket_depth:
+                bracket_depth -= 1
 
-            if character == "," and depth == 0:
+            if character == "," and paren_depth == 0 and bracket_depth == 0:
                 cleaned = "".join(item).strip()
                 if cleaned:
                     values.append(cleaned)
@@ -122,40 +191,59 @@ class BaseMonsterParser(ABC):
             values.append(cleaned)
         return values
 
+    def _parse_defence_segment(
+        self, segment: str, defence: dict[str, Any]
+    ) -> tuple[bool, str | None]:
+        """Parse one semicolon-delimited segment from the Defence section."""
+
+        segment = self._clean_text(segment)
+        if not segment:
+            return False, None
+
+        parsed = self._label_value(segment, set(MonsterDefenseData))
+        if parsed is not None:
+            key, value = parsed
+            if key in {"immunity", "resistance", "weakness"}:
+                defence.setdefault(key, []).extend(
+                    self._parse_comma_values(value)
+                )
+                return True, key
+            defence[key] = value
+            return True, key
+
+        fast_healing = re.match(
+            r"^Fast\s+Healing(?:\s*:\s*|\s+)(.+)$", segment, re.IGNORECASE
+        )
+        if fast_healing:
+            defence["fast_healing"] = fast_healing.group(1).strip()
+            return True, "fast_healing"
+
+        if re.match(r"^(?:AC|Ref|Fort|Will)\s+", segment, re.IGNORECASE):
+            for part in segment.split(","):
+                name, separator, value = part.strip().partition(" ")
+                if separator and value.strip():
+                    defence[name.lower()] = value.strip()
+            return True, None
+
+        return False, None
 
     def _parse_defence_line(self, line: str, defence: dict[str, Any]) -> bool:
         """Parse one line from the Defence section."""
 
-        parsed = self._label_value(line, set(MonsterDefenseData))
-        if parsed is not None:
-            label, value = parsed
-            key = label.lower()
-
-            if key in {"immunity", "weakness"}:
-                defence[key] = self._parse_comma_values(value)
-                return True
-
-            if key == "dr":
-                parts = value.split(";")
-                if parts[0].strip():
-                    defence["dr"] = parts[0].strip()
-                for part in parts[1:]:
-                    name, separator, part_value = part.strip().partition(" ")
-                    if separator and part_value.strip():
-                        defence[name.lower()] = part_value.strip()
-                return True
-
-        # Ref/Fort/Will and related lines contain comma-separated pairs.
-        # Splitting each pair only once preserves parenthetical modifiers.
-        if re.match(r"^(?:AC|Ref|Fort|Will)\s+", line, re.IGNORECASE):
-            for part in line.split(","):
-                name, separator, value = part.strip().partition(" ")
-                if separator and value.strip():
-                    defence[name.lower()] = value.strip()
-            return True
-
-        return False
-
+        matched = False
+        last_list_key: str | None = None
+        for segment in line.split(";"):
+            ok, key = self._parse_defence_segment(segment, defence)
+            if ok:
+                matched = True
+                if key in {"immunity", "resistance", "weakness"}:
+                    last_list_key = key
+            elif last_list_key is not None and segment.strip():
+                defence.setdefault(last_list_key, []).extend(
+                    self._parse_comma_values(segment)
+                )
+                matched = True
+        return matched
 
     def _parse_semicolon_pairs(
         self, value: str, target: dict[str, Any]
@@ -163,75 +251,104 @@ class BaseMonsterParser(ABC):
         """Parse ``Key value; Key value`` pairs into *target*."""
 
         for part in value.split(";"):
-            key, separator, item = part.strip().partition(" ")
+            key, separator, item = self._clean_text(part).partition(" ")
             if separator and item.strip():
                 target[key.lower()] = item.strip()
 
-
     def _parse_offence_line(self, line: str, offence: dict[str, Any]) -> bool:
-        """Parse one line from the Offence section."""
+        """Parse one logical line from the Offence section."""
 
-        attack_match = re.match(
-            r"^(Melee|Ranged)\s+(.+?)\s+([+-]\d+)\s+\((.+?)\)$",
-            line,
-            re.IGNORECASE,
-        )
+        cleaned = self._clean_text(line)
+        attack_match = _ATTACK_LINE.match(cleaned)
         if attack_match:
-            attack_type, name, bonus, damage = attack_match.groups()
-            offence.setdefault("attacks", []).append(
-                {
-                    "type": attack_type,
-                    "name": name,
-                    "bonus": bonus,
-                    "damage": damage,
-                }
-            )
+            attack_type = self._clean_text(attack_match.group("type"))
+            name = self._clean_text(attack_match.group("name"))
+            bonus = attack_match.group("bonus").strip()
+            damage = self._clean_text(attack_match.group("damage"))
+            notes = attack_match.group("notes")
+            entry: dict[str, str] = {
+                "type": attack_type,
+                "name": name,
+                "bonus": bonus,
+                "damage": damage,
+            }
+            if notes:
+                entry["notes"] = self._clean_text(notes)
+            offence.setdefault("attacks", []).append(entry)
             return True
 
-        if re.match(r"^(?:Space|Reach)\s+", line, re.IGNORECASE):
-            self._parse_semicolon_pairs(line, offence)
-            # A single ``Space`` or ``Reach`` line has no semicolon but remains
-            # useful as a simple key/value pair.
-            if ";" not in line:
-                key, _, item = line.partition(" ")
+        if _SPACE_REACH_START.match(cleaned):
+            self._parse_semicolon_pairs(cleaned, offence)
+            if ";" not in cleaned:
+                key, _, item = cleaned.partition(" ")
                 offence[key.lower()] = item.strip()
             return True
 
-        return False
+        spells_match = re.match(
+            r"^Spells(?:\s*\((?P<check>[^)]+)\))?(?:\s*:\s*|\s+)(?P<list>.+)$",
+            cleaned,
+            re.IGNORECASE,
+        )
+        if spells_match:
+            offence["spells"] = self._parse_comma_values(
+                spells_match.group("list")
+            )
+            if spells_match.group("check"):
+                offence["spell_check"] = self._clean_text(
+                    spells_match.group("check")
+                )
+            return True
 
+        perf_match = re.match(
+            r"^Performances(?:\s*\((?P<check>[^)]+)\))?(?:\s*:\s*|\s+)(?P<list>.+)$",
+            cleaned,
+            re.IGNORECASE,
+        )
+        if perf_match:
+            offence["performances"] = self._parse_comma_values(
+                perf_match.group("list")
+            )
+            if perf_match.group("check"):
+                offence["performance_check"] = self._clean_text(
+                    perf_match.group("check")
+                )
+            return True
+
+        return False
 
     def _parse_stat_pairs(self, value: str) -> dict[str, str]:
         """Parse comma-separated ``Name value`` entries."""
 
         result: dict[str, str] = {}
         for item in self._parse_comma_values(value):
-            try:
-                name, number = item.rsplit(" ", 1)
-            except ValueError:
-                continue
-            result[name.strip().lower()] = number.strip()
+            for match in re.finditer(
+                r"(?P<name>[A-Za-z0-9'’-]+?[A-Za-z'’]"
+                r"(?:\s+[A-Za-z'’-]*[A-Za-z'’])*"
+                r"(?:\s*\([^)]+\))?[†*]*)"
+                r"\s*(?P<mod>(?:[+-]\s*\d+|\b\d+)"
+                r"(?:\s*/\s*[+-]?\s*\d+)*[†*]*)",
+                item,
+            ):
+                name = match.group("name").strip().lower()
+                modifier = re.sub(r"\s+", "", match.group("mod"))
+                result[name] = modifier
         return result
-
 
     def _parse_statistics_line(
         self, line: str, statistics: dict[str, Any]
     ) -> str | None:
-        """Parse attributes, technicks, or skills in the statistics section."""
+        """Parse attributes, talents, technicks, or skills in the statistics section."""
 
-        match = re.match(
-            r"^(Attributes|Technicks|Skills)(?:\s*:\s*|\s+)(.*)$",
-            line,
-            re.IGNORECASE,
-        )
+        match = _STATISTICS_LABEL.match(self._clean_text(line))
         if not match:
             return None
 
-        key = match.group(1).lower()
+        key = re.sub(r"\s+", "_", match.group(1).strip().lower())
         value = match.group(2).strip()
         if not value:
             return None
 
-        if key == "technicks":
+        if key in {"technicks", "talents", "class_features"}:
             statistics.setdefault(key, []).extend(
                 self._parse_comma_values(value)
             )
@@ -240,7 +357,6 @@ class BaseMonsterParser(ABC):
                 self._parse_stat_pairs(value)
             )
         return key
-
 
     def _parse_ability_line(
         self, line: str, abilities: list[dict[str, str]]
@@ -251,13 +367,13 @@ class BaseMonsterParser(ABC):
         if match:
             name, description = match.groups()
             abilities.append(
-                {"name": name.strip(), "description": description.strip()})
+                {"name": name.strip(), "description": description.strip()}
+            )
         elif abilities:
             description = abilities[-1]["description"]
             abilities[-1]["description"] = " ".join(
                 part for part in (description, line) if part
             )
-
 
     def _new_monster(self, name: str) -> dict[str, Any]:
         """Create the stable output shape used by :class:`monsterParser`."""
@@ -270,6 +386,7 @@ class BaseMonsterParser(ABC):
             "statistics": {},
             "abilities": [],
         }
+
 
 class monsterParser(BaseMonsterParser):
     """Parse monster stat blocks from PDF-extracted text."""
@@ -291,11 +408,13 @@ class monsterParser(BaseMonsterParser):
 
         A new monster is detected on the name line by looking ahead for the
         next ``CR`` line. This is important: waiting until the CR line means
-        has already been processed as part of the previous section.
+        the name has already been processed as part of the previous section.
         """
 
         lines = [
-            line.strip() for line in self.text.splitlines() if line.strip()
+            self._clean_text(line)
+            for line in self.text.splitlines()
+            if line.strip()
         ]
         monsters: list[dict[str, Any]] = []
         monster: dict[str, Any] | None = None
@@ -303,8 +422,19 @@ class monsterParser(BaseMonsterParser):
         header_traits: list[str] = []
         header_description: list[str] = []
         after_xp = False
+        last_header_key: str | None = None
+        last_defence_list_key: str | None = None
+        offence_entries: list[str] = []
         last_statistics_key: str | None = None
         statistics_values: list[str] = []
+
+        def finish_offence() -> None:
+            nonlocal offence_entries
+            if monster is None or not offence_entries:
+                return
+            for entry in offence_entries:
+                self._parse_offence_line(entry, monster["offence"])
+            offence_entries = []
 
         def finish_statistics_value() -> None:
             """Parse an accumulated, possibly PDF-wrapped statistics value."""
@@ -314,10 +444,14 @@ class monsterParser(BaseMonsterParser):
                 return
 
             value = " ".join(statistics_values)
-            if last_statistics_key == "technicks":
-                monster["statistics"].setdefault("technicks", []).extend(
-                    self._parse_comma_values(value)
-                )
+            if last_statistics_key in {
+                "technicks",
+                "talents",
+                "class_features",
+            }:
+                monster["statistics"].setdefault(
+                    last_statistics_key, []
+                ).extend(self._parse_comma_values(value))
             else:
                 monster["statistics"].setdefault(
                     last_statistics_key, {}
@@ -328,6 +462,7 @@ class monsterParser(BaseMonsterParser):
         def finish_monster() -> None:
             if monster is None:
                 return
+            finish_offence()
             finish_statistics_value()
             header = monster["header"]
             if header_description:
@@ -339,9 +474,15 @@ class monsterParser(BaseMonsterParser):
             line = lines[index]
 
             # Catch the boundary on the name line, not on the CR line.
-            # the name can be appended to the previous monster's last section.
-            if index + 1 < len(lines) and self._starts_with_label(
-                lines[index + 1], monsterLeader
+            # Otherwise the name can be appended to the previous monster's last section.
+            if (
+                index + 1 < len(lines)
+                and self._starts_with_label(lines[index + 1], monsterLeader)
+                and re.match(
+                    rf"^{re.escape(monsterLeader)}\s*:?\s*\d",
+                    lines[index + 1],
+                    re.IGNORECASE,
+                )
             ):
                 finish_monster()
                 monster = self._new_monster(line)
@@ -349,6 +490,9 @@ class monsterParser(BaseMonsterParser):
                 header_traits = []
                 header_description = []
                 after_xp = False
+                last_header_key = None
+                last_defence_list_key = None
+                offence_entries = []
                 last_statistics_key = None
                 statistics_values = []
                 index += 1
@@ -362,41 +506,122 @@ class monsterParser(BaseMonsterParser):
 
             if current_section == "Header":
                 if self._starts_with_label(line, monsterLeader):
-                    cr_value = line[len(monsterLeader):].strip(" :")
+                    cr_value = line[len(monsterLeader) :].strip(" :")
                     if cr_value:
                         header["cr"] = cr_value
                 elif self._starts_with_label(line, "XP"):
+                    # Handle bare ``XP`` lines where the number is on the next line.
                     parsed = self._label_value(line, _HEADER_METADATA)
-                    if parsed:
-                        header[parsed[0].lower()] = parsed[1]
+                    if parsed and parsed[1]:
+                        header[parsed[0]] = parsed[1]
+                        last_header_key = parsed[0]
+                    elif index + 1 < len(lines) and re.fullmatch(
+                        r"[\d,]+", lines[index + 1]
+                    ):
+                        header["xp"] = lines[index + 1]
+                        last_header_key = "xp"
+                        index += 1
                     self._parse_header_traits(header_traits, header)
                     header_traits = []
                     after_xp = True
                 elif line.casefold() in SectionNames:
                     current_section = SectionNames[line.casefold()]
+                    last_header_key = None
                 elif after_xp:
+                    if re.fullmatch(r"Senses?", line, re.IGNORECASE):
+                        last_header_key = "senses"
+                        index += 1
+                        continue
+
                     parsed = self._label_value(line, _HEADER_METADATA)
                     if parsed:
-                        header[parsed[0].lower()] = parsed[1]
+                        header[parsed[0]] = parsed[1]
+                        last_header_key = parsed[0]
+                    elif (
+                        last_header_key in {"languages", "senses"}
+                        and header.get(last_header_key, "").endswith((",", ";"))
+                    ):
+                        header[last_header_key] = (
+                            f"{header[last_header_key]} {line}".strip()
+                        )
+                    elif (
+                        last_header_key == "senses"
+                        and re.match(r"^Perception\b", line, re.IGNORECASE)
+                    ) or re.match(
+                        r"^Passive\s+Perception\b", line, re.IGNORECASE
+                    ):
+                        existing = header.get("senses", "")
+                        header["senses"] = (
+                            f"{existing} {line}".strip() if existing else line
+                        )
+                        last_header_key = "senses"
                     else:
                         header_description.append(line)
+                        last_header_key = None
                 else:
                     header_traits.append(line)
 
             elif line.casefold() in SectionNames:
+                finish_offence()
                 finish_statistics_value()
+                last_defence_list_key = None
                 current_section = SectionNames[line.casefold()]
 
             elif current_section == "Defence":
-                if not self._parse_defence_line(line, monster["defence"]):
-                    # Metadata can appear after the section heading in
-                    # alternate PDF layouts; keep it rather than discarding it.
+                while (
+                    index + 1 < len(lines)
+                    and re.match(
+                        r"^(?:AC|Ref|Fort|Will)\b", line, re.IGNORECASE
+                    )
+                    and re.search(
+                        r"(?:,|(?:\b(?:AC|Ref|Fort|Will)))\s*$",
+                        line,
+                        re.IGNORECASE,
+                    )
+                ):
+                    line = f"{line} {lines[index + 1]}"
+                    index += 1
+
+                if re.fullmatch(
+                    r"(?:Immunity|Resistance|Weakness)", line, re.IGNORECASE
+                ):
+                    last_defence_list_key = line.lower()
+                    index += 1
+                    continue
+
+                if re.match(r"^&\s*Adversaries\b", line, re.IGNORECASE):
+                    index += 1
+                    continue
+
+                if self._parse_defence_line(line, monster["defence"]):
+                    # Track whether this line started a multi-line immunity /
+                    # resistance / weakness list.
+                    parsed_def = self._label_value(
+                        line, {"Immunity", "Resistance", "Weakness"}
+                    )
+                    last_defence_list_key = (
+                        parsed_def[0] if parsed_def is not None else None
+                    )
+                else:
                     parsed = self._label_value(line, _HEADER_METADATA)
                     if parsed:
-                        header[parsed[0].lower()] = parsed[1]
+                        header[parsed[0]] = parsed[1]
+                        last_defence_list_key = None
+                    elif last_defence_list_key is not None:
+                        monster["defence"].setdefault(
+                            last_defence_list_key, []
+                        ).extend(self._parse_comma_values(line))
 
             elif current_section == "Offence":
-                self._parse_offence_line(line, monster["offence"])
+                if (
+                    _ATTACK_START.match(line)
+                    or _SPACE_REACH_START.match(line)
+                    or _SPELLS_START.match(line)
+                    or _PERFORMANCES_START.match(line)
+                ):
+                    offence_entries.append(line)
+                elif offence_entries:
+                    offence_entries[-1] = f"{offence_entries[-1]} {line}"
 
             elif current_section == "Statistics":
                 # Some PDF text extraction splits ``Attributes`` as ``Attri`` /
@@ -408,26 +633,27 @@ class monsterParser(BaseMonsterParser):
                         line = "Attributes" + next_line[5:]
                         index += 1
 
-                if re.fullmatch(
-                    r"(?:Attributes|Technicks|Skills)", line, re.IGNORECASE
-                ) and index + 1 < len(lines):
+                if _STATISTICS_BARE_LABEL.fullmatch(line) and index + 1 < len(
+                    lines
+                ):
                     line = f"{line} {lines[index + 1]}"
                     index += 1
 
-                parsed = re.match(
-                    r"^(Attributes|Technicks|Skills)(?:\s*:\s*|\s+)(.*)$",
-                    line,
-                    re.IGNORECASE,
-                )
+                parsed = _STATISTICS_LABEL.match(line)
                 if parsed:
                     finish_statistics_value()
-                    last_statistics_key = parsed.group(1).lower()
+                    last_statistics_key = re.sub(
+                        r"\s+", "_", parsed.group(1).strip().lower()
+                    )
                     statistics_values = [parsed.group(2).strip()]
                 elif last_statistics_key:
                     statistics_values.append(line)
 
             elif current_section == "Abilities":
-                self._parse_ability_line(line, monster["abilities"])
+                if line.startswith("*") or line.casefold() == "bestiary":
+                    current_section = "Footer"
+                else:
+                    self._parse_ability_line(line, monster["abilities"])
 
             index += 1
 

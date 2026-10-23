@@ -24,7 +24,9 @@ from lastarctoolkit.database.models import (
 _KNOWN_DEFENCE_KEYS = frozenset(
     {"ac", "ref", "fort", "will", "dr", "immunity", "immunities", "weakness", "weaknesses"}
 )
-_KNOWN_OFFENCE_KEYS = frozenset({"attacks", "space", "reach"})
+_KNOWN_OFFENCE_KEYS = frozenset(
+    {"attacks", "space", "reach", "spells", "performances"}
+)
 
 
 def _get_or_create_book(session: Session, source: Book | UUID | str) -> Book:
@@ -237,6 +239,12 @@ def create_monster(
     }
     if "languages" in header:
         defence_extra.setdefault("languages", header["languages"])
+    raw_talents = statistics.get("talents")
+    if raw_talents:
+        defence_extra.setdefault("talents", list(raw_talents))
+    raw_class_features = statistics.get("class_features")
+    if raw_class_features:
+        defence_extra.setdefault("class_features", list(raw_class_features))
 
     offence_extra = {
         k: v for k, v in offence.items() if k.lower() not in _KNOWN_OFFENCE_KEYS
@@ -339,7 +347,14 @@ def create_monster(
         )
     monster.technicks = technicks
 
-    raw_magicks = statistics.get("magicks") or data.get("magicks") or []
+    raw_magicks = (
+        offence.get("spells")
+        or statistics.get("magicks")
+        or statistics.get("spells")
+        or data.get("magicks")
+        or data.get("spells")
+        or []
+    )
     if raw_magicks:
         magicks: list[Magick] = []
         seen_magicks: set[str] = set()
@@ -360,7 +375,10 @@ def create_monster(
         monster.magicks = magicks
 
     raw_performances = (
-        statistics.get("performances") or data.get("performances") or []
+        offence.get("performances")
+        or statistics.get("performances")
+        or data.get("performances")
+        or []
     )
     if raw_performances:
         performances: list[Performance] = []

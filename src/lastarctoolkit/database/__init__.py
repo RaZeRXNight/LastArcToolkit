@@ -38,6 +38,15 @@ def init_db(target_engine: Engine | None = None) -> Engine:
     return active_engine
 
 
+def reset_database(target_engine: Engine | None = None) -> Engine:
+    """Drop all declared database tables and recreate an empty schema."""
+
+    active_engine = target_engine or engine
+    Base.metadata.drop_all(active_engine)
+    Base.metadata.create_all(active_engine)
+    return active_engine
+
+
 @contextmanager
 def get_session(target_engine: Engine | None = None) -> Iterator[Session]:
     """Yield a SQLAlchemy :class:`~sqlalchemy.orm.Session`."""
@@ -137,4 +146,5 @@ __all__ = [
     "get_source_name",
     "init_db",
     "populate_database",
+    "reset_database",
 ]
