@@ -52,11 +52,29 @@ class technickParser:
 
     @staticmethod
     def _split_values(value: str) -> list[str]:
-        return [
-            item.strip().rstrip(".")
-            for item in value.split(",")
-            if item.strip().rstrip(".")
-        ]
+        """Split a comma-separated list without splitting parenthesised choices."""
+
+        values: list[str] = []
+        item: list[str] = []
+        depth = 0
+        for character in value:
+            if character == "(":
+                depth += 1
+            elif character == ")" and depth:
+                depth -= 1
+
+            if character == "," and depth == 0:
+                cleaned = "".join(item).strip().rstrip(".")
+                if cleaned:
+                    values.append(cleaned)
+                item = []
+            else:
+                item.append(character)
+
+        cleaned = "".join(item).strip().rstrip(".")
+        if cleaned:
+            values.append(cleaned)
+        return values
 
     @classmethod
     def _lines(cls, text: str) -> list[str]:

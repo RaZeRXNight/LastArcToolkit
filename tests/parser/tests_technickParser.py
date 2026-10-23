@@ -96,3 +96,24 @@ time selecting a different weapon group.
 def test_parser_requires_text_input() -> None:
     with pytest.raises(TypeError, match="text must be a string"):
         technickParser(None)  # type: ignore[arg-type]
+
+
+def test_parser_keeps_comma_separated_parenthetical_prerequisites_intact() -> None:
+    technicks = technickParser(
+        """Weapon Proficiency
+        Choose a weapon group in which to specialise.
+        Prerequisites: Weapon Proficiency (knives, staves), Agility 13
+        """
+    ).parse()
+
+    assert technicks == [
+        {
+            "name": "Weapon Proficiency",
+            "description": "Choose a weapon group in which to specialise.",
+            "prerequisites": [
+                "Weapon Proficiency (knives, staves)",
+                "Agility 13",
+            ],
+            "special": "",
+        }
+    ]

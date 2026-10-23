@@ -12,8 +12,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .base import Base
 
 if TYPE_CHECKING:
-    from .monsters import Ability, Monster
-    from .technicks_skills import MonsterSkill, Skill, Technick
+    from .monsters import Ability, Behavior, Monster
+    from .skills import MonsterSkill, Skill
+    from .technicks import Technick
 
 
 class Book(Base):
@@ -35,6 +36,7 @@ class Book(Base):
 
     monsters: Mapped[list[Monster]] = relationship(back_populates="source")
     abilities: Mapped[list[Ability]] = relationship(back_populates="source")
+    behaviors: Mapped[list[Behavior]] = relationship(back_populates="source")
     technicks: Mapped[list[Technick]] = relationship(back_populates="source")
     skills: Mapped[list[Skill]] = relationship(back_populates="source")
     monster_skills: Mapped[list[MonsterSkill]

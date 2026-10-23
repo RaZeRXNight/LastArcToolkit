@@ -70,6 +70,25 @@ Off
     ]
 
 
+def test_technicks_keep_comma_separated_parenthetical_choices_intact() -> None:
+    monster = parse_monster(
+        """Acolyte
+CR 2
+neutral Medium humanoid 3
+XP 600
+Defence
+AC 14
+Statistics
+Technicks Skill\xa0Focus (persuasion, spellcraft), Weapon Proficiency (knives, staves)
+"""
+    )
+
+    assert monster["statistics"]["technicks"] == [
+        "Skill Focus (persuasion, spellcraft)",
+        "Weapon Proficiency (knives, staves)",
+    ]
+
+
 def test_wrapped_skills_keep_name_specialisation_and_bonus_together() -> None:
     monster = parse_monster(
         """Sage

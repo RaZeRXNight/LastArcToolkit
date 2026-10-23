@@ -12,7 +12,8 @@ from .base import Base
 from .books import Book
 
 if TYPE_CHECKING:
-    from .technicks_skills import MonsterSkill, Skill, Technick
+    from .skills import MonsterSkill, Skill
+    from .technicks import Technick
 
 
 monster_abilities = Table(
@@ -89,7 +90,7 @@ class Monster(Base):
     attributes: Mapped[dict[str, str] | None] = mapped_column(JSON)
 
     source: Mapped[Book] = relationship(back_populates="monsters")
-    behavior: Mapped[Behavior | None] = relationship(
+    behaviors: Mapped[list[Behavior]] = relationship(
         secondary=monster_behaviors, back_populates="monsters"
     )
     abilities: Mapped[list[Ability]] = relationship(
@@ -143,4 +144,5 @@ class Behavior(Base):
 
 # Import these models when this module is imported as well.  This keeps all
 # relationship targets registered for callers that import ``Monster`` directly.
-from .technicks_skills import MonsterSkill, Skill, Technick  # noqa: F401
+from .skills import MonsterSkill, Skill  # noqa: F401
+from .technicks import Technick  # noqa: F401

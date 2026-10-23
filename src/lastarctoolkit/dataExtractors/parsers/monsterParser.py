@@ -98,9 +98,29 @@ class BaseMonsterParser(ABC):
 
 
     def _parse_comma_values(self, value: str) -> list[str]:
-        """Return comma-separated values without surrounding space."""
+        """Return comma-separated values without splitting parenthesised text."""
 
-        return [item.strip() for item in value.split(",") if item.strip()]
+        values: list[str] = []
+        item: list[str] = []
+        depth = 0
+        for character in value.replace("\xa0", " "):
+            if character == "(":
+                depth += 1
+            elif character == ")" and depth:
+                depth -= 1
+
+            if character == "," and depth == 0:
+                cleaned = "".join(item).strip()
+                if cleaned:
+                    values.append(cleaned)
+                item = []
+            else:
+                item.append(character)
+
+        cleaned = "".join(item).strip()
+        if cleaned:
+            values.append(cleaned)
+        return values
 
 
     def _parse_defence_line(self, line: str, defence: dict[str, Any]) -> bool:
