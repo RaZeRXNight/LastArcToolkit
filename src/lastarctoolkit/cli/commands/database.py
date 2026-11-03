@@ -1,8 +1,10 @@
 """Database-related CLI commands for parsing, importing, and resetting data."""
 
-from typing import Any
+from pathlib import Path
+from typing import Annotated, Any
 
-from lastarctoolkit.cli.commands.base import Command
+import typer
+
 from lastarctoolkit.dataExtractors import pdfParserV1
 from lastarctoolkit.database import (
     get_source_name,
@@ -10,84 +12,80 @@ from lastarctoolkit.database import (
     reset_database,
 )
 
+parse_app = typer.Typer(
+    name="parse",
+    help="Open a source PDF and extract all supported game-data sections.",
+    no_args_is_help=True,
+)
 
-class parseCommand(Command):
-    """Extract all supported game-data sections from a Last Arc source PDF."""
-
-    name: str = "parse"
-    description: str = "Open a source PDF and extract all supported game-data sections."
-    usage: str = "lastarctoolkit parse populate <path>"
-    actions: dict[str, str] = {"populate": "populate"}
-
-    def populate(self, path: str = "") -> dict[str, Any] | None:
-        """Open a source PDF and extract all supported game-data sections.
-
-        Instantiates :class:`~lastarctoolkit.dataExtractors.pdfParserV1`, runs
-        each chapter parser against the source document, persists the extracted
-        entries into the database, prints the extracted entries, and returns
-        them keyed by section name. Fails gracefully if no path is provided or
-        the PDF cannot be parsed.
-        """
-
-        if not path:
-            self.handle_error(
-                "A path to a source PDF is required.", action="populate"
-            )
-            return None
-
-        try:
-            parser = pdfParserV1(path)
-            parsed_data = {
-                "monsters": parser.parseMonsters(),
-                "races": parser.parseRaces(),
-                "classes": parser.parseClasses(),
-                "equipage": parser.parseEquipage(),
-                "technicks": parser.parseTechnicks(),
-                "skills": parser.parseSkills(),
-                "magick": parser.parseMagick(),
-                "performances": parser.parsePerformances(),
-            }
-            populate_database(parsed_data, source_name=get_source_name(path))
-        except Exception as exc:
-            self.handle_error(exc, action="populate")
-            return None
-
-        for section_data in parsed_data.values():
-            print(section_data)
-
-        return parsed_data
-
-    def execute(self, action: str = "", *args: Any, **kwargs: Any) -> Any:
-        """Dispatch the requested parse action."""
-
-        return self.dispatch_action(action, *args, **kwargs)
+database_app = typer.Typer(
+    name="database",
+    help="[DANGEROUS] Drop all tables and reset the local database.",
+    no_args_is_help=True,
+)
 
 
-class databaseCommand(Command):
-    """Manage and reset the local database."""
+@parse_app.command("populate")
+def populate(
+    path: Annotated[
+        Path,
+        typer.Argument(help="Path to the source PDF."),
+    ],
+) -> dict[str, Any]:
+    """Open a source PDF and extract all supported game-data sections.
 
-    name: str = "database"
-    description: str = "[DANGEROUS] Drop all tables and reset the local database."
-    usage: str = "lastarctoolkit database reset"
-    dangerous: bool = True
-    actions: dict[str, str] = {"reset": "reset"}
+    Instantiates :class:`~lastarctoolkit.dataExtractors.pdfParserV1`, runs
+    each chapter parser against the source document, persists the extracted
+    entries into the database, prints the extracted entries, and returns
+    them keyed by section name.
+    """
 
-    def reset(self) -> bool:
-        """[DANGEROUS] Drop all tables and reset the local database."""
+    pdf_path = str(path)
+    try:
+        parser = pdfParserV1(pdf_path)
+        parsed_data = {
+            "monsters": parser.parseMonsters(),
+            "races": parser.parseRaces(),
+            "classes": parser.parseClasses(),
+            "equipage": parser.parseEquipage(),
+            "technicks": parser.parseTechnicks(),
+            "skills": parser.parseSkills(),
+            "magick": parser.parseMagick(),
+            "performances": parser.parsePerformances(),
+        }
+        populate_database(parsed_data, source_name=get_source_name(pdf_path))
+    except Exception as exc:
+        typer.echo(f"Error running 'parse populate': {exc}")
+        raise typer.Exit(code=1) from exc
 
-        response = input(
+    for section_data in parsed_data.values():
+        typer.echo(section_data)
+
+    return parsed_data
+
+
+@database_app.command("reset")
+def reset(
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes",
+            "-y",
+            help="Confirm resetting the database without prompting.",
+        ),
+    ] = False,
+) -> bool:
+    """[DANGEROUS] Drop all tables and reset the local database."""
+
+    if not yes:
+        confirmed = typer.confirm(
             "WARNING: This is a dangerous operation that will permanently "
-            "delete all data in the database. Continue? (y/n): "
+            "delete all data in the database. Continue?"
         )
-        if response.strip().casefold() not in {"y", "yes"}:
-            print("Database reset cancelled.")
+        if not confirmed:
+            typer.echo("Database reset cancelled.")
             return False
 
-        reset_database()
-        print("Database has been reset.")
-        return True
-
-    def execute(self, action: str = "", *args: Any, **kwargs: Any) -> Any:
-        """Dispatch the requested database action."""
-
-        return self.dispatch_action(action, *args, **kwargs)
+    reset_database()
+    typer.echo("Database has been reset.")
+    return True

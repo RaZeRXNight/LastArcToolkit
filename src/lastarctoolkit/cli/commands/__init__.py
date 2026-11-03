@@ -1,14 +1,10 @@
-"""Command classes for :mod:`lastarctoolkit.cli`."""
+"""Command sub-applications for :mod:`lastarctoolkit.cli`."""
 
-from .base import Command
-from .database import databaseCommand, parseCommand
-from .help import helpCommand
-from .monster import monstersCommand
+from .database import database_app, parse_app
+from .monster import monsters_app
 
 __all__ = [
-    "Command",
-    "databaseCommand",
-    "helpCommand",
-    "monstersCommand",
-    "parseCommand",
+    "database_app",
+    "monsters_app",
+    "parse_app",
 ]
