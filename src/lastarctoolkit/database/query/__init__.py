@@ -31,6 +31,7 @@ from .monster import (
     get_monster_by_id,
     get_monster_by_name,
     get_monsters,
+    monster_to_dict,
 )
 from .performance import (
     create_performance,
@@ -94,6 +95,7 @@ __all__ = [
     "get_monster_by_id",
     "get_monster_by_name",
     "get_monsters",
+    "monster_to_dict",
     "get_performance_by_id",
     "get_performance_by_name",
     "get_performances",

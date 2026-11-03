@@ -160,10 +160,45 @@ def test_parse_populate_fails_when_path_missing_or_invalid(
     assert "Error running 'parse populate': No such file: missing.pdf" in bad_file.output
 
 
-def test_monsters_list_parses_and_handles_errors(
+def test_monsters_list_queries_db_by_default_and_parses_pdf_with_path_option(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """monsters list takes a PDF path, runs pdfParserV1.parseMonsters, and handles errors."""
+    """monsters list queries the database by default, or parses a PDF when --path/-p is passed."""
+
+    import json
+
+    from lastarctoolkit.database import configure_database, populate_database
+
+    configure_database("sqlite://")
+    populate_database(
+        {"monsters": [{"name": "Owlbear", "header": {"cr": "4"}}]},
+        source_name="demo.pdf",
+    )
+
+    db_result = runner.invoke(app, ["monsters", "list"])
+    assert db_result.exit_code == 0
+    assert "Owlbear" in db_result.output
+    assert json.loads(db_result.output) == [
+        {
+            "abilities": [],
+            "defence": {},
+            "header": {"cr": "4"},
+            "name": "Owlbear",
+            "offence": {"attacks": []},
+            "statistics": {},
+        }
+    ]
+
+    assert monster.list_monsters() == [
+        {
+            "name": "Owlbear",
+            "header": {"cr": "4"},
+            "defence": {},
+            "offence": {"attacks": []},
+            "statistics": {},
+            "abilities": [],
+        }
+    ]
 
     created_paths: list[str] = []
 
@@ -173,15 +208,17 @@ def test_monsters_list_parses_and_handles_errors(
 
     monkeypatch.setattr(monster, "pdfParserV1", _factory)
 
-    result = runner.invoke(app, ["monsters", "list", "demo.pdf"])
+    result = runner.invoke(app, ["monsters", "list", "--path", "demo.pdf"])
     assert result.exit_code == 0
     assert created_paths == ["demo.pdf"]
     assert "Goblin" in result.output
 
-    assert monster.list_monsters(Path("demo.pdf")) == [{"name": "Goblin"}]
+    short_result = runner.invoke(app, ["monsters", "list", "-p", "demo2.pdf"])
+    assert short_result.exit_code == 0
+    assert created_paths == ["demo.pdf", "demo2.pdf"]
+    assert "Goblin" in short_result.output
 
-    missing_arg = runner.invoke(app, ["monsters", "list"])
-    assert missing_arg.exit_code != 0
+    assert monster.list_monsters(Path("demo.pdf")) == [{"name": "Goblin"}]
 
     unknown_action = runner.invoke(app, ["monsters", "unknown"])
     assert unknown_action.exit_code != 0
@@ -190,7 +227,7 @@ def test_monsters_list_parses_and_handles_errors(
         raise FileNotFoundError(f"No such file: {path}")
 
     monkeypatch.setattr(monster, "pdfParserV1", _failing_factory)
-    bad_file = runner.invoke(app, ["monsters", "list", "missing.pdf"])
+    bad_file = runner.invoke(app, ["monsters", "list", "--path", "missing.pdf"])
     assert bad_file.exit_code == 1
     assert "Error running 'monsters list': No such file: missing.pdf" in bad_file.output
 
@@ -247,7 +284,7 @@ def test_main_dispatches_cli_arguments(
     monkeypatch.setattr(monster, "pdfParserV1", _StubParser)
 
     with pytest.raises(SystemExit) as exc_info:
-        main(["monsters", "list", "demo.pdf"])
+        main(["monsters", "list", "--path", "demo.pdf"])
 
     assert exc_info.value.code == 0
     captured = capsys.readouterr()

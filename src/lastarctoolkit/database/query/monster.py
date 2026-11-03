@@ -478,10 +478,103 @@ def get_monsters(
     return list(session.scalars(stmt).all())
 
 
+def monster_to_dict(monster: Monster) -> dict[str, Any]:
+    """Serialize a :class:`Monster` model into the parser dictionary schema."""
+
+    header: dict[str, Any] = {}
+    for key, value in (
+        ("cr", monster.challenge_rating),
+        ("xp", monster.experience),
+        ("hp", monster.hit_points),
+        ("mp", monster.magic_points),
+        ("init", monster.initiative),
+        ("speed", monster.speed),
+        ("senses", monster.senses),
+        ("alignment", monster.alignment),
+        ("size", monster.size),
+        ("type", monster.monster_type),
+        ("level", monster.level),
+    ):
+        if value is not None:
+            header[key] = value
+
+    if monster.behaviors:
+        header["behavior"] = ", ".join(b.name for b in monster.behaviors)
+
+    defence_extra = dict(monster.defence_data or {})
+    if "languages" in defence_extra:
+        header["languages"] = defence_extra.pop("languages")
+
+    if monster.description is not None:
+        header["description"] = monster.description
+
+    defence: dict[str, Any] = {}
+    for key, value in (
+        ("ref", monster.reflex),
+        ("fort", monster.fortitude),
+        ("will", monster.will),
+        ("dr", monster.damage_reduction),
+    ):
+        if value is not None:
+            defence[key] = value
+
+    if monster.immunities is not None:
+        defence["immunity"] = list(monster.immunities)
+    if monster.weaknesses is not None:
+        defence["weakness"] = list(monster.weaknesses)
+
+    raw_talents = defence_extra.pop("talents", None)
+    raw_class_features = defence_extra.pop("class_features", None)
+    defence.update(defence_extra)
+
+    offence: dict[str, Any] = {
+        "attacks": list(monster.attacks) if monster.attacks is not None else [],
+    }
+    if monster.space is not None:
+        offence["space"] = monster.space
+    if monster.reach is not None:
+        offence["reach"] = monster.reach
+    if monster.magicks:
+        offence["spells"] = [m.name for m in monster.magicks]
+    if monster.performances:
+        offence["performances"] = [p.name for p in monster.performances]
+    if monster.offence_data:
+        offence.update(monster.offence_data)
+
+    statistics: dict[str, Any] = {}
+    if monster.attributes is not None:
+        statistics["attributes"] = dict(monster.attributes)
+    if raw_class_features is not None:
+        statistics["class_features"] = list(raw_class_features)
+    if raw_talents is not None:
+        statistics["talents"] = list(raw_talents)
+    if monster.technicks:
+        statistics["technicks"] = [t.name for t in monster.technicks]
+    if monster.skill_links:
+        statistics["skills"] = {
+            link.skill.name: link.modifier for link in monster.skill_links
+        }
+
+    abilities = [
+        {"name": a.name, "description": a.description}
+        for a in monster.abilities
+    ]
+
+    return {
+        "name": monster.name,
+        "header": header,
+        "defence": defence,
+        "offence": offence,
+        "statistics": statistics,
+        "abilities": abilities,
+    }
+
+
 __all__ = [
     "create_monster",
     "create_monsters",
     "get_monster_by_id",
     "get_monster_by_name",
     "get_monsters",
+    "monster_to_dict",
 ]

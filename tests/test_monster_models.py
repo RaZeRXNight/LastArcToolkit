@@ -361,6 +361,7 @@ def test_monster_queries_create_and_read_from_parser_output() -> None:
         get_monster_by_id,
         get_monster_by_name,
         get_monsters,
+        monster_to_dict,
     )
 
     test_engine = configure_database("sqlite://")
@@ -444,6 +445,7 @@ def test_monster_queries_create_and_read_from_parser_output() -> None:
         by_id = get_monster_by_id(session, by_name.id)
         assert by_id is not None
         assert by_id.name == "Owlbear"
+        assert monster_to_dict(by_id) == parsed_monster
 
         updated = create_monster(
             session,
