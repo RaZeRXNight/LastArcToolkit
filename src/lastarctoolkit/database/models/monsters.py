@@ -83,7 +83,6 @@ class Monster(Base):
 
     # Defence and offence. Lists and parser-defined keys are retained in JSON
     # so stat blocks with non-standard defences or attacks are not discarded.
-    armour_class: Mapped[str | None] = mapped_column("ac", String(64))
     reflex: Mapped[str | None] = mapped_column("ref", String(64))
     fortitude: Mapped[str | None] = mapped_column("fort", String(64))
     will: Mapped[str | None] = mapped_column(String(64))

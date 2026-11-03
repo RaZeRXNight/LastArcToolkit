@@ -384,7 +384,6 @@ def test_monster_queries_create_and_read_from_parser_output() -> None:
             "description": "A ferocious feathered beast.",
         },
         "defence": {
-            "ac": "17",
             "ref": "+4",
             "fort": "+8",
             "will": "+3",
@@ -429,7 +428,6 @@ def test_monster_queries_create_and_read_from_parser_output() -> None:
         )
         assert by_name is not None
         assert by_name.challenge_rating == "4"
-        assert by_name.armour_class == "17"
         assert by_name.immunities == ["fear"]
         assert by_name.weaknesses == ["fire"]
         assert by_name.defence_data == {"sr": "15"}

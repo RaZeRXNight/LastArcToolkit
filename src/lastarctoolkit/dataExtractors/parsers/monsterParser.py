@@ -218,7 +218,7 @@ class BaseMonsterParser(ABC):
             defence["fast_healing"] = fast_healing.group(1).strip()
             return True, "fast_healing"
 
-        if re.match(r"^(?:AC|Ref|Fort|Will)\s+", segment, re.IGNORECASE):
+        if re.match(r"^(?:Ref|Fort|Will)\s+", segment, re.IGNORECASE):
             for part in segment.split(","):
                 name, separator, value = part.strip().partition(" ")
                 if separator and value.strip():
@@ -571,10 +571,10 @@ class monsterParser(BaseMonsterParser):
                 while (
                     index + 1 < len(lines)
                     and re.match(
-                        r"^(?:AC|Ref|Fort|Will)\b", line, re.IGNORECASE
+                        r"^(?:Ref|Fort|Will)\b", line, re.IGNORECASE
                     )
                     and re.search(
-                        r"(?:,|(?:\b(?:AC|Ref|Fort|Will)))\s*$",
+                        r"(?:,|(?:\b(?:Ref|Fort|Will)))\s*$",
                         line,
                         re.IGNORECASE,
                     )

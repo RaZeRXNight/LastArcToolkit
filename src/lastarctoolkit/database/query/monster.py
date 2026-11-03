@@ -22,7 +22,7 @@ from lastarctoolkit.database.models import (
 )
 
 _KNOWN_DEFENCE_KEYS = frozenset(
-    {"ac", "ref", "fort", "will", "dr", "immunity", "immunities", "weakness", "weaknesses"}
+    {"ref", "fort", "will", "dr", "immunity", "immunities", "weakness", "weaknesses"}
 )
 _KNOWN_OFFENCE_KEYS = frozenset(
     {"attacks", "space", "reach", "spells", "performances"}
@@ -276,7 +276,6 @@ def create_monster(
     monster.level = header.get("level", data.get("level"))
     monster.description = header.get("description", data.get("description"))
 
-    monster.armour_class = defence.get("ac", data.get("ac"))
     monster.reflex = defence.get("ref", data.get("ref"))
     monster.fortitude = defence.get("fort", data.get("fort"))
     monster.will = defence.get("will", data.get("will"))

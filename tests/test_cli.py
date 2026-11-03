@@ -1,20 +1,16 @@
-"""Tests for the Last Arc Toolkit CLI dispatcher and Command classes."""
+"""Tests for the Last Arc Toolkit Typer CLI."""
 
+from pathlib import Path
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 from lastarctoolkit import main
-from lastarctoolkit.cli import COMMANDS, lastArcCLI
-from lastarctoolkit.cli.commands import (
-    Command,
-    database,
-    databaseCommand,
-    helpCommand,
-    monster,
-    monstersCommand,
-    parseCommand,
-)
+from lastarctoolkit.cli import app
+from lastarctoolkit.cli.commands import database, monster
+
+runner = CliRunner()
 
 
 class _StubParser:
@@ -46,129 +42,54 @@ class _StubParser:
         return [{"name": "Mage's Ballad"}]
 
 
-def test_command_is_abstract() -> None:
-    """Command cannot be instantiated without overriding execute."""
+def test_root_help_lists_all_subcommands() -> None:
+    """Running --help on the root app displays available sub-apps and descriptions."""
 
-    with pytest.raises(TypeError):
-        Command()  # type: ignore[abstract]
+    result = runner.invoke(app, ["--help"])
 
-
-def test_all_registered_commands_define_description() -> None:
-    """Every registered Command subclass defines a non-empty description."""
-
-    assert hasattr(Command, "description")
-    for name, command in COMMANDS.items():
-        assert isinstance(command, Command), f"{name} should be a Command instance"
-        assert isinstance(command.description, str) and command.description.strip()
-
-
-def test_command_help_prints_and_returns_description_and_usage(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Command.help formats the command name, description, actions, and usage."""
-
-    command = parseCommand()
-    help_text = command.help()
-    captured = capsys.readouterr()
-
-    assert (
-        "parse: Open a source PDF and extract all supported game-data sections."
-        in help_text
-    )
-    assert "Usage: lastarctoolkit parse populate <path>" in help_text
-    assert captured.out.strip() == help_text
+    assert result.exit_code == 0
+    assert "Last Arc Toolkit CLI." in result.output
+    assert "parse" in result.output
+    assert "Open a source PDF and extract all supported game-data" in result.output
+    assert "monsters" in result.output
+    assert "Retrieve and print monster entries from the source PDF." in result.output
+    assert "database" in result.output
+    assert "[DANGEROUS] Drop all tables and reset the local database." in result.output
 
 
-def test_help_command_lists_all_available_commands_and_descriptions(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """helpCommand iterates over available commands and prints their descriptions."""
+def test_no_args_displays_help() -> None:
+    """Invoking the CLI with no arguments displays the help message."""
 
-    cli = lastArcCLI()
-    output = cli.runCommand("help")
-    captured = capsys.readouterr()
+    result = runner.invoke(app, [])
 
-    assert output is not None
-    assert "Available commands:" in output
-    assert "help: List all available commands and their descriptions." in output
-    assert (
-        "parse populate: Open a source PDF and extract all supported game-data sections."
-        in output
-    )
-    assert (
-        "monsters list: Retrieve and print monster entries from the source PDF."
-        in output
-    )
-    assert (
-        "database reset: [DANGEROUS] Drop all tables and reset the local database."
-        in output
-    )
-    assert captured.out.strip() == output
+    assert "Last Arc Toolkit CLI." in result.output
+    assert "parse" in result.output
+    assert "monsters" in result.output
+    assert "database" in result.output
 
 
-def test_help_command_for_specific_command_prints_detailed_help(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """helpCommand can also show the help text for a single named command or action."""
+def test_subcommand_help_outputs() -> None:
+    """Passing --help to subcommands and actions prints their usage and descriptions."""
 
-    cli = lastArcCLI()
-    output = cli.runCommand("help", "parse")
-    captured = capsys.readouterr()
+    parse_help = runner.invoke(app, ["parse", "--help"])
+    assert parse_help.exit_code == 0
+    assert "populate" in parse_help.output
 
-    assert output is not None
-    assert "Usage: lastarctoolkit parse populate <path>" in output
-    assert captured.out.strip() == output
+    populate_help = runner.invoke(app, ["parse", "populate", "--help"])
+    assert populate_help.exit_code == 0
+    assert "Path to the source PDF." in populate_help.output
 
-    action_output = cli.runCommand("help", "parse", "populate")
-    action_captured = capsys.readouterr()
+    monsters_help = runner.invoke(app, ["monsters", "list", "--help"])
+    assert monsters_help.exit_code == 0
+    assert "Retrieve and print monster entries" in monsters_help.output
 
-    assert action_output is not None
-    assert "parse populate:" in action_output
-    assert "Usage: lastarctoolkit parse populate <path>" in action_output
-    assert action_captured.out.strip() == action_output
-
-
-def test_help_command_fails_gracefully_for_unknown_command(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """helpCommand prints an error and returns None for an unknown command or action."""
-
-    cli = lastArcCLI()
-    output = cli.runCommand("help", "nonexistent")
-    captured = capsys.readouterr()
-
-    assert output is None
-    assert "Unknown command 'nonexistent'" in captured.out
-
-    output = cli.runCommand("help", "monsters", "nonexistent")
-    captured = capsys.readouterr()
-
-    assert output is None
-    assert "Unknown action 'nonexistent' for command 'monsters'" in captured.out
-
-
-def test_command_call_invokes_help_on_help_flag(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """Passing --help to a Command or action invokes its help method."""
-
-    command = parseCommand()
-    help_text = command("--help")
-    captured = capsys.readouterr()
-
-    assert "Usage: lastarctoolkit parse populate <path>" in help_text
-    assert captured.out.strip() == help_text
-
-    action_help = command("populate", "--help")
-    action_captured = capsys.readouterr()
-
-    assert "parse populate:" in action_help
-    assert "Usage: lastarctoolkit parse populate <path>" in action_help
-    assert action_captured.out.strip() == action_help
+    database_help = runner.invoke(app, ["database", "reset", "--help"])
+    assert database_help.exit_code == 0
+    assert "[DANGEROUS] Drop all tables and reset the local database." in database_help.output
 
 
 def test_parse_populate_command_runs_all_section_parsers(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """parse populate instantiates pdfParserV1, extracts every supported section, and populates the database."""
 
@@ -184,12 +105,32 @@ def test_parse_populate_command_runs_all_section_parsers(
 
     monkeypatch.setattr(database, "pdfParserV1", _factory)
 
-    command = parseCommand()
-    result = command("populate", "demo.pdf")
-    captured = capsys.readouterr()
+    result = runner.invoke(app, ["parse", "populate", "demo.pdf"])
 
+    assert result.exit_code == 0
     assert created_paths == ["demo.pdf"]
-    assert result == {
+    assert "Goblin" in result.output
+    assert "Mage's Ballad" in result.output
+
+    with get_session() as session:
+        stored_goblin = get_monster_by_name(session, "Goblin")
+        assert stored_goblin is not None
+        assert stored_goblin.source.name == "demo.pdf"
+
+
+def test_parse_populate_direct_function_returns_parsed_data(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Calling populate directly returns the dictionary of extracted sections."""
+
+    from lastarctoolkit.database import configure_database
+
+    configure_database("sqlite://")
+    monkeypatch.setattr(database, "pdfParserV1", _StubParser)
+
+    parsed = database.populate(Path("demo.pdf"))
+
+    assert parsed == {
         "monsters": [{"name": "Goblin"}],
         "races": [{"name": "Hume"}],
         "classes": [{"name": "Squire"}],
@@ -199,44 +140,30 @@ def test_parse_populate_command_runs_all_section_parsers(
         "magick": {"spells": [{"name": "Cure"}]},
         "performances": [{"name": "Mage's Ballad"}],
     }
-    assert "Goblin" in captured.out
-    assert "Mage's Ballad" in captured.out
-
-    with get_session() as session:
-        stored_goblin = get_monster_by_name(session, "Goblin")
-        assert stored_goblin is not None
-        assert stored_goblin.source.name == "demo.pdf"
 
 
-def test_parse_populate_fails_gracefully_when_action_or_path_missing_or_invalid(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_parse_populate_fails_when_path_missing_or_invalid(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """parse populate prints a helpful message and returns None on missing or bad arguments."""
+    """parse populate exits with a non-zero code on missing or invalid arguments."""
 
-    command = parseCommand()
-    assert command() is None
-    captured = capsys.readouterr()
-    assert "Error running 'parse'" in captured.out
-    assert "Available actions: populate" in captured.out
-
-    assert command("populate") is None
-    captured = capsys.readouterr()
-    assert "Error running 'parse populate'" in captured.out
-    assert "Usage: lastarctoolkit parse populate <path>" in captured.out
+    missing_arg = runner.invoke(app, ["parse", "populate"])
+    assert missing_arg.exit_code != 0
 
     def _failing_factory(path: str) -> _StubParser:
         raise FileNotFoundError(f"No such file: {path}")
 
     monkeypatch.setattr(database, "pdfParserV1", _failing_factory)
-    assert command("populate", "missing.pdf") is None
-    captured = capsys.readouterr()
-    assert "No such file: missing.pdf" in captured.out
+
+    bad_file = runner.invoke(app, ["parse", "populate", "missing.pdf"])
+    assert bad_file.exit_code == 1
+    assert "Error running 'parse populate': No such file: missing.pdf" in bad_file.output
 
 
-def test_monsters_list_creates_parser_internally_and_fails_gracefully(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_monsters_list_parses_and_handles_errors(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """monsters list takes a PDF path, creates pdfParserV1 inside, and handles errors."""
+    """monsters list takes a PDF path, runs pdfParserV1.parseMonsters, and handles errors."""
 
     created_paths: list[str] = []
 
@@ -246,120 +173,30 @@ def test_monsters_list_creates_parser_internally_and_fails_gracefully(
 
     monkeypatch.setattr(monster, "pdfParserV1", _factory)
 
-    command = monstersCommand()
-    assert command("list", "demo.pdf") == [{"name": "Goblin"}]
+    result = runner.invoke(app, ["monsters", "list", "demo.pdf"])
+    assert result.exit_code == 0
     assert created_paths == ["demo.pdf"]
-    captured = capsys.readouterr()
-    assert "Goblin" in captured.out
+    assert "Goblin" in result.output
 
-    assert command("list") is None
-    captured = capsys.readouterr()
-    assert "Error running 'monsters list'" in captured.out
-    assert "Usage: lastarctoolkit monsters list <path>" in captured.out
+    assert monster.list_monsters(Path("demo.pdf")) == [{"name": "Goblin"}]
 
-    assert command("unknown") is None
-    captured = capsys.readouterr()
-    assert "Unknown action 'unknown' for 'monsters'" in captured.out
+    missing_arg = runner.invoke(app, ["monsters", "list"])
+    assert missing_arg.exit_code != 0
 
+    unknown_action = runner.invoke(app, ["monsters", "unknown"])
+    assert unknown_action.exit_code != 0
 
-def test_last_arc_cli_registers_default_command_instances() -> None:
-    """lastArcCLI registers Command instances for help, parse, monsters, and database."""
+    def _failing_factory(path: str) -> _StubParser:
+        raise FileNotFoundError(f"No such file: {path}")
 
-    cli = lastArcCLI()
-    assert "help" in COMMANDS
-    assert "parse" in COMMANDS
-    assert "monsters" in COMMANDS
-    assert "database" in COMMANDS
-    assert isinstance(cli.commands["help"], helpCommand)
-    assert isinstance(cli.commands["parse"], parseCommand)
-    assert isinstance(cli.commands["monsters"], monstersCommand)
-    assert isinstance(cli.commands["database"], databaseCommand)
+    monkeypatch.setattr(monster, "pdfParserV1", _failing_factory)
+    bad_file = runner.invoke(app, ["monsters", "list", "missing.pdf"])
+    assert bad_file.exit_code == 1
+    assert "Error running 'monsters list': No such file: missing.pdf" in bad_file.output
 
 
-def test_run_command_dispatches_to_command_subclass_and_instance() -> None:
-    """runCommand supports both Command subclasses and Command instances."""
-
-    received: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
-
-    class SampleCommand(Command):
-        name: str = "sample"
-        description: str = "Sample test command."
-
-        def execute(self, *args: Any, **kwargs: Any) -> str:
-            received.append((args, kwargs))
-            return "ok"
-
-    cli = lastArcCLI(
-        commands={
-            "by_instance": SampleCommand(),
-            "by_class": SampleCommand,
-        }
-    )
-
-    assert cli.runCommand("by_instance", "first.pdf", flag=True) == "ok"
-    assert cli.runCommand("by_class", "second.pdf") == "ok"
-    assert received == [
-        (("first.pdf",), {"flag": True}),
-        (("second.pdf",), {}),
-    ]
-
-
-def test_run_command_fails_gracefully_for_unknown_or_failing_command(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """runCommand prints an error and returns None for unknown or failing commands."""
-
-    class BrokenCommand(Command):
-        name: str = "broken"
-        description: str = "Always raises."
-        usage: str = "lastarctoolkit broken"
-
-        def execute(self) -> None:
-            raise RuntimeError("boom")
-
-    cli = lastArcCLI(commands={"broken": BrokenCommand()})
-
-    assert cli.runCommand("missing") is None
-    captured = capsys.readouterr()
-    assert "Unknown command 'missing'" in captured.out
-
-    assert cli.runCommand("broken") is None
-    captured = capsys.readouterr()
-    assert "Error running 'broken': boom" in captured.out
-    assert "Usage: lastarctoolkit broken" in captured.out
-
-
-def test_main_dispatches_cli_arguments(monkeypatch: pytest.MonkeyPatch) -> None:
-    """main forwards the command name, action, and remaining arguments to runCommand."""
-
-    calls: list[tuple[str, tuple[Any, ...]]] = []
-
-    def _fake_run_command(self: lastArcCLI, command: str, *args: Any) -> None:
-        calls.append((command, args))
-
-    monkeypatch.setattr(lastArcCLI, "runCommand", _fake_run_command)
-
-    main(["parse", "populate", "demo.pdf"])
-
-    assert calls == [("parse", ("populate", "demo.pdf"))]
-
-
-def test_main_with_no_arguments_runs_help(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """main runs the help command when invoked without arguments."""
-
-    main([])
-    captured = capsys.readouterr()
-
-    assert "Available commands:" in captured.out
-    assert "parse:" in captured.out
-
-
-def test_database_reset_is_marked_dangerous_and_requires_confirmation(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """database reset prompts for y/n confirmation and only clears data when confirmed."""
+def test_database_reset_requires_confirmation() -> None:
+    """database reset prompts for y/n confirmation (or accepts --yes) before clearing data."""
 
     from lastarctoolkit.database import (
         configure_database,
@@ -371,24 +208,47 @@ def test_database_reset_is_marked_dangerous_and_requires_confirmation(
     configure_database("sqlite://")
     populate_database({"monsters": [{"name": "Goblin"}]}, source_name="demo.pdf")
 
-    command = databaseCommand()
-    assert command.dangerous is True
-    assert "Warning: This command is dangerous" in command.help()
-    capsys.readouterr()
-
-    monkeypatch.setattr("builtins.input", lambda _prompt: "n")
-    assert command("reset") is False
-    captured = capsys.readouterr()
-    assert "cancelled" in captured.out.lower()
+    cancel_result = runner.invoke(app, ["database", "reset"], input="n\n")
+    assert cancel_result.exit_code == 0
+    assert "cancelled" in cancel_result.output.lower()
 
     with get_session() as session:
         assert len(get_monsters(session)) == 1
 
-    monkeypatch.setattr("builtins.input", lambda _prompt: "y")
-    assert command("reset") is True
-    captured = capsys.readouterr()
-    assert "reset" in captured.out.lower()
+    confirm_result = runner.invoke(app, ["database", "reset"], input="y\n")
+    assert confirm_result.exit_code == 0
+    assert "reset" in confirm_result.output.lower()
 
     with get_session() as session:
         assert get_monsters(session) == []
 
+    populate_database({"monsters": [{"name": "Goblin"}]}, source_name="demo.pdf")
+    yes_flag_result = runner.invoke(app, ["database", "reset", "--yes"])
+    assert yes_flag_result.exit_code == 0
+    assert "reset" in yes_flag_result.output.lower()
+
+    with get_session() as session:
+        assert get_monsters(session) == []
+
+
+def test_unknown_command_exits_with_error() -> None:
+    """Invoking an unknown top-level command exits with a non-zero status code."""
+
+    result = runner.invoke(app, ["nonexistent"])
+    assert result.exit_code != 0
+    assert "No such command 'nonexistent'" in result.output
+
+
+def test_main_dispatches_cli_arguments(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """main forwards argv to the Typer application."""
+
+    monkeypatch.setattr(monster, "pdfParserV1", _StubParser)
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(["monsters", "list", "demo.pdf"])
+
+    assert exc_info.value.code == 0
+    captured = capsys.readouterr()
+    assert "Goblin" in captured.out

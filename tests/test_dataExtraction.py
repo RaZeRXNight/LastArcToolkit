@@ -21,7 +21,7 @@ neutral Medium outsider 5
 XP 1,200
 Senses darkvision 60 ft., low-light vision
 Defence
-AC 18
+Ref 18
 """
     )
 
@@ -37,7 +37,7 @@ neutral Large giant 9
 XP 4,800
 Languages Common, Giant
 Defence
-AC 21
+Ref 21
 """
     )
 
@@ -52,7 +52,7 @@ CR 3
 lawful Medium humanoid 4
 XP 800
 Defence
-AC 16
+Ref 16
 Statistics
 Technicks Skill
 Focus (unarmed), Weapon
@@ -77,7 +77,7 @@ CR 2
 neutral Medium humanoid 3
 XP 600
 Defence
-AC 14
+Ref 14
 Statistics
 Technicks Skill\xa0Focus (persuasion, spellcraft), Weapon Proficiency (knives, staves)
 """
@@ -96,7 +96,7 @@ CR 2
 neutral Small humanoid 3
 XP 600
 Defence
-AC 14
+Ref 14
 Statistics
 Skills light Weapon +11, lore
 (terrestrial) +10, lore
@@ -119,13 +119,13 @@ CR 4
 neutral Large magical beast 5
 XP 1,200
 Defence
-AC 17, Ref +4
+Ref +4
 Offence
 Melee bite +9 (1d8+5)
 """
     )
 
-    assert monster["defence"] == {"ac": "17", "ref": "+4"}
+    assert monster["defence"] == {"ref": "+4"}
 
 
 def test_parser_output_can_be_serialised_as_json() -> None:
@@ -137,7 +137,7 @@ XP 3,200
 MP 40
 Init +9
 Defence
-AC 20
+Ref 20
 """
     )
 
@@ -155,7 +155,7 @@ XP 3,200
 MP 40
 Init +9
 Defence
-AC 20
+Ref 20
 """
     )
 

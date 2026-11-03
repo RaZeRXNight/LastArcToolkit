@@ -130,7 +130,7 @@ The existing model is the initial implementation of this table.
 | --- | --- |
 | Identity | `id`, `source_id`, `name` (unique with `source_id`) |
 | Header | `cr`, `xp`, `hp`, `mp`, `init`, `speed`, `senses`, `alignment`, `size`, `type`, `level`, `description` |
-| Defence | `ac`, `ref`, `fort`, `will`, `dr`, `immunities JSON`, `weaknesses JSON`, `defence_data JSON` |
+| Defence | `ref`, `fort`, `will`, `dr`, `immunities JSON`, `weaknesses JSON`, `defence_data JSON` |
 | Offence | `attacks JSON`, `space`, `reach`, `offence_data JSON` |
 | Statistics | `attributes JSON` |
 
