@@ -168,12 +168,10 @@ def create_magicks(
                 and str(school_entry.get("name", "")).strip()
             ):
                 create_magick_school(
-                    session, book, school_entry, _cache=school_cache
-                )
+                    session, book, school_entry, _cache=school_cache)
 
-        spells_iter = (
-            magick_data.get("spells") or magick_data.get("magicks") or []
-        )
+        spells_iter = magick_data.get(
+            "spells") or magick_data.get("magicks") or []
         created = [
             create_magick(session, book, spell, _school_cache=school_cache)
             for spell in spells_iter

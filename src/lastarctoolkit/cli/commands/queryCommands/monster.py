@@ -1,4 +1,6 @@
-"""Commands for retrieving monster entries from the database or a source PDF."""
+"""
+Commands for retrieving monster entries from the database or a source PDF.
+"""
 
 import json
 from pathlib import Path
@@ -6,9 +8,9 @@ from typing import Annotated, Any
 
 import typer
 
-from lastarctoolkit.dataExtractors import pdfParserV1
 from lastarctoolkit.database import get_session, init_db
 from lastarctoolkit.database.query.monster import get_monsters, monster_to_dict
+from lastarctoolkit.dataExtractors import pdfParserV1
 
 monsters_app = typer.Typer(
     name="monsters",
@@ -24,10 +26,7 @@ def list_monsters(
         typer.Option(
             "--path",
             "-p",
-            help=(
-                "Path to the source PDF. If omitted, queries the local "
-                "database."
-            ),
+            help=("Path to the source PDF. If omitted, queries the local database."),
         ),
     ] = None,
 ) -> list[dict[str, Any]]:
@@ -47,8 +46,7 @@ def list_monsters(
             init_db()
             with get_session() as session:
                 monsters = [
-                    monster_to_dict(monster)
-                    for monster in get_monsters(session)
+                    monster_to_dict(monster) for monster in get_monsters(session)
                 ]
     except Exception as exc:
         typer.echo(f"Error running 'monsters list': {exc}")

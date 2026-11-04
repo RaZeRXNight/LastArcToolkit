@@ -129,8 +129,7 @@ def create_class(
             if str(feature).strip()
         ]
         base_class.level_perks.append(
-            ClassLevelPerk(level=level, features=features)
-        )
+            ClassLevelPerk(level=level, features=features))
 
     skill_cache = _caches.get("skills") if _caches else None
     raw_class_skills = data.get("class_skills") or {}
@@ -155,8 +154,7 @@ def create_class(
         seen_skills.add(s_name.casefold())
         skill = _resolve_skill(session, book, s_name, cache=skill_cache)
         base_class.class_skills.append(
-            ClassSkill(skill=skill, trained=s_trained)
-        )
+            ClassSkill(skill=skill, trained=s_trained))
 
     seen_trees: set[str] = set()
     for tree_order, tree_entry in enumerate(data.get("talent_trees") or []):
@@ -169,9 +167,7 @@ def create_class(
 
         talents: list[ClassTalent] = []
         seen_talents: set[str] = set()
-        for talent_order, talent_entry in enumerate(
-            tree_entry.get("talents") or []
-        ):
+        for talent_order, talent_entry in enumerate(tree_entry.get("talents") or []):
             if not isinstance(talent_entry, dict):
                 continue
             talent_name = str(talent_entry.get("name", "")).strip()
@@ -186,9 +182,11 @@ def create_class(
             talents.append(
                 ClassTalent(
                     name=talent_name,
-                    description=str(talent_entry.get("description") or "").strip(),
+                    description=str(talent_entry.get(
+                        "description") or "").strip(),
                     prerequisites=prereqs,
-                    sort_order=int(talent_entry.get("sort_order", talent_order)),
+                    sort_order=int(talent_entry.get(
+                        "sort_order", talent_order)),
                 )
             )
 
@@ -218,8 +216,7 @@ def create_class(
                 continue
             seen_grants.add(grant_key)
             technick = _resolve_technick(
-                session, book, t_name, cache=technick_cache
-            )
+                session, book, t_name, cache=technick_cache)
             base_class.class_technicks.append(
                 ClassTechnick(
                     technick=technick,

@@ -101,9 +101,7 @@ def create_skill(
     raw_classes = data.get("classes") or []
     if raw_classes:
         session.flush()
-        existing_links = {
-            link.class_id: link for link in skill.class_skills
-        }
+        existing_links = {link.class_id: link for link in skill.class_skills}
         seen_classes: set[str] = set()
         for c_entry in raw_classes:
             c_name = (

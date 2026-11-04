@@ -5,12 +5,12 @@ from typing import Annotated, Any
 
 import typer
 
-from lastarctoolkit.dataExtractors import pdfParserV1
 from lastarctoolkit.database import (
     get_source_name,
     populate_database,
     reset_database,
 )
+from lastarctoolkit.dataExtractors import pdfParserV1
 
 parse_app = typer.Typer(
     name="parse",

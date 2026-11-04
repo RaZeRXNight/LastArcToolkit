@@ -77,7 +77,8 @@ def create_race(
             continue
         seen_technicks.add(t_name.casefold())
         technicks.append(
-            _get_or_create_technick(session, book, t_name, cache=technick_cache)
+            _get_or_create_technick(
+                session, book, t_name, cache=technick_cache)
         )
     race.technicks = technicks
 

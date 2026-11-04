@@ -79,9 +79,7 @@ def create_performances(
     return created
 
 
-def get_performance_by_id(
-    session: Session, performance_id: int
-) -> Performance | None:
+def get_performance_by_id(session: Session, performance_id: int) -> Performance | None:
     """Return the :class:`Performance` with primary key *performance_id*, or ``None``."""
 
     return session.get(Performance, performance_id)

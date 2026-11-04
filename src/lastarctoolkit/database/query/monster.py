@@ -22,11 +22,11 @@ from lastarctoolkit.database.models import (
 )
 
 _KNOWN_DEFENCE_KEYS = frozenset(
-    {"ref", "fort", "will", "dr", "immunity", "immunities", "weakness", "weaknesses"}
+    {"ref", "fort", "will", "dr", "immunity",
+        "immunities", "weakness", "weaknesses"}
 )
 _KNOWN_OFFENCE_KEYS = frozenset(
-    {"attacks", "space", "reach", "spells", "performances"}
-)
+    {"attacks", "space", "reach", "spells", "performances"})
 
 
 def _get_or_create_book(session: Session, source: Book | UUID | str) -> Book:
@@ -308,8 +308,7 @@ def create_monster(
             if b_name:
                 behaviors.append(
                     _get_or_create_behavior(
-                        session, book, b_name, cache=behavior_cache
-                    )
+                        session, book, b_name, cache=behavior_cache)
                 )
     monster.behaviors = behaviors
 
@@ -324,9 +323,8 @@ def create_monster(
             continue
         seen_abilities.add(a_name.casefold())
         abilities.append(
-            _get_or_create_ability(
-                session, book, a_name, a_desc, cache=ability_cache
-            )
+            _get_or_create_ability(session, book, a_name,
+                                   a_desc, cache=ability_cache)
         )
     monster.abilities = abilities
 
@@ -342,7 +340,8 @@ def create_monster(
             continue
         seen_technicks.add(t_name.casefold())
         technicks.append(
-            _get_or_create_technick(session, book, t_name, cache=technick_cache)
+            _get_or_create_technick(
+                session, book, t_name, cache=technick_cache)
         )
     monster.technicks = technicks
 
@@ -368,8 +367,7 @@ def create_monster(
             seen_magicks.add(m_name.casefold())
             magicks.append(
                 _get_or_create_magick(
-                    session, book, m_name, cache=magick_cache
-                )
+                    session, book, m_name, cache=magick_cache)
             )
         monster.magicks = magicks
 
@@ -409,8 +407,7 @@ def create_monster(
                 continue
             seen_skills.add(clean_name.casefold())
             skill = _get_or_create_skill(
-                session, book, clean_name, cache=skill_cache
-            )
+                session, book, clean_name, cache=skill_cache)
             monster.skill_links.append(
                 MonsterSkill(
                     source=book,
@@ -556,8 +553,7 @@ def monster_to_dict(monster: Monster) -> dict[str, Any]:
         }
 
     abilities = [
-        {"name": a.name, "description": a.description}
-        for a in monster.abilities
+        {"name": a.name, "description": a.description} for a in monster.abilities
     ]
 
     return {
