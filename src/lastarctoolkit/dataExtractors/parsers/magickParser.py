@@ -12,6 +12,7 @@ from lastarctoolkit.dataExtractors.labels.magick import (
     MagickSpellNames,
     MagickTraitBullets,
 )
+from lastarctoolkit.dataExtractors.parsers.helper import clean_lines, join_lines
 
 
 class magickParser:
@@ -66,28 +67,6 @@ class magickParser:
             raise TypeError("text must be a string")
         self.text = text
 
-    @staticmethod
-    def _join(lines: list[str]) -> str:
-        return " ".join(
-            re.sub(r"\s+", " ", line.replace("\xa0", " ")).strip()
-            for line in lines
-            if line.strip()
-        )
-
-    @classmethod
-    def _lines(cls, text: str) -> list[str]:
-        lines: list[str] = []
-        for raw_line in text.splitlines():
-            line = re.sub(r"\s+", " ", raw_line.replace("\xa0", " ")).strip()
-            if (
-                not line
-                or line.isdigit()
-                or any(pattern.fullmatch(line) for pattern in cls._furniture)
-            ):
-                continue
-            lines.append(line)
-        return lines
-
     @classmethod
     def _parse_schools(cls, lines: list[str]) -> list[dict[str, str]]:
         schools: list[dict[str, str]] = []
@@ -97,7 +76,7 @@ class magickParser:
         def flush_school() -> None:
             nonlocal current_school, desc_lines
             if current_school is not None:
-                current_school["description"] = cls._join(desc_lines)
+                current_school["description"] = join_lines(desc_lines)
                 schools.append(current_school)
                 current_school = None
                 desc_lines = []
@@ -150,7 +129,7 @@ class magickParser:
         def flush_dc() -> None:
             nonlocal current_dc, current_dc_lines
             if current_dc is not None:
-                current_dc["description"] = cls._join(current_dc_lines)
+                current_dc["description"] = join_lines(current_dc_lines)
                 dc_effects.append(current_dc)
                 current_dc = None
                 current_dc_lines = []
@@ -187,7 +166,7 @@ class magickParser:
 
         flush_dc()
 
-        preamble = cls._join(preamble_lines)
+        preamble = join_lines(preamble_lines)
         description = preamble
         time_value = ""
         target_value = ""
@@ -209,7 +188,7 @@ class magickParser:
             "target": target_value,
             "check": check_value,
             "dc_effects": dc_effects,
-            "special": cls._join(special_lines),
+            "special": join_lines(special_lines),
         }
 
     @classmethod
@@ -271,7 +250,7 @@ class magickParser:
             high_arcana.append(
                 {
                     "name": name,
-                    "description": cls._join(arcana_lines[start + 1 : end]),
+                    "description": join_lines(arcana_lines[start + 1 : end]),
                 }
             )
         return high_arcana
@@ -279,7 +258,7 @@ class magickParser:
     def parse(self) -> dict[str, list[dict[str, Any]]]:
         """Return schools, spells, and High Arcana found in this source text."""
 
-        lines = self._lines(self.text)
+        lines = clean_lines(self.text, self._furniture)
         return {
             "schools": self._parse_schools(lines),
             "spells": self._parse_spells(lines),

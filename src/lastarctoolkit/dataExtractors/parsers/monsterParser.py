@@ -14,6 +14,7 @@ from lastarctoolkit.dataExtractors.labels.monster import (
     SectionNames,
     monsterLeader,
 )
+from lastarctoolkit.dataExtractors.parsers.helper import split_comma_values
 
 # These fields appear in the header alongside the catalogue metadata.  Keep
 # them here because the catalogue currently only records the fields shared by
@@ -161,36 +162,6 @@ class BaseMonsterParser(ABC):
         header["type"] = " ".join(type_tokens)
         header["level"] = tokens[-1].rstrip(",")
 
-    def _parse_comma_values(self, value: str) -> list[str]:
-        """Return comma-separated values without splitting parenthesised text."""
-
-        values: list[str] = []
-        item: list[str] = []
-        paren_depth = 0
-        bracket_depth = 0
-        for character in self._clean_text(value):
-            if character == "(":
-                paren_depth += 1
-            elif character == ")" and paren_depth:
-                paren_depth -= 1
-            elif character == "[":
-                bracket_depth += 1
-            elif character == "]" and bracket_depth:
-                bracket_depth -= 1
-
-            if character == "," and paren_depth == 0 and bracket_depth == 0:
-                cleaned = "".join(item).strip()
-                if cleaned:
-                    values.append(cleaned)
-                item = []
-            else:
-                item.append(character)
-
-        cleaned = "".join(item).strip()
-        if cleaned:
-            values.append(cleaned)
-        return values
-
     def _parse_defence_segment(
         self, segment: str, defence: dict[str, Any]
     ) -> tuple[bool, str | None]:
@@ -205,7 +176,7 @@ class BaseMonsterParser(ABC):
             key, value = parsed
             if key in {"immunity", "resistance", "weakness"}:
                 defence.setdefault(key, []).extend(
-                    self._parse_comma_values(value)
+                    split_comma_values(value)
                 )
                 return True, key
             defence[key] = value
@@ -240,7 +211,7 @@ class BaseMonsterParser(ABC):
                     last_list_key = key
             elif last_list_key is not None and segment.strip():
                 defence.setdefault(last_list_key, []).extend(
-                    self._parse_comma_values(segment)
+                    split_comma_values(segment)
                 )
                 matched = True
         return matched
@@ -290,7 +261,7 @@ class BaseMonsterParser(ABC):
             re.IGNORECASE,
         )
         if spells_match:
-            offence["spells"] = self._parse_comma_values(
+            offence["spells"] = split_comma_values(
                 spells_match.group("list")
             )
             if spells_match.group("check"):
@@ -305,7 +276,7 @@ class BaseMonsterParser(ABC):
             re.IGNORECASE,
         )
         if perf_match:
-            offence["performances"] = self._parse_comma_values(
+            offence["performances"] = split_comma_values(
                 perf_match.group("list")
             )
             if perf_match.group("check"):
@@ -320,7 +291,7 @@ class BaseMonsterParser(ABC):
         """Parse comma-separated ``Name value`` entries."""
 
         result: dict[str, str] = {}
-        for item in self._parse_comma_values(value):
+        for item in split_comma_values(value):
             for match in re.finditer(
                 r"(?P<name>[A-Za-z0-9'’-]+?[A-Za-z'’]"
                 r"(?:\s+[A-Za-z'’-]*[A-Za-z'’])*"
@@ -427,7 +398,7 @@ class monsterParser(BaseMonsterParser):
             }:
                 monster["statistics"].setdefault(
                     last_statistics_key, []
-                ).extend(self._parse_comma_values(value))
+                ).extend(split_comma_values(value))
             else:
                 monster["statistics"].setdefault(
                     last_statistics_key, {}
@@ -586,7 +557,7 @@ class monsterParser(BaseMonsterParser):
                     elif last_defence_list_key is not None:
                         monster["defence"].setdefault(
                             last_defence_list_key, []
-                        ).extend(self._parse_comma_values(line))
+                        ).extend(split_comma_values(line))
 
             elif current_section == "Offence":
                 if (

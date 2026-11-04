@@ -10,6 +10,7 @@ from lastarctoolkit.dataExtractors.labels.performance import (
     PerformanceNames,
     PerformanceTraitBullets,
 )
+from lastarctoolkit.dataExtractors.parsers.helper import clean_lines, join_lines
 
 
 class performanceParser:
@@ -51,28 +52,6 @@ class performanceParser:
             raise TypeError("text must be a string")
         self.text = text
 
-    @staticmethod
-    def _join(lines: list[str]) -> str:
-        return " ".join(
-            re.sub(r"\s+", " ", line.replace("\xa0", " ")).strip()
-            for line in lines
-            if line.strip()
-        )
-
-    @classmethod
-    def _lines(cls, text: str) -> list[str]:
-        lines: list[str] = []
-        for raw_line in text.splitlines():
-            line = re.sub(r"\s+", " ", raw_line.replace("\xa0", " ")).strip()
-            if (
-                not line
-                or line.isdigit()
-                or any(pattern.fullmatch(line) for pattern in cls._furniture)
-            ):
-                continue
-            lines.append(line)
-        return lines
-
     @classmethod
     def _parse_section(cls, name: str, section_lines: list[str]) -> dict[str, Any]:
         preamble_lines: list[str] = []
@@ -85,7 +64,7 @@ class performanceParser:
         def flush_dc() -> None:
             nonlocal current_dc, current_dc_lines
             if current_dc is not None:
-                current_dc["description"] = cls._join(current_dc_lines)
+                current_dc["description"] = join_lines(current_dc_lines)
                 dc_effects.append(current_dc)
                 current_dc = None
                 current_dc_lines = []
@@ -125,7 +104,7 @@ class performanceParser:
 
         flush_dc()
 
-        preamble = cls._join(preamble_lines)
+        preamble = join_lines(preamble_lines)
         description = preamble
         check = ""
         check_match = cls._check_split.fullmatch(preamble)
@@ -138,13 +117,13 @@ class performanceParser:
             "description": description,
             "check": check,
             "dc_effects": dc_effects,
-            "special": cls._join(special_lines),
+            "special": join_lines(special_lines),
         }
 
     def parse(self) -> list[dict[str, Any]]:
         """Return all bardic performance entries found in this source text."""
 
-        lines = self._lines(self.text)
+        lines = clean_lines(self.text, self._furniture)
         headings = [
             (index, self._canonical_names[self._normalise_key(line)])
             for index, line in enumerate(lines)

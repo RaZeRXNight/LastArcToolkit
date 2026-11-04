@@ -15,6 +15,7 @@ from lastarctoolkit.dataExtractors.labels.skill import (
     SkillTableAliases,
     WeaponSkillNames,
 )
+from lastarctoolkit.dataExtractors.parsers.helper import join_lines
 
 
 class skillParser:
@@ -68,14 +69,6 @@ class skillParser:
         if not isinstance(text, str):
             raise TypeError("text must be a string")
         self.text = text
-
-    @staticmethod
-    def _join(lines: list[str]) -> str:
-        return " ".join(
-            re.sub(r"\s+", " ", line.replace("\xa0", " ")).strip()
-            for line in lines
-            if line.strip()
-        )
 
     @classmethod
     def _normalise_name(cls, raw_name: str) -> str:
@@ -297,7 +290,7 @@ class skillParser:
             elif in_taking_10:
                 additional_lines.append(line)
 
-        return armour_check_penalty, cls._join(additional_lines)
+        return armour_check_penalty, join_lines(additional_lines)
 
     @classmethod
     def _parse_skill_section(
@@ -370,7 +363,7 @@ class skillParser:
             if current_footer is not None:
                 footer_lines[current_footer].append(line)
             elif current_action is not None:
-                current_action["description"] = cls._join(
+                current_action["description"] = join_lines(
                     [current_action["description"], line]
                 )
             else:
@@ -380,12 +373,12 @@ class skillParser:
                 if not skip_embedded_table:
                     description_lines.append(line)
 
-        record["description"] = cls._join(description_lines)
+        record["description"] = join_lines(description_lines)
         record["additional"] = (
-            cls._join(footer_lines["additional"]) or inherited_additional
+            join_lines(footer_lines["additional"]) or inherited_additional
         )
-        record["time"] = cls._join(footer_lines["time"])
-        record["retry"] = cls._join(footer_lines["retry"])
+        record["time"] = join_lines(footer_lines["time"])
+        record["retry"] = join_lines(footer_lines["retry"])
         return record
 
     def parse(self) -> list[dict[str, Any]]:

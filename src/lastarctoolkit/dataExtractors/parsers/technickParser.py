@@ -10,6 +10,11 @@ from lastarctoolkit.dataExtractors.labels.technick import (
     TechnickMetadata,
     TechnickNames,
 )
+from lastarctoolkit.dataExtractors.parsers.helper import (
+    clean_lines,
+    join_lines,
+    split_comma_values,
+)
 
 
 class technickParser:
@@ -41,54 +46,6 @@ class technickParser:
         if not isinstance(text, str):
             raise TypeError("text must be a string")
         self.text = text
-
-    @staticmethod
-    def _join(lines: list[str]) -> str:
-        return " ".join(
-            re.sub(r"\s+", " ", line.replace("\xa0", " ")).strip()
-            for line in lines
-            if line.strip()
-        )
-
-    @staticmethod
-    def _split_values(value: str) -> list[str]:
-        """Split a comma-separated list without splitting parenthesised choices."""
-
-        values: list[str] = []
-        item: list[str] = []
-        depth = 0
-        for character in value:
-            if character == "(":
-                depth += 1
-            elif character == ")" and depth:
-                depth -= 1
-
-            if character == "," and depth == 0:
-                cleaned = "".join(item).strip().rstrip(".")
-                if cleaned:
-                    values.append(cleaned)
-                item = []
-            else:
-                item.append(character)
-
-        cleaned = "".join(item).strip().rstrip(".")
-        if cleaned:
-            values.append(cleaned)
-        return values
-
-    @classmethod
-    def _lines(cls, text: str) -> list[str]:
-        lines: list[str] = []
-        for raw_line in text.splitlines():
-            line = re.sub(r"\s+", " ", raw_line.replace("\xa0", " ")).strip()
-            if (
-                not line
-                or line.isdigit()
-                or any(pattern.fullmatch(line) for pattern in cls._furniture)
-            ):
-                continue
-            lines.append(line)
-        return lines
 
     @staticmethod
     def _new_technick(name: str) -> dict[str, Any]:
@@ -131,17 +88,19 @@ class technickParser:
             else:
                 description_lines.append(line)
 
-        record["description"] = cls._join(description_lines)
+        record["description"] = join_lines(description_lines)
         if prerequisite_lines:
-            record["prerequisites"] = cls._split_values(
-                cls._join(prerequisite_lines))
-        record["special"] = cls._join(special_lines)
+            record["prerequisites"] = split_comma_values(
+                join_lines(prerequisite_lines),
+                strip_trailing_period=True,
+            )
+        record["special"] = join_lines(special_lines)
         return record
 
     def parse(self) -> list[dict[str, Any]]:
         """Return all technick entries found in this parser's source text."""
 
-        lines = self._lines(self.text)
+        lines = clean_lines(self.text, self._furniture)
         headings = [
             (index, self._canonical_names[line.casefold()])
             for index, line in enumerate(lines)

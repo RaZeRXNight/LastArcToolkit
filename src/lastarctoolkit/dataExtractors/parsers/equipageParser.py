@@ -14,6 +14,7 @@ from lastarctoolkit.dataExtractors.labels.equipage import (
     EquipageTables,
     EquipageTraitBullets,
 )
+from lastarctoolkit.dataExtractors.parsers.helper import clean_lines, join_lines
 
 
 class equipageParser:
@@ -59,24 +60,6 @@ class equipageParser:
         if not isinstance(text, str):
             raise TypeError("text must be a string")
         self.text = text
-
-    @staticmethod
-    def _join(lines: list[str]) -> str:
-        return " ".join(
-            re.sub(r"\s+", " ", line.replace("\xa0", " ")).strip()
-            for line in lines
-            if line.strip()
-        )
-
-    @classmethod
-    def _lines(cls, text: str) -> list[str]:
-        lines: list[str] = []
-        for raw_line in text.splitlines():
-            line = re.sub(r"\s+", " ", raw_line.replace("\xa0", " ")).strip()
-            if not line or any(pattern.fullmatch(line) for pattern in cls._furniture):
-                continue
-            lines.append(line)
-        return lines
 
     @classmethod
     def _is_availability(cls, line: str) -> bool:
@@ -145,7 +128,7 @@ class equipageParser:
                 and cls._table_heading.fullmatch(lines[index + 1]) is None
                 and not lines[index].startswith("*")
             ):
-                name = cls._join([lines[index], lines[index + 1]])
+                name = join_lines([lines[index], lines[index + 1]])
                 return name, lines[index + 2], index + 3
         return None
 
@@ -165,8 +148,8 @@ class equipageParser:
                 crafting_lines.append(line)
             else:
                 description_lines.append(line)
-        crafting = cls._join(crafting_lines) if crafting_lines else None
-        return cls._join(description_lines), crafting
+        crafting = join_lines(crafting_lines) if crafting_lines else None
+        return join_lines(description_lines), crafting
 
     @classmethod
     def _parse_table_rows(
@@ -193,7 +176,7 @@ class equipageParser:
                 ):
                     note_lines.append(lines[index])
                     index += 1
-                note = cls._join(note_lines)
+                note = join_lines(note_lines)
                 for item in starred_items:
                     item["note"] = note
                 starred_items.clear()
@@ -238,7 +221,7 @@ class equipageParser:
                         "cost": cost,
                         "attack_bonus": atk_bonus,
                         "damage": damage,
-                        "damage_type": cls._join(type_lines),
+                        "damage_type": join_lines(type_lines),
                         "size": size,
                         "availability": availability,
                         "description": "",
@@ -510,12 +493,12 @@ class equipageParser:
                 availability, _ = cls._normalise_availability(lines[cursor])
                 items.append(
                     {
-                        "name": cls._join(name_lines),
+                        "name": join_lines(name_lines),
                         "category": category,
                         "type": poison_type,
                         "cost": cost,
                         "attack": attack,
-                        "effect": cls._join(effect_lines),
+                        "effect": join_lines(effect_lines),
                         "availability": availability,
                         "description": "",
                         "crafting": None,
@@ -611,7 +594,7 @@ class equipageParser:
         craft_lines = [lines[index]]
         cursor = index + 1
         while cursor < len(lines):
-            joined = cls._join(craft_lines)
+            joined = join_lines(craft_lines)
             if "(" in joined and ")" not in joined:
                 craft_lines.append(lines[cursor])
                 cursor += 1
@@ -625,7 +608,7 @@ class equipageParser:
                 cursor += 1
                 continue
             break
-        return cls._join(craft_lines), cursor
+        return join_lines(craft_lines), cursor
 
     @classmethod
     def _apply_prose_to_item(
@@ -648,16 +631,16 @@ class equipageParser:
             else:
                 description_lines.append(line)
 
-        description = cls._join(description_lines)
+        description = join_lines(description_lines)
         if item.get("description"):
-            item["description"] = cls._join([item["description"], description])
+            item["description"] = join_lines([item["description"], description])
         else:
             item["description"] = description
 
         if cursed_lines:
-            cursed_text = cls._join(cursed_lines)
+            cursed_text = join_lines(cursed_lines)
             if item.get("cursed_item"):
-                item["cursed_item"] = cls._join([item["cursed_item"], cursed_text])
+                item["cursed_item"] = join_lines([item["cursed_item"], cursed_text])
             else:
                 item["cursed_item"] = cursed_text
 
@@ -770,7 +753,7 @@ class equipageParser:
     def parse(self) -> list[dict[str, Any]]:
         """Return all equipage entries found in this parser's source text."""
 
-        lines = self._lines(self.text)
+        lines = clean_lines(self.text, self._furniture, strip_digits=False)
         items: list[dict[str, Any]] = []
         table_spans: list[tuple[int, int]] = []
 

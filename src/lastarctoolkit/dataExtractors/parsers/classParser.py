@@ -10,6 +10,10 @@ from lastarctoolkit.dataExtractors.labels.class_ import (
     ClassSections,
     ClassTraitBullets,
 )
+from lastarctoolkit.dataExtractors.parsers.helper import (
+    join_lines,
+    split_comma_values,
+)
 
 
 class classParser:
@@ -69,10 +73,6 @@ class classParser:
         return lines
 
     @staticmethod
-    def _join(lines: list[str]) -> str:
-        return " ".join(line.strip() for line in lines if line.strip())
-
-    @staticmethod
     def _new_class(name: str) -> dict[str, Any]:
         return {
             "name": name,
@@ -103,10 +103,6 @@ class classParser:
             if cls._is_section_heading(lines[index]):
                 return index
         return len(lines)
-
-    @staticmethod
-    def _split_values(value: str) -> list[str]:
-        return [item.strip() for item in value.split(",") if item.strip()]
 
     @classmethod
     def _bullet_values(cls, lines: list[str]) -> list[str]:
@@ -153,10 +149,10 @@ class classParser:
             )
             for index, line in enumerate(tail):
                 if class_name.search(line):
-                    return tail_start + index, self._join(tail[index:])
+                    return tail_start + index, join_lines(tail[index:])
             boundary = title_index if title_index == heading_index - 1 else heading_index
             return boundary, ""
-        return start, self._join(preamble)
+        return start, join_lines(preamble)
 
     @classmethod
     def _is_progression_boundary(cls, line: str) -> bool:
@@ -209,7 +205,7 @@ class classParser:
             record["progression"].append(
                 {
                     "level": level,
-                    "features": self._split_values(self._join(feature_lines)),
+                    "features": split_comma_values(join_lines(feature_lines)),
                 }
             )
         return index
@@ -222,7 +218,7 @@ class classParser:
             end = self._section_end(lines, index + 1)
             record["class_skills"] = {
                 "trained": match.group(1).strip(),
-                "skills": self._split_values(self._join(lines[index + 1:end])),
+                "skills": split_comma_values(join_lines(lines[index + 1:end])),
             }
             return
 
@@ -233,7 +229,7 @@ class classParser:
             if line.casefold() != heading.casefold():
                 continue
             end = self._section_end(lines, index + 1)
-            value = self._join(lines[index + 1:end])
+            value = join_lines(lines[index + 1:end])
             if sentence_end:
                 match = re.search(sentence_end, value, re.IGNORECASE)
                 if match:
@@ -275,8 +271,8 @@ class classParser:
             def finish_prerequisites() -> None:
                 nonlocal prerequisite_lines
                 if talent is not None and prerequisite_lines is not None:
-                    talent["prerequisites"] = self._split_values(
-                        self._join(prerequisite_lines)
+                    talent["prerequisites"] = split_comma_values(
+                        join_lines(prerequisite_lines)
                     )
                 prerequisite_lines = None
 
@@ -310,17 +306,17 @@ class classParser:
                     else:
                         finish_prerequisites()
                         if talent is not None:
-                            talent["description"] = self._join(
+                            talent["description"] = join_lines(
                                 [talent["description"], line]
                             )
                 elif talent is not None:
                     if line.casefold() in self._canonical_names:
                         break
-                    talent["description"] = self._join([talent["description"], line])
+                    talent["description"] = join_lines([talent["description"], line])
                 else:
                     description.append(line)
             finish_prerequisites()
-            tree["description"] = self._join(description)
+            tree["description"] = join_lines(description)
             trees.append(tree)
         return trees
 
@@ -340,7 +336,7 @@ class classParser:
                     break
                 internal_description.append(lines[index])
                 index += 1
-        record["description"] = external_description or self._join(internal_description)
+        record["description"] = external_description or join_lines(internal_description)
 
         self._parse_skills(lines, record)
         record["hit_points"] = self._parse_text_section(
