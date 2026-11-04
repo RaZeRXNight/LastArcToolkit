@@ -716,4 +716,144 @@ def test_all_entity_queries_and_populate_database() -> None:
         assert [p.name for p in goblin.performances] == ["Savage Scherzo"]
 
 
+def test_get_monsters_filtering_sorting_and_pagination() -> None:
+    """get_monsters supports querying, field filters, sorting, and pagination."""
+
+    import pytest
+
+    from lastarctoolkit.database import (
+        configure_database,
+        get_session,
+        init_db,
+        populate_database,
+    )
+    from lastarctoolkit.database.query.monster import get_monsters
+
+    test_engine = configure_database("sqlite://")
+    init_db(test_engine)
+
+    monsters_payload = [
+        {
+            "name": "Goblin Scout",
+            "header": {
+                "cr": "1/2",
+                "xp": "200",
+                "hp": "12",
+                "mp": "0",
+                "size": "Small",
+                "type": "humanoid",
+                "alignment": "chaotic evil",
+                "level": "1",
+                "description": "A sneaky cave dweller.",
+            },
+        },
+        {
+            "name": "Owlbear",
+            "header": {
+                "cr": "4",
+                "xp": "1,200",
+                "hp": "52",
+                "mp": "10",
+                "size": "Large",
+                "type": "magical beast",
+                "alignment": "neutral",
+                "level": "5",
+                "description": "A ferocious feathered predator.",
+            },
+        },
+        {
+            "name": "Skeleton Knight",
+            "header": {
+                "cr": "4",
+                "xp": "1,200",
+                "hp": "40",
+                "mp": "5",
+                "size": "Medium",
+                "type": "undead",
+                "alignment": "lawful evil",
+                "level": "4",
+                "description": "An armoured skeletal warrior.",
+            },
+        },
+    ]
+
+    populate_database({"monsters": monsters_payload}, source_name="Demo Source")
+
+    with get_session() as session:
+        # Query substring search (matches name, type, or description)
+        assert [m.name for m in get_monsters(session, query="feathered")] == [
+            "Owlbear"
+        ]
+        assert [m.name for m in get_monsters(session, query="UNDEAD")] == [
+            "Skeleton Knight"
+        ]
+        assert [m.name for m in get_monsters(session, query="goblin")] == [
+            "Goblin Scout"
+        ]
+
+        # Specific field filters
+        assert [m.name for m in get_monsters(session, name="knight")] == [
+            "Skeleton Knight"
+        ]
+        assert [m.name for m in get_monsters(session, cr="4")] == [
+            "Owlbear",
+            "Skeleton Knight",
+        ]
+        assert [
+            m.name for m in get_monsters(session, monster_type="beast")
+        ] == ["Owlbear"]
+        assert [m.name for m in get_monsters(session, size="small")] == [
+            "Goblin Scout"
+        ]
+        assert [m.name for m in get_monsters(session, alignment="evil")] == [
+            "Goblin Scout",
+            "Skeleton Knight",
+        ]
+        assert [m.name for m in get_monsters(session, level="5")] == [
+            "Owlbear"
+        ]
+
+        # Combined filters
+        assert [
+            m.name for m in get_monsters(session, cr="4", size="Medium")
+        ] == ["Skeleton Knight"]
+
+        # Sorting
+        assert [
+            m.name
+            for m in get_monsters(
+                session, sort_by="name", sort_order="desc"
+            )
+        ] == ["Skeleton Knight", "Owlbear", "Goblin Scout"]
+        assert [
+            m.name
+            for m in get_monsters(
+                session, sort_by="level", sort_order="asc"
+            )
+        ] == ["Goblin Scout", "Skeleton Knight", "Owlbear"]
+
+        # Pagination
+        assert [m.name for m in get_monsters(session, limit=2)] == [
+            "Goblin Scout",
+            "Owlbear",
+        ]
+        assert [
+            m.name for m in get_monsters(session, limit=1, offset=1)
+        ] == ["Owlbear"]
+        assert [m.name for m in get_monsters(session, offset=2)] == [
+            "Skeleton Knight"
+        ]
+
+        # Validation errors
+        with pytest.raises(ValueError, match="Unsupported sort_by"):
+            get_monsters(session, sort_by="invalid_column")
+        with pytest.raises(ValueError, match="Unsupported sort_order"):
+            get_monsters(session, sort_order="sideways")
+        with pytest.raises(ValueError, match="limit must be >= 0"):
+            get_monsters(session, limit=-1)
+        with pytest.raises(ValueError, match="offset must be >= 0"):
+            get_monsters(session, offset=-1)
+
+
+
 

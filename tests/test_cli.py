@@ -171,18 +171,34 @@ def test_monsters_list_queries_db_by_default_and_parses_pdf_with_path_option(
 
     configure_database("sqlite://")
     populate_database(
-        {"monsters": [{"name": "Owlbear", "header": {"cr": "4"}}]},
+        {
+            "monsters": [
+                {
+                    "name": "Owlbear",
+                    "header": {
+                        "cr": "4",
+                        "description": "A ferocious feathered beast.",
+                    },
+                }
+            ]
+        },
         source_name="demo.pdf",
     )
 
     db_result = runner.invoke(app, ["monsters", "list"])
     assert db_result.exit_code == 0
-    assert "Owlbear" in db_result.output
-    assert json.loads(db_result.output) == [
+    assert db_result.output.strip() == "Owlbear: A ferocious feathered beast."
+
+    json_result = runner.invoke(app, ["monsters", "list", "--json"])
+    assert json_result.exit_code == 0
+    assert json.loads(json_result.output) == [
         {
             "abilities": [],
             "defence": {},
-            "header": {"cr": "4"},
+            "header": {
+                "cr": "4",
+                "description": "A ferocious feathered beast.",
+            },
             "name": "Owlbear",
             "offence": {"attacks": []},
             "statistics": {},
@@ -192,7 +208,10 @@ def test_monsters_list_queries_db_by_default_and_parses_pdf_with_path_option(
     assert monster.list_monsters() == [
         {
             "name": "Owlbear",
-            "header": {"cr": "4"},
+            "header": {
+                "cr": "4",
+                "description": "A ferocious feathered beast.",
+            },
             "defence": {},
             "offence": {"attacks": []},
             "statistics": {},
@@ -289,3 +308,129 @@ def test_main_dispatches_cli_arguments(
     assert exc_info.value.code == 0
     captured = capsys.readouterr()
     assert "Goblin" in captured.out
+
+
+def test_monsters_list_cli_filtering_sorting_and_pagination() -> None:
+    """monsters list supports filtering, sorting, pagination, and rejects DB options with --path."""
+
+    import json
+
+    from lastarctoolkit.database import configure_database, populate_database
+
+    configure_database("sqlite://")
+    populate_database(
+        {
+            "monsters": [
+                {
+                    "name": "Goblin Scout",
+                    "header": {
+                        "cr": "1/2",
+                        "size": "Small",
+                        "type": "humanoid",
+                        "alignment": "chaotic evil",
+                        "level": "1",
+                        "description": "A sneaky cave dweller.",
+                    },
+                },
+                {
+                    "name": "Owlbear",
+                    "header": {
+                        "cr": "4",
+                        "size": "Large",
+                        "type": "magical beast",
+                        "alignment": "neutral",
+                        "level": "5",
+                        "description": "A ferocious feathered predator.",
+                    },
+                },
+                {
+                    "name": "Skeleton Knight",
+                    "header": {
+                        "cr": "4",
+                        "size": "Medium",
+                        "type": "undead",
+                        "alignment": "lawful evil",
+                        "level": "4",
+                        "description": "An armoured skeletal warrior.",
+                    },
+                },
+            ]
+        },
+        source_name="demo.pdf",
+    )
+
+    # Default non-JSON output prints name and description
+    default_res = runner.invoke(app, ["monsters", "list", "-q", "feathered"])
+    assert default_res.exit_code == 0
+    assert (
+        default_res.output.strip()
+        == "Owlbear: A ferocious feathered predator."
+    )
+
+    # --query / -q with --json
+    q_res = runner.invoke(
+        app, ["monsters", "list", "-q", "feathered", "--json"]
+    )
+    assert q_res.exit_code == 0
+    assert [m["name"] for m in json.loads(q_res.output)] == ["Owlbear"]
+
+    # Field filters (--name, --cr, --type, --size, --alignment, --level)
+    cr_res = runner.invoke(
+        app, ["monsters", "list", "--cr", "4", "--size", "Medium", "--json"]
+    )
+    assert cr_res.exit_code == 0
+    assert [m["name"] for m in json.loads(cr_res.output)] == ["Skeleton Knight"]
+
+    filter_res = runner.invoke(
+        app,
+        [
+            "monsters",
+            "list",
+            "--name",
+            "goblin",
+            "--type",
+            "humanoid",
+            "--alignment",
+            "evil",
+            "--level",
+            "1",
+            "--json",
+        ],
+    )
+    assert filter_res.exit_code == 0
+    assert [m["name"] for m in json.loads(filter_res.output)] == ["Goblin Scout"]
+
+    # Sorting (--sort-by, --sort-order)
+    sort_res = runner.invoke(
+        app,
+        [
+            "monsters",
+            "list",
+            "--sort-by",
+            "name",
+            "--sort-order",
+            "desc",
+            "--json",
+        ],
+    )
+    assert sort_res.exit_code == 0
+    assert [m["name"] for m in json.loads(sort_res.output)] == [
+        "Skeleton Knight",
+        "Owlbear",
+        "Goblin Scout",
+    ]
+
+    # Pagination (--limit / -l, --offset / -o)
+    page_res = runner.invoke(
+        app, ["monsters", "list", "--limit", "1", "--offset", "1", "--json"]
+    )
+    assert page_res.exit_code == 0
+    assert [m["name"] for m in json.loads(page_res.output)] == ["Owlbear"]
+
+    # Combining --path with DB options exits with error code 1
+    conflict_res = runner.invoke(
+        app, ["monsters", "list", "--path", "demo.pdf", "--query", "goblin"]
+    )
+    assert conflict_res.exit_code == 1
+    assert "cannot be combined with --path" in conflict_res.output
+

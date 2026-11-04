@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models import (
@@ -466,12 +466,116 @@ def get_monster_by_name(
 def get_monsters(
     session: Session,
     source_id: UUID | None = None,
+    *,
+    query: str | None = None,
+    name: str | None = None,
+    cr: str | None = None,
+    monster_type: str | None = None,
+    size: str | None = None,
+    alignment: str | None = None,
+    level: str | None = None,
+    sort_by: str = "id",
+    sort_order: str = "asc",
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> list[Monster]:
-    """Return all :class:`Monster` records (optionally filtered by *source_id*)."""
+    """Return :class:`Monster` records matching the supplied filters.
 
-    stmt = select(Monster).order_by(Monster.id)
+    Parameters mirror the optional CLI arguments for ``monsters list`` and
+    are all optional so existing callers remain compatible.
+
+    Filtering is case-insensitive:
+
+    - ``query`` -- substring match against ``name``, ``monster_type`` and
+      ``description``.
+    - ``name`` -- substring match against ``name``.
+    - ``cr`` -- exact match against ``challenge_rating``.
+    - ``monster_type`` -- substring match against ``monster_type``.
+    - ``size`` -- exact match against ``size``.
+    - ``alignment`` -- substring match against ``alignment``.
+    - ``level`` -- exact match against ``level``.
+    - ``source_id`` -- exact match (existing behaviour).
+
+    Sorting:
+
+    - ``sort_by`` -- one of ``id``, ``name``, ``cr``, ``xp``, ``hp``, ``mp``,
+      ``level``, ``size``, ``type`` or ``alignment`` (omitted JSON/relationship
+      fields are intentionally not sortable as they are not columns).
+    - ``sort_order`` -- ``"asc"`` (default) or ``"desc"``.
+
+    Pagination:
+
+    - ``limit`` -- maximum number of rows to return.
+    - ``offset`` -- number of rows to skip before returning.
+    """
+
+    if sort_order not in ("asc", "desc"):
+        raise ValueError(
+            f"Unsupported sort_order '{sort_order}'. Expected 'asc' or 'desc'."
+        )
+    if limit is not None and limit < 0:
+        raise ValueError(f"limit must be >= 0, got {limit}")
+    if offset is not None and offset < 0:
+        raise ValueError(f"offset must be >= 0, got {offset}")
+
+    _SORT_COLUMNS: dict[str, Any] = {
+        "id": Monster.id,
+        "name": Monster.name,
+        "cr": Monster.challenge_rating,
+        "xp": Monster.experience,
+        "hp": Monster.hit_points,
+        "mp": Monster.magic_points,
+        "level": Monster.level,
+        "size": Monster.size,
+        "type": Monster.monster_type,
+        "alignment": Monster.alignment,
+    }
+    column = _SORT_COLUMNS.get(sort_by)
+    if column is None:
+        raise ValueError(f"Unsupported sort_by '{sort_by}'")
+
+    stmt = select(Monster)
+
     if source_id is not None:
         stmt = stmt.where(Monster.source_id == source_id)
+
+    if query:
+        pattern = f"%{query}%"
+        stmt = stmt.where(
+            or_(
+                Monster.name.ilike(pattern),
+                Monster.monster_type.ilike(pattern),
+                Monster.description.ilike(pattern),
+            )
+        )
+
+    if name:
+        stmt = stmt.where(Monster.name.ilike(f"%{name}%"))
+
+    if cr:
+        stmt = stmt.where(func.lower(Monster.challenge_rating) == cr.lower())
+
+    if monster_type:
+        stmt = stmt.where(Monster.monster_type.ilike(f"%{monster_type}%"))
+
+    if size:
+        stmt = stmt.where(func.lower(Monster.size) == size.lower())
+
+    if alignment:
+        stmt = stmt.where(Monster.alignment.ilike(f"%{alignment}%"))
+
+    if level:
+        stmt = stmt.where(func.lower(Monster.level) == level.lower())
+
+    ordering = column.desc() if sort_order == "desc" else column.asc()
+    stmt = stmt.order_by(ordering, Monster.id.asc())
+
+    if offset is not None:
+        stmt = stmt.offset(offset)
+
+    if limit is not None:
+        stmt = stmt.limit(limit)
+
     return list(session.scalars(stmt).all())
 
 
