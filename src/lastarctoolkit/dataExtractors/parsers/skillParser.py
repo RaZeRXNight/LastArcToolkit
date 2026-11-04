@@ -9,7 +9,6 @@ from lastarctoolkit.dataExtractors.labels.skill import (
     SkillAttributes,
     SkillClasses,
     SkillEmbeddedTableHeadings,
-    SkillFooterLabels,
     SkillHeaderFlags,
     SkillInlineLabels,
     SkillNames,
@@ -58,9 +57,6 @@ class skillParser:
         name.casefold() for name in WeaponSkillNames}
     _header_flags: ClassVar[set[str]] = {
         flag.casefold() for flag in SkillHeaderFlags}
-    _footer_labels: ClassVar[set[str]] = {
-        label.casefold() for label in SkillFooterLabels
-    }
     _inline_labels: ClassVar[set[str]] = {
         label.casefold() for label in SkillInlineLabels
     }

@@ -18,12 +18,6 @@ PerformanceNames = (
     "Vigil’s Overture",
 )
 
-PerformanceCategories = (
-    "Dance",
-    "Instrument",
-    "Oratory",
-)
-
 PerformanceIntroHeadings = (
     "Learning Performances",
     "Performing",

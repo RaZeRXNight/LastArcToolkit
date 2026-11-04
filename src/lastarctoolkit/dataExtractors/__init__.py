@@ -41,14 +41,7 @@ class pdfparser(ABC):
         self.pdfPath = path
         self.doc = pymupdf.open(path)
 
-    def retrieveSection(self, section: str) -> tuple[str, tuple[int, int]]:
-
-        sectionHashMap = self.createSectionHashMap()
-        pages = sectionHashMap[section.lower()]
-
-        return (section, pages)
-
-    def createSectionHashMap(self, minimumLevel=1) -> dict[str, tuple[int, int]]:
+    def createSectionHashMap(self) -> dict[str, tuple[int, int]]:
         sections = self.getSections()
         sectionHashMap = {}
 

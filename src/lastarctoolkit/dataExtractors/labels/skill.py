@@ -52,13 +52,6 @@ SkillHeaderFlags = (
     "Trained Only; Armor Check Penalty",
 )
 
-SkillFooterLabels = (
-    "Additional",
-    "Special",
-    "Time",
-    "Retry",
-)
-
 SkillInlineLabels = (
     "Example",
     "Deep Tracks",

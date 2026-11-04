@@ -158,14 +158,6 @@ class classParser:
             return boundary, ""
         return start, self._join(preamble)
 
-    def _description_before_heading(
-        self, lines: list[str], heading_index: int, name: str
-    ) -> str:
-        """Recover prose placed before a class heading by PDF column order."""
-
-        _, description = self._preamble_before_heading(lines, heading_index, name)
-        return description
-
     @classmethod
     def _is_progression_boundary(cls, line: str) -> bool:
         return (

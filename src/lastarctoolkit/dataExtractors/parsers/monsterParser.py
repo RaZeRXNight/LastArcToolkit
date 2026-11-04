@@ -334,30 +334,6 @@ class BaseMonsterParser(ABC):
                 result[name] = modifier
         return result
 
-    def _parse_statistics_line(
-        self, line: str, statistics: dict[str, Any]
-    ) -> str | None:
-        """Parse attributes, talents, technicks, or skills in the statistics section."""
-
-        match = _STATISTICS_LABEL.match(self._clean_text(line))
-        if not match:
-            return None
-
-        key = re.sub(r"\s+", "_", match.group(1).strip().lower())
-        value = match.group(2).strip()
-        if not value:
-            return None
-
-        if key in {"technicks", "talents", "class_features"}:
-            statistics.setdefault(key, []).extend(
-                self._parse_comma_values(value)
-            )
-        else:
-            statistics.setdefault(key, {}).update(
-                self._parse_stat_pairs(value)
-            )
-        return key
-
     def _parse_ability_line(
         self, line: str, abilities: list[dict[str, str]]
     ) -> None:
