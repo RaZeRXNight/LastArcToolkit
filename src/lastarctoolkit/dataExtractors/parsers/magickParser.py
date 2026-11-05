@@ -12,7 +12,7 @@ from lastarctoolkit.dataExtractors.labels.magick import (
     MagickSpellNames,
     MagickTraitBullets,
 )
-from lastarctoolkit.dataExtractors.parsers.helper import clean_lines, join_lines
+from lastarctoolkit.shared.parser import clean_lines, join_lines
 
 
 class magickParser:

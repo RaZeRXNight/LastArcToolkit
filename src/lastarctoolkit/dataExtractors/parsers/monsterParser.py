@@ -14,7 +14,7 @@ from lastarctoolkit.dataExtractors.labels.monster import (
     SectionNames,
     monsterLeader,
 )
-from lastarctoolkit.dataExtractors.parsers.helper import split_comma_values
+from lastarctoolkit.shared.parser import split_comma_values
 
 # These fields appear in the header alongside the catalogue metadata.  Keep
 # them here because the catalogue currently only records the fields shared by

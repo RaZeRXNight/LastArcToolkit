@@ -10,7 +10,7 @@ from lastarctoolkit.dataExtractors.labels.class_ import (
     ClassSections,
     ClassTraitBullets,
 )
-from lastarctoolkit.dataExtractors.parsers.helper import (
+from lastarctoolkit.shared.parser import (
     join_lines,
     split_comma_values,
 )
