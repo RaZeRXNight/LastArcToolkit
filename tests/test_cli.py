@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from lastarctoolkit import main
 from lastarctoolkit.cli import app
-from lastarctoolkit.cli.commands import database, monster
+from lastarctoolkit.cli.commands import class_, database, monster, race, skill, technick
 
 runner = CliRunner()
 
@@ -53,6 +53,10 @@ def test_root_help_lists_all_subcommands() -> None:
     assert "Open a source PDF and extract all supported game-data" in result.output
     assert "monsters" in result.output
     assert "Retrieve and print monster entries from the source PDF." in result.output
+    assert "races" in result.output
+    assert "classes" in result.output
+    assert "skills" in result.output
+    assert "technicks" in result.output
     assert "database" in result.output
     assert "[DANGEROUS] Drop all tables and reset the local database." in result.output
 
@@ -433,4 +437,194 @@ def test_monsters_list_cli_filtering_sorting_and_pagination() -> None:
     )
     assert conflict_res.exit_code == 1
     assert "cannot be combined with --path" in conflict_res.output
+
+
+def test_races_classes_skills_technicks_cli_commands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """races, classes, skills, and technicks list commands support DB querying, filtering, sorting, pagination, and --path."""
+
+    import json
+
+    from lastarctoolkit.database import configure_database, populate_database
+
+    configure_database("sqlite://")
+    populate_database(
+        {
+            "races": [
+                {
+                    "name": "Dwarven",
+                    "metadata": {"attribute_adjustments": "+2 Vit, -2 Agi"},
+                    "traits": [{"name": "Hardy", "description": "+1 to defences."}],
+                },
+                {
+                    "name": "Hume",
+                    "metadata": {"attribute_adjustments": "+2 Any"},
+                    "traits": [{"name": "Versatile", "description": "Extra skill."}],
+                },
+            ],
+            "classes": [
+                {
+                    "name": "Bard",
+                    "description": "Support allies through song.",
+                    "hit_points": "24+Vit modifier.",
+                    "mana_points": "6+Mnd modifier.",
+                    "initiative": "1d6.",
+                },
+                {
+                    "name": "Warrior",
+                    "description": "Frontline martial fighter.",
+                    "hit_points": "30+Vit modifier.",
+                    "mana_points": "2+Mnd modifier.",
+                    "initiative": "1d8.",
+                },
+            ],
+            "skills": [
+                {
+                    "name": "Acrobatics",
+                    "attribute": "Agi",
+                    "trained_only": False,
+                    "armour_check_penalty": True,
+                    "description": "Keep balance and tumble.",
+                },
+                {
+                    "name": "Spellcraft",
+                    "attribute": "Int",
+                    "trained_only": True,
+                    "armour_check_penalty": False,
+                    "description": "Identify spells and magick.",
+                },
+            ],
+            "technicks": [
+                {
+                    "name": "Cleave",
+                    "description": "Strike an adjacent foe.",
+                    "prerequisites": ["Power Attack"],
+                    "special": "Once per round.",
+                },
+                {
+                    "name": "Power Attack",
+                    "description": "Trade accuracy for melee damage.",
+                    "prerequisites": ["Str 13"],
+                    "special": "Doubled with two-handed weapons.",
+                },
+            ],
+        },
+        source_name="demo.pdf",
+    )
+
+    # --- Races ---
+    races_res = runner.invoke(app, ["races", "list"])
+    assert races_res.exit_code == 0
+    assert "Dwarven: +2 Vit, -2 Agi" in races_res.output
+    assert "Hume: +2 Any" in races_res.output
+
+    races_json = runner.invoke(
+        app,
+        [
+            "races",
+            "list",
+            "--name",
+            "dwar",
+            "--sort-by",
+            "name",
+            "--sort-order",
+            "desc",
+            "--json",
+        ],
+    )
+    assert races_json.exit_code == 0
+    assert [r["name"] for r in json.loads(races_json.output)] == ["Dwarven"]
+
+    monkeypatch.setattr(race, "pdfParserV1", _StubParser)
+    races_pdf = runner.invoke(app, ["races", "list", "--path", "demo.pdf"])
+    assert races_pdf.exit_code == 0
+    assert "Hume" in races_pdf.output
+
+    # --- Classes ---
+    classes_res = runner.invoke(app, ["classes", "list", "-q", "song"])
+    assert classes_res.exit_code == 0
+    assert classes_res.output.strip() == "Bard: Support allies through song."
+
+    classes_json = runner.invoke(
+        app,
+        [
+            "classes",
+            "list",
+            "--hp",
+            "30",
+            "--json",
+        ],
+    )
+    assert classes_json.exit_code == 0
+    assert [c["name"] for c in json.loads(classes_json.output)] == ["Warrior"]
+
+    monkeypatch.setattr(class_, "pdfParserV1", _StubParser)
+    classes_pdf = runner.invoke(app, ["classes", "list", "-p", "demo.pdf"])
+    assert classes_pdf.exit_code == 0
+    assert "Squire" in classes_pdf.output
+
+    # --- Skills ---
+    skills_res = runner.invoke(
+        app, ["skills", "list", "--attribute", "int", "--trained-only"]
+    )
+    assert skills_res.exit_code == 0
+    assert (
+        skills_res.output.strip()
+        == "Spellcraft: Identify spells and magick."
+    )
+
+    skills_acp = runner.invoke(app, ["skills", "list", "--acp", "--json"])
+    assert skills_acp.exit_code == 0
+    assert [s["name"] for s in json.loads(skills_acp.output)] == ["Acrobatics"]
+
+    monkeypatch.setattr(skill, "pdfParserV1", _StubParser)
+    skills_pdf = runner.invoke(app, ["skills", "list", "--path", "demo.pdf"])
+    assert skills_pdf.exit_code == 0
+    assert "Athletics" in skills_pdf.output
+
+    # --- Technicks ---
+    tech_res = runner.invoke(
+        app,
+        [
+            "technicks",
+            "list",
+            "-q",
+            "two-handed",
+            "--json",
+        ],
+    )
+    assert tech_res.exit_code == 0
+    assert [t["name"] for t in json.loads(tech_res.output)] == ["Power Attack"]
+
+    tech_page = runner.invoke(
+        app,
+        [
+            "technicks",
+            "list",
+            "--sort-by",
+            "name",
+            "--sort-order",
+            "desc",
+            "--limit",
+            "1",
+            "--offset",
+            "1",
+            "--json",
+        ],
+    )
+    assert tech_page.exit_code == 0
+    assert [t["name"] for t in json.loads(tech_page.output)] == ["Cleave"]
+
+    monkeypatch.setattr(technick, "pdfParserV1", _StubParser)
+    tech_pdf = runner.invoke(app, ["technicks", "list", "--path", "demo.pdf"])
+    assert tech_pdf.exit_code == 0
+    assert "First Aid" in tech_pdf.output
+
+    conflict = runner.invoke(
+        app, ["skills", "list", "--path", "demo.pdf", "--trained-only"]
+    )
+    assert conflict.exit_code == 1
+    assert "cannot be combined with --path" in conflict.output
+
 

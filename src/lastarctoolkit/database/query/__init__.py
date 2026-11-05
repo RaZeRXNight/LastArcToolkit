@@ -1,6 +1,7 @@
 """Public query helpers for Last Arc Toolkit database models."""
 
 from .class_ import (
+    class_to_dict,
     create_class,
     create_classes,
     get_class_by_id,
@@ -46,6 +47,7 @@ from .race import (
     get_race_by_id,
     get_race_by_name,
     get_races,
+    race_to_dict,
 )
 from .skill import (
     create_skill,
@@ -53,6 +55,7 @@ from .skill import (
     get_skill_by_id,
     get_skill_by_name,
     get_skills,
+    skill_to_dict,
 )
 from .technick import (
     create_technick,
@@ -60,9 +63,11 @@ from .technick import (
     get_technick_by_id,
     get_technick_by_name,
     get_technicks,
+    technick_to_dict,
 )
 
 __all__ = [
+    "class_to_dict",
     "create_class",
     "create_classes",
     "create_equipage",
@@ -95,7 +100,6 @@ __all__ = [
     "get_monster_by_id",
     "get_monster_by_name",
     "get_monsters",
-    "monster_to_dict",
     "get_performance_by_id",
     "get_performance_by_name",
     "get_performances",
@@ -108,4 +112,8 @@ __all__ = [
     "get_technick_by_id",
     "get_technick_by_name",
     "get_technicks",
+    "monster_to_dict",
+    "race_to_dict",
+    "skill_to_dict",
+    "technick_to_dict",
 ]

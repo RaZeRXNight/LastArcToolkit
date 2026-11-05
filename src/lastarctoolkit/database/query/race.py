@@ -10,9 +10,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models import Book, Race, RacialTrait, Technick
-from lastarctoolkit.database.query.monster import (
+from lastarctoolkit.shared.database_query import (
     _get_or_create_book,
     _get_or_create_technick,
+    apply_query_options,
 )
 
 
@@ -78,7 +79,8 @@ def create_race(
         seen_technicks.add(t_name.casefold())
         technicks.append(
             _get_or_create_technick(
-                session, book, t_name, cache=technick_cache)
+                session, book, t_name, cache=technick_cache
+            )
         )
     race.technicks = technicks
 
@@ -122,16 +124,55 @@ def get_race_by_name(
     return session.scalar(stmt)
 
 
+_RACE_SORT_COLUMNS: dict[str, Any] = {
+    "id": Race.id,
+    "name": Race.name,
+}
+
+
 def get_races(
     session: Session,
     source_id: UUID | None = None,
+    *,
+    query: str | None = None,
+    name: str | None = None,
+    sort_by: str = "id",
+    sort_order: str = "asc",
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> list[Race]:
-    """Return all :class:`Race` records (optionally filtered by *source_id*)."""
+    """Return :class:`Race` records matching the supplied filters."""
 
-    stmt = select(Race).order_by(Race.id)
-    if source_id is not None:
-        stmt = stmt.where(Race.source_id == source_id)
+    stmt = apply_query_options(
+        select(Race),
+        Race,
+        source_id=source_id,
+        query=query,
+        search_columns=(Race.name,),
+        ilike_filters=((Race.name, name),),
+        sort_columns=_RACE_SORT_COLUMNS,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
     return list(session.scalars(stmt).all())
+
+
+def race_to_dict(race: Race) -> dict[str, Any]:
+    """Serialize a :class:`Race` model into the parser dictionary schema."""
+
+    result: dict[str, Any] = {
+        "name": race.name,
+        "metadata": dict(race.race_metadata or {}),
+        "traits": [
+            {"name": trait.name, "description": trait.description}
+            for trait in race.traits
+        ],
+    }
+    if race.technicks:
+        result["technicks"] = [t.name for t in race.technicks]
+    return result
 
 
 __all__ = [
@@ -140,4 +181,5 @@ __all__ = [
     "get_race_by_id",
     "get_race_by_name",
     "get_races",
+    "race_to_dict",
 ]

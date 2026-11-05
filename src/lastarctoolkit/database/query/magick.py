@@ -16,7 +16,7 @@ from lastarctoolkit.database.models import (
     MagickDCEffect,
     MagickSchool,
 )
-from lastarctoolkit.database.query.monster import _get_or_create_book
+from lastarctoolkit.shared.database_query import _get_or_create_book
 
 
 def create_magick_school(

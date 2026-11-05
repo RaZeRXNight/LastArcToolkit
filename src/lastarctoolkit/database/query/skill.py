@@ -10,39 +10,16 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models import (
-    BaseClass,
     Book,
     ClassSkill,
     Skill,
     SkillAction,
 )
-from lastarctoolkit.database.query.monster import _get_or_create_book
-
-
-def _get_or_create_base_class(
-    session: Session,
-    book: Book,
-    name: str,
-    cache: dict[str, BaseClass] | None = None,
-) -> BaseClass:
-    key = name.casefold()
-    if cache is not None and key in cache:
-        return cache[key]
-
-    base_class = session.scalar(
-        select(BaseClass).where(
-            BaseClass.source_id == book.uuid,
-            func.lower(BaseClass.name) == key,
-        )
-    )
-    if base_class is None:
-        base_class = BaseClass(source=book, name=name)
-        session.add(base_class)
-        session.flush()
-
-    if cache is not None:
-        cache[key] = base_class
-    return base_class
+from lastarctoolkit.shared.database_query import (
+    _get_or_create_base_class,
+    _get_or_create_book,
+    apply_query_options,
+)
 
 
 def create_skill(
@@ -160,16 +137,81 @@ def get_skill_by_name(
     return session.scalar(stmt)
 
 
+_SKILL_SORT_COLUMNS: dict[str, Any] = {
+    "id": Skill.id,
+    "name": Skill.name,
+    "attribute": Skill.attribute,
+    "trained_only": Skill.trained_only,
+}
+
+
 def get_skills(
     session: Session,
     source_id: UUID | None = None,
+    *,
+    query: str | None = None,
+    name: str | None = None,
+    attribute: str | None = None,
+    trained_only: bool | None = None,
+    armour_check_penalty: bool | None = None,
+    sort_by: str = "id",
+    sort_order: str = "asc",
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> list[Skill]:
-    """Return all :class:`Skill` records (optionally filtered by *source_id*)."""
+    """Return :class:`Skill` records matching the supplied filters."""
 
-    stmt = select(Skill).order_by(Skill.id)
-    if source_id is not None:
-        stmt = stmt.where(Skill.source_id == source_id)
+    stmt = apply_query_options(
+        select(Skill),
+        Skill,
+        source_id=source_id,
+        query=query,
+        search_columns=(
+            Skill.name,
+            Skill.attribute,
+            Skill.description,
+        ),
+        ilike_filters=((Skill.name, name),),
+        exact_filters=((Skill.attribute, attribute),),
+        bool_filters=(
+            (Skill.trained_only, trained_only),
+            (Skill.armour_check_penalty, armour_check_penalty),
+        ),
+        sort_columns=_SKILL_SORT_COLUMNS,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
     return list(session.scalars(stmt).all())
+
+
+def skill_to_dict(skill: Skill) -> dict[str, Any]:
+    """Serialize a :class:`Skill` model into the parser dictionary schema."""
+
+    return {
+        "name": skill.name,
+        "attribute": skill.attribute or "",
+        "trained_only": bool(skill.trained_only),
+        "armour_check_penalty": bool(skill.armour_check_penalty),
+        "classes": [
+            link.base_class.name
+            for link in skill.class_skills
+            if link.base_class is not None
+        ],
+        "description": skill.description or "",
+        "actions": [
+            {
+                "name": action.name,
+                "trained_only": bool(action.trained_only),
+                "description": action.description or "",
+            }
+            for action in skill.actions
+        ],
+        "additional": skill.additional or "",
+        "time": skill.time or "",
+        "retry": skill.retry or "",
+    }
 
 
 __all__ = [
@@ -178,4 +220,5 @@ __all__ = [
     "get_skill_by_id",
     "get_skill_by_name",
     "get_skills",
+    "skill_to_dict",
 ]

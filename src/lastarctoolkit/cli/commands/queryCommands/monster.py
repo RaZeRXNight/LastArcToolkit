@@ -2,16 +2,21 @@
 Commands for retrieving monster entries from the database or a source PDF.
 """
 
-import json
+from __future__ import annotations
+
 from enum import Enum
-from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 
-from lastarctoolkit.database import get_session, init_db
 from lastarctoolkit.database.query.monster import get_monsters, monster_to_dict
 from lastarctoolkit.dataExtractors import pdfParserV1
+from lastarctoolkit.shared.cli_query_commands import (
+    PathOption,
+    SortOrder,
+    SortOrderOption,
+    execute_query_command,
+)
 
 
 class MonsterSortField(str, Enum):
@@ -29,13 +34,6 @@ class MonsterSortField(str, Enum):
     alignment = "alignment"
 
 
-class SortOrder(str, Enum):
-    """Sort order for the ``monsters list`` command."""
-
-    asc = "asc"
-    desc = "desc"
-
-
 monsters_app = typer.Typer(
     name="monsters",
     help="Retrieve and print monster entries from the source PDF.",
@@ -45,14 +43,7 @@ monsters_app = typer.Typer(
 
 @monsters_app.command("list")
 def list_monsters(
-    path: Annotated[
-        Path | None,
-        typer.Option(
-            "--path",
-            "-p",
-            help=("Path to the source PDF. If omitted, queries the local database."),
-        ),
-    ] = None,
+    path: PathOption = None,
     query: Annotated[
         str | None,
         typer.Option(
@@ -117,13 +108,7 @@ def list_monsters(
             help="Column to sort results by.",
         ),
     ] = MonsterSortField.id,
-    sort_order: Annotated[
-        SortOrder,
-        typer.Option(
-            "--sort-order",
-            help="Sort order: ascending or descending.",
-        ),
-    ] = SortOrder.asc,
+    sort_order: SortOrderOption = SortOrder.asc,
     limit: Annotated[
         int | None,
         typer.Option(
@@ -166,71 +151,34 @@ def list_monsters(
     ``--limit`` and ``--offset``) cannot be combined with ``--path``.
     """
 
-    db_options_provided = any(
-        [
-            query is not None,
-            name_filters is not None,
-            cr is not None,
-            monster_type is not None,
-            size is not None,
-            alignment is not None,
-            mlevel is not None,
-            sort_by != MonsterSortField.id,
-            sort_order != SortOrder.asc,
-            limit is not None,
-            offset is not None,
-        ]
+    return execute_query_command(
+        command_name="monsters list",
+        path=path,
+        as_json=as_json,
+        pdf_extractor=lambda parser: parser.parseMonsters(),
+        db_query=get_monsters,
+        serializer=monster_to_dict,
+        filters={
+            "query": query,
+            "name": name_filters,
+            "cr": cr,
+            "monster_type": monster_type,
+            "size": size,
+            "alignment": alignment,
+            "level": mlevel,
+        },
+        sort_by=sort_by.value,
+        default_sort=MonsterSortField.id.value,
+        sort_order=sort_order.value,
+        limit=limit,
+        offset=offset,
+        pdf_parser_cls=pdfParserV1,
     )
 
-    try:
-        if path:
-            if db_options_provided:
-                raise ValueError(
-                    "Querying, sorting, and pagination options are only "
-                    "supported when querying the database "
-                    "(cannot be combined with --path)."
-                )
-            parser = pdfParserV1(str(path))
-            monsters = parser.parseMonsters()
-        else:
-            init_db()
-            with get_session() as session:
-                monsters = [
-                    monster_to_dict(monster)
-                    for monster in get_monsters(
-                        session,
-                        query=query,
-                        name=name_filters,
-                        cr=cr,
-                        monster_type=monster_type,
-                        size=size,
-                        alignment=alignment,
-                        level=mlevel,
-                        sort_by=sort_by.value,
-                        sort_order=sort_order.value,
-                        limit=limit,
-                        offset=offset,
-                    )
-                ]
-    except Exception as exc:
-        typer.echo(f"Error running 'monsters list': {exc}")
-        raise typer.Exit(code=1) from exc
 
-    if as_json:
-        pretty_json = json.dumps(monsters, indent=4, sort_keys=True)
-        typer.echo(pretty_json)
-    else:
-        for entry in monsters:
-            name = entry.get("name", "")
-            header = entry.get("header") or {}
-            description = (
-                header.get("description")
-                if isinstance(header, dict) and "description" in header
-                else entry.get("description")
-            )
-            if description:
-                typer.echo(f"{name}: {description}")
-            else:
-                typer.echo(str(name))
-
-    return monsters
+__all__ = [
+    "MonsterSortField",
+    "SortOrder",
+    "list_monsters",
+    "monsters_app",
+]

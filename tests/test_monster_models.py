@@ -855,5 +855,126 @@ def test_get_monsters_filtering_sorting_and_pagination() -> None:
             get_monsters(session, offset=-1)
 
 
+def test_race_class_skill_technick_serializers_and_filters() -> None:
+    """race_to_dict, class_to_dict, skill_to_dict, and technick_to_dict round-trip parsed records."""
+
+    from lastarctoolkit.database import (
+        configure_database,
+        get_session,
+        init_db,
+        populate_database,
+    )
+    from lastarctoolkit.database.query import (
+        class_to_dict,
+        get_classes,
+        get_races,
+        get_skills,
+        get_technicks,
+        race_to_dict,
+        skill_to_dict,
+        technick_to_dict,
+    )
+
+    test_engine = configure_database("sqlite://")
+    init_db(test_engine)
+
+    race_data = {
+        "name": "Dwarven",
+        "metadata": {"attribute_adjustments": "+2 Vit, -2 Agi"},
+        "traits": [
+            {"name": "Hardy", "description": "+1 to all defences."},
+        ],
+        "technicks": ["Power Attack"],
+    }
+    class_data = {
+        "name": "Bard",
+        "description": "Support allies through song.",
+        "progression": [
+            {"level": 1, "features": ["Defence Bonuses", "Starting Technicks"]}
+        ],
+        "class_skills": {
+            "trained": "6+Int modifier",
+            "skills": ["Acrobatics"],
+        },
+        "hit_points": "24+Vit modifier.",
+        "mana_points": "6+Mnd modifier.",
+        "defence_bonuses": "+2 Ref and +1 Will.",
+        "initiative": "1d6.",
+        "starting_technicks": ["Bardic Study"],
+        "talent_trees": [
+            {
+                "name": "Academic",
+                "description": "Learned scholars.",
+                "talents": [
+                    {
+                        "name": "Educated",
+                        "description": "Roll Lore untrained.",
+                        "prerequisites": ["Int 13"],
+                    }
+                ],
+            }
+        ],
+        "bonus_technicks": ["Power Attack"],
+        "starting_gold": "750 gold pieces.",
+    }
+    skill_data = {
+        "name": "Acrobatics",
+        "attribute": "Agi",
+        "trained_only": False,
+        "armour_check_penalty": True,
+        "classes": ["Bard"],
+        "description": "Keep balance and tumble.",
+        "actions": [
+            {
+                "name": "Balance",
+                "trained_only": False,
+                "description": "Cross narrow surfaces.",
+            }
+        ],
+        "additional": "Cannot Take 10.",
+        "time": "Part of movement.",
+        "retry": "None",
+    }
+    technick_data = {
+        "name": "Power Attack",
+        "description": "Trade accuracy for melee damage.",
+        "prerequisites": ["Strength 13"],
+        "special": "Doubled with two-handed weapons.",
+    }
+
+    populate_database(
+        {
+            "races": [race_data],
+            "classes": [class_data],
+            "skills": [skill_data],
+            "technicks": [technick_data],
+        },
+        source_name="Demo Source",
+    )
+
+    with get_session() as session:
+        races = get_races(session, name="dwar")
+        assert len(races) == 1
+        assert race_to_dict(races[0]) == race_data
+
+        classes = get_classes(session, query="song")
+        assert len(classes) == 1
+        assert class_to_dict(classes[0]) == class_data
+
+        skills = get_skills(
+            session,
+            attribute="agi",
+            trained_only=False,
+            armour_check_penalty=True,
+        )
+        assert len(skills) == 1
+        assert skill_to_dict(skills[0]) == skill_data
+
+        technicks = get_technicks(session, query="melee")
+        assert len(technicks) == 1
+        assert technick_to_dict(technicks[0]) == technick_data
+
+
+
 
 

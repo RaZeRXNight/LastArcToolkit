@@ -10,7 +10,10 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models import Book, Technick
-from lastarctoolkit.database.query.monster import _get_or_create_book
+from lastarctoolkit.shared.database_query import (
+    _get_or_create_book,
+    apply_query_options,
+)
 
 
 def create_technick(
@@ -85,16 +88,54 @@ def get_technick_by_name(
     return session.scalar(stmt)
 
 
+_TECHNICK_SORT_COLUMNS: dict[str, Any] = {
+    "id": Technick.id,
+    "name": Technick.name,
+}
+
+
 def get_technicks(
     session: Session,
     source_id: UUID | None = None,
+    *,
+    query: str | None = None,
+    name: str | None = None,
+    sort_by: str = "id",
+    sort_order: str = "asc",
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> list[Technick]:
-    """Return all :class:`Technick` records (optionally filtered by *source_id*)."""
+    """Return :class:`Technick` records matching the supplied filters."""
 
-    stmt = select(Technick).order_by(Technick.id)
-    if source_id is not None:
-        stmt = stmt.where(Technick.source_id == source_id)
+    stmt = apply_query_options(
+        select(Technick),
+        Technick,
+        source_id=source_id,
+        query=query,
+        search_columns=(
+            Technick.name,
+            Technick.description,
+            Technick.special,
+        ),
+        ilike_filters=((Technick.name, name),),
+        sort_columns=_TECHNICK_SORT_COLUMNS,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
     return list(session.scalars(stmt).all())
+
+
+def technick_to_dict(technick: Technick) -> dict[str, Any]:
+    """Serialize a :class:`Technick` model into the parser dictionary schema."""
+
+    return {
+        "name": technick.name,
+        "description": technick.description or "",
+        "prerequisites": list(technick.prerequisites or []),
+        "special": technick.special or "",
+    }
 
 
 __all__ = [
@@ -103,4 +144,5 @@ __all__ = [
     "get_technick_by_id",
     "get_technick_by_name",
     "get_technicks",
+    "technick_to_dict",
 ]

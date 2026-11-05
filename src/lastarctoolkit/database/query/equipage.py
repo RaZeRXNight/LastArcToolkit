@@ -15,7 +15,10 @@ from lastarctoolkit.database.models import (
     Magick,
     MagickEquipage,
 )
-from lastarctoolkit.database.query.monster import _get_or_create_book
+from lastarctoolkit.shared.database_query import (
+    _get_or_create_book,
+    _get_or_create_magick,
+)
 
 _COMMON_EQUIPAGE_KEYS = frozenset(
     {
@@ -34,30 +37,7 @@ _COMMON_EQUIPAGE_KEYS = frozenset(
 )
 
 
-def _resolve_magick(
-    session: Session,
-    book: Book,
-    name: str,
-    cache: dict[str, Magick] | None = None,
-) -> Magick:
-    key = name.casefold()
-    if cache is not None and key in cache:
-        return cache[key]
-
-    magick = session.scalar(
-        select(Magick).where(
-            Magick.source_id == book.uuid,
-            func.lower(Magick.name) == key,
-        )
-    )
-    if magick is None:
-        magick = Magick(source=book, name=name)
-        session.add(magick)
-        session.flush()
-
-    if cache is not None:
-        cache[key] = magick
-    return magick
+_resolve_magick = _get_or_create_magick
 
 
 def create_equipage_item(
