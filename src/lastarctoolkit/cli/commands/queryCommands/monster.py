@@ -23,7 +23,7 @@ class MonsterSortField(str, Enum):
     """Columns supporting sorting for the ``monsters list`` command."""
 
     id = "id"
-    name = "name"
+    SortName = "name"
     cr = "cr"
     xp = "xp"
     hp = "hp"
@@ -67,7 +67,7 @@ def list_monsters(
         str | None,
         typer.Option(
             "--cr",
-            help="Case-insensitive exact match on challenge rating (e.g. '4').",
+            help="Case-insensitive exact match on challenge rating (e.g. '4')",
         ),
     ] = None,
     monster_type: Annotated[

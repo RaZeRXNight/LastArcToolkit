@@ -21,7 +21,7 @@ class SkillSortField(str, Enum):
     """Columns supporting sorting for the ``skills list`` command."""
 
     id = "id"
-    name = "name"
+    SortName = "name"
     attribute = "attribute"
     trained_only = "trained_only"
 

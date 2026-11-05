@@ -21,7 +21,7 @@ class RaceSortField(str, Enum):
     """Columns supporting sorting for the ``races list`` command."""
 
     id = "id"
-    name = "name"
+    SortName = "name"
 
 
 races_app = typer.Typer(

@@ -1,4 +1,6 @@
-"""Commands for retrieving technick entries from the database or a source PDF."""
+"""
+Commands for retrieving technick entries from the database or a source PDF.
+"""
 
 from __future__ import annotations
 
@@ -24,7 +26,7 @@ class TechnickSortField(str, Enum):
     """Columns supporting sorting for the ``technicks list`` command."""
 
     id = "id"
-    name = "name"
+    SortName = "name"
 
 
 technicks_app = typer.Typer(
@@ -94,7 +96,9 @@ def list_technicks(
         ),
     ] = False,
 ) -> list[dict[str, Any]]:
-    """Retrieve and print technick entries from the database or a source PDF."""
+    """
+    Retrieve and print technick entries from the database or a source PDF.
+    """
 
     return execute_query_command(
         command_name="technicks list",

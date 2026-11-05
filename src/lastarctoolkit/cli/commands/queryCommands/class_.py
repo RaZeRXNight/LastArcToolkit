@@ -1,4 +1,6 @@
-"""Commands for retrieving base class entries from the database or a source PDF."""
+"""
+Commands for retrieving base class entries from the database or a source PDF.
+"""
 
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ class ClassSortField(str, Enum):
     """Columns supporting sorting for the ``classes list`` command."""
 
     id = "id"
-    name = "name"
+    SortName = "name"
     hit_points = "hit_points"
     mana_points = "mana_points"
     initiative = "initiative"
@@ -43,8 +45,7 @@ def list_classes(
             "--query",
             "-q",
             help=(
-                "Case-insensitive substring search across class name "
-                "and description."
+                "Case-insensitive substring search across class name and description."
             ),
         ),
     ] = None,
@@ -110,7 +111,9 @@ def list_classes(
         ),
     ] = False,
 ) -> list[dict[str, Any]]:
-    """Retrieve and print base class entries from the database or a source PDF."""
+    """
+    Retrieve and print base class entries from the database or a source PDF.
+    """
 
     return execute_query_command(
         command_name="classes list",
