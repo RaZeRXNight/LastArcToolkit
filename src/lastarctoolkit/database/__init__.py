@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy import Engine, create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from lastarctoolkit.database.models import Base, Book
 
@@ -17,7 +18,17 @@ DEFAULT_DATABASE_URL = os.environ.get(
     "LASTARC_DATABASE_URL", "sqlite:///lastarctoolkit.db"
 )
 
-engine: Engine = create_engine(DEFAULT_DATABASE_URL)
+
+def _build_engine(url: str) -> Engine:
+    kwargs: dict[str, Any] = {}
+    if url.startswith("sqlite"):
+        kwargs["connect_args"] = {"check_same_thread": False}
+        if url in {"sqlite://", "sqlite:///:memory:"}:
+            kwargs["poolclass"] = StaticPool
+    return create_engine(url, **kwargs)
+
+
+engine: Engine = _build_engine(DEFAULT_DATABASE_URL)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
@@ -25,7 +36,7 @@ def configure_database(url: str = DEFAULT_DATABASE_URL) -> Engine:
     """Configure the module-level SQLAlchemy engine and session factory."""
 
     global engine, SessionLocal
-    engine = create_engine(url)
+    engine = _build_engine(url)
     SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
     return engine
 

@@ -60,6 +60,7 @@ def test_root_help_lists_all_subcommands() -> None:
     assert "Retrieve and print game entries from the database or a source PDF." in result.output
     assert "database" in result.output
     assert "[DANGEROUS] Drop all tables and reset the local database." in result.output
+    assert "web" in result.output
 
 
 def test_no_args_displays_help() -> None:
@@ -93,6 +94,11 @@ def test_subcommand_help_outputs() -> None:
     database_help = runner.invoke(app, ["database", "reset", "--help"])
     assert database_help.exit_code == 0
     assert "[DANGEROUS] Drop all tables and reset the local database." in database_help.output
+
+    web_help = runner.invoke(app, ["web", "--help"])
+    assert web_help.exit_code == 0
+    assert "dev" in web_help.output
+    assert "run" in web_help.output
 
 
 def test_parse_populate_command_runs_all_section_parsers(
