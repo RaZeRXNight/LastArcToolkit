@@ -647,13 +647,13 @@ def test_all_entity_queries_and_populate_database() -> None:
     book = populate_database(parsed_payload, source_name="Demo Source")
 
     with get_session() as session:
-        race = get_race_by_name(session, "Dwarven", source_id=book.uuid)
+        race = get_race_by_name(session, "dwarven", source_id=book.uuid)
         assert race is not None
         assert get_race_by_id(session, race.id) == race
         assert len(get_races(session, source_id=book.uuid)) == 1
         assert [t.name for t in race.traits] == ["Hardy", "Known Languages"]
 
-        bard = get_class_by_name(session, "Bard", source_id=book.uuid)
+        bard = get_class_by_name(session, "bard", source_id=book.uuid)
         assert bard is not None
         assert get_class_by_id(session, bard.id) == bard
         assert len(get_classes(session, source_id=book.uuid)) == 1
@@ -663,21 +663,21 @@ def test_all_entity_queries_and_populate_database() -> None:
         ]
         assert bard.talent_trees[0].talents[0].name == "Educated"
 
-        skill = get_skill_by_name(session, "Acrobatics", source_id=book.uuid)
+        skill = get_skill_by_name(session, "acrobatics", source_id=book.uuid)
         assert skill is not None
         assert get_skill_by_id(session, skill.id) == skill
         assert len(get_skills(session, source_id=book.uuid)) == 1
         assert [a.name for a in skill.actions] == ["Balance"]
 
         tech = get_technick_by_name(
-            session, "Power Attack", source_id=book.uuid
+            session, "power attack", source_id=book.uuid
         )
         assert tech is not None
         assert get_technick_by_id(session, tech.id) == tech
         assert len(get_technicks(session, source_id=book.uuid)) == 2
         assert tech.prerequisites == ["Strength 13"]
 
-        spell = get_magick_by_name(session, "Boulder", source_id=book.uuid)
+        spell = get_magick_by_name(session, "boulder", source_id=book.uuid)
         assert spell is not None
         assert get_magick_by_id(session, spell.id) == spell
         assert len(get_magicks(session, source_id=book.uuid)) == 1
@@ -686,7 +686,7 @@ def test_all_entity_queries_and_populate_database() -> None:
         assert spell.dc_effects[0].dc == 15
 
         perf = get_performance_by_name(
-            session, "Savage Scherzo", source_id=book.uuid
+            session, "savage scherzo", source_id=book.uuid
         )
         assert perf is not None
         assert get_performance_by_id(session, perf.id) == perf
@@ -694,7 +694,7 @@ def test_all_entity_queries_and_populate_database() -> None:
         assert perf.dc_effects[0].dc == 20
 
         axe = get_equipage_by_name(
-            session, "Battleaxe", source_id=book.uuid, category="Axes"
+            session, "battleaxe", source_id=book.uuid, category="Axes"
         )
         assert axe is not None
         assert get_equipage_by_id(session, axe.id) == axe
@@ -708,7 +708,7 @@ def test_all_entity_queries_and_populate_database() -> None:
         assert [m.name for m in axe.magicks] == ["Boulder"]
 
         goblin = get_monster_by_name(
-            session, "Goblin Chanter", source_id=book.uuid
+            session, "goblin chanter", source_id=book.uuid
         )
         assert goblin is not None
         assert goblin.skill_links[0].skill.id == skill.id

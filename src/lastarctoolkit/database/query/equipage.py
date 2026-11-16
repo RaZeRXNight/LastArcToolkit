@@ -207,7 +207,7 @@ def get_equipage_by_name(
 ) -> Equipage | None:
     """Return the :class:`Equipage` matching *name* (optionally scoped to *source_id* and *category*)."""
 
-    stmt = select(Equipage).where(Equipage.name == name)
+    stmt = select(Equipage).where(func.lower(Equipage.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Equipage.source_id == source_id)
     if category is not None:

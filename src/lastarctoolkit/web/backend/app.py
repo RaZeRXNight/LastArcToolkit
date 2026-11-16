@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
@@ -11,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from lastarctoolkit.database import init_db
 from lastarctoolkit.shared.database_query import (
     get_element_query_registry,
     query_elements,
@@ -85,10 +88,16 @@ def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
         else DEFAULT_FRONTEND_DIST_DIR
     )
 
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        init_db()
+        yield
+
     fastapi_app = FastAPI(
         title="Last Arc Toolkit API",
         version="0.1.0",
         description="Compendium query API and web server for Last Arc Toolkit.",
+        lifespan=lifespan,
     )
 
     fastapi_app.add_middleware(
@@ -332,7 +341,7 @@ def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
                 candidate = (dist_dir / full_path).resolve()
                 if (
                     candidate.is_file()
-                    and dist_dir.resolve() in candidate.parents
+                    and candidate.is_relative_to(dist_dir.resolve())
                 ):
                     return FileResponse(candidate)
 

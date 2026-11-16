@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models import (
@@ -57,7 +57,7 @@ def _get_or_create_ability(
     ability = session.scalar(
         select(Ability).where(
             Ability.source_id == book.uuid,
-            Ability.name == name,
+            func.lower(Ability.name) == key,
         )
     )
     if ability is None:
@@ -86,7 +86,7 @@ def _get_or_create_behavior(
     behavior = session.scalar(
         select(Behavior).where(
             Behavior.source_id == book.uuid,
-            Behavior.name == name,
+            func.lower(Behavior.name) == key,
         )
     )
     if behavior is None:
@@ -141,12 +141,14 @@ def create_monster(
     monster = session.scalar(
         select(Monster).where(
             Monster.source_id == book.uuid,
-            Monster.name == name,
+            func.lower(Monster.name) == name.casefold(),
         )
     )
     if monster is None:
         monster = Monster(source=book, name=name)
         session.add(monster)
+    else:
+        monster.name = name
 
     monster.challenge_rating = header.get("cr", data.get("cr"))
     monster.experience = header.get("xp", data.get("xp"))
@@ -372,7 +374,7 @@ def get_monster_by_name(
 ) -> Monster | None:
     """Return the :class:`Monster` matching *name* (optionally scoped to *source_id*)."""
 
-    stmt = select(Monster).where(Monster.name == name)
+    stmt = select(Monster).where(func.lower(Monster.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Monster.source_id == source_id)
     return session.scalar(stmt)

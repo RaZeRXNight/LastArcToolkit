@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping
 from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any
+from uuid import UUID
 
 import typer
 
@@ -143,6 +144,13 @@ def query_command(
             "--name",
             "-n",
             help="Case-insensitive substring match on element name.",
+        ),
+    ] = None,
+    source_id: Annotated[
+        UUID | None,
+        typer.Option(
+            "--source-id",
+            help="Filter by source Book UUID.",
         ),
     ] = None,
     cr: Annotated[
@@ -337,6 +345,7 @@ def query_command(
         filters={
             "query": query,
             "name": name_filters,
+            "source_id": source_id,
             "cr": cr,
             "monster_type": monster_type,
             "size": size,

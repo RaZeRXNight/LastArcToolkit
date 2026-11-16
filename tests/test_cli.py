@@ -351,7 +351,7 @@ def test_query_monsters_filtering_sorting_and_pagination() -> None:
     from lastarctoolkit.database import configure_database, populate_database
 
     configure_database("sqlite://")
-    populate_database(
+    book = populate_database(
         {
             "monsters": [
                 {
@@ -453,9 +453,20 @@ def test_query_monsters_filtering_sorting_and_pagination() -> None:
         "Goblin Scout",
     ]
 
-    # Pagination (--limit / -l, --offset / -o)
+    # Pagination (--limit / -l, --offset / -o) and --source-id
     page_res = runner.invoke(
-        app, ["query", "monsters", "--limit", "1", "--offset", "1", "--json"]
+        app,
+        [
+            "query",
+            "monsters",
+            "--source-id",
+            str(book.uuid),
+            "--limit",
+            "1",
+            "--offset",
+            "1",
+            "--json",
+        ],
     )
     assert page_res.exit_code == 0
     assert [m["name"] for m in json.loads(page_res.output)] == ["Owlbear"]

@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models import Book, Race, RacialTrait, Technick
@@ -35,12 +35,14 @@ def create_race(
     race = session.scalar(
         select(Race).where(
             Race.source_id == book.uuid,
-            Race.name == name,
+            func.lower(Race.name) == name.casefold(),
         )
     )
     if race is None:
         race = Race(source=book, name=name)
         session.add(race)
+    else:
+        race.name = name
 
     metadata = data.get("metadata") or data.get("race_metadata") or {}
     race.race_metadata = dict(metadata) if isinstance(metadata, dict) else {}
@@ -125,7 +127,7 @@ def get_race_by_name(
 ) -> Race | None:
     """Return the :class:`Race` matching *name* (optionally scoped to *source_id*)."""
 
-    stmt = select(Race).where(Race.name == name)
+    stmt = select(Race).where(func.lower(Race.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Race.source_id == source_id)
     return session.scalar(stmt)

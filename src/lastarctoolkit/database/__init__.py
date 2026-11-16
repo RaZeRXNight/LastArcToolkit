@@ -30,6 +30,7 @@ def _build_engine(url: str) -> Engine:
 
 engine: Engine = _build_engine(DEFAULT_DATABASE_URL)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+_initialized_engines: set[int] = set()
 
 
 def configure_database(url: str = DEFAULT_DATABASE_URL) -> Engine:
@@ -41,11 +42,14 @@ def configure_database(url: str = DEFAULT_DATABASE_URL) -> Engine:
     return engine
 
 
-def init_db(target_engine: Engine | None = None) -> Engine:
+def init_db(target_engine: Engine | None = None, *, force: bool = False) -> Engine:
     """Create all declared database tables on *target_engine* (or the default engine)."""
 
     active_engine = target_engine or engine
-    Base.metadata.create_all(active_engine)
+    engine_id = id(active_engine)
+    if force or engine_id not in _initialized_engines:
+        Base.metadata.create_all(active_engine)
+        _initialized_engines.add(engine_id)
     return active_engine
 
 
@@ -55,6 +59,7 @@ def reset_database(target_engine: Engine | None = None) -> Engine:
     active_engine = target_engine or engine
     Base.metadata.drop_all(active_engine)
     Base.metadata.create_all(active_engine)
+    _initialized_engines.add(id(active_engine))
     return active_engine
 
 
