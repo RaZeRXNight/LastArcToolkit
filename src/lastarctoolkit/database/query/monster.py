@@ -19,16 +19,21 @@ from lastarctoolkit.database.models import (
     Performance,
     Technick,
 )
-from lastarctoolkit.shared.database_query import (
-    _get_or_create_ability,
-    _get_or_create_behavior,
-    _get_or_create_book,
-    _get_or_create_magick,
-    _get_or_create_performance,
-    _get_or_create_skill,
-    _get_or_create_technick,
-    apply_query_options,
+from lastarctoolkit.database.query.book import get_or_create_book
+from lastarctoolkit.database.query.magick import (
+    create_magick,
+    get_magick_by_name,
 )
+from lastarctoolkit.database.query.performance import (
+    create_performance,
+    get_performance_by_name,
+)
+from lastarctoolkit.database.query.skill import create_skill, get_skill_by_name
+from lastarctoolkit.database.query.technick import (
+    create_technick,
+    get_technick_by_name,
+)
+from lastarctoolkit.shared.database_query import apply_query_options
 
 _KNOWN_DEFENCE_KEYS = frozenset(
     {"ref", "fort", "will", "dr", "immunity", "immunities", "weakness", "weaknesses"}
@@ -36,6 +41,62 @@ _KNOWN_DEFENCE_KEYS = frozenset(
 _KNOWN_OFFENCE_KEYS = frozenset(
     {"attacks", "space", "reach", "spells", "performances"}
 )
+
+
+def _get_or_create_ability(
+    session: Session,
+    book: Book,
+    name: str,
+    description: str,
+    cache: dict[str, Ability] | None = None,
+) -> Ability:
+    key = name.casefold()
+    if cache is not None and key in cache:
+        return cache[key]
+
+    ability = session.scalar(
+        select(Ability).where(
+            Ability.source_id == book.uuid,
+            Ability.name == name,
+        )
+    )
+    if ability is None:
+        ability = Ability(source=book, name=name, description=description)
+        session.add(ability)
+        session.flush()
+    elif description and not ability.description:
+        ability.description = description
+
+    if cache is not None:
+        cache[key] = ability
+    return ability
+
+
+def _get_or_create_behavior(
+    session: Session,
+    book: Book,
+    name: str,
+    description: str = "",
+    cache: dict[str, Behavior] | None = None,
+) -> Behavior:
+    key = name.casefold()
+    if cache is not None and key in cache:
+        return cache[key]
+
+    behavior = session.scalar(
+        select(Behavior).where(
+            Behavior.source_id == book.uuid,
+            Behavior.name == name,
+        )
+    )
+    if behavior is None:
+        behavior = Behavior(source=book, name=name, description=description)
+        session.add(behavior)
+        session.flush()
+
+    if cache is not None:
+        cache[key] = behavior
+    return behavior
 
 
 def create_monster(
@@ -47,7 +108,7 @@ def create_monster(
 ) -> Monster:
     """Create or update a :class:`Monster` record from a parsed monster dict."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     name = str(data.get("name", "")).strip()
     if not name:
         raise ValueError("Monster data must include a non-empty 'name'.")
@@ -165,11 +226,17 @@ def create_monster(
         if not t_name or t_name.casefold() in seen_technicks:
             continue
         seen_technicks.add(t_name.casefold())
-        technicks.append(
-            _get_or_create_technick(
-                session, book, t_name, cache=technick_cache
-            )
+        t_key = t_name.casefold()
+        technick = (
+            technick_cache.get(t_key) if technick_cache is not None else None
         )
+        if technick is None:
+            technick = get_technick_by_name(
+                session, t_name, source_id=book.uuid
+            ) or create_technick(session, book, {"name": t_name})
+            if technick_cache is not None:
+                technick_cache[t_key] = technick
+        technicks.append(technick)
     monster.technicks = technicks
 
     raw_magicks = (
@@ -192,11 +259,17 @@ def create_monster(
             if not m_name or m_name.casefold() in seen_magicks:
                 continue
             seen_magicks.add(m_name.casefold())
-            magicks.append(
-                _get_or_create_magick(
-                    session, book, m_name, cache=magick_cache
-                )
+            m_key = m_name.casefold()
+            magick = (
+                magick_cache.get(m_key) if magick_cache is not None else None
             )
+            if magick is None:
+                magick = get_magick_by_name(
+                    session, m_name, source_id=book.uuid
+                ) or create_magick(session, book, {"name": m_name})
+                if magick_cache is not None:
+                    magick_cache[m_key] = magick
+            magicks.append(magick)
         monster.magicks = magicks
 
     raw_performances = (
@@ -217,11 +290,19 @@ def create_monster(
             if not p_name or p_name.casefold() in seen_performances:
                 continue
             seen_performances.add(p_name.casefold())
-            performances.append(
-                _get_or_create_performance(
-                    session, book, p_name, cache=performance_cache
-                )
+            p_key = p_name.casefold()
+            performance = (
+                performance_cache.get(p_key)
+                if performance_cache is not None
+                else None
             )
+            if performance is None:
+                performance = get_performance_by_name(
+                    session, p_name, source_id=book.uuid
+                ) or create_performance(session, book, {"name": p_name})
+                if performance_cache is not None:
+                    performance_cache[p_key] = performance
+            performances.append(performance)
         monster.performances = performances
 
     raw_skills = statistics.get("skills") or {}
@@ -234,9 +315,14 @@ def create_monster(
             if not clean_name or clean_name.casefold() in seen_skills:
                 continue
             seen_skills.add(clean_name.casefold())
-            skill = _get_or_create_skill(
-                session, book, clean_name, cache=skill_cache
-            )
+            s_key = clean_name.casefold()
+            skill = skill_cache.get(s_key) if skill_cache is not None else None
+            if skill is None:
+                skill = get_skill_by_name(
+                    session, clean_name, source_id=book.uuid
+                ) or create_skill(session, book, {"name": clean_name})
+                if skill_cache is not None:
+                    skill_cache[s_key] = skill
             monster.skill_links.append(
                 MonsterSkill(
                     source=book,
@@ -256,7 +342,7 @@ def create_monsters(
 ) -> list[Monster]:
     """Persist an iterable of parsed monster dicts for *source*."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     caches: dict[str, dict[str, Any]] = {
         "abilities": {},
         "behaviors": {},

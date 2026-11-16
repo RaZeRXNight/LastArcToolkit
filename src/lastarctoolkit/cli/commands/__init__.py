@@ -1,30 +1,13 @@
 """Command sub-applications for :mod:`lastarctoolkit.cli`."""
 
+from . import database, query
 from .database import database_app, parse_app
-from .queryCommands import (
-    class_,
-    classes_app,
-    monster,
-    monsters_app,
-    race,
-    races_app,
-    skill,
-    skills_app,
-    technick,
-    technicks_app,
-)
+from .query import query_command
 
 __all__ = [
-    "class_",
-    "classes_app",
+    "database",
     "database_app",
-    "monster",
-    "monsters_app",
     "parse_app",
-    "race",
-    "races_app",
-    "skill",
-    "skills_app",
-    "technick",
-    "technicks_app",
+    "query",
+    "query_command",
 ]

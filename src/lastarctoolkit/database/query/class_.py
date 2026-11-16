@@ -17,16 +17,50 @@ from lastarctoolkit.database.models import (
     ClassTalent,
     ClassTalentTree,
     ClassTechnick,
+    Skill,
+    Technick,
 )
-from lastarctoolkit.shared.database_query import (
-    _get_or_create_book,
-    _get_or_create_skill,
-    _get_or_create_technick,
-    apply_query_options,
+from lastarctoolkit.database.query.book import get_or_create_book
+from lastarctoolkit.database.query.skill import create_skill, get_skill_by_name
+from lastarctoolkit.database.query.technick import (
+    create_technick,
+    get_technick_by_name,
 )
+from lastarctoolkit.shared.database_query import apply_query_options
 
-_resolve_skill = _get_or_create_skill
-_resolve_technick = _get_or_create_technick
+
+def _resolve_skill(
+    session: Session,
+    book: Book,
+    name: str,
+    cache: dict[str, Skill] | None = None,
+) -> Skill:
+    key = name.casefold()
+    if cache is not None and key in cache:
+        return cache[key]
+    skill = get_skill_by_name(
+        session, name, source_id=book.uuid
+    ) or create_skill(session, book, {"name": name})
+    if cache is not None:
+        cache[key] = skill
+    return skill
+
+
+def _resolve_technick(
+    session: Session,
+    book: Book,
+    name: str,
+    cache: dict[str, Technick] | None = None,
+) -> Technick:
+    key = name.casefold()
+    if cache is not None and key in cache:
+        return cache[key]
+    technick = get_technick_by_name(
+        session, name, source_id=book.uuid
+    ) or create_technick(session, book, {"name": name})
+    if cache is not None:
+        cache[key] = technick
+    return technick
 
 
 def create_class(
@@ -38,7 +72,7 @@ def create_class(
 ) -> BaseClass:
     """Create or update a :class:`BaseClass` record from a parsed class dict."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     name = str(data.get("name", "")).strip()
     if not name:
         raise ValueError("Class data must include a non-empty 'name'.")
@@ -197,7 +231,7 @@ def create_classes(
 ) -> list[BaseClass]:
     """Persist an iterable of parsed base-class dicts for *source*."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     caches: dict[str, dict[str, Any]] = {"skills": {}, "technicks": {}}
     created: list[BaseClass] = []
     for item in classes_data:
@@ -220,7 +254,7 @@ def get_class_by_name(
 ) -> BaseClass | None:
     """Return the :class:`BaseClass` matching *name* (optionally scoped to *source_id*)."""
 
-    stmt = select(BaseClass).where(BaseClass.name == name)
+    stmt = select(BaseClass).where(func.lower(BaseClass.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(BaseClass.source_id == source_id)
     return session.scalar(stmt)

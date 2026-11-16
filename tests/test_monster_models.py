@@ -975,6 +975,108 @@ def test_race_class_skill_technick_serializers_and_filters() -> None:
         assert technick_to_dict(technicks[0]) == technick_data
 
 
+def test_equipage_magick_performance_serializers_and_filters() -> None:
+    """equipage_to_dict, magick_to_dict, magick_school_to_dict, high_arcana_to_dict, and performance_to_dict round-trip parsed records."""
+
+    from lastarctoolkit.database import (
+        configure_database,
+        get_session,
+        init_db,
+        populate_database,
+    )
+    from lastarctoolkit.database.query import (
+        equipage_to_dict,
+        get_equipage,
+        get_high_arcana,
+        get_magick_schools,
+        get_magicks,
+        get_performances,
+        high_arcana_to_dict,
+        magick_school_to_dict,
+        magick_to_dict,
+        performance_to_dict,
+    )
+
+    test_engine = configure_database("sqlite://")
+    init_db(test_engine)
+
+    equipage_data = {
+        "name": "Battleaxe",
+        "category": "Axes",
+        "cost": "400",
+        "attack_bonus": "-",
+        "damage": "2d8",
+        "damage_type": "Slashing",
+        "size": "Medium",
+        "availability": "Common",
+        "description": "A versatile war axe.",
+        "crafting": "Smithing: DC 15",
+    }
+    school_data = {
+        "name": "Green Magick",
+        "description": "Terrestrial magick.",
+    }
+    spell_data = {
+        "name": "Boulder",
+        "school": "Green Magick",
+        "mp_cost": 6,
+        "description": "Hurl a boulder.",
+        "time": "Primary Action",
+        "target": "One creature within 6 squares.",
+        "check": "Make a Spellcraft check.",
+        "dc_effects": [{"dc": 15, "description": "2d6 blunt damage."}],
+        "special": "Stuns on secondary effect.",
+    }
+    arcana_data = {
+        "name": "Adamant Spell",
+        "description": "Ignore Break Gauge penalties.",
+    }
+    perf_data = {
+        "name": "Savage Scherzo",
+        "description": "A blustering tune.",
+        "check": "Make a Perform check.",
+        "dc_effects": [{"dc": 20, "description": "1d4 unaspected damage."}],
+        "special": "Mind effect.",
+    }
+
+    populate_database(
+        {
+            "equipage": [equipage_data],
+            "magick": {
+                "schools": [school_data],
+                "spells": [spell_data],
+                "high_arcana": [arcana_data],
+            },
+            "performances": [perf_data],
+        },
+        source_name="Demo Source",
+    )
+
+    with get_session() as session:
+        items = get_equipage(
+            session, category="axes", availability="common", cost="400"
+        )
+        assert len(items) == 1
+        assert equipage_to_dict(items[0]) == equipage_data
+
+        schools = get_magick_schools(session, query="terrestrial")
+        assert len(schools) == 1
+        assert magick_school_to_dict(schools[0]) == school_data
+
+        spells = get_magicks(session, school="green", mp_cost=6)
+        assert len(spells) == 1
+        assert magick_to_dict(spells[0]) == spell_data
+
+        arcana = get_high_arcana(session, name="adamant")
+        assert len(arcana) == 1
+        assert high_arcana_to_dict(arcana[0]) == arcana_data
+
+        perfs = get_performances(session, query="blustering")
+        assert len(perfs) == 1
+        assert performance_to_dict(perfs[0]) == perf_data
+
+
+
 
 
 

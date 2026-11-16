@@ -15,11 +15,8 @@ from lastarctoolkit.database.models import (
     Skill,
     SkillAction,
 )
-from lastarctoolkit.shared.database_query import (
-    _get_or_create_base_class,
-    _get_or_create_book,
-    apply_query_options,
-)
+from lastarctoolkit.database.query.book import get_or_create_book
+from lastarctoolkit.shared.database_query import apply_query_options
 
 
 def create_skill(
@@ -31,7 +28,7 @@ def create_skill(
 ) -> Skill:
     """Create or update a :class:`Skill` record from a parsed skill dict."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     name = str(data.get("name", "")).strip()
     if not name:
         raise ValueError("Skill data must include a non-empty 'name'.")
@@ -77,6 +74,11 @@ def create_skill(
     class_cache = _caches.get("classes") if _caches else None
     raw_classes = data.get("classes") or []
     if raw_classes:
+        from lastarctoolkit.database.query.class_ import (
+            create_class,
+            get_class_by_name,
+        )
+
         session.flush()
         existing_links = {link.class_id: link for link in skill.class_skills}
         seen_classes: set[str] = set()
@@ -89,9 +91,16 @@ def create_skill(
             if not c_name or c_name.casefold() in seen_classes:
                 continue
             seen_classes.add(c_name.casefold())
-            base_class = _get_or_create_base_class(
-                session, book, c_name, cache=class_cache
+            key = c_name.casefold()
+            base_class = (
+                class_cache.get(key) if class_cache is not None else None
             )
+            if base_class is None:
+                base_class = get_class_by_name(
+                    session, c_name, source_id=book.uuid
+                ) or create_class(session, book, {"name": c_name})
+                if class_cache is not None:
+                    class_cache[key] = base_class
             if base_class.id not in existing_links:
                 skill.class_skills.append(
                     ClassSkill(base_class=base_class, skill=skill, trained="")
@@ -108,7 +117,7 @@ def create_skills(
 ) -> list[Skill]:
     """Persist an iterable of parsed skill dicts for *source*."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     caches: dict[str, dict[str, Any]] = {"classes": {}}
     created: list[Skill] = []
     for item in skills_data:
@@ -131,7 +140,7 @@ def get_skill_by_name(
 ) -> Skill | None:
     """Return the :class:`Skill` matching *name* (optionally scoped to *source_id*)."""
 
-    stmt = select(Skill).where(Skill.name == name)
+    stmt = select(Skill).where(func.lower(Skill.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Skill.source_id == source_id)
     return session.scalar(stmt)

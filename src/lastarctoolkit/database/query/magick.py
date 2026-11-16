@@ -16,7 +16,8 @@ from lastarctoolkit.database.models import (
     MagickDCEffect,
     MagickSchool,
 )
-from lastarctoolkit.shared.database_query import _get_or_create_book
+from lastarctoolkit.database.query.book import get_or_create_book
+from lastarctoolkit.shared.database_query import apply_query_options
 
 
 def create_magick_school(
@@ -28,7 +29,7 @@ def create_magick_school(
 ) -> MagickSchool:
     """Create or update a :class:`MagickSchool` record."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     name = str(data.get("name", "")).strip()
     if not name:
         raise ValueError("Magick school data must include a non-empty 'name'.")
@@ -67,7 +68,7 @@ def create_magick(
 ) -> Magick:
     """Create or update a :class:`Magick` spell record from a parsed spell dict."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     name = str(data.get("name", "")).strip()
     if not name:
         raise ValueError("Magick data must include a non-empty 'name'.")
@@ -129,7 +130,7 @@ def create_high_arcana(
 ) -> HighArcana:
     """Create or update a :class:`HighArcana` record."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     name = str(data.get("name", "")).strip()
     if not name:
         raise ValueError("High Arcana data must include a non-empty 'name'.")
@@ -158,7 +159,7 @@ def create_magicks(
 ) -> list[Magick]:
     """Persist parsed magick data (either the ``magickParser`` dict or an iterable of spell dicts)."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     school_cache: dict[str, MagickSchool] = {}
 
     if isinstance(magick_data, dict):
@@ -168,10 +169,12 @@ def create_magicks(
                 and str(school_entry.get("name", "")).strip()
             ):
                 create_magick_school(
-                    session, book, school_entry, _cache=school_cache)
+                    session, book, school_entry, _cache=school_cache
+                )
 
-        spells_iter = magick_data.get(
-            "spells") or magick_data.get("magicks") or []
+        spells_iter = (
+            magick_data.get("spells") or magick_data.get("magicks") or []
+        )
         created = [
             create_magick(session, book, spell, _school_cache=school_cache)
             for spell in spells_iter
@@ -207,46 +210,178 @@ def get_magick_by_name(
 ) -> Magick | None:
     """Return the :class:`Magick` matching *name* (optionally scoped to *source_id*)."""
 
-    stmt = select(Magick).where(Magick.name == name)
+    stmt = select(Magick).where(func.lower(Magick.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Magick.source_id == source_id)
     return session.scalar(stmt)
 
 
+_MAGICK_SORT_COLUMNS: dict[str, Any] = {
+    "id": Magick.id,
+    "name": Magick.name,
+    "mp_cost": Magick.mp_cost,
+    "school": MagickSchool.name,
+    "time": Magick.time,
+    "target": Magick.target,
+}
+
+_MAGICK_SCHOOL_SORT_COLUMNS: dict[str, Any] = {
+    "id": MagickSchool.id,
+    "name": MagickSchool.name,
+}
+
+_HIGH_ARCANA_SORT_COLUMNS: dict[str, Any] = {
+    "id": HighArcana.id,
+    "name": HighArcana.name,
+}
+
+
 def get_magicks(
     session: Session,
     source_id: UUID | None = None,
+    *,
+    query: str | None = None,
+    name: str | None = None,
+    school: str | None = None,
+    mp_cost: int | None = None,
+    time: str | None = None,
+    target: str | None = None,
+    sort_by: str = "id",
+    sort_order: str = "asc",
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> list[Magick]:
-    """Return all :class:`Magick` records (optionally filtered by *source_id*)."""
+    """Return :class:`Magick` records matching the supplied filters."""
 
-    stmt = select(Magick).order_by(Magick.id)
-    if source_id is not None:
-        stmt = stmt.where(Magick.source_id == source_id)
+    stmt = select(Magick).outerjoin(
+        MagickSchool, Magick.school_id == MagickSchool.id
+    )
+    stmt = apply_query_options(
+        stmt,
+        Magick,
+        source_id=source_id,
+        query=query,
+        search_columns=(
+            Magick.name,
+            Magick.description,
+            Magick.special,
+            MagickSchool.name,
+        ),
+        ilike_filters=(
+            (Magick.name, name),
+            (MagickSchool.name, school),
+            (Magick.time, time),
+            (Magick.target, target),
+        ),
+        eq_filters=((Magick.mp_cost, mp_cost),),
+        sort_columns=_MAGICK_SORT_COLUMNS,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
     return list(session.scalars(stmt).all())
 
 
 def get_magick_schools(
     session: Session,
     source_id: UUID | None = None,
+    *,
+    query: str | None = None,
+    name: str | None = None,
+    sort_by: str = "id",
+    sort_order: str = "asc",
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> list[MagickSchool]:
-    """Return all :class:`MagickSchool` records (optionally filtered by *source_id*)."""
+    """Return :class:`MagickSchool` records matching the supplied filters."""
 
-    stmt = select(MagickSchool).order_by(MagickSchool.id)
-    if source_id is not None:
-        stmt = stmt.where(MagickSchool.source_id == source_id)
+    stmt = apply_query_options(
+        select(MagickSchool),
+        MagickSchool,
+        source_id=source_id,
+        query=query,
+        search_columns=(
+            MagickSchool.name,
+            MagickSchool.description,
+        ),
+        ilike_filters=((MagickSchool.name, name),),
+        sort_columns=_MAGICK_SCHOOL_SORT_COLUMNS,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
     return list(session.scalars(stmt).all())
 
 
 def get_high_arcana(
     session: Session,
     source_id: UUID | None = None,
+    *,
+    query: str | None = None,
+    name: str | None = None,
+    sort_by: str = "id",
+    sort_order: str = "asc",
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> list[HighArcana]:
-    """Return all :class:`HighArcana` records (optionally filtered by *source_id*)."""
+    """Return :class:`HighArcana` records matching the supplied filters."""
 
-    stmt = select(HighArcana).order_by(HighArcana.id)
-    if source_id is not None:
-        stmt = stmt.where(HighArcana.source_id == source_id)
+    stmt = apply_query_options(
+        select(HighArcana),
+        HighArcana,
+        source_id=source_id,
+        query=query,
+        search_columns=(
+            HighArcana.name,
+            HighArcana.description,
+        ),
+        ilike_filters=((HighArcana.name, name),),
+        sort_columns=_HIGH_ARCANA_SORT_COLUMNS,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
     return list(session.scalars(stmt).all())
+
+
+def magick_to_dict(magick: Magick) -> dict[str, Any]:
+    """Serialize a :class:`Magick` spell model into the parser dictionary schema."""
+
+    return {
+        "name": magick.name,
+        "school": magick.school.name if magick.school is not None else "",
+        "mp_cost": int(magick.mp_cost or 0),
+        "description": magick.description or "",
+        "time": magick.time or "",
+        "target": magick.target or "",
+        "check": magick.check or "",
+        "dc_effects": [
+            {"dc": effect.dc, "description": effect.description or ""}
+            for effect in magick.dc_effects
+        ],
+        "special": magick.special or "",
+    }
+
+
+def magick_school_to_dict(school: MagickSchool) -> dict[str, str]:
+    """Serialize a :class:`MagickSchool` model into the parser dictionary schema."""
+
+    return {
+        "name": school.name,
+        "description": school.description or "",
+    }
+
+
+def high_arcana_to_dict(arcana: HighArcana) -> dict[str, str]:
+    """Serialize a :class:`HighArcana` model into the parser dictionary schema."""
+
+    return {
+        "name": arcana.name,
+        "description": arcana.description or "",
+    }
 
 
 __all__ = [
@@ -259,4 +394,7 @@ __all__ = [
     "get_magick_by_name",
     "get_magick_schools",
     "get_magicks",
+    "high_arcana_to_dict",
+    "magick_school_to_dict",
+    "magick_to_dict",
 ]

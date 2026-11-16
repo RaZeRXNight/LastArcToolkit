@@ -8,7 +8,8 @@ from typer.testing import CliRunner
 
 from lastarctoolkit import main
 from lastarctoolkit.cli import app
-from lastarctoolkit.cli.commands import class_, database, monster, race, skill, technick
+from lastarctoolkit.cli.commands import database, query
+from lastarctoolkit.shared.database_query import ElementType, query_elements
 
 runner = CliRunner()
 
@@ -36,14 +37,18 @@ class _StubParser:
         return [{"name": "Athletics"}]
 
     def parseMagick(self) -> dict[str, list[Any]]:
-        return {"spells": [{"name": "Cure"}]}
+        return {
+            "schools": [{"name": "White Magick", "description": "Healing arts."}],
+            "spells": [{"name": "Cure"}],
+            "high_arcana": [{"name": "Adamant Spell", "description": "Unstoppable."}],
+        }
 
     def parsePerformances(self) -> list[dict[str, str]]:
         return [{"name": "Mage's Ballad"}]
 
 
 def test_root_help_lists_all_subcommands() -> None:
-    """Running --help on the root app displays available sub-apps and descriptions."""
+    """Running --help on the root app displays available sub-apps and commands."""
 
     result = runner.invoke(app, ["--help"])
 
@@ -51,12 +56,8 @@ def test_root_help_lists_all_subcommands() -> None:
     assert "Last Arc Toolkit CLI." in result.output
     assert "parse" in result.output
     assert "Open a source PDF and extract all supported game-data" in result.output
-    assert "monsters" in result.output
-    assert "Retrieve and print monster entries from the source PDF." in result.output
-    assert "races" in result.output
-    assert "classes" in result.output
-    assert "skills" in result.output
-    assert "technicks" in result.output
+    assert "query" in result.output
+    assert "Retrieve and print game entries from the database or a source PDF." in result.output
     assert "database" in result.output
     assert "[DANGEROUS] Drop all tables and reset the local database." in result.output
 
@@ -68,7 +69,7 @@ def test_no_args_displays_help() -> None:
 
     assert "Last Arc Toolkit CLI." in result.output
     assert "parse" in result.output
-    assert "monsters" in result.output
+    assert "query" in result.output
     assert "database" in result.output
 
 
@@ -83,9 +84,11 @@ def test_subcommand_help_outputs() -> None:
     assert populate_help.exit_code == 0
     assert "Path to the source PDF." in populate_help.output
 
-    monsters_help = runner.invoke(app, ["monsters", "list", "--help"])
-    assert monsters_help.exit_code == 0
-    assert "Retrieve and print monster entries" in monsters_help.output
+    query_help = runner.invoke(app, ["query", "--help"])
+    assert query_help.exit_code == 0
+    assert "Retrieve and print game entries" in query_help.output
+    assert "monsters" in query_help.output
+    assert "equipage" in query_help.output
 
     database_help = runner.invoke(app, ["database", "reset", "--help"])
     assert database_help.exit_code == 0
@@ -141,7 +144,11 @@ def test_parse_populate_direct_function_returns_parsed_data(
         "equipage": {"weapons": [{"name": "Broadsword"}]},
         "technicks": [{"name": "First Aid"}],
         "skills": [{"name": "Athletics"}],
-        "magick": {"spells": [{"name": "Cure"}]},
+        "magick": {
+            "schools": [{"name": "White Magick", "description": "Healing arts."}],
+            "spells": [{"name": "Cure"}],
+            "high_arcana": [{"name": "Adamant Spell", "description": "Unstoppable."}],
+        },
         "performances": [{"name": "Mage's Ballad"}],
     }
 
@@ -164,10 +171,10 @@ def test_parse_populate_fails_when_path_missing_or_invalid(
     assert "Error running 'parse populate': No such file: missing.pdf" in bad_file.output
 
 
-def test_monsters_list_queries_db_by_default_and_parses_pdf_with_path_option(
+def test_query_monsters_queries_db_by_default_and_parses_pdf_with_path_option(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """monsters list queries the database by default, or parses a PDF when --path/-p is passed."""
+    """query monsters queries the database by default, or parses a PDF when --path/-p is passed."""
 
     import json
 
@@ -189,11 +196,11 @@ def test_monsters_list_queries_db_by_default_and_parses_pdf_with_path_option(
         source_name="demo.pdf",
     )
 
-    db_result = runner.invoke(app, ["monsters", "list"])
+    db_result = runner.invoke(app, ["query", "monsters"])
     assert db_result.exit_code == 0
     assert db_result.output.strip() == "Owlbear: A ferocious feathered beast."
 
-    json_result = runner.invoke(app, ["monsters", "list", "--json"])
+    json_result = runner.invoke(app, ["query", "monsters", "--json"])
     assert json_result.exit_code == 0
     assert json.loads(json_result.output) == [
         {
@@ -209,7 +216,21 @@ def test_monsters_list_queries_db_by_default_and_parses_pdf_with_path_option(
         }
     ]
 
-    assert monster.list_monsters() == [
+    assert query.query_command(ElementType.monsters) == [
+        {
+            "name": "Owlbear",
+            "header": {
+                "cr": "4",
+                "description": "A ferocious feathered beast.",
+            },
+            "defence": {},
+            "offence": {"attacks": []},
+            "statistics": {},
+            "abilities": [],
+        }
+    ]
+
+    assert query_elements("monsters") == [
         {
             "name": "Owlbear",
             "header": {
@@ -229,30 +250,32 @@ def test_monsters_list_queries_db_by_default_and_parses_pdf_with_path_option(
         created_paths.append(path)
         return _StubParser(path)
 
-    monkeypatch.setattr(monster, "pdfParserV1", _factory)
+    monkeypatch.setattr(query, "pdfParserV1", _factory)
 
-    result = runner.invoke(app, ["monsters", "list", "--path", "demo.pdf"])
+    result = runner.invoke(app, ["query", "monsters", "--path", "demo.pdf"])
     assert result.exit_code == 0
     assert created_paths == ["demo.pdf"]
     assert "Goblin" in result.output
 
-    short_result = runner.invoke(app, ["monsters", "list", "-p", "demo2.pdf"])
+    short_result = runner.invoke(app, ["query", "monsters", "-p", "demo2.pdf"])
     assert short_result.exit_code == 0
     assert created_paths == ["demo.pdf", "demo2.pdf"]
     assert "Goblin" in short_result.output
 
-    assert monster.list_monsters(Path("demo.pdf")) == [{"name": "Goblin"}]
+    assert query.query_command(ElementType.monsters, path=Path("demo.pdf")) == [
+        {"name": "Goblin"}
+    ]
 
-    unknown_action = runner.invoke(app, ["monsters", "unknown"])
-    assert unknown_action.exit_code != 0
+    unknown_type = runner.invoke(app, ["query", "unknown"])
+    assert unknown_type.exit_code != 0
 
     def _failing_factory(path: str) -> _StubParser:
         raise FileNotFoundError(f"No such file: {path}")
 
-    monkeypatch.setattr(monster, "pdfParserV1", _failing_factory)
-    bad_file = runner.invoke(app, ["monsters", "list", "--path", "missing.pdf"])
+    monkeypatch.setattr(query, "pdfParserV1", _failing_factory)
+    bad_file = runner.invoke(app, ["query", "monsters", "--path", "missing.pdf"])
     assert bad_file.exit_code == 1
-    assert "Error running 'monsters list': No such file: missing.pdf" in bad_file.output
+    assert "Error running 'query monsters': No such file: missing.pdf" in bad_file.output
 
 
 def test_database_reset_requires_confirmation() -> None:
@@ -304,18 +327,18 @@ def test_main_dispatches_cli_arguments(
 ) -> None:
     """main forwards argv to the Typer application."""
 
-    monkeypatch.setattr(monster, "pdfParserV1", _StubParser)
+    monkeypatch.setattr(query, "pdfParserV1", _StubParser)
 
     with pytest.raises(SystemExit) as exc_info:
-        main(["monsters", "list", "--path", "demo.pdf"])
+        main(["query", "monsters", "--path", "demo.pdf"])
 
     assert exc_info.value.code == 0
     captured = capsys.readouterr()
     assert "Goblin" in captured.out
 
 
-def test_monsters_list_cli_filtering_sorting_and_pagination() -> None:
-    """monsters list supports filtering, sorting, pagination, and rejects DB options with --path."""
+def test_query_monsters_filtering_sorting_and_pagination() -> None:
+    """query monsters supports filtering, sorting, pagination, and rejects DB options with --path."""
 
     import json
 
@@ -364,7 +387,7 @@ def test_monsters_list_cli_filtering_sorting_and_pagination() -> None:
     )
 
     # Default non-JSON output prints name and description
-    default_res = runner.invoke(app, ["monsters", "list", "-q", "feathered"])
+    default_res = runner.invoke(app, ["query", "monsters", "-q", "feathered"])
     assert default_res.exit_code == 0
     assert (
         default_res.output.strip()
@@ -373,14 +396,14 @@ def test_monsters_list_cli_filtering_sorting_and_pagination() -> None:
 
     # --query / -q with --json
     q_res = runner.invoke(
-        app, ["monsters", "list", "-q", "feathered", "--json"]
+        app, ["query", "monsters", "-q", "feathered", "--json"]
     )
     assert q_res.exit_code == 0
     assert [m["name"] for m in json.loads(q_res.output)] == ["Owlbear"]
 
     # Field filters (--name, --cr, --type, --size, --alignment, --level)
     cr_res = runner.invoke(
-        app, ["monsters", "list", "--cr", "4", "--size", "Medium", "--json"]
+        app, ["query", "monsters", "--cr", "4", "--size", "Medium", "--json"]
     )
     assert cr_res.exit_code == 0
     assert [m["name"] for m in json.loads(cr_res.output)] == ["Skeleton Knight"]
@@ -388,8 +411,8 @@ def test_monsters_list_cli_filtering_sorting_and_pagination() -> None:
     filter_res = runner.invoke(
         app,
         [
+            "query",
             "monsters",
-            "list",
             "--name",
             "goblin",
             "--type",
@@ -408,8 +431,8 @@ def test_monsters_list_cli_filtering_sorting_and_pagination() -> None:
     sort_res = runner.invoke(
         app,
         [
+            "query",
             "monsters",
-            "list",
             "--sort-by",
             "name",
             "--sort-order",
@@ -426,23 +449,30 @@ def test_monsters_list_cli_filtering_sorting_and_pagination() -> None:
 
     # Pagination (--limit / -l, --offset / -o)
     page_res = runner.invoke(
-        app, ["monsters", "list", "--limit", "1", "--offset", "1", "--json"]
+        app, ["query", "monsters", "--limit", "1", "--offset", "1", "--json"]
     )
     assert page_res.exit_code == 0
     assert [m["name"] for m in json.loads(page_res.output)] == ["Owlbear"]
 
     # Combining --path with DB options exits with error code 1
     conflict_res = runner.invoke(
-        app, ["monsters", "list", "--path", "demo.pdf", "--query", "goblin"]
+        app, ["query", "monsters", "--path", "demo.pdf", "--query", "goblin"]
     )
     assert conflict_res.exit_code == 1
     assert "cannot be combined with --path" in conflict_res.output
+
+    # Passing a filter that does not belong to monsters exits with error code 1
+    invalid_filter = runner.invoke(
+        app, ["query", "monsters", "--category", "axes"]
+    )
+    assert invalid_filter.exit_code == 1
+    assert "Unsupported filter(s) for 'monsters'" in invalid_filter.output
 
 
 def test_races_classes_skills_technicks_cli_commands(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """races, classes, skills, and technicks list commands support DB querying, filtering, sorting, pagination, and --path."""
+    """query supports races, classes, skills, and technicks DB querying, filtering, sorting, pagination, and --path."""
 
     import json
 
@@ -513,8 +543,10 @@ def test_races_classes_skills_technicks_cli_commands(
         source_name="demo.pdf",
     )
 
+    monkeypatch.setattr(query, "pdfParserV1", _StubParser)
+
     # --- Races ---
-    races_res = runner.invoke(app, ["races", "list"])
+    races_res = runner.invoke(app, ["query", "races"])
     assert races_res.exit_code == 0
     assert "Dwarven: +2 Vit, -2 Agi" in races_res.output
     assert "Hume: +2 Any" in races_res.output
@@ -522,8 +554,8 @@ def test_races_classes_skills_technicks_cli_commands(
     races_json = runner.invoke(
         app,
         [
+            "query",
             "races",
-            "list",
             "--name",
             "dwar",
             "--sort-by",
@@ -536,21 +568,20 @@ def test_races_classes_skills_technicks_cli_commands(
     assert races_json.exit_code == 0
     assert [r["name"] for r in json.loads(races_json.output)] == ["Dwarven"]
 
-    monkeypatch.setattr(race, "pdfParserV1", _StubParser)
-    races_pdf = runner.invoke(app, ["races", "list", "--path", "demo.pdf"])
+    races_pdf = runner.invoke(app, ["query", "races", "--path", "demo.pdf"])
     assert races_pdf.exit_code == 0
     assert "Hume" in races_pdf.output
 
     # --- Classes ---
-    classes_res = runner.invoke(app, ["classes", "list", "-q", "song"])
+    classes_res = runner.invoke(app, ["query", "classes", "-q", "song"])
     assert classes_res.exit_code == 0
     assert classes_res.output.strip() == "Bard: Support allies through song."
 
     classes_json = runner.invoke(
         app,
         [
+            "query",
             "classes",
-            "list",
             "--hp",
             "30",
             "--json",
@@ -559,14 +590,13 @@ def test_races_classes_skills_technicks_cli_commands(
     assert classes_json.exit_code == 0
     assert [c["name"] for c in json.loads(classes_json.output)] == ["Warrior"]
 
-    monkeypatch.setattr(class_, "pdfParserV1", _StubParser)
-    classes_pdf = runner.invoke(app, ["classes", "list", "-p", "demo.pdf"])
+    classes_pdf = runner.invoke(app, ["query", "classes", "-p", "demo.pdf"])
     assert classes_pdf.exit_code == 0
     assert "Squire" in classes_pdf.output
 
     # --- Skills ---
     skills_res = runner.invoke(
-        app, ["skills", "list", "--attribute", "int", "--trained-only"]
+        app, ["query", "skills", "--attribute", "int", "--trained-only"]
     )
     assert skills_res.exit_code == 0
     assert (
@@ -574,12 +604,11 @@ def test_races_classes_skills_technicks_cli_commands(
         == "Spellcraft: Identify spells and magick."
     )
 
-    skills_acp = runner.invoke(app, ["skills", "list", "--acp", "--json"])
+    skills_acp = runner.invoke(app, ["query", "skills", "--acp", "--json"])
     assert skills_acp.exit_code == 0
     assert [s["name"] for s in json.loads(skills_acp.output)] == ["Acrobatics"]
 
-    monkeypatch.setattr(skill, "pdfParserV1", _StubParser)
-    skills_pdf = runner.invoke(app, ["skills", "list", "--path", "demo.pdf"])
+    skills_pdf = runner.invoke(app, ["query", "skills", "--path", "demo.pdf"])
     assert skills_pdf.exit_code == 0
     assert "Athletics" in skills_pdf.output
 
@@ -587,8 +616,8 @@ def test_races_classes_skills_technicks_cli_commands(
     tech_res = runner.invoke(
         app,
         [
+            "query",
             "technicks",
-            "list",
             "-q",
             "two-handed",
             "--json",
@@ -600,8 +629,8 @@ def test_races_classes_skills_technicks_cli_commands(
     tech_page = runner.invoke(
         app,
         [
+            "query",
             "technicks",
-            "list",
             "--sort-by",
             "name",
             "--sort-order",
@@ -616,15 +645,217 @@ def test_races_classes_skills_technicks_cli_commands(
     assert tech_page.exit_code == 0
     assert [t["name"] for t in json.loads(tech_page.output)] == ["Cleave"]
 
-    monkeypatch.setattr(technick, "pdfParserV1", _StubParser)
-    tech_pdf = runner.invoke(app, ["technicks", "list", "--path", "demo.pdf"])
+    tech_pdf = runner.invoke(app, ["query", "technicks", "--path", "demo.pdf"])
     assert tech_pdf.exit_code == 0
     assert "First Aid" in tech_pdf.output
 
     conflict = runner.invoke(
-        app, ["skills", "list", "--path", "demo.pdf", "--trained-only"]
+        app, ["query", "skills", "--path", "demo.pdf", "--trained-only"]
     )
     assert conflict.exit_code == 1
     assert "cannot be combined with --path" in conflict.output
 
 
+def test_equipage_magick_performances_cli_commands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """query supports equipage, magick, magick_schools, high_arcana, and performances."""
+
+    import json
+
+    from lastarctoolkit.database import configure_database, populate_database
+
+    configure_database("sqlite://")
+    populate_database(
+        {
+            "equipage": [
+                {
+                    "name": "Battleaxe",
+                    "category": "Axes",
+                    "cost": "400",
+                    "availability": "Common",
+                    "description": "A heavy war axe.",
+                    "crafting": "Smithing: DC 15",
+                    "bulk": "Takes up 1 bulk",
+                    "damage": "2d8",
+                },
+                {
+                    "name": "Elixir",
+                    "category": "Alchemical Items",
+                    "cost": "1000",
+                    "availability": "Rare",
+                    "description": "Restores HP and MP.",
+                    "crafting": "Alchemy: DC 25",
+                },
+            ],
+            "magick": {
+                "schools": [
+                    {
+                        "name": "Green Magick",
+                        "description": "Terrestrial magick.",
+                    },
+                    {
+                        "name": "White Magick",
+                        "description": "Restorative magick.",
+                    },
+                ],
+                "spells": [
+                    {
+                        "name": "Boulder",
+                        "school": "Green Magick",
+                        "mp_cost": 6,
+                        "description": "Hurl a boulder.",
+                        "time": "Primary Action",
+                        "target": "One creature.",
+                        "check": "Make a Spellcraft check.",
+                        "dc_effects": [
+                            {"dc": 15, "description": "2d6 blunt damage."}
+                        ],
+                        "special": "Stuns on secondary effect.",
+                    },
+                    {
+                        "name": "Cure",
+                        "school": "White Magick",
+                        "mp_cost": 4,
+                        "description": "Restore hit points.",
+                        "time": "Primary Action",
+                        "target": "One ally.",
+                        "check": "Make a Spellcraft check.",
+                        "dc_effects": [
+                            {"dc": 15, "description": "Heal 2d6 HP."}
+                        ],
+                        "special": "",
+                    },
+                ],
+                "high_arcana": [
+                    {
+                        "name": "Adamant Spell",
+                        "description": "Ignore Break Gauge penalties.",
+                    }
+                ],
+            },
+            "performances": [
+                {
+                    "name": "Mage's Ballad",
+                    "description": "Restore allies' MP.",
+                    "check": "Make a Perform check.",
+                    "dc_effects": [{"dc": 15, "description": "1 MP restored."}],
+                    "special": "Mind effect.",
+                },
+                {
+                    "name": "Savage Scherzo",
+                    "description": "A blustering tune.",
+                    "check": "Make a Perform check vs Will.",
+                    "dc_effects": [
+                        {"dc": 20, "description": "1d4 unaspected damage."}
+                    ],
+                    "special": "Sonic effect.",
+                },
+            ],
+        },
+        source_name="demo.pdf",
+    )
+
+    monkeypatch.setattr(query, "pdfParserV1", _StubParser)
+
+    # --- Equipage ---
+    eq_res = runner.invoke(
+        app,
+        ["query", "equipage", "--category", "axes", "--availability", "common"],
+    )
+    assert eq_res.exit_code == 0
+    assert eq_res.output.strip() == "Battleaxe: A heavy war axe."
+
+    eq_json = runner.invoke(
+        app,
+        ["query", "equipage", "--cost", "1000", "--json"],
+    )
+    assert eq_json.exit_code == 0
+    assert [i["name"] for i in json.loads(eq_json.output)] == ["Elixir"]
+
+    eq_pdf = runner.invoke(app, ["query", "equipage", "--path", "demo.pdf"])
+    assert eq_pdf.exit_code == 0
+    assert "Broadsword" in eq_pdf.output
+
+    # --- Magick (magick, magick_schools, high_arcana) ---
+    mag_res = runner.invoke(
+        app, ["query", "magick", "--school", "green", "--mp-cost", "6"]
+    )
+    assert mag_res.exit_code == 0
+    assert mag_res.output.strip() == "Boulder: Hurl a boulder."
+
+    mag_sort = runner.invoke(
+        app,
+        [
+            "query",
+            "magick",
+            "--sort-by",
+            "mp_cost",
+            "--sort-order",
+            "asc",
+            "--json",
+        ],
+    )
+    assert mag_sort.exit_code == 0
+    assert [m["name"] for m in json.loads(mag_sort.output)] == [
+        "Cure",
+        "Boulder",
+    ]
+
+    schools_res = runner.invoke(
+        app, ["query", "magick_schools", "-q", "restorative"]
+    )
+    assert schools_res.exit_code == 0
+    assert schools_res.output.strip() == "White Magick: Restorative magick."
+
+    arcana_res = runner.invoke(
+        app, ["query", "high_arcana", "--name", "adamant", "--json"]
+    )
+    assert arcana_res.exit_code == 0
+    assert [a["name"] for a in json.loads(arcana_res.output)] == [
+        "Adamant Spell"
+    ]
+
+    mag_pdf = runner.invoke(app, ["query", "magick", "--path", "demo.pdf"])
+    assert mag_pdf.exit_code == 0
+    assert "Cure" in mag_pdf.output
+
+    schools_pdf = runner.invoke(
+        app, ["query", "magick_schools", "--path", "demo.pdf"]
+    )
+    assert schools_pdf.exit_code == 0
+    assert "White Magick" in schools_pdf.output
+
+    arcana_pdf = runner.invoke(
+        app, ["query", "high_arcana", "--path", "demo.pdf"]
+    )
+    assert arcana_pdf.exit_code == 0
+    assert "Adamant Spell" in arcana_pdf.output
+
+    # --- Performances ---
+    perf_res = runner.invoke(
+        app, ["query", "performances", "--check", "will"]
+    )
+    assert perf_res.exit_code == 0
+    assert perf_res.output.strip() == "Savage Scherzo: A blustering tune."
+
+    perf_json = runner.invoke(
+        app,
+        [
+            "query",
+            "performances",
+            "-q",
+            "sonic",
+            "--json",
+        ],
+    )
+    assert perf_json.exit_code == 0
+    assert [p["name"] for p in json.loads(perf_json.output)] == [
+        "Savage Scherzo"
+    ]
+
+    perf_pdf = runner.invoke(
+        app, ["query", "performances", "--path", "demo.pdf"]
+    )
+    assert perf_pdf.exit_code == 0
+    assert "Mage's Ballad" in perf_pdf.output

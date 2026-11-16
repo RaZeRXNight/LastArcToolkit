@@ -1,5 +1,11 @@
 """Public query helpers for Last Arc Toolkit database models."""
 
+from .book import (
+    create_book,
+    get_book_by_id,
+    get_book_by_name,
+    get_or_create_book,
+)
 from .class_ import (
     class_to_dict,
     create_class,
@@ -11,6 +17,7 @@ from .class_ import (
 from .equipage import (
     create_equipage,
     create_equipage_item,
+    equipage_to_dict,
     get_equipage,
     get_equipage_by_id,
     get_equipage_by_name,
@@ -25,6 +32,9 @@ from .magick import (
     get_magick_by_name,
     get_magick_schools,
     get_magicks,
+    high_arcana_to_dict,
+    magick_school_to_dict,
+    magick_to_dict,
 )
 from .monster import (
     create_monster,
@@ -40,6 +50,7 @@ from .performance import (
     get_performance_by_id,
     get_performance_by_name,
     get_performances,
+    performance_to_dict,
 )
 from .race import (
     create_race,
@@ -68,6 +79,7 @@ from .technick import (
 
 __all__ = [
     "class_to_dict",
+    "create_book",
     "create_class",
     "create_classes",
     "create_equipage",
@@ -86,6 +98,9 @@ __all__ = [
     "create_skills",
     "create_technick",
     "create_technicks",
+    "equipage_to_dict",
+    "get_book_by_id",
+    "get_book_by_name",
     "get_class_by_id",
     "get_class_by_name",
     "get_classes",
@@ -100,6 +115,7 @@ __all__ = [
     "get_monster_by_id",
     "get_monster_by_name",
     "get_monsters",
+    "get_or_create_book",
     "get_performance_by_id",
     "get_performance_by_name",
     "get_performances",
@@ -112,7 +128,11 @@ __all__ = [
     "get_technick_by_id",
     "get_technick_by_name",
     "get_technicks",
+    "high_arcana_to_dict",
+    "magick_school_to_dict",
+    "magick_to_dict",
     "monster_to_dict",
+    "performance_to_dict",
     "race_to_dict",
     "skill_to_dict",
     "technick_to_dict",

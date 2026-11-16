@@ -75,16 +75,11 @@ def populate_database(
         create_races,
         create_skills,
         create_technicks,
+        get_or_create_book,
     )
 
     def _populate(active_session: Session) -> Book:
-        book = active_session.scalar(
-            select(Book).where(Book.name == source_name)
-        )
-        if book is None:
-            book = Book(name=source_name)
-            active_session.add(book)
-            active_session.flush()
+        book = get_or_create_book(active_session, source_name)
 
         # Persist foundational definitions first so relationships from classes,
         # races, equipage, and monsters link to canonical records.

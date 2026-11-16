@@ -10,11 +10,12 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models import Book, Race, RacialTrait, Technick
-from lastarctoolkit.shared.database_query import (
-    _get_or_create_book,
-    _get_or_create_technick,
-    apply_query_options,
+from lastarctoolkit.database.query.book import get_or_create_book
+from lastarctoolkit.database.query.technick import (
+    create_technick,
+    get_technick_by_name,
 )
+from lastarctoolkit.shared.database_query import apply_query_options
 
 
 def create_race(
@@ -26,7 +27,7 @@ def create_race(
 ) -> Race:
     """Create or update a :class:`Race` record from a parsed race dict."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     name = str(data.get("name", "")).strip()
     if not name:
         raise ValueError("Race data must include a non-empty 'name'.")
@@ -77,11 +78,17 @@ def create_race(
         if not t_name or t_name.casefold() in seen_technicks:
             continue
         seen_technicks.add(t_name.casefold())
-        technicks.append(
-            _get_or_create_technick(
-                session, book, t_name, cache=technick_cache
-            )
+        key = t_name.casefold()
+        technick = (
+            technick_cache.get(key) if technick_cache is not None else None
         )
+        if technick is None:
+            technick = get_technick_by_name(
+                session, t_name, source_id=book.uuid
+            ) or create_technick(session, book, {"name": t_name})
+            if technick_cache is not None:
+                technick_cache[key] = technick
+        technicks.append(technick)
     race.technicks = technicks
 
     session.flush()
@@ -95,7 +102,7 @@ def create_races(
 ) -> list[Race]:
     """Persist an iterable of parsed race dicts for *source*."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     caches: dict[str, dict[str, Any]] = {"technicks": {}}
     created: list[Race] = []
     for item in races_data:
