@@ -195,10 +195,10 @@ def _seed_sample_db():
 
 
 def test_query_schema_endpoint_lists_all_elements() -> None:
-    """GET /api/query/schema returns allowed_filters and sort_fields for every ElementType."""
+    """GET /v1/api/query/schema returns allowed_filters and sort_fields for every ElementType."""
 
     client = TestClient(app)
-    response = client.get("/api/query/schema")
+    response = client.get("/v1/api/query/schema")
 
     assert response.status_code == 200
     payload = response.json()
@@ -213,14 +213,14 @@ def test_query_schema_endpoint_lists_all_elements() -> None:
 
 
 def test_query_endpoint_filters_sorts_and_paginates_across_elements() -> None:
-    """GET /api/query supports filtering, sorting, pagination, and blank form parameters."""
+    """GET /v1/api/query supports filtering, sorting, pagination, and blank form parameters."""
 
     book = _seed_sample_db()
     client = TestClient(app)
 
     # Monsters query + blank parameters ignored
     res = client.get(
-        "/api/query",
+        "/v1/api/query",
         params={
             "type": "monsters",
             "cr": "4",
@@ -237,7 +237,7 @@ def test_query_endpoint_filters_sorts_and_paginates_across_elements() -> None:
 
     # Sorting and pagination with alias 'monster' and source_id
     page_res = client.get(
-        "/api/query",
+        "/v1/api/query",
         params={
             "type": "monster",
             "source_id": str(book.uuid),
@@ -252,7 +252,7 @@ def test_query_endpoint_filters_sorts_and_paginates_across_elements() -> None:
 
     # Skills boolean filter
     skill_res = client.get(
-        "/api/query",
+        "/v1/api/query",
         params={
             "type": "skills",
             "attribute": "int",
@@ -264,7 +264,7 @@ def test_query_endpoint_filters_sorts_and_paginates_across_elements() -> None:
 
     # Magick integer filter
     magick_res = client.get(
-        "/api/query",
+        "/v1/api/query",
         params={
             "type": "spells",
             "school": "green",
@@ -277,7 +277,7 @@ def test_query_endpoint_filters_sorts_and_paginates_across_elements() -> None:
 
     # Equipage, classes, races, technicks, performances
     eq_res = client.get(
-        "/api/query",
+        "/v1/api/query",
         params={"type": "equipage", "category": "axes"},
     )
     assert eq_res.status_code == 200
@@ -285,45 +285,45 @@ def test_query_endpoint_filters_sorts_and_paginates_across_elements() -> None:
 
 
 def test_query_endpoint_validation_errors() -> None:
-    """GET /api/query returns 400 for missing/invalid type, unsupported filters, or bad parameter types."""
+    """GET /v1/api/query returns 400 for missing/invalid type, unsupported filters, or bad parameter types."""
 
     _seed_sample_db()
     client = TestClient(app)
 
-    missing_type = client.get("/api/query")
+    missing_type = client.get("/v1/api/query")
     assert missing_type.status_code == 400
     assert "Missing required query parameter 'type'" in missing_type.json()["detail"]
 
-    bad_type = client.get("/api/query", params={"type": "dragons"})
+    bad_type = client.get("/v1/api/query", params={"type": "dragons"})
     assert bad_type.status_code == 400
     assert "Unsupported element type" in bad_type.json()["detail"]
 
     unsupported_filter = client.get(
-        "/api/query", params={"type": "races", "cr": "4"}
+        "/v1/api/query", params={"type": "races", "cr": "4"}
     )
     assert unsupported_filter.status_code == 400
     assert "Unsupported filter(s) for 'races': cr" in unsupported_filter.json()["detail"]
 
     bad_sort = client.get(
-        "/api/query", params={"type": "races", "sort_by": "cr"}
+        "/v1/api/query", params={"type": "races", "sort_by": "cr"}
     )
     assert bad_sort.status_code == 400
     assert "Unsupported sort_by 'cr'" in bad_sort.json()["detail"]
 
     bad_int = client.get(
-        "/api/query", params={"type": "magick", "mp_cost": "not-an-int"}
+        "/v1/api/query", params={"type": "magick", "mp_cost": "not-an-int"}
     )
     assert bad_int.status_code == 400
     assert "Invalid integer for 'mp_cost'" in bad_int.json()["detail"]
 
     bad_bool = client.get(
-        "/api/query", params={"type": "skills", "trained_only": "maybe"}
+        "/v1/api/query", params={"type": "skills", "trained_only": "maybe"}
     )
     assert bad_bool.status_code == 400
     assert "Invalid boolean for 'trained_only'" in bad_bool.json()["detail"]
 
     bad_uuid = client.get(
-        "/api/query", params={"type": "races", "source_id": "not-a-uuid"}
+        "/v1/api/query", params={"type": "races", "source_id": "not-a-uuid"}
     )
     assert bad_uuid.status_code == 400
     assert "Invalid UUID for 'source_id'" in bad_uuid.json()["detail"]
@@ -339,7 +339,7 @@ def test_spa_serving_and_fallback(tmp_path: Path) -> None:
     assert fallback_res.status_code == 200
     assert fallback_res.json()["status"] == "ok"
 
-    api_404 = missing_client.get("/api/unknown")
+    api_404 = missing_client.get("/v1/api/unknown")
     assert api_404.status_code == 404
 
     # Create mock built SPA dist directory

@@ -8,11 +8,16 @@ This program was developed for the Last Arc Analogue Tactics TTRPG.
 - CLI Interface to interact with features in said PDFs.
 - Web User Interface.
 
+## Installation
+
+`uv run main --install-completion` This will install LastArcToolkit as
+a cli tool into your PATH.
+
 ## How to Use
 
 Executing the program through the CLI, here are some commands.
 
-- `uv run main` will automatically call --help to get you started.
+- `uv run main` will automatically call `--help` to get you started.
 
 ## Future Features
 
@@ -20,4 +25,5 @@ A Web User Interface that allows users to be able to do the following:
 
 - Create and Manage a Character.
 - Build Encounters and Run them.
+- View a compendium of Entities in the TTRPG.
 - Query the DB for book elements.
