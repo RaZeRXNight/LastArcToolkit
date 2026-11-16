@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models import (
@@ -17,41 +17,30 @@ from lastarctoolkit.database.models import (
     Monster,
     MonsterSkill,
     Performance,
-    Skill,
     Technick,
 )
+from lastarctoolkit.database.query.book import get_or_create_book
+from lastarctoolkit.database.query.magick import (
+    create_magick,
+    get_magick_by_name,
+)
+from lastarctoolkit.database.query.performance import (
+    create_performance,
+    get_performance_by_name,
+)
+from lastarctoolkit.database.query.skill import create_skill, get_skill_by_name
+from lastarctoolkit.database.query.technick import (
+    create_technick,
+    get_technick_by_name,
+)
+from lastarctoolkit.shared.database_query import apply_query_options
 
 _KNOWN_DEFENCE_KEYS = frozenset(
-    {"ref", "fort", "will", "dr", "immunity",
-        "immunities", "weakness", "weaknesses"}
+    {"ref", "fort", "will", "dr", "immunity", "immunities", "weakness", "weaknesses"}
 )
 _KNOWN_OFFENCE_KEYS = frozenset(
-    {"attacks", "space", "reach", "spells", "performances"})
-
-
-def _get_or_create_book(session: Session, source: Book | UUID | str) -> Book:
-    """Resolve *source* into a persisted :class:`Book` instance."""
-
-    if isinstance(source, Book):
-        if source not in session:
-            session.add(source)
-        session.flush()
-        return source
-
-    if isinstance(source, UUID):
-        book = session.get(Book, source)
-        if book is None:
-            book = Book(uuid=source, name=str(source))
-            session.add(book)
-            session.flush()
-        return book
-
-    book = session.scalar(select(Book).where(Book.name == source))
-    if book is None:
-        book = Book(name=source)
-        session.add(book)
-        session.flush()
-    return book
+    {"attacks", "space", "reach", "spells", "performances"}
+)
 
 
 def _get_or_create_ability(
@@ -68,7 +57,7 @@ def _get_or_create_ability(
     ability = session.scalar(
         select(Ability).where(
             Ability.source_id == book.uuid,
-            Ability.name == name,
+            func.lower(Ability.name) == key,
         )
     )
     if ability is None:
@@ -97,7 +86,7 @@ def _get_or_create_behavior(
     behavior = session.scalar(
         select(Behavior).where(
             Behavior.source_id == book.uuid,
-            Behavior.name == name,
+            func.lower(Behavior.name) == key,
         )
     )
     if behavior is None:
@@ -110,110 +99,6 @@ def _get_or_create_behavior(
     return behavior
 
 
-def _get_or_create_technick(
-    session: Session,
-    book: Book,
-    name: str,
-    cache: dict[str, Technick] | None = None,
-) -> Technick:
-    key = name.casefold()
-    if cache is not None and key in cache:
-        return cache[key]
-
-    technick = session.scalar(
-        select(Technick).where(
-            Technick.source_id == book.uuid,
-            func.lower(Technick.name) == key,
-        )
-    )
-    if technick is None:
-        technick = Technick(source=book, name=name)
-        session.add(technick)
-        session.flush()
-
-    if cache is not None:
-        cache[key] = technick
-    return technick
-
-
-def _get_or_create_skill(
-    session: Session,
-    book: Book,
-    name: str,
-    cache: dict[str, Skill] | None = None,
-) -> Skill:
-    key = name.casefold()
-    if cache is not None and key in cache:
-        return cache[key]
-
-    skill = session.scalar(
-        select(Skill).where(
-            Skill.source_id == book.uuid,
-            func.lower(Skill.name) == key,
-        )
-    )
-    if skill is None:
-        skill = Skill(source=book, name=name)
-        session.add(skill)
-        session.flush()
-
-    if cache is not None:
-        cache[key] = skill
-    return skill
-
-
-def _get_or_create_magick(
-    session: Session,
-    book: Book,
-    name: str,
-    cache: dict[str, Magick] | None = None,
-) -> Magick:
-    key = name.casefold()
-    if cache is not None and key in cache:
-        return cache[key]
-
-    magick = session.scalar(
-        select(Magick).where(
-            Magick.source_id == book.uuid,
-            func.lower(Magick.name) == key,
-        )
-    )
-    if magick is None:
-        magick = Magick(source=book, name=name)
-        session.add(magick)
-        session.flush()
-
-    if cache is not None:
-        cache[key] = magick
-    return magick
-
-
-def _get_or_create_performance(
-    session: Session,
-    book: Book,
-    name: str,
-    cache: dict[str, Performance] | None = None,
-) -> Performance:
-    key = name.casefold()
-    if cache is not None and key in cache:
-        return cache[key]
-
-    performance = session.scalar(
-        select(Performance).where(
-            Performance.source_id == book.uuid,
-            func.lower(Performance.name) == key,
-        )
-    )
-    if performance is None:
-        performance = Performance(source=book, name=name)
-        session.add(performance)
-        session.flush()
-
-    if cache is not None:
-        cache[key] = performance
-    return performance
-
-
 def create_monster(
     session: Session,
     source: Book | UUID | str,
@@ -223,7 +108,7 @@ def create_monster(
 ) -> Monster:
     """Create or update a :class:`Monster` record from a parsed monster dict."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     name = str(data.get("name", "")).strip()
     if not name:
         raise ValueError("Monster data must include a non-empty 'name'.")
@@ -256,12 +141,14 @@ def create_monster(
     monster = session.scalar(
         select(Monster).where(
             Monster.source_id == book.uuid,
-            Monster.name == name,
+            func.lower(Monster.name) == name.casefold(),
         )
     )
     if monster is None:
         monster = Monster(source=book, name=name)
         session.add(monster)
+    else:
+        monster.name = name
 
     monster.challenge_rating = header.get("cr", data.get("cr"))
     monster.experience = header.get("xp", data.get("xp"))
@@ -308,7 +195,8 @@ def create_monster(
             if b_name:
                 behaviors.append(
                     _get_or_create_behavior(
-                        session, book, b_name, cache=behavior_cache)
+                        session, book, b_name, cache=behavior_cache
+                    )
                 )
     monster.behaviors = behaviors
 
@@ -323,8 +211,9 @@ def create_monster(
             continue
         seen_abilities.add(a_name.casefold())
         abilities.append(
-            _get_or_create_ability(session, book, a_name,
-                                   a_desc, cache=ability_cache)
+            _get_or_create_ability(
+                session, book, a_name, a_desc, cache=ability_cache
+            )
         )
     monster.abilities = abilities
 
@@ -339,10 +228,17 @@ def create_monster(
         if not t_name or t_name.casefold() in seen_technicks:
             continue
         seen_technicks.add(t_name.casefold())
-        technicks.append(
-            _get_or_create_technick(
-                session, book, t_name, cache=technick_cache)
+        t_key = t_name.casefold()
+        technick = (
+            technick_cache.get(t_key) if technick_cache is not None else None
         )
+        if technick is None:
+            technick = get_technick_by_name(
+                session, t_name, source_id=book.uuid
+            ) or create_technick(session, book, {"name": t_name})
+            if technick_cache is not None:
+                technick_cache[t_key] = technick
+        technicks.append(technick)
     monster.technicks = technicks
 
     raw_magicks = (
@@ -365,10 +261,17 @@ def create_monster(
             if not m_name or m_name.casefold() in seen_magicks:
                 continue
             seen_magicks.add(m_name.casefold())
-            magicks.append(
-                _get_or_create_magick(
-                    session, book, m_name, cache=magick_cache)
+            m_key = m_name.casefold()
+            magick = (
+                magick_cache.get(m_key) if magick_cache is not None else None
             )
+            if magick is None:
+                magick = get_magick_by_name(
+                    session, m_name, source_id=book.uuid
+                ) or create_magick(session, book, {"name": m_name})
+                if magick_cache is not None:
+                    magick_cache[m_key] = magick
+            magicks.append(magick)
         monster.magicks = magicks
 
     raw_performances = (
@@ -389,11 +292,19 @@ def create_monster(
             if not p_name or p_name.casefold() in seen_performances:
                 continue
             seen_performances.add(p_name.casefold())
-            performances.append(
-                _get_or_create_performance(
-                    session, book, p_name, cache=performance_cache
-                )
+            p_key = p_name.casefold()
+            performance = (
+                performance_cache.get(p_key)
+                if performance_cache is not None
+                else None
             )
+            if performance is None:
+                performance = get_performance_by_name(
+                    session, p_name, source_id=book.uuid
+                ) or create_performance(session, book, {"name": p_name})
+                if performance_cache is not None:
+                    performance_cache[p_key] = performance
+            performances.append(performance)
         monster.performances = performances
 
     raw_skills = statistics.get("skills") or {}
@@ -406,8 +317,14 @@ def create_monster(
             if not clean_name or clean_name.casefold() in seen_skills:
                 continue
             seen_skills.add(clean_name.casefold())
-            skill = _get_or_create_skill(
-                session, book, clean_name, cache=skill_cache)
+            s_key = clean_name.casefold()
+            skill = skill_cache.get(s_key) if skill_cache is not None else None
+            if skill is None:
+                skill = get_skill_by_name(
+                    session, clean_name, source_id=book.uuid
+                ) or create_skill(session, book, {"name": clean_name})
+                if skill_cache is not None:
+                    skill_cache[s_key] = skill
             monster.skill_links.append(
                 MonsterSkill(
                     source=book,
@@ -427,7 +344,7 @@ def create_monsters(
 ) -> list[Monster]:
     """Persist an iterable of parsed monster dicts for *source*."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     caches: dict[str, dict[str, Any]] = {
         "abilities": {},
         "behaviors": {},
@@ -457,10 +374,24 @@ def get_monster_by_name(
 ) -> Monster | None:
     """Return the :class:`Monster` matching *name* (optionally scoped to *source_id*)."""
 
-    stmt = select(Monster).where(Monster.name == name)
+    stmt = select(Monster).where(func.lower(Monster.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Monster.source_id == source_id)
     return session.scalar(stmt)
+
+
+_MONSTER_SORT_COLUMNS: dict[str, Any] = {
+    "id": Monster.id,
+    "name": Monster.name,
+    "cr": Monster.challenge_rating,
+    "xp": Monster.experience,
+    "hp": Monster.hit_points,
+    "mp": Monster.magic_points,
+    "level": Monster.level,
+    "size": Monster.size,
+    "type": Monster.monster_type,
+    "alignment": Monster.alignment,
+}
 
 
 def get_monsters(
@@ -479,103 +410,34 @@ def get_monsters(
     limit: int | None = None,
     offset: int | None = None,
 ) -> list[Monster]:
-    """Return :class:`Monster` records matching the supplied filters.
+    """Return :class:`Monster` records matching the supplied filters."""
 
-    Parameters mirror the optional CLI arguments for ``monsters list`` and
-    are all optional so existing callers remain compatible.
-
-    Filtering is case-insensitive:
-
-    - ``query`` -- substring match against ``name``, ``monster_type`` and
-      ``description``.
-    - ``name`` -- substring match against ``name``.
-    - ``cr`` -- exact match against ``challenge_rating``.
-    - ``monster_type`` -- substring match against ``monster_type``.
-    - ``size`` -- exact match against ``size``.
-    - ``alignment`` -- substring match against ``alignment``.
-    - ``level`` -- exact match against ``level``.
-    - ``source_id`` -- exact match (existing behaviour).
-
-    Sorting:
-
-    - ``sort_by`` -- one of ``id``, ``name``, ``cr``, ``xp``, ``hp``, ``mp``,
-      ``level``, ``size``, ``type`` or ``alignment`` (omitted JSON/relationship
-      fields are intentionally not sortable as they are not columns).
-    - ``sort_order`` -- ``"asc"`` (default) or ``"desc"``.
-
-    Pagination:
-
-    - ``limit`` -- maximum number of rows to return.
-    - ``offset`` -- number of rows to skip before returning.
-    """
-
-    if sort_order not in ("asc", "desc"):
-        raise ValueError(
-            f"Unsupported sort_order '{sort_order}'. Expected 'asc' or 'desc'."
-        )
-    if limit is not None and limit < 0:
-        raise ValueError(f"limit must be >= 0, got {limit}")
-    if offset is not None and offset < 0:
-        raise ValueError(f"offset must be >= 0, got {offset}")
-
-    _SORT_COLUMNS: dict[str, Any] = {
-        "id": Monster.id,
-        "name": Monster.name,
-        "cr": Monster.challenge_rating,
-        "xp": Monster.experience,
-        "hp": Monster.hit_points,
-        "mp": Monster.magic_points,
-        "level": Monster.level,
-        "size": Monster.size,
-        "type": Monster.monster_type,
-        "alignment": Monster.alignment,
-    }
-    column = _SORT_COLUMNS.get(sort_by)
-    if column is None:
-        raise ValueError(f"Unsupported sort_by '{sort_by}'")
-
-    stmt = select(Monster)
-
-    if source_id is not None:
-        stmt = stmt.where(Monster.source_id == source_id)
-
-    if query:
-        pattern = f"%{query}%"
-        stmt = stmt.where(
-            or_(
-                Monster.name.ilike(pattern),
-                Monster.monster_type.ilike(pattern),
-                Monster.description.ilike(pattern),
-            )
-        )
-
-    if name:
-        stmt = stmt.where(Monster.name.ilike(f"%{name}%"))
-
-    if cr:
-        stmt = stmt.where(func.lower(Monster.challenge_rating) == cr.lower())
-
-    if monster_type:
-        stmt = stmt.where(Monster.monster_type.ilike(f"%{monster_type}%"))
-
-    if size:
-        stmt = stmt.where(func.lower(Monster.size) == size.lower())
-
-    if alignment:
-        stmt = stmt.where(Monster.alignment.ilike(f"%{alignment}%"))
-
-    if level:
-        stmt = stmt.where(func.lower(Monster.level) == level.lower())
-
-    ordering = column.desc() if sort_order == "desc" else column.asc()
-    stmt = stmt.order_by(ordering, Monster.id.asc())
-
-    if offset is not None:
-        stmt = stmt.offset(offset)
-
-    if limit is not None:
-        stmt = stmt.limit(limit)
-
+    stmt = apply_query_options(
+        select(Monster),
+        Monster,
+        source_id=source_id,
+        query=query,
+        search_columns=(
+            Monster.name,
+            Monster.monster_type,
+            Monster.description,
+        ),
+        ilike_filters=(
+            (Monster.name, name),
+            (Monster.monster_type, monster_type),
+            (Monster.alignment, alignment),
+        ),
+        exact_filters=(
+            (Monster.challenge_rating, cr),
+            (Monster.size, size),
+            (Monster.level, level),
+        ),
+        sort_columns=_MONSTER_SORT_COLUMNS,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
     return list(session.scalars(stmt).all())
 
 

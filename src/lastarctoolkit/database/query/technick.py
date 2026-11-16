@@ -10,7 +10,8 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models import Book, Technick
-from lastarctoolkit.database.query.monster import _get_or_create_book
+from lastarctoolkit.database.query.book import get_or_create_book
+from lastarctoolkit.shared.database_query import apply_query_options
 
 
 def create_technick(
@@ -20,7 +21,7 @@ def create_technick(
 ) -> Technick:
     """Create or update a :class:`Technick` record from a parsed technick dict."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     name = str(data.get("name", "")).strip()
     if not name:
         raise ValueError("Technick data must include a non-empty 'name'.")
@@ -57,7 +58,7 @@ def create_technicks(
 ) -> list[Technick]:
     """Persist an iterable of parsed technick dicts for *source*."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     created: list[Technick] = []
     for item in technicks_data:
         if not isinstance(item, dict) or not str(item.get("name", "")).strip():
@@ -79,22 +80,60 @@ def get_technick_by_name(
 ) -> Technick | None:
     """Return the :class:`Technick` matching *name* (optionally scoped to *source_id*)."""
 
-    stmt = select(Technick).where(Technick.name == name)
+    stmt = select(Technick).where(func.lower(Technick.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Technick.source_id == source_id)
     return session.scalar(stmt)
 
 
+_TECHNICK_SORT_COLUMNS: dict[str, Any] = {
+    "id": Technick.id,
+    "name": Technick.name,
+}
+
+
 def get_technicks(
     session: Session,
     source_id: UUID | None = None,
+    *,
+    query: str | None = None,
+    name: str | None = None,
+    sort_by: str = "id",
+    sort_order: str = "asc",
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> list[Technick]:
-    """Return all :class:`Technick` records (optionally filtered by *source_id*)."""
+    """Return :class:`Technick` records matching the supplied filters."""
 
-    stmt = select(Technick).order_by(Technick.id)
-    if source_id is not None:
-        stmt = stmt.where(Technick.source_id == source_id)
+    stmt = apply_query_options(
+        select(Technick),
+        Technick,
+        source_id=source_id,
+        query=query,
+        search_columns=(
+            Technick.name,
+            Technick.description,
+            Technick.special,
+        ),
+        ilike_filters=((Technick.name, name),),
+        sort_columns=_TECHNICK_SORT_COLUMNS,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
     return list(session.scalars(stmt).all())
+
+
+def technick_to_dict(technick: Technick) -> dict[str, Any]:
+    """Serialize a :class:`Technick` model into the parser dictionary schema."""
+
+    return {
+        "name": technick.name,
+        "description": technick.description or "",
+        "prerequisites": list(technick.prerequisites or []),
+        "special": technick.special or "",
+    }
 
 
 __all__ = [
@@ -103,4 +142,5 @@ __all__ = [
     "get_technick_by_id",
     "get_technick_by_name",
     "get_technicks",
+    "technick_to_dict",
 ]

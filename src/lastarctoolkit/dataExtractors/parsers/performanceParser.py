@@ -10,7 +10,7 @@ from lastarctoolkit.dataExtractors.labels.performance import (
     PerformanceNames,
     PerformanceTraitBullets,
 )
-from lastarctoolkit.dataExtractors.parsers.helper import clean_lines, join_lines
+from lastarctoolkit.shared.parser import clean_lines, join_lines
 
 
 class performanceParser:

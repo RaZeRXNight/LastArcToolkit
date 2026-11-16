@@ -10,39 +10,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models import (
-    BaseClass,
     Book,
     ClassSkill,
     Skill,
     SkillAction,
 )
-from lastarctoolkit.database.query.monster import _get_or_create_book
-
-
-def _get_or_create_base_class(
-    session: Session,
-    book: Book,
-    name: str,
-    cache: dict[str, BaseClass] | None = None,
-) -> BaseClass:
-    key = name.casefold()
-    if cache is not None and key in cache:
-        return cache[key]
-
-    base_class = session.scalar(
-        select(BaseClass).where(
-            BaseClass.source_id == book.uuid,
-            func.lower(BaseClass.name) == key,
-        )
-    )
-    if base_class is None:
-        base_class = BaseClass(source=book, name=name)
-        session.add(base_class)
-        session.flush()
-
-    if cache is not None:
-        cache[key] = base_class
-    return base_class
+from lastarctoolkit.database.query.book import get_or_create_book
+from lastarctoolkit.shared.database_query import apply_query_options
 
 
 def create_skill(
@@ -54,7 +28,7 @@ def create_skill(
 ) -> Skill:
     """Create or update a :class:`Skill` record from a parsed skill dict."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     name = str(data.get("name", "")).strip()
     if not name:
         raise ValueError("Skill data must include a non-empty 'name'.")
@@ -100,6 +74,11 @@ def create_skill(
     class_cache = _caches.get("classes") if _caches else None
     raw_classes = data.get("classes") or []
     if raw_classes:
+        from lastarctoolkit.database.query.class_ import (
+            create_class,
+            get_class_by_name,
+        )
+
         session.flush()
         existing_links = {link.class_id: link for link in skill.class_skills}
         seen_classes: set[str] = set()
@@ -112,9 +91,16 @@ def create_skill(
             if not c_name or c_name.casefold() in seen_classes:
                 continue
             seen_classes.add(c_name.casefold())
-            base_class = _get_or_create_base_class(
-                session, book, c_name, cache=class_cache
+            key = c_name.casefold()
+            base_class = (
+                class_cache.get(key) if class_cache is not None else None
             )
+            if base_class is None:
+                base_class = get_class_by_name(
+                    session, c_name, source_id=book.uuid
+                ) or create_class(session, book, {"name": c_name})
+                if class_cache is not None:
+                    class_cache[key] = base_class
             if base_class.id not in existing_links:
                 skill.class_skills.append(
                     ClassSkill(base_class=base_class, skill=skill, trained="")
@@ -131,7 +117,7 @@ def create_skills(
 ) -> list[Skill]:
     """Persist an iterable of parsed skill dicts for *source*."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     caches: dict[str, dict[str, Any]] = {"classes": {}}
     created: list[Skill] = []
     for item in skills_data:
@@ -154,22 +140,87 @@ def get_skill_by_name(
 ) -> Skill | None:
     """Return the :class:`Skill` matching *name* (optionally scoped to *source_id*)."""
 
-    stmt = select(Skill).where(Skill.name == name)
+    stmt = select(Skill).where(func.lower(Skill.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Skill.source_id == source_id)
     return session.scalar(stmt)
 
 
+_SKILL_SORT_COLUMNS: dict[str, Any] = {
+    "id": Skill.id,
+    "name": Skill.name,
+    "attribute": Skill.attribute,
+    "trained_only": Skill.trained_only,
+}
+
+
 def get_skills(
     session: Session,
     source_id: UUID | None = None,
+    *,
+    query: str | None = None,
+    name: str | None = None,
+    attribute: str | None = None,
+    trained_only: bool | None = None,
+    armour_check_penalty: bool | None = None,
+    sort_by: str = "id",
+    sort_order: str = "asc",
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> list[Skill]:
-    """Return all :class:`Skill` records (optionally filtered by *source_id*)."""
+    """Return :class:`Skill` records matching the supplied filters."""
 
-    stmt = select(Skill).order_by(Skill.id)
-    if source_id is not None:
-        stmt = stmt.where(Skill.source_id == source_id)
+    stmt = apply_query_options(
+        select(Skill),
+        Skill,
+        source_id=source_id,
+        query=query,
+        search_columns=(
+            Skill.name,
+            Skill.attribute,
+            Skill.description,
+        ),
+        ilike_filters=((Skill.name, name),),
+        exact_filters=((Skill.attribute, attribute),),
+        bool_filters=(
+            (Skill.trained_only, trained_only),
+            (Skill.armour_check_penalty, armour_check_penalty),
+        ),
+        sort_columns=_SKILL_SORT_COLUMNS,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
     return list(session.scalars(stmt).all())
+
+
+def skill_to_dict(skill: Skill) -> dict[str, Any]:
+    """Serialize a :class:`Skill` model into the parser dictionary schema."""
+
+    return {
+        "name": skill.name,
+        "attribute": skill.attribute or "",
+        "trained_only": bool(skill.trained_only),
+        "armour_check_penalty": bool(skill.armour_check_penalty),
+        "classes": [
+            link.base_class.name
+            for link in skill.class_skills
+            if link.base_class is not None
+        ],
+        "description": skill.description or "",
+        "actions": [
+            {
+                "name": action.name,
+                "trained_only": bool(action.trained_only),
+                "description": action.description or "",
+            }
+            for action in skill.actions
+        ],
+        "additional": skill.additional or "",
+        "time": skill.time or "",
+        "retry": skill.retry or "",
+    }
 
 
 __all__ = [
@@ -178,4 +229,5 @@ __all__ = [
     "get_skill_by_id",
     "get_skill_by_name",
     "get_skills",
+    "skill_to_dict",
 ]

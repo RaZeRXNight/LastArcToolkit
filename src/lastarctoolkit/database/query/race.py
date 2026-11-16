@@ -6,14 +6,16 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models import Book, Race, RacialTrait, Technick
-from lastarctoolkit.database.query.monster import (
-    _get_or_create_book,
-    _get_or_create_technick,
+from lastarctoolkit.database.query.book import get_or_create_book
+from lastarctoolkit.database.query.technick import (
+    create_technick,
+    get_technick_by_name,
 )
+from lastarctoolkit.shared.database_query import apply_query_options
 
 
 def create_race(
@@ -25,7 +27,7 @@ def create_race(
 ) -> Race:
     """Create or update a :class:`Race` record from a parsed race dict."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     name = str(data.get("name", "")).strip()
     if not name:
         raise ValueError("Race data must include a non-empty 'name'.")
@@ -33,12 +35,14 @@ def create_race(
     race = session.scalar(
         select(Race).where(
             Race.source_id == book.uuid,
-            Race.name == name,
+            func.lower(Race.name) == name.casefold(),
         )
     )
     if race is None:
         race = Race(source=book, name=name)
         session.add(race)
+    else:
+        race.name = name
 
     metadata = data.get("metadata") or data.get("race_metadata") or {}
     race.race_metadata = dict(metadata) if isinstance(metadata, dict) else {}
@@ -76,10 +80,17 @@ def create_race(
         if not t_name or t_name.casefold() in seen_technicks:
             continue
         seen_technicks.add(t_name.casefold())
-        technicks.append(
-            _get_or_create_technick(
-                session, book, t_name, cache=technick_cache)
+        key = t_name.casefold()
+        technick = (
+            technick_cache.get(key) if technick_cache is not None else None
         )
+        if technick is None:
+            technick = get_technick_by_name(
+                session, t_name, source_id=book.uuid
+            ) or create_technick(session, book, {"name": t_name})
+            if technick_cache is not None:
+                technick_cache[key] = technick
+        technicks.append(technick)
     race.technicks = technicks
 
     session.flush()
@@ -93,7 +104,7 @@ def create_races(
 ) -> list[Race]:
     """Persist an iterable of parsed race dicts for *source*."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     caches: dict[str, dict[str, Any]] = {"technicks": {}}
     created: list[Race] = []
     for item in races_data:
@@ -116,22 +127,61 @@ def get_race_by_name(
 ) -> Race | None:
     """Return the :class:`Race` matching *name* (optionally scoped to *source_id*)."""
 
-    stmt = select(Race).where(Race.name == name)
+    stmt = select(Race).where(func.lower(Race.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Race.source_id == source_id)
     return session.scalar(stmt)
 
 
+_RACE_SORT_COLUMNS: dict[str, Any] = {
+    "id": Race.id,
+    "name": Race.name,
+}
+
+
 def get_races(
     session: Session,
     source_id: UUID | None = None,
+    *,
+    query: str | None = None,
+    name: str | None = None,
+    sort_by: str = "id",
+    sort_order: str = "asc",
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> list[Race]:
-    """Return all :class:`Race` records (optionally filtered by *source_id*)."""
+    """Return :class:`Race` records matching the supplied filters."""
 
-    stmt = select(Race).order_by(Race.id)
-    if source_id is not None:
-        stmt = stmt.where(Race.source_id == source_id)
+    stmt = apply_query_options(
+        select(Race),
+        Race,
+        source_id=source_id,
+        query=query,
+        search_columns=(Race.name,),
+        ilike_filters=((Race.name, name),),
+        sort_columns=_RACE_SORT_COLUMNS,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
     return list(session.scalars(stmt).all())
+
+
+def race_to_dict(race: Race) -> dict[str, Any]:
+    """Serialize a :class:`Race` model into the parser dictionary schema."""
+
+    result: dict[str, Any] = {
+        "name": race.name,
+        "metadata": dict(race.race_metadata or {}),
+        "traits": [
+            {"name": trait.name, "description": trait.description}
+            for trait in race.traits
+        ],
+    }
+    if race.technicks:
+        result["technicks"] = [t.name for t in race.technicks]
+    return result
 
 
 __all__ = [
@@ -140,4 +190,5 @@ __all__ = [
     "get_race_by_id",
     "get_race_by_name",
     "get_races",
+    "race_to_dict",
 ]

@@ -15,7 +15,12 @@ from lastarctoolkit.database.models import (
     Magick,
     MagickEquipage,
 )
-from lastarctoolkit.database.query.monster import _get_or_create_book
+from lastarctoolkit.database.query.book import get_or_create_book
+from lastarctoolkit.database.query.magick import (
+    create_magick,
+    get_magick_by_name,
+)
+from lastarctoolkit.shared.database_query import apply_query_options
 
 _COMMON_EQUIPAGE_KEYS = frozenset(
     {
@@ -43,18 +48,9 @@ def _resolve_magick(
     key = name.casefold()
     if cache is not None and key in cache:
         return cache[key]
-
-    magick = session.scalar(
-        select(Magick).where(
-            Magick.source_id == book.uuid,
-            func.lower(Magick.name) == key,
-        )
-    )
-    if magick is None:
-        magick = Magick(source=book, name=name)
-        session.add(magick)
-        session.flush()
-
+    magick = get_magick_by_name(
+        session, name, source_id=book.uuid
+    ) or create_magick(session, book, {"name": name})
     if cache is not None:
         cache[key] = magick
     return magick
@@ -70,7 +66,7 @@ def create_equipage_item(
 ) -> Equipage:
     """Create or update an :class:`Equipage` record from a parsed item dict."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     name = str(data.get("name", "")).strip()
     if not name:
         raise ValueError("Equipage data must include a non-empty 'name'.")
@@ -102,16 +98,18 @@ def create_equipage_item(
         else None
     )
     item.crafting = (
-        str(data["crafting"]).strip() if data.get(
-            "crafting") is not None else None
+        str(data["crafting"]).strip()
+        if data.get("crafting") is not None
+        else None
     )
     item.cursed_item = (
         str(data["cursed_item"]).strip()
         if data.get("cursed_item") is not None
         else None
     )
-    item.bulk = str(data["bulk"]).strip() if data.get(
-        "bulk") is not None else None
+    item.bulk = (
+        str(data["bulk"]).strip() if data.get("bulk") is not None else None
+    )
 
     properties = dict(data.get("properties") or {})
     for key, value in data.items():
@@ -139,7 +137,8 @@ def create_equipage_item(
                 continue
             seen_magicks.add(m_name.casefold())
             magick = _resolve_magick(
-                session, book, m_name, cache=_magick_cache)
+                session, book, m_name, cache=_magick_cache
+            )
             item.magick_links.append(
                 MagickEquipage(
                     magick=magick,
@@ -155,11 +154,12 @@ def create_equipage_item(
 def create_equipage(
     session: Session,
     source: Book | UUID | str,
-    equipage_data: Iterable[dict[str, Any]] | dict[str, Iterable[dict[str, Any]]],
+    equipage_data: Iterable[dict[str, Any]]
+    | dict[str, Iterable[dict[str, Any]]],
 ) -> list[Equipage]:
     """Persist parsed equipage records (a list of item dicts or a category-keyed dict)."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     magick_cache: dict[str, Magick] = {}
     created: list[Equipage] = []
 
@@ -168,7 +168,10 @@ def create_equipage(
             if not isinstance(items, Iterable):
                 continue
             for item in items:
-                if not isinstance(item, dict) or not str(item.get("name", "")).strip():
+                if (
+                    not isinstance(item, dict)
+                    or not str(item.get("name", "")).strip()
+                ):
                     continue
                 created.append(
                     create_equipage_item(
@@ -185,8 +188,7 @@ def create_equipage(
         if not isinstance(item, dict) or not str(item.get("name", "")).strip():
             continue
         created.append(
-            create_equipage_item(session, book, item,
-                                 _magick_cache=magick_cache)
+            create_equipage_item(session, book, item, _magick_cache=magick_cache)
         )
     return created
 
@@ -205,7 +207,7 @@ def get_equipage_by_name(
 ) -> Equipage | None:
     """Return the :class:`Equipage` matching *name* (optionally scoped to *source_id* and *category*)."""
 
-    stmt = select(Equipage).where(Equipage.name == name)
+    stmt = select(Equipage).where(func.lower(Equipage.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Equipage.source_id == source_id)
     if category is not None:
@@ -213,24 +215,96 @@ def get_equipage_by_name(
     return session.scalar(stmt)
 
 
+_EQUIPAGE_SORT_COLUMNS: dict[str, Any] = {
+    "id": Equipage.id,
+    "name": Equipage.name,
+    "category": Equipage.category,
+    "cost": Equipage.cost,
+    "availability": Equipage.availability,
+    "bulk": Equipage.bulk,
+}
+
+
 def get_equipage(
     session: Session,
     source_id: UUID | None = None,
     category: str | None = None,
+    *,
+    query: str | None = None,
+    name: str | None = None,
+    availability: str | None = None,
+    cost: str | None = None,
+    bulk: str | None = None,
+    sort_by: str = "id",
+    sort_order: str = "asc",
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> list[Equipage]:
-    """Return all :class:`Equipage` records (optionally filtered by *source_id* and *category*)."""
+    """Return :class:`Equipage` records matching the supplied filters."""
 
-    stmt = select(Equipage).order_by(Equipage.id)
-    if source_id is not None:
-        stmt = stmt.where(Equipage.source_id == source_id)
-    if category is not None:
-        stmt = stmt.where(Equipage.category == category)
+    stmt = apply_query_options(
+        select(Equipage),
+        Equipage,
+        source_id=source_id,
+        query=query,
+        search_columns=(
+            Equipage.name,
+            Equipage.category,
+            Equipage.description,
+        ),
+        ilike_filters=(
+            (Equipage.name, name),
+            (Equipage.category, category),
+            (Equipage.bulk, bulk),
+        ),
+        exact_filters=(
+            (Equipage.availability, availability),
+            (Equipage.cost, cost),
+        ),
+        sort_columns=_EQUIPAGE_SORT_COLUMNS,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
     return list(session.scalars(stmt).all())
+
+
+def equipage_to_dict(item: Equipage) -> dict[str, Any]:
+    """Serialize an :class:`Equipage` model into the parser dictionary schema."""
+
+    result: dict[str, Any] = {
+        "name": item.name,
+        "category": item.category,
+        "cost": item.cost or "",
+    }
+    if item.properties:
+        result.update(item.properties)
+    if item.availability is not None:
+        result["availability"] = item.availability
+    if item.description is not None:
+        result["description"] = item.description
+    if (
+        item.crafting is not None
+        or "description" in result
+        or "availability" in result
+    ):
+        result["crafting"] = item.crafting
+    if item.cursed_item is not None:
+        result["cursed_item"] = item.cursed_item
+    if item.bulk is not None:
+        result["bulk"] = item.bulk
+    if item.magick_links:
+        result["magicks"] = [
+            link.magick.name for link in item.magick_links if link.magick
+        ]
+    return result
 
 
 __all__ = [
     "create_equipage",
     "create_equipage_item",
+    "equipage_to_dict",
     "get_equipage",
     "get_equipage_by_id",
     "get_equipage_by_name",

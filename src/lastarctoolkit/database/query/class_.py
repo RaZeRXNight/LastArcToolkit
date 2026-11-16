@@ -20,7 +20,13 @@ from lastarctoolkit.database.models import (
     Skill,
     Technick,
 )
-from lastarctoolkit.database.query.monster import _get_or_create_book
+from lastarctoolkit.database.query.book import get_or_create_book
+from lastarctoolkit.database.query.skill import create_skill, get_skill_by_name
+from lastarctoolkit.database.query.technick import (
+    create_technick,
+    get_technick_by_name,
+)
+from lastarctoolkit.shared.database_query import apply_query_options
 
 
 def _resolve_skill(
@@ -32,18 +38,9 @@ def _resolve_skill(
     key = name.casefold()
     if cache is not None and key in cache:
         return cache[key]
-
-    skill = session.scalar(
-        select(Skill).where(
-            Skill.source_id == book.uuid,
-            func.lower(Skill.name) == key,
-        )
-    )
-    if skill is None:
-        skill = Skill(source=book, name=name)
-        session.add(skill)
-        session.flush()
-
+    skill = get_skill_by_name(
+        session, name, source_id=book.uuid
+    ) or create_skill(session, book, {"name": name})
     if cache is not None:
         cache[key] = skill
     return skill
@@ -58,18 +55,9 @@ def _resolve_technick(
     key = name.casefold()
     if cache is not None and key in cache:
         return cache[key]
-
-    technick = session.scalar(
-        select(Technick).where(
-            Technick.source_id == book.uuid,
-            func.lower(Technick.name) == key,
-        )
-    )
-    if technick is None:
-        technick = Technick(source=book, name=name)
-        session.add(technick)
-        session.flush()
-
+    technick = get_technick_by_name(
+        session, name, source_id=book.uuid
+    ) or create_technick(session, book, {"name": name})
     if cache is not None:
         cache[key] = technick
     return technick
@@ -84,7 +72,7 @@ def create_class(
 ) -> BaseClass:
     """Create or update a :class:`BaseClass` record from a parsed class dict."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     name = str(data.get("name", "")).strip()
     if not name:
         raise ValueError("Class data must include a non-empty 'name'.")
@@ -129,7 +117,8 @@ def create_class(
             if str(feature).strip()
         ]
         base_class.level_perks.append(
-            ClassLevelPerk(level=level, features=features))
+            ClassLevelPerk(level=level, features=features)
+        )
 
     skill_cache = _caches.get("skills") if _caches else None
     raw_class_skills = data.get("class_skills") or {}
@@ -154,7 +143,8 @@ def create_class(
         seen_skills.add(s_name.casefold())
         skill = _resolve_skill(session, book, s_name, cache=skill_cache)
         base_class.class_skills.append(
-            ClassSkill(skill=skill, trained=s_trained))
+            ClassSkill(skill=skill, trained=s_trained)
+        )
 
     seen_trees: set[str] = set()
     for tree_order, tree_entry in enumerate(data.get("talent_trees") or []):
@@ -167,7 +157,9 @@ def create_class(
 
         talents: list[ClassTalent] = []
         seen_talents: set[str] = set()
-        for talent_order, talent_entry in enumerate(tree_entry.get("talents") or []):
+        for talent_order, talent_entry in enumerate(
+            tree_entry.get("talents") or []
+        ):
             if not isinstance(talent_entry, dict):
                 continue
             talent_name = str(talent_entry.get("name", "")).strip()
@@ -182,11 +174,13 @@ def create_class(
             talents.append(
                 ClassTalent(
                     name=talent_name,
-                    description=str(talent_entry.get(
-                        "description") or "").strip(),
+                    description=str(
+                        talent_entry.get("description") or ""
+                    ).strip(),
                     prerequisites=prereqs,
-                    sort_order=int(talent_entry.get(
-                        "sort_order", talent_order)),
+                    sort_order=int(
+                        talent_entry.get("sort_order", talent_order)
+                    ),
                 )
             )
 
@@ -216,7 +210,8 @@ def create_class(
                 continue
             seen_grants.add(grant_key)
             technick = _resolve_technick(
-                session, book, t_name, cache=technick_cache)
+                session, book, t_name, cache=technick_cache
+            )
             base_class.class_technicks.append(
                 ClassTechnick(
                     technick=technick,
@@ -236,7 +231,7 @@ def create_classes(
 ) -> list[BaseClass]:
     """Persist an iterable of parsed base-class dicts for *source*."""
 
-    book = _get_or_create_book(session, source)
+    book = get_or_create_book(session, source)
     caches: dict[str, dict[str, Any]] = {"skills": {}, "technicks": {}}
     created: list[BaseClass] = []
     for item in classes_data:
@@ -259,25 +254,118 @@ def get_class_by_name(
 ) -> BaseClass | None:
     """Return the :class:`BaseClass` matching *name* (optionally scoped to *source_id*)."""
 
-    stmt = select(BaseClass).where(BaseClass.name == name)
+    stmt = select(BaseClass).where(func.lower(BaseClass.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(BaseClass.source_id == source_id)
     return session.scalar(stmt)
 
 
+_CLASS_SORT_COLUMNS: dict[str, Any] = {
+    "id": BaseClass.id,
+    "name": BaseClass.name,
+    "hit_points": BaseClass.hit_points,
+    "mana_points": BaseClass.mana_points,
+    "initiative": BaseClass.initiative,
+}
+
+
 def get_classes(
     session: Session,
     source_id: UUID | None = None,
+    *,
+    query: str | None = None,
+    name: str | None = None,
+    hit_points: str | None = None,
+    mana_points: str | None = None,
+    sort_by: str = "id",
+    sort_order: str = "asc",
+    limit: int | None = None,
+    offset: int | None = None,
 ) -> list[BaseClass]:
-    """Return all :class:`BaseClass` records (optionally filtered by *source_id*)."""
+    """Return :class:`BaseClass` records matching the supplied filters."""
 
-    stmt = select(BaseClass).order_by(BaseClass.id)
-    if source_id is not None:
-        stmt = stmt.where(BaseClass.source_id == source_id)
+    stmt = apply_query_options(
+        select(BaseClass),
+        BaseClass,
+        source_id=source_id,
+        query=query,
+        search_columns=(
+            BaseClass.name,
+            BaseClass.description,
+        ),
+        ilike_filters=(
+            (BaseClass.name, name),
+            (BaseClass.hit_points, hit_points),
+            (BaseClass.mana_points, mana_points),
+        ),
+        sort_columns=_CLASS_SORT_COLUMNS,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
     return list(session.scalars(stmt).all())
 
 
+def class_to_dict(base_class: BaseClass) -> dict[str, Any]:
+    """Serialize a :class:`BaseClass` model into the parser dictionary schema."""
+
+    trained = ""
+    for link in base_class.class_skills:
+        if link.trained:
+            trained = link.trained
+            break
+
+    skills = [link.skill.name for link in base_class.class_skills if link.skill]
+    starting_technicks = [
+        link.technick.name
+        for link in base_class.class_technicks
+        if link.grant_type == "starting" and link.technick
+    ]
+    bonus_technicks = [
+        link.technick.name
+        for link in base_class.class_technicks
+        if link.grant_type == "bonus" and link.technick
+    ]
+
+    return {
+        "name": base_class.name,
+        "description": base_class.description or "",
+        "progression": [
+            {"level": perk.level, "features": list(perk.features or [])}
+            for perk in base_class.level_perks
+        ],
+        "class_skills": {
+            "trained": trained,
+            "skills": skills,
+        },
+        "hit_points": base_class.hit_points or "",
+        "mana_points": base_class.mana_points or "",
+        "defence_bonuses": base_class.defence_bonuses or "",
+        "initiative": base_class.initiative or "",
+        "starting_technicks": starting_technicks,
+        "talent_trees": [
+            {
+                "name": tree.name,
+                "description": tree.description or "",
+                "talents": [
+                    {
+                        "name": talent.name,
+                        "description": talent.description or "",
+                        "prerequisites": list(talent.prerequisites or []),
+                    }
+                    for talent in tree.talents
+                ],
+            }
+            for tree in base_class.talent_trees
+        ],
+        "bonus_technicks": bonus_technicks,
+        "starting_gold": base_class.starting_gold or "",
+    }
+
+
 __all__ = [
+    "class_to_dict",
     "create_class",
     "create_classes",
     "get_class_by_id",

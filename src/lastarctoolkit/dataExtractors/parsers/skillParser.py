@@ -15,7 +15,7 @@ from lastarctoolkit.dataExtractors.labels.skill import (
     SkillTableAliases,
     WeaponSkillNames,
 )
-from lastarctoolkit.dataExtractors.parsers.helper import join_lines
+from lastarctoolkit.shared.parser import join_lines
 
 
 class skillParser:

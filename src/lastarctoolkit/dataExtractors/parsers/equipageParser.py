@@ -14,7 +14,7 @@ from lastarctoolkit.dataExtractors.labels.equipage import (
     EquipageTables,
     EquipageTraitBullets,
 )
-from lastarctoolkit.dataExtractors.parsers.helper import clean_lines, join_lines
+from lastarctoolkit.shared.parser import clean_lines, join_lines
 
 
 class equipageParser:

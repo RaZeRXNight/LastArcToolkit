@@ -10,7 +10,7 @@ from lastarctoolkit.dataExtractors.labels.technick import (
     TechnickMetadata,
     TechnickNames,
 )
-from lastarctoolkit.dataExtractors.parsers.helper import (
+from lastarctoolkit.shared.parser import (
     clean_lines,
     join_lines,
     split_comma_values,

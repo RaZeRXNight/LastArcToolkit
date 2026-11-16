@@ -1,0 +1,374 @@
+"""Tests for the FastAPI web backend and query endpoints."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from lastarctoolkit.database import configure_database, populate_database
+from lastarctoolkit.shared.database_query import ElementType
+from lastarctoolkit.web.backend import app, create_app
+
+
+def _seed_sample_db():
+    configure_database("sqlite://")
+    return populate_database(
+        {
+            "monsters": [
+                {
+                    "name": "Goblin Scout",
+                    "header": {
+                        "cr": "1/2",
+                        "size": "Small",
+                        "type": "humanoid",
+                        "alignment": "chaotic evil",
+                        "level": "1",
+                        "description": "A sneaky cave dweller.",
+                    },
+                },
+                {
+                    "name": "Owlbear",
+                    "header": {
+                        "cr": "4",
+                        "size": "Large",
+                        "type": "magical beast",
+                        "alignment": "neutral",
+                        "level": "5",
+                        "description": "A ferocious feathered predator.",
+                    },
+                },
+                {
+                    "name": "Skeleton Knight",
+                    "header": {
+                        "cr": "4",
+                        "size": "Medium",
+                        "type": "undead",
+                        "alignment": "lawful evil",
+                        "level": "4",
+                        "description": "An armoured skeletal warrior.",
+                    },
+                },
+            ],
+            "races": [
+                {
+                    "name": "Dwarven",
+                    "metadata": {"attribute_adjustments": "+2 Vit, -2 Agi"},
+                    "traits": [{"name": "Hardy", "description": "+1 to defences."}],
+                },
+                {
+                    "name": "Hume",
+                    "metadata": {"attribute_adjustments": "+2 Any"},
+                    "traits": [{"name": "Versatile", "description": "Extra skill."}],
+                },
+            ],
+            "classes": [
+                {
+                    "name": "Bard",
+                    "description": "Support allies through song.",
+                    "hit_points": "24+Vit modifier.",
+                    "mana_points": "6+Mnd modifier.",
+                    "initiative": "1d6.",
+                },
+                {
+                    "name": "Warrior",
+                    "description": "Frontline martial fighter.",
+                    "hit_points": "30+Vit modifier.",
+                    "mana_points": "2+Mnd modifier.",
+                    "initiative": "1d8.",
+                },
+            ],
+            "equipage": [
+                {
+                    "name": "Battleaxe",
+                    "category": "Axes",
+                    "cost": "400",
+                    "availability": "Common",
+                    "description": "A heavy war axe.",
+                    "bulk": "Takes up 1 bulk",
+                },
+                {
+                    "name": "Elixir",
+                    "category": "Alchemical Items",
+                    "cost": "1000",
+                    "availability": "Rare",
+                    "description": "Restores HP and MP.",
+                },
+            ],
+            "skills": [
+                {
+                    "name": "Acrobatics",
+                    "attribute": "Agi",
+                    "trained_only": False,
+                    "armour_check_penalty": True,
+                    "description": "Keep balance and tumble.",
+                },
+                {
+                    "name": "Spellcraft",
+                    "attribute": "Int",
+                    "trained_only": True,
+                    "armour_check_penalty": False,
+                    "description": "Identify spells and magick.",
+                },
+            ],
+            "technicks": [
+                {
+                    "name": "Cleave",
+                    "description": "Strike an adjacent foe.",
+                    "prerequisites": ["Power Attack"],
+                    "special": "Once per round.",
+                },
+                {
+                    "name": "Power Attack",
+                    "description": "Trade accuracy for melee damage.",
+                    "prerequisites": ["Str 13"],
+                    "special": "Doubled with two-handed weapons.",
+                },
+            ],
+            "magick": {
+                "schools": [
+                    {
+                        "name": "Green Magick",
+                        "description": "Terrestrial magick.",
+                    },
+                    {
+                        "name": "White Magick",
+                        "description": "Restorative magick.",
+                    },
+                ],
+                "spells": [
+                    {
+                        "name": "Boulder",
+                        "school": "Green Magick",
+                        "mp_cost": 6,
+                        "description": "Hurl a boulder.",
+                        "time": "Primary Action",
+                        "target": "One creature.",
+                        "check": "Make a Spellcraft check.",
+                        "dc_effects": [
+                            {"dc": 15, "description": "2d6 blunt damage."}
+                        ],
+                        "special": "Stuns on secondary effect.",
+                    },
+                    {
+                        "name": "Cure",
+                        "school": "White Magick",
+                        "mp_cost": 4,
+                        "description": "Restore hit points.",
+                        "time": "Primary Action",
+                        "target": "One ally.",
+                        "check": "Make a Spellcraft check.",
+                        "dc_effects": [
+                            {"dc": 15, "description": "Heal 2d6 HP."}
+                        ],
+                        "special": "",
+                    },
+                ],
+                "high_arcana": [
+                    {
+                        "name": "Adamant Spell",
+                        "description": "Ignore Break Gauge penalties.",
+                    }
+                ],
+            },
+            "performances": [
+                {
+                    "name": "Mage's Ballad",
+                    "description": "Restore allies' MP.",
+                    "check": "Make a Perform check.",
+                    "dc_effects": [{"dc": 15, "description": "1 MP restored."}],
+                    "special": "Mind effect.",
+                },
+                {
+                    "name": "Savage Scherzo",
+                    "description": "A blustering tune.",
+                    "check": "Make a Perform check vs Will.",
+                    "dc_effects": [
+                        {"dc": 20, "description": "1d4 unaspected damage."}
+                    ],
+                    "special": "Sonic effect.",
+                },
+            ],
+        },
+        source_name="demo.pdf",
+    )
+
+
+def test_query_schema_endpoint_lists_all_elements() -> None:
+    """GET /api/query/schema returns allowed_filters and sort_fields for every ElementType."""
+
+    client = TestClient(app)
+    response = client.get("/api/query/schema")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert "elements" in payload
+    elements = payload["elements"]
+
+    for elem in ElementType:
+        assert elem.value in elements
+        assert "allowed_filters" in elements[elem.value]
+        assert "sort_fields" in elements[elem.value]
+        assert "id" in elements[elem.value]["sort_fields"]
+
+
+def test_query_endpoint_filters_sorts_and_paginates_across_elements() -> None:
+    """GET /api/query supports filtering, sorting, pagination, and blank form parameters."""
+
+    book = _seed_sample_db()
+    client = TestClient(app)
+
+    # Monsters query + blank parameters ignored
+    res = client.get(
+        "/api/query",
+        params={
+            "type": "monsters",
+            "cr": "4",
+            "size": "Medium",
+            "query": "",
+            "alignment": "   ",
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["type"] == "monsters"
+    assert data["count"] == 1
+    assert [m["name"] for m in data["results"]] == ["Skeleton Knight"]
+
+    # Sorting and pagination with alias 'monster' and source_id
+    page_res = client.get(
+        "/api/query",
+        params={
+            "type": "monster",
+            "source_id": str(book.uuid),
+            "sort_by": "name",
+            "sort_order": "desc",
+            "limit": "1",
+            "offset": "1",
+        },
+    )
+    assert page_res.status_code == 200
+    assert [m["name"] for m in page_res.json()["results"]] == ["Owlbear"]
+
+    # Skills boolean filter
+    skill_res = client.get(
+        "/api/query",
+        params={
+            "type": "skills",
+            "attribute": "int",
+            "trained_only": "true",
+        },
+    )
+    assert skill_res.status_code == 200
+    assert [s["name"] for s in skill_res.json()["results"]] == ["Spellcraft"]
+
+    # Magick integer filter
+    magick_res = client.get(
+        "/api/query",
+        params={
+            "type": "spells",
+            "school": "green",
+            "mp_cost": "6",
+        },
+    )
+    assert magick_res.status_code == 200
+    assert magick_res.json()["type"] == "magick"
+    assert [m["name"] for m in magick_res.json()["results"]] == ["Boulder"]
+
+    # Equipage, classes, races, technicks, performances
+    eq_res = client.get(
+        "/api/query",
+        params={"type": "equipage", "category": "axes"},
+    )
+    assert eq_res.status_code == 200
+    assert [e["name"] for e in eq_res.json()["results"]] == ["Battleaxe"]
+
+
+def test_query_endpoint_validation_errors() -> None:
+    """GET /api/query returns 400 for missing/invalid type, unsupported filters, or bad parameter types."""
+
+    _seed_sample_db()
+    client = TestClient(app)
+
+    missing_type = client.get("/api/query")
+    assert missing_type.status_code == 400
+    assert "Missing required query parameter 'type'" in missing_type.json()["detail"]
+
+    bad_type = client.get("/api/query", params={"type": "dragons"})
+    assert bad_type.status_code == 400
+    assert "Unsupported element type" in bad_type.json()["detail"]
+
+    unsupported_filter = client.get(
+        "/api/query", params={"type": "races", "cr": "4"}
+    )
+    assert unsupported_filter.status_code == 400
+    assert "Unsupported filter(s) for 'races': cr" in unsupported_filter.json()["detail"]
+
+    bad_sort = client.get(
+        "/api/query", params={"type": "races", "sort_by": "cr"}
+    )
+    assert bad_sort.status_code == 400
+    assert "Unsupported sort_by 'cr'" in bad_sort.json()["detail"]
+
+    bad_int = client.get(
+        "/api/query", params={"type": "magick", "mp_cost": "not-an-int"}
+    )
+    assert bad_int.status_code == 400
+    assert "Invalid integer for 'mp_cost'" in bad_int.json()["detail"]
+
+    bad_bool = client.get(
+        "/api/query", params={"type": "skills", "trained_only": "maybe"}
+    )
+    assert bad_bool.status_code == 400
+    assert "Invalid boolean for 'trained_only'" in bad_bool.json()["detail"]
+
+    bad_uuid = client.get(
+        "/api/query", params={"type": "races", "source_id": "not-a-uuid"}
+    )
+    assert bad_uuid.status_code == 400
+    assert "Invalid UUID for 'source_id'" in bad_uuid.json()["detail"]
+
+
+def test_spa_serving_and_fallback(tmp_path: Path) -> None:
+    """create_app serves fallback status when dist is missing and serves index.html when present."""
+
+    missing_dist_app = create_app(frontend_dist_dir=tmp_path / "nonexistent")
+    missing_client = TestClient(missing_dist_app)
+
+    fallback_res = missing_client.get("/")
+    assert fallback_res.status_code == 200
+    assert fallback_res.json()["status"] == "ok"
+
+    api_404 = missing_client.get("/api/unknown")
+    assert api_404.status_code == 404
+
+    # Create mock built SPA dist directory
+    dist_dir = tmp_path / "dist"
+    assets_dir = dist_dir / "assets"
+    assets_dir.mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<!doctype html><title>LastArc</title>")
+    (assets_dir / "app.js").write_text("console.log('ready');")
+
+    built_app = create_app(frontend_dist_dir=dist_dir)
+    built_client = TestClient(built_app)
+
+    index_res = built_client.get("/")
+    assert index_res.status_code == 200
+    assert "<title>LastArc</title>" in index_res.text
+
+    deep_link_res = built_client.get("/query")
+    assert deep_link_res.status_code == 200
+    assert "<title>LastArc</title>" in deep_link_res.text
+
+    asset_res = built_client.get("/assets/app.js")
+    assert asset_res.status_code == 200
+    assert "console.log('ready');" in asset_res.text
+
+
+def test_pyproject_fastapi_entrypoint_resolves() -> None:
+    """FastAPI CLI resolves the entrypoint configured in pyproject.toml."""
+
+    from fastapi_cli.config import FastAPIConfig
+
+    config = FastAPIConfig.resolve()
+    assert config.entrypoint == "lastarctoolkit.web.backend.app:app"

@@ -647,13 +647,13 @@ def test_all_entity_queries_and_populate_database() -> None:
     book = populate_database(parsed_payload, source_name="Demo Source")
 
     with get_session() as session:
-        race = get_race_by_name(session, "Dwarven", source_id=book.uuid)
+        race = get_race_by_name(session, "dwarven", source_id=book.uuid)
         assert race is not None
         assert get_race_by_id(session, race.id) == race
         assert len(get_races(session, source_id=book.uuid)) == 1
         assert [t.name for t in race.traits] == ["Hardy", "Known Languages"]
 
-        bard = get_class_by_name(session, "Bard", source_id=book.uuid)
+        bard = get_class_by_name(session, "bard", source_id=book.uuid)
         assert bard is not None
         assert get_class_by_id(session, bard.id) == bard
         assert len(get_classes(session, source_id=book.uuid)) == 1
@@ -663,21 +663,21 @@ def test_all_entity_queries_and_populate_database() -> None:
         ]
         assert bard.talent_trees[0].talents[0].name == "Educated"
 
-        skill = get_skill_by_name(session, "Acrobatics", source_id=book.uuid)
+        skill = get_skill_by_name(session, "acrobatics", source_id=book.uuid)
         assert skill is not None
         assert get_skill_by_id(session, skill.id) == skill
         assert len(get_skills(session, source_id=book.uuid)) == 1
         assert [a.name for a in skill.actions] == ["Balance"]
 
         tech = get_technick_by_name(
-            session, "Power Attack", source_id=book.uuid
+            session, "power attack", source_id=book.uuid
         )
         assert tech is not None
         assert get_technick_by_id(session, tech.id) == tech
         assert len(get_technicks(session, source_id=book.uuid)) == 2
         assert tech.prerequisites == ["Strength 13"]
 
-        spell = get_magick_by_name(session, "Boulder", source_id=book.uuid)
+        spell = get_magick_by_name(session, "boulder", source_id=book.uuid)
         assert spell is not None
         assert get_magick_by_id(session, spell.id) == spell
         assert len(get_magicks(session, source_id=book.uuid)) == 1
@@ -686,7 +686,7 @@ def test_all_entity_queries_and_populate_database() -> None:
         assert spell.dc_effects[0].dc == 15
 
         perf = get_performance_by_name(
-            session, "Savage Scherzo", source_id=book.uuid
+            session, "savage scherzo", source_id=book.uuid
         )
         assert perf is not None
         assert get_performance_by_id(session, perf.id) == perf
@@ -694,7 +694,7 @@ def test_all_entity_queries_and_populate_database() -> None:
         assert perf.dc_effects[0].dc == 20
 
         axe = get_equipage_by_name(
-            session, "Battleaxe", source_id=book.uuid, category="Axes"
+            session, "battleaxe", source_id=book.uuid, category="Axes"
         )
         assert axe is not None
         assert get_equipage_by_id(session, axe.id) == axe
@@ -708,7 +708,7 @@ def test_all_entity_queries_and_populate_database() -> None:
         assert [m.name for m in axe.magicks] == ["Boulder"]
 
         goblin = get_monster_by_name(
-            session, "Goblin Chanter", source_id=book.uuid
+            session, "goblin chanter", source_id=book.uuid
         )
         assert goblin is not None
         assert goblin.skill_links[0].skill.id == skill.id
@@ -853,6 +853,229 @@ def test_get_monsters_filtering_sorting_and_pagination() -> None:
             get_monsters(session, limit=-1)
         with pytest.raises(ValueError, match="offset must be >= 0"):
             get_monsters(session, offset=-1)
+
+
+def test_race_class_skill_technick_serializers_and_filters() -> None:
+    """race_to_dict, class_to_dict, skill_to_dict, and technick_to_dict round-trip parsed records."""
+
+    from lastarctoolkit.database import (
+        configure_database,
+        get_session,
+        init_db,
+        populate_database,
+    )
+    from lastarctoolkit.database.query import (
+        class_to_dict,
+        get_classes,
+        get_races,
+        get_skills,
+        get_technicks,
+        race_to_dict,
+        skill_to_dict,
+        technick_to_dict,
+    )
+
+    test_engine = configure_database("sqlite://")
+    init_db(test_engine)
+
+    race_data = {
+        "name": "Dwarven",
+        "metadata": {"attribute_adjustments": "+2 Vit, -2 Agi"},
+        "traits": [
+            {"name": "Hardy", "description": "+1 to all defences."},
+        ],
+        "technicks": ["Power Attack"],
+    }
+    class_data = {
+        "name": "Bard",
+        "description": "Support allies through song.",
+        "progression": [
+            {"level": 1, "features": ["Defence Bonuses", "Starting Technicks"]}
+        ],
+        "class_skills": {
+            "trained": "6+Int modifier",
+            "skills": ["Acrobatics"],
+        },
+        "hit_points": "24+Vit modifier.",
+        "mana_points": "6+Mnd modifier.",
+        "defence_bonuses": "+2 Ref and +1 Will.",
+        "initiative": "1d6.",
+        "starting_technicks": ["Bardic Study"],
+        "talent_trees": [
+            {
+                "name": "Academic",
+                "description": "Learned scholars.",
+                "talents": [
+                    {
+                        "name": "Educated",
+                        "description": "Roll Lore untrained.",
+                        "prerequisites": ["Int 13"],
+                    }
+                ],
+            }
+        ],
+        "bonus_technicks": ["Power Attack"],
+        "starting_gold": "750 gold pieces.",
+    }
+    skill_data = {
+        "name": "Acrobatics",
+        "attribute": "Agi",
+        "trained_only": False,
+        "armour_check_penalty": True,
+        "classes": ["Bard"],
+        "description": "Keep balance and tumble.",
+        "actions": [
+            {
+                "name": "Balance",
+                "trained_only": False,
+                "description": "Cross narrow surfaces.",
+            }
+        ],
+        "additional": "Cannot Take 10.",
+        "time": "Part of movement.",
+        "retry": "None",
+    }
+    technick_data = {
+        "name": "Power Attack",
+        "description": "Trade accuracy for melee damage.",
+        "prerequisites": ["Strength 13"],
+        "special": "Doubled with two-handed weapons.",
+    }
+
+    populate_database(
+        {
+            "races": [race_data],
+            "classes": [class_data],
+            "skills": [skill_data],
+            "technicks": [technick_data],
+        },
+        source_name="Demo Source",
+    )
+
+    with get_session() as session:
+        races = get_races(session, name="dwar")
+        assert len(races) == 1
+        assert race_to_dict(races[0]) == race_data
+
+        classes = get_classes(session, query="song")
+        assert len(classes) == 1
+        assert class_to_dict(classes[0]) == class_data
+
+        skills = get_skills(
+            session,
+            attribute="agi",
+            trained_only=False,
+            armour_check_penalty=True,
+        )
+        assert len(skills) == 1
+        assert skill_to_dict(skills[0]) == skill_data
+
+        technicks = get_technicks(session, query="melee")
+        assert len(technicks) == 1
+        assert technick_to_dict(technicks[0]) == technick_data
+
+
+def test_equipage_magick_performance_serializers_and_filters() -> None:
+    """equipage_to_dict, magick_to_dict, magick_school_to_dict, high_arcana_to_dict, and performance_to_dict round-trip parsed records."""
+
+    from lastarctoolkit.database import (
+        configure_database,
+        get_session,
+        init_db,
+        populate_database,
+    )
+    from lastarctoolkit.database.query import (
+        equipage_to_dict,
+        get_equipage,
+        get_high_arcana,
+        get_magick_schools,
+        get_magicks,
+        get_performances,
+        high_arcana_to_dict,
+        magick_school_to_dict,
+        magick_to_dict,
+        performance_to_dict,
+    )
+
+    test_engine = configure_database("sqlite://")
+    init_db(test_engine)
+
+    equipage_data = {
+        "name": "Battleaxe",
+        "category": "Axes",
+        "cost": "400",
+        "attack_bonus": "-",
+        "damage": "2d8",
+        "damage_type": "Slashing",
+        "size": "Medium",
+        "availability": "Common",
+        "description": "A versatile war axe.",
+        "crafting": "Smithing: DC 15",
+    }
+    school_data = {
+        "name": "Green Magick",
+        "description": "Terrestrial magick.",
+    }
+    spell_data = {
+        "name": "Boulder",
+        "school": "Green Magick",
+        "mp_cost": 6,
+        "description": "Hurl a boulder.",
+        "time": "Primary Action",
+        "target": "One creature within 6 squares.",
+        "check": "Make a Spellcraft check.",
+        "dc_effects": [{"dc": 15, "description": "2d6 blunt damage."}],
+        "special": "Stuns on secondary effect.",
+    }
+    arcana_data = {
+        "name": "Adamant Spell",
+        "description": "Ignore Break Gauge penalties.",
+    }
+    perf_data = {
+        "name": "Savage Scherzo",
+        "description": "A blustering tune.",
+        "check": "Make a Perform check.",
+        "dc_effects": [{"dc": 20, "description": "1d4 unaspected damage."}],
+        "special": "Mind effect.",
+    }
+
+    populate_database(
+        {
+            "equipage": [equipage_data],
+            "magick": {
+                "schools": [school_data],
+                "spells": [spell_data],
+                "high_arcana": [arcana_data],
+            },
+            "performances": [perf_data],
+        },
+        source_name="Demo Source",
+    )
+
+    with get_session() as session:
+        items = get_equipage(
+            session, category="axes", availability="common", cost="400"
+        )
+        assert len(items) == 1
+        assert equipage_to_dict(items[0]) == equipage_data
+
+        schools = get_magick_schools(session, query="terrestrial")
+        assert len(schools) == 1
+        assert magick_school_to_dict(schools[0]) == school_data
+
+        spells = get_magicks(session, school="green", mp_cost=6)
+        assert len(spells) == 1
+        assert magick_to_dict(spells[0]) == spell_data
+
+        arcana = get_high_arcana(session, name="adamant")
+        assert len(arcana) == 1
+        assert high_arcana_to_dict(arcana[0]) == arcana_data
+
+        perfs = get_performances(session, query="blustering")
+        assert len(perfs) == 1
+        assert performance_to_dict(perfs[0]) == perf_data
+
+
 
 
 

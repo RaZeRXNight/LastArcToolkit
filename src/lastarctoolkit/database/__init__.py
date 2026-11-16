@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy import Engine, create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from lastarctoolkit.database.models import Base, Book
 
@@ -17,24 +18,38 @@ DEFAULT_DATABASE_URL = os.environ.get(
     "LASTARC_DATABASE_URL", "sqlite:///lastarctoolkit.db"
 )
 
-engine: Engine = create_engine(DEFAULT_DATABASE_URL)
+
+def _build_engine(url: str) -> Engine:
+    kwargs: dict[str, Any] = {}
+    if url.startswith("sqlite"):
+        kwargs["connect_args"] = {"check_same_thread": False}
+        if url in {"sqlite://", "sqlite:///:memory:"}:
+            kwargs["poolclass"] = StaticPool
+    return create_engine(url, **kwargs)
+
+
+engine: Engine = _build_engine(DEFAULT_DATABASE_URL)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+_initialized_engines: set[int] = set()
 
 
 def configure_database(url: str = DEFAULT_DATABASE_URL) -> Engine:
     """Configure the module-level SQLAlchemy engine and session factory."""
 
     global engine, SessionLocal
-    engine = create_engine(url)
+    engine = _build_engine(url)
     SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
     return engine
 
 
-def init_db(target_engine: Engine | None = None) -> Engine:
+def init_db(target_engine: Engine | None = None, *, force: bool = False) -> Engine:
     """Create all declared database tables on *target_engine* (or the default engine)."""
 
     active_engine = target_engine or engine
-    Base.metadata.create_all(active_engine)
+    engine_id = id(active_engine)
+    if force or engine_id not in _initialized_engines:
+        Base.metadata.create_all(active_engine)
+        _initialized_engines.add(engine_id)
     return active_engine
 
 
@@ -44,6 +59,7 @@ def reset_database(target_engine: Engine | None = None) -> Engine:
     active_engine = target_engine or engine
     Base.metadata.drop_all(active_engine)
     Base.metadata.create_all(active_engine)
+    _initialized_engines.add(id(active_engine))
     return active_engine
 
 
@@ -75,16 +91,11 @@ def populate_database(
         create_races,
         create_skills,
         create_technicks,
+        get_or_create_book,
     )
 
     def _populate(active_session: Session) -> Book:
-        book = active_session.scalar(
-            select(Book).where(Book.name == source_name)
-        )
-        if book is None:
-            book = Book(name=source_name)
-            active_session.add(book)
-            active_session.flush()
+        book = get_or_create_book(active_session, source_name)
 
         # Persist foundational definitions first so relationships from classes,
         # races, equipage, and monsters link to canonical records.

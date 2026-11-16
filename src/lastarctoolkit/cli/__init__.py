@@ -2,7 +2,7 @@
 
 import typer
 
-from lastarctoolkit.cli.commands import database_app, monsters_app, parse_app
+from lastarctoolkit.cli.commands import database_app, parse_app, query_command, web_app
 
 app = typer.Typer(
     name="lastarctoolkit",
@@ -11,7 +11,8 @@ app = typer.Typer(
 )
 
 app.add_typer(parse_app, name="parse")
-app.add_typer(monsters_app, name="monsters")
+app.command("query")(query_command)
 app.add_typer(database_app, name="database")
+app.add_typer(web_app, name="web")
 
 __all__ = ["app"]
