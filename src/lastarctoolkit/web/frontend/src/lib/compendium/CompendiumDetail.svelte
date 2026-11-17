@@ -5,7 +5,6 @@
 	import { Cancel01Icon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import ClassDetail from './detail/ClassDetail.svelte';
-	import { entityLink } from './detail/DetailPrimitives.svelte';
 	import EquipageDetail from './detail/EquipageDetail.svelte';
 	import MagickDetail from './detail/MagickDetail.svelte';
 	import MonsterDetail from './detail/MonsterDetail.svelte';
@@ -32,10 +31,11 @@
 		type: ElementType;
 		entry: CompendiumEntry;
 		onNavigate?: (targetType: ElementType, name: string) => void;
+		onFilter?: (key: string, value: string) => void;
 		onClose?: () => void;
 	}
 
-	let { type, entry, onNavigate, onClose }: Props = $props();
+	let { type, entry, onNavigate, onFilter, onClose }: Props = $props();
 
 	let categoryMeta = $derived(CATEGORY_MAP[type]);
 </script>
@@ -63,7 +63,18 @@
 				{:else if type === 'magick'}
 					{@const spell = entry as MagickEntry}
 					{#if spell.school}
-						{@render entityLink('magick_schools', spell.school, onNavigate)}
+						{#if onFilter}
+							<Button
+								variant="outline"
+								size="xs"
+								onclick={() => onFilter('school', spell.school!)}
+								title={`Filter by Magick School: ${spell.school}`}
+							>
+								<span>{spell.school}</span>
+							</Button>
+						{:else}
+							<Badge variant="outline">{spell.school}</Badge>
+						{/if}
 					{/if}
 					{#if spell.mp_cost !== undefined}
 						<Badge variant="secondary">{spell.mp_cost} MP</Badge>

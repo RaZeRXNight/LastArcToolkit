@@ -1,10 +1,23 @@
+import {
+	Award01Icon,
+	Compass01Icon,
+	CrownIcon,
+	MagicWand01Icon,
+	MusicNote01Icon,
+	Shield01Icon,
+	SkullIcon,
+	SparklesIcon,
+	Sword01Icon,
+	UserGroupIcon
+} from '@hugeicons/core-free-icons';
+import type { IconSvgElement } from '@hugeicons/svelte';
+
 export type ElementType =
 	| 'monsters'
 	| 'classes'
 	| 'races'
 	| 'equipage'
 	| 'magick'
-	| 'magick_schools'
 	| 'high_arcana'
 	| 'performances'
 	| 'skills'
@@ -140,7 +153,6 @@ export interface MagickEntry {
 	special?: string;
 }
 
-export type MagickSchoolEntry = NamedDescription;
 export type HighArcanaEntry = NamedDescription;
 
 export interface PerformanceEntry {
@@ -183,7 +195,6 @@ export type CompendiumEntry =
 	| RaceEntry
 	| EquipageEntry
 	| MagickEntry
-	| MagickSchoolEntry
 	| HighArcanaEntry
 	| PerformanceEntry
 	| SkillEntry
@@ -222,7 +233,8 @@ export interface CategoryMeta {
 	type: ElementType;
 	label: string;
 	singular: string;
-	domain: 'character' | 'magick' | 'equipment' | 'bestiary';
+	domain: 'character' | 'equipment' | 'bestiary';
+	subtitle: string;
 	blurb: string;
 	sortFields: { value: string; label: string }[];
 	filters: FilterFieldDef[];
@@ -234,16 +246,29 @@ export interface DomainGroup {
 	subtitle: string;
 }
 
+export const CATEGORY_ICONS: Record<ElementType, IconSvgElement> = {
+	classes: CrownIcon,
+	races: UserGroupIcon,
+	skills: Compass01Icon,
+	technicks: Sword01Icon,
+	performances: MusicNote01Icon,
+	magick: MagicWand01Icon,
+	high_arcana: SparklesIcon,
+	equipage: Shield01Icon,
+	monsters: SkullIcon
+};
+
+export const DOMAIN_ICONS: Record<CategoryMeta['domain'], IconSvgElement> = {
+	character: Award01Icon,
+	equipment: Shield01Icon,
+	bestiary: SkullIcon
+};
+
 export const COMPENDIUM_DOMAINS: DomainGroup[] = [
 	{
 		id: 'character',
 		title: 'Character Options',
-		subtitle: 'Classes, ancestries, skills, combat technicks, and bardic performances'
-	},
-	{
-		id: 'magick',
-		title: 'Magick & Arcana',
-		subtitle: 'Spells, schools of magick, and high arcana metamagick'
+		subtitle: 'Classes, races, skills, technicks, performances, and magick'
 	},
 	{
 		id: 'equipment',
@@ -263,7 +288,9 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 		label: 'Base Classes',
 		singular: 'Class',
 		domain: 'character',
-		blurb: 'Core martial, magickal, and specialist callings with 20-level progressions and talent trees.',
+		subtitle: '20-level progressions & talent trees',
+		blurb:
+			'Core martial, magickal, and specialist callings with 20-level progressions and talent trees.',
 		sortFields: [
 			{ value: 'name', label: 'Name' },
 			{ value: 'id', label: 'Book Order' },
@@ -300,7 +327,9 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 		label: 'Races',
 		singular: 'Race',
 		domain: 'character',
-		blurb: 'Playable peoples of the realm, their attribute adjustments, traits, and innate technicks.',
+		subtitle: 'Ancestries, traits & adjustments',
+		blurb:
+			'Playable peoples of the realm, their attribute adjustments, traits, and innate technicks.',
 		sortFields: [
 			{ value: 'name', label: 'Name' },
 			{ value: 'id', label: 'Book Order' }
@@ -312,7 +341,9 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 		label: 'Skills',
 		singular: 'Skill',
 		domain: 'character',
-		blurb: 'Trained and untrained proficiencies, governing attributes, and specialized skill actions.',
+		subtitle: 'Proficiencies & skill actions',
+		blurb:
+			'Trained and untrained proficiencies, governing attributes, and specialized skill actions.',
 		sortFields: [
 			{ value: 'name', label: 'Name' },
 			{ value: 'attribute', label: 'Attribute' },
@@ -348,6 +379,7 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 		label: 'Technicks',
 		singular: 'Technick',
 		domain: 'character',
+		subtitle: 'Martial maneuvers & combat feats',
 		blurb: 'Martial maneuvers, combat feats, prerequisites, and special tactical abilities.',
 		sortFields: [
 			{ value: 'name', label: 'Name' },
@@ -360,6 +392,7 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 		label: 'Performances',
 		singular: 'Performance',
 		domain: 'character',
+		subtitle: 'Bardic songs & Perform DC tiers',
 		blurb: 'Musical ballads, scherzos, and tiered Perform check DC effects.',
 		sortFields: [
 			{ value: 'name', label: 'Name' },
@@ -384,8 +417,10 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 		type: 'magick',
 		label: 'Magick Spells',
 		singular: 'Spell',
-		domain: 'magick',
-		blurb: 'Incantations across every school of magick with MP costs, targets, and Spellcraft DC tiers.',
+		domain: 'character',
+		subtitle: 'Spells across all five schools',
+		blurb:
+			'Incantations across every school of magick with MP costs, targets, and Spellcraft DC tiers.',
 		sortFields: [
 			{ value: 'name', label: 'Name' },
 			{ value: 'mp_cost', label: 'MP Cost' },
@@ -438,22 +473,11 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 		]
 	},
 	{
-		type: 'magick_schools',
-		label: 'Magick Schools',
-		singular: 'Magick School',
-		domain: 'magick',
-		blurb: 'Traditions and doctrines governing the arcane, divine, and terrestrial arts.',
-		sortFields: [
-			{ value: 'name', label: 'Name' },
-			{ value: 'id', label: 'Book Order' }
-		],
-		filters: []
-	},
-	{
 		type: 'high_arcana',
 		label: 'High Arcana',
 		singular: 'High Arcana',
-		domain: 'magick',
+		domain: 'character',
+		subtitle: 'Metamagick & spell masteries',
 		blurb: 'Advanced spellcasting masteries and metamagickal modifications.',
 		sortFields: [
 			{ value: 'name', label: 'Name' },
@@ -466,6 +490,7 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 		label: 'Equipage',
 		singular: 'Item',
 		domain: 'equipment',
+		subtitle: 'Weapons, armour & wondrous gear',
 		blurb: 'Weapons, shields, armour, alchemical concoctions, and wondrous gear.',
 		sortFields: [
 			{ value: 'name', label: 'Name' },
@@ -546,6 +571,7 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 		label: 'Bestiary',
 		singular: 'Monster',
 		domain: 'bestiary',
+		subtitle: 'Creatures, foes & NPC stat blocks',
 		blurb: 'Creatures, foes, and NPCs complete with defences, attacks, attributes, and abilities.',
 		sortFields: [
 			{ value: 'name', label: 'Name' },

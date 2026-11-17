@@ -15,9 +15,8 @@ from fastapi.staticfiles import StaticFiles
 from lastarctoolkit.database import init_db
 from lastarctoolkit.web.backend.apis import compendium_router
 
-DEFAULT_FRONTEND_DIST_DIR = (
-    Path(__file__).resolve().parent.parent / "frontend" / "dist"
-)
+DEFAULT_FRONTEND_DIST_DIR = Path(
+    __file__).resolve().parent.parent / "frontend" / "dist"
 
 
 def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
@@ -46,6 +45,7 @@ def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
         allow_origins=[
             "http://localhost:5173",
             "http://127.0.0.1:5173",
+            "http://0.0.0.0:5173",
         ],
         allow_credentials=True,
         allow_methods=["GET", "OPTIONS"],
@@ -66,18 +66,13 @@ def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
     def serve_spa(full_path: str) -> Any:
         """Serve static files or fallback to the Svelte SPA index.html."""
 
-        if full_path in {"v1/api", "api"} or full_path.startswith(
-            ("v1/api/", "api/")
-        ):
+        if full_path in {"v1/api", "api"} or full_path.startswith(("v1/api/", "api/")):
             raise HTTPException(status_code=404, detail="Not Found")
 
         if dist_dir.is_dir():
             if full_path:
                 candidate = (dist_dir / full_path).resolve()
-                if (
-                    candidate.is_file()
-                    and candidate.is_relative_to(dist_dir.resolve())
-                ):
+                if candidate.is_file() and candidate.is_relative_to(dist_dir.resolve()):
                     return FileResponse(candidate)
 
             index_file = dist_dir / "index.html"

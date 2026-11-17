@@ -8,8 +8,8 @@ import {
 } from './types.js';
 
 describe('compendium helpers and query builder', () => {
-	it('validates all 10 compendium element types', () => {
-		expect(COMPENDIUM_CATEGORIES).toHaveLength(10);
+	it('validates all 9 compendium element types', () => {
+		expect(COMPENDIUM_CATEGORIES).toHaveLength(9);
 		for (const cat of COMPENDIUM_CATEGORIES) {
 			expect(isElementType(cat.type)).toBe(true);
 			expect(CATEGORY_MAP[cat.type].label).toBe(cat.label);

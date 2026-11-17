@@ -20,8 +20,8 @@
 		Search01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { CATEGORY_ICONS } from './CompendiumDomainHub.svelte';
 	import {
+		CATEGORY_ICONS,
 		COMPENDIUM_CATEGORIES,
 		isElementType,
 		type CategoryMeta,

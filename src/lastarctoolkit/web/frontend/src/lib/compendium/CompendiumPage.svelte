@@ -5,6 +5,7 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { cn } from '#lib/utils.js';
+	import { afterNavigate } from '$app/navigation';
 	import {
 		AlertCircleIcon,
 		ArrowLeft01Icon,
@@ -13,10 +14,8 @@
 		Search01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { onMount } from 'svelte';
 	import CompendiumCardGrid from './CompendiumCardGrid.svelte';
 	import CompendiumDetail from './CompendiumDetail.svelte';
-	import CompendiumDomainHub from './CompendiumDomainHub.svelte';
 	import CompendiumTable from './CompendiumTable.svelte';
 	import CompendiumToolbar from './CompendiumToolbar.svelte';
 	import {
@@ -38,7 +37,6 @@
 	let sortOrder = $state<'asc' | 'desc'>('asc');
 	let offset = $state(0);
 	let viewMode = $state<'table' | 'cards'>('table');
-	let hubOpen = $state(true);
 	let filtersOpen = $state(false);
 
 	// Use $state.raw for API payloads since they are replaced wholesale
@@ -242,14 +240,19 @@
 			activeType = urlType;
 		}
 		searchQuery = params.get('query') ?? '';
+		offset = 0;
 
 		const urlSort = params.get('sort_by');
 		if (urlSort && CATEGORY_MAP[activeType].sortFields.some((s) => s.value === urlSort)) {
 			sortBy = urlSort;
+		} else {
+			sortBy = 'name';
 		}
 		const urlOrder = params.get('sort_order');
 		if (urlOrder === 'asc' || urlOrder === 'desc') {
 			sortOrder = urlOrder;
+		} else {
+			sortOrder = 'asc';
 		}
 
 		const nextFilters: Record<string, string> = {};
@@ -266,7 +269,7 @@
 		void loadEntries(initialItem);
 	}
 
-	onMount(() => {
+	afterNavigate(() => {
 		applyUrlParams();
 	});
 </script>
@@ -278,12 +281,6 @@
 </svelte:head>
 
 <main class="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
-	<CompendiumDomainHub
-		bind:open={hubOpen}
-		{activeType}
-		onSelectCategory={(type) => selectCategory(type)}
-	/>
-
 	<CompendiumToolbar
 		{activeType}
 		{activeCategory}
@@ -425,6 +422,10 @@
 						type={activeType}
 						entry={selectedEntry}
 						onNavigate={handleNavigateEntity}
+						onFilter={(key, value) => {
+							filtersOpen = true;
+							updateFilter(key, value, true);
+						}}
 						onClose={() => {
 							selectedKey = null;
 							syncUrlState(true);
@@ -446,7 +447,16 @@
 			</Sheet.Description>
 		</Sheet.Header>
 		{#if selectedEntry}
-			<CompendiumDetail type={activeType} entry={selectedEntry} onNavigate={handleNavigateEntity} />
+			<CompendiumDetail
+				type={activeType}
+				entry={selectedEntry}
+				onNavigate={handleNavigateEntity}
+				onFilter={(key, value) => {
+					mobileSheetOpen = false;
+					filtersOpen = true;
+					updateFilter(key, value, true);
+				}}
+			/>
 		{/if}
 	</Sheet.Content>
 </Sheet.Root>
