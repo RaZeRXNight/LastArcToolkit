@@ -6,7 +6,6 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import { cn } from '#lib/utils.js';
@@ -40,7 +39,6 @@
 		activeType: ElementType;
 		activeCategory: CategoryMeta;
 		entryCount: number;
-		loading: boolean;
 		searchQuery: string;
 		filters: Record<string, string>;
 		filtersOpen: boolean;
@@ -61,7 +59,6 @@
 		activeType,
 		activeCategory,
 		entryCount,
-		loading,
 		searchQuery,
 		filters,
 		filtersOpen = $bindable(false),
@@ -111,9 +108,6 @@
 					<div class="flex flex-wrap items-center gap-2.5">
 						<h1 class="text-xl font-bold tracking-tight">{activeCategory.label}</h1>
 						<Badge variant="secondary">
-							{#if loading}
-								<Spinner class="me-1 size-3" />
-							{/if}
 							{entryCount}
 							{entryCount === 1 ? activeCategory.singular : activeCategory.label}
 						</Badge>

@@ -4,7 +4,6 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
-	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		AlertCircleIcon,
@@ -44,7 +43,8 @@
 
 	// Use $state.raw for API payloads since they are replaced wholesale
 	let entries = $state.raw<CompendiumEntry[]>([]);
-	let loading = $state(false);
+	let loading = $state(true);
+	let initialized = $state(false);
 	let errorMessage = $state<string | null>(null);
 
 	let selectedKey = $state<string | null>(null);
@@ -108,7 +108,6 @@
 		abortController = controller;
 
 		loading = true;
-		errorMessage = null;
 
 		try {
 			const response = await fetchCompendium(
@@ -124,6 +123,7 @@
 				controller.signal
 			);
 
+			errorMessage = null;
 			entries = response.results;
 
 			if (preferredItemName) {
@@ -153,6 +153,7 @@
 		} finally {
 			if (abortController === controller) {
 				loading = false;
+				initialized = true;
 			}
 		}
 	}
@@ -287,7 +288,6 @@
 		{activeType}
 		{activeCategory}
 		entryCount={entries.length}
-		{loading}
 		{searchQuery}
 		{filters}
 		bind:filtersOpen
@@ -322,7 +322,9 @@
 			<Alert.Title>Failed to query compendium</Alert.Title>
 			<Alert.Description class="flex flex-wrap items-center justify-between gap-2">
 				<span>{errorMessage}</span>
-				<Button variant="outline" size="xs" onclick={() => void loadEntries()}>Retry</Button>
+				<Button variant="outline" size="xs" disabled={loading} onclick={() => void loadEntries()}>
+					Retry
+				</Button>
 			</Alert.Description>
 		</Alert.Root>
 	{/if}
@@ -336,15 +338,7 @@
 	>
 		<!-- Left/Primary Column: Results Browser -->
 		<section aria-label={`${activeCategory.label} Results`} class="flex min-w-0 flex-col gap-4">
-			{#if loading && entries.length === 0}
-				<Card.Root class="p-4">
-					<div class="flex flex-col gap-3">
-						{#each [1, 2, 3, 4, 5, 6, 7, 8] as rowId (rowId)}
-							<Skeleton class="h-12 w-full rounded-xl" />
-						{/each}
-					</div>
-				</Card.Root>
-			{:else if entries.length === 0}
+			{#if initialized && entries.length === 0}
 				<Card.Root class="py-12">
 					<Empty.Root>
 						<Empty.Header>

@@ -24,8 +24,7 @@ Requires Node `22.17.0` (`.nvmrc`, enforced via `engine-strict=true` in `.npmrc`
 - **Typecheck**: `npm run check`
 - **Lint & Format check**: `npm run lint` (`prettier --check . && eslint .`)
 - **Unit tests**: `npm run test:unit -- --run`
-  - Vitest defines two projects in `vite.config.ts`: `server` (Node environment for `src/**/*.{test,spec}.{js,ts}`) and `client` (Playwright Chromium headless browser for `src/**/*.svelte.{test,spec}.{js,ts}`).
-- **E2E tests**: `npm run test:e2e`
+  - Vitest runs in a Node environment (`server` project in `vite.config.ts`) for `src/**/*.{test,spec}.{js,ts}`.
 
 ## Architecture & Data Flow
 
