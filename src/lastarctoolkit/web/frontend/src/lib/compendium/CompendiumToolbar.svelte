@@ -4,6 +4,7 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
@@ -16,7 +17,8 @@
 		FilterHorizontalIcon,
 		GridViewIcon,
 		LeftToRightListBulletIcon,
-		RefreshIcon
+		RefreshIcon,
+		Search01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { CATEGORY_ICONS } from './CompendiumDomainHub.svelte';
@@ -47,6 +49,7 @@
 		sortOrder: 'asc' | 'desc';
 		viewMode: 'table' | 'cards';
 		onSelectCategory: (type: ElementType) => void;
+		onSearchInput: (value: string) => void;
 		onSortByChange: (field: string) => void;
 		onToggleSortOrder: () => void;
 		onUpdateFilter: (key: string, value: string, immediate?: boolean) => void;
@@ -67,6 +70,7 @@
 		sortOrder,
 		viewMode = $bindable('table'),
 		onSelectCategory,
+		onSearchInput,
 		onSortByChange,
 		onToggleSortOrder,
 		onUpdateFilter,
@@ -102,8 +106,8 @@
 	<!-- Active Category Banner + Filter & Sort Controls -->
 	<Card.Root class="py-4">
 		<Card.Content class="flex flex-col gap-4 px-4 py-0">
-			<div class="flex flex-wrap items-center justify-between gap-4">
-				<div class="flex min-w-0 flex-col gap-1">
+			<div class="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
+				<div class="flex min-w-0 flex-1 flex-col gap-1">
 					<div class="flex flex-wrap items-center gap-2.5">
 						<h1 class="text-xl font-bold tracking-tight">{activeCategory.label}</h1>
 						<Badge variant="secondary">
@@ -117,80 +121,111 @@
 					<p class="text-sm text-muted-foreground">{activeCategory.blurb}</p>
 				</div>
 
-				<!-- Sort, Filter Toggle & View Mode Switcher -->
-				<div class="flex flex-wrap items-center gap-2">
-					{#if activeCategory.filters.length > 0}
-						<Button
-							variant={filtersOpen || activeFilterList.length > 0 ? 'secondary' : 'outline'}
-							size="sm"
-							onclick={() => (filtersOpen = !filtersOpen)}
-						>
-							<HugeiconsIcon icon={FilterHorizontalIcon} strokeWidth={2} data-icon="inline-start" />
-							<span>Filters</span>
-							{#if activeFilterList.length > 0}
-								<Badge variant="default" class="ms-1 px-1.5 py-0 text-[10px]">
-									{activeFilterList.length}
-								</Badge>
-							{/if}
-						</Button>
-					{/if}
+				<!-- Search (top) + Filter, Sort & View Mode Controls (bottom) -->
+				<div class="flex w-full shrink-0 flex-col gap-2 md:w-88 lg:w-96">
+					<InputGroup.Root class="w-full">
+						<InputGroup.Addon align="inline-start">
+							<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+						</InputGroup.Addon>
+						<InputGroup.Input
+							type="search"
+							placeholder={`Search ${activeCategory.label.toLowerCase()} by name or text...`}
+							value={searchQuery}
+							oninput={(e) => onSearchInput(e.currentTarget.value)}
+							aria-label={`Search ${activeCategory.label}`}
+						/>
+						{#if searchQuery}
+							<InputGroup.Addon align="inline-end">
+								<InputGroup.Button
+									size="icon-xs"
+									variant="ghost"
+									onclick={onClearSearch}
+									aria-label="Clear search"
+								>
+									<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+								</InputGroup.Button>
+							</InputGroup.Addon>
+						{/if}
+					</InputGroup.Root>
 
-					<!-- Sort By Select -->
-					<div class="flex items-center gap-1.5">
-						<Select.Root
+					<div class="flex flex-wrap items-center justify-end gap-2">
+						{#if activeCategory.filters.length > 0}
+							<Button
+								variant={filtersOpen || activeFilterList.length > 0 ? 'secondary' : 'outline'}
+								size="sm"
+								onclick={() => (filtersOpen = !filtersOpen)}
+							>
+								<HugeiconsIcon
+									icon={FilterHorizontalIcon}
+									strokeWidth={2}
+									data-icon="inline-start"
+								/>
+								<span>Filters</span>
+								{#if activeFilterList.length > 0}
+									<Badge variant="default" class="ms-1 px-1.5 py-0 text-[10px]">
+										{activeFilterList.length}
+									</Badge>
+								{/if}
+							</Button>
+						{/if}
+
+						<!-- Sort By Select -->
+						<div class="flex items-center gap-1.5">
+							<Select.Root
+								type="single"
+								value={sortBy}
+								onValueChange={(val) => {
+									if (val) onSortByChange(val);
+								}}
+							>
+								<Select.Trigger size="sm" aria-label="Sort by field">
+									<span class="text-xs text-muted-foreground">Sort:</span>
+									<span class="font-medium">{currentSortLabel}</span>
+								</Select.Trigger>
+								<Select.Content>
+									<Select.Group>
+										{#each activeCategory.sortFields as field (field.value)}
+											<Select.Item value={field.value} label={field.label}>
+												{field.label}
+											</Select.Item>
+										{/each}
+									</Select.Group>
+								</Select.Content>
+							</Select.Root>
+
+							<Button
+								variant="outline"
+								size="icon-sm"
+								onclick={onToggleSortOrder}
+								aria-label={`Sort order: ${sortOrder === 'asc' ? 'Ascending' : 'Descending'}`}
+								title={sortOrder === 'asc' ? 'Ascending' : 'Descending'}
+							>
+								<HugeiconsIcon
+									icon={sortOrder === 'asc' ? ArrowUp01Icon : ArrowDown01Icon}
+									strokeWidth={2}
+								/>
+							</Button>
+						</div>
+
+						<!-- Table vs Cards ToggleGroup -->
+						<ToggleGroup.Root
 							type="single"
-							value={sortBy}
-							onValueChange={(val) => {
-								if (val) onSortByChange(val);
-							}}
-						>
-							<Select.Trigger size="sm" aria-label="Sort by field">
-								<span class="text-xs text-muted-foreground">Sort:</span>
-								<span class="font-medium">{currentSortLabel}</span>
-							</Select.Trigger>
-							<Select.Content>
-								<Select.Group>
-									{#each activeCategory.sortFields as field (field.value)}
-										<Select.Item value={field.value} label={field.label}>
-											{field.label}
-										</Select.Item>
-									{/each}
-								</Select.Group>
-							</Select.Content>
-						</Select.Root>
-
-						<Button
 							variant="outline"
-							size="icon-sm"
-							onclick={onToggleSortOrder}
-							aria-label={`Sort order: ${sortOrder === 'asc' ? 'Ascending' : 'Descending'}`}
-							title={sortOrder === 'asc' ? 'Ascending' : 'Descending'}
+							size="sm"
+							value={viewMode}
+							onValueChange={(val) => {
+								if (val === 'table' || val === 'cards') viewMode = val;
+							}}
+							aria-label="Display mode"
 						>
-							<HugeiconsIcon
-								icon={sortOrder === 'asc' ? ArrowUp01Icon : ArrowDown01Icon}
-								strokeWidth={2}
-							/>
-						</Button>
+							<ToggleGroup.Item value="table" aria-label="Table view">
+								<HugeiconsIcon icon={LeftToRightListBulletIcon} strokeWidth={2} />
+							</ToggleGroup.Item>
+							<ToggleGroup.Item value="cards" aria-label="Card grid view">
+								<HugeiconsIcon icon={GridViewIcon} strokeWidth={2} />
+							</ToggleGroup.Item>
+						</ToggleGroup.Root>
 					</div>
-
-					<!-- Table vs Cards ToggleGroup -->
-					<ToggleGroup.Root
-						type="single"
-						variant="outline"
-						size="sm"
-						value={viewMode}
-						onValueChange={(val) => {
-							if (val === 'table' || val === 'cards') viewMode = val;
-						}}
-						aria-label="Display mode"
-					>
-						<ToggleGroup.Item value="table" aria-label="Table view">
-							<HugeiconsIcon icon={LeftToRightListBulletIcon} strokeWidth={2} />
-						</ToggleGroup.Item>
-						<ToggleGroup.Item value="cards" aria-label="Card grid view">
-							<HugeiconsIcon icon={GridViewIcon} strokeWidth={2} />
-						</ToggleGroup.Item>
-					</ToggleGroup.Root>
 				</div>
 			</div>
 

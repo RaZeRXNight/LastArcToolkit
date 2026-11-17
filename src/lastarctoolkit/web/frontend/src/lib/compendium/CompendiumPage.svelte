@@ -18,7 +18,6 @@
 	import CompendiumCardGrid from './CompendiumCardGrid.svelte';
 	import CompendiumDetail from './CompendiumDetail.svelte';
 	import CompendiumDomainHub from './CompendiumDomainHub.svelte';
-	import CompendiumHeader from './CompendiumHeader.svelte';
 	import CompendiumTable from './CompendiumTable.svelte';
 	import CompendiumToolbar from './CompendiumToolbar.svelte';
 	import {
@@ -42,17 +41,6 @@
 	let viewMode = $state<'table' | 'cards'>('table');
 	let hubOpen = $state(true);
 	let filtersOpen = $state(false);
-	let isDark = $state(true);
-
-	function applyTheme(dark: boolean) {
-		isDark = dark;
-		if (typeof document !== 'undefined') {
-			document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-		}
-		if (typeof localStorage !== 'undefined') {
-			localStorage.setItem('theme', dark ? 'dark' : 'light');
-		}
-	}
 
 	// Use $state.raw for API payloads since they are replaced wholesale
 	let entries = $state.raw<CompendiumEntry[]>([]);
@@ -278,9 +266,6 @@
 	}
 
 	onMount(() => {
-		const savedTheme = localStorage.getItem('theme');
-		const prefersDark = savedTheme ? savedTheme === 'dark' : true;
-		applyTheme(prefersDark);
 		applyUrlParams();
 	});
 </script>
@@ -291,199 +276,183 @@
 	<title>{activeCategory.label} — Last Arc Toolkit Compendium</title>
 </svelte:head>
 
-<div class="min-h-dvh w-full scroll-pt-20 bg-background text-foreground">
-	<CompendiumHeader
-		categoryLabel={activeCategory.label}
+<main class="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
+	<CompendiumDomainHub
+		bind:open={hubOpen}
+		{activeType}
+		onSelectCategory={(type) => selectCategory(type)}
+	/>
+
+	<CompendiumToolbar
+		{activeType}
+		{activeCategory}
+		entryCount={entries.length}
+		{loading}
 		{searchQuery}
-		{hubOpen}
-		{isDark}
+		{filters}
+		bind:filtersOpen
+		{activeFilterList}
+		{sortBy}
+		{sortOrder}
+		bind:viewMode
+		onSelectCategory={(type) => selectCategory(type)}
 		onSearchInput={(value) => {
 			searchQuery = value;
 			scheduleLoad();
 		}}
+		onSortByChange={(val) => {
+			sortBy = val;
+			offset = 0;
+			void loadEntries();
+		}}
+		onToggleSortOrder={() => {
+			sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
+			offset = 0;
+			void loadEntries();
+		}}
+		onUpdateFilter={updateFilter}
 		onClearSearch={clearSearch}
-		onToggleHub={() => (hubOpen = !hubOpen)}
-		onToggleTheme={applyTheme}
+		onClearAllFilters={clearAllFilters}
 	/>
 
-	<main class="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
-		<CompendiumDomainHub
-			bind:open={hubOpen}
-			{activeType}
-			onSelectCategory={(type) => selectCategory(type)}
-		/>
+	<!-- Error State -->
+	{#if errorMessage}
+		<Alert.Root variant="destructive">
+			<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+			<Alert.Title>Failed to query compendium</Alert.Title>
+			<Alert.Description class="flex flex-wrap items-center justify-between gap-2">
+				<span>{errorMessage}</span>
+				<Button variant="outline" size="xs" onclick={() => void loadEntries()}>Retry</Button>
+			</Alert.Description>
+		</Alert.Root>
+	{/if}
 
-		<CompendiumToolbar
-			{activeType}
-			{activeCategory}
-			entryCount={entries.length}
-			{loading}
-			{searchQuery}
-			{filters}
-			bind:filtersOpen
-			{activeFilterList}
-			{sortBy}
-			{sortOrder}
-			bind:viewMode
-			onSelectCategory={(type) => selectCategory(type)}
-			onSortByChange={(val) => {
-				sortBy = val;
-				offset = 0;
-				void loadEntries();
-			}}
-			onToggleSortOrder={() => {
-				sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
-				offset = 0;
-				void loadEntries();
-			}}
-			onUpdateFilter={updateFilter}
-			onClearSearch={clearSearch}
-			onClearAllFilters={clearAllFilters}
-		/>
-
-		<!-- Error State -->
-		{#if errorMessage}
-			<Alert.Root variant="destructive">
-				<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-				<Alert.Title>Failed to query compendium</Alert.Title>
-				<Alert.Description class="flex flex-wrap items-center justify-between gap-2">
-					<span>{errorMessage}</span>
-					<Button variant="outline" size="xs" onclick={() => void loadEntries()}>Retry</Button>
-				</Alert.Description>
-			</Alert.Root>
-		{/if}
-
-		<!-- Main Split Content Area: Browser List + Sticky Stat-Block Reader -->
-		<div
-			class={cn(
-				'grid grid-cols-1 items-start gap-6',
-				selectedEntry && 'lg:grid-cols-[minmax(0,1fr)_28rem] xl:grid-cols-[minmax(0,1fr)_34rem]'
-			)}
-		>
-			<!-- Left/Primary Column: Results Browser -->
-			<section aria-label={`${activeCategory.label} Results`} class="flex min-w-0 flex-col gap-4">
-				{#if loading && entries.length === 0}
-					<Card.Root class="p-4">
-						<div class="flex flex-col gap-3">
-							{#each [1, 2, 3, 4, 5, 6, 7, 8] as rowId (rowId)}
-								<Skeleton class="h-12 w-full rounded-xl" />
-							{/each}
-						</div>
-					</Card.Root>
-				{:else if entries.length === 0}
-					<Card.Root class="py-12">
-						<Empty.Root>
-							<Empty.Header>
-								<Empty.Media variant="icon">
-									<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
-								</Empty.Media>
-								<Empty.Title>No {activeCategory.label.toLowerCase()} found</Empty.Title>
-								<Empty.Description>
-									No entries matched your current search or filter criteria. Try broadening your
-									query or resetting active filters.
-								</Empty.Description>
-							</Empty.Header>
-							<Empty.Content>
-								<Button variant="outline" onclick={clearAllFilters}>
-									<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
-									Reset Filters
-								</Button>
-							</Empty.Content>
-						</Empty.Root>
-					</Card.Root>
-				{:else if viewMode === 'table'}
-					<CompendiumTable
-						{activeType}
-						{entries}
-						{selectedKey}
-						{sortBy}
-						{sortOrder}
-						onToggleSortColumn={toggleSortColumn}
-						onSelectEntry={handleSelectEntry}
-					/>
-				{:else}
-					<CompendiumCardGrid
-						{activeType}
-						{entries}
-						{selectedKey}
-						onSelectEntry={handleSelectEntry}
-					/>
-				{/if}
-
-				<!-- Pagination Bar -->
-				{#if entries.length > 0 || offset > 0}
-					<div class="flex items-center justify-between gap-4 pt-2">
-						<span class="text-xs text-muted-foreground">
-							Showing {offset + 1}–{offset + entries.length}
-						</span>
-						<div class="flex items-center gap-2">
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={offset === 0 || loading}
-								onclick={() => {
-									offset = Math.max(0, offset - PAGE_SIZE);
-									void loadEntries();
-								}}
-							>
-								<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} data-icon="inline-start" />
-								Previous
-							</Button>
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={entries.length < PAGE_SIZE || loading}
-								onclick={() => {
-									offset += PAGE_SIZE;
-									void loadEntries();
-								}}
-							>
-								Next
-								<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} data-icon="inline-end" />
-							</Button>
-						</div>
+	<!-- Main Split Content Area: Browser List + Sticky Stat-Block Reader -->
+	<div
+		class={cn(
+			'grid grid-cols-1 items-start gap-6',
+			selectedEntry && 'lg:grid-cols-[minmax(0,1fr)_28rem] xl:grid-cols-[minmax(0,1fr)_34rem]'
+		)}
+	>
+		<!-- Left/Primary Column: Results Browser -->
+		<section aria-label={`${activeCategory.label} Results`} class="flex min-w-0 flex-col gap-4">
+			{#if loading && entries.length === 0}
+				<Card.Root class="p-4">
+					<div class="flex flex-col gap-3">
+						{#each [1, 2, 3, 4, 5, 6, 7, 8] as rowId (rowId)}
+							<Skeleton class="h-12 w-full rounded-xl" />
+						{/each}
 					</div>
-				{/if}
-			</section>
-
-			<!-- Right Column (Desktop Split-Pane Stat-Block Reader) -->
-			{#if selectedEntry}
-				<aside
-					aria-label="Selected Entry Details"
-					class="sticky top-20 hidden max-h-[calc(100dvh-6rem)] min-w-0 overflow-y-auto lg:block"
-				>
-					<Card.Root class="p-6">
-						<CompendiumDetail
-							type={activeType}
-							entry={selectedEntry}
-							onNavigate={handleNavigateEntity}
-							onClose={() => {
-								selectedKey = null;
-								syncUrlState(true);
-							}}
-						/>
-					</Card.Root>
-				</aside>
-			{/if}
-		</div>
-	</main>
-
-	<!-- Mobile / Tablet Slide-Over Detail Sheet -->
-	<Sheet.Root bind:open={mobileSheetOpen}>
-		<Sheet.Content side="right" class="w-full overflow-y-auto p-6 sm:max-w-xl">
-			<Sheet.Header class="sr-only">
-				<Sheet.Title>{selectedEntry?.name ?? 'Compendium Entry'}</Sheet.Title>
-				<Sheet.Description>
-					Detailed rules and statistics for {selectedEntry?.name ?? 'the selected item'}.
-				</Sheet.Description>
-			</Sheet.Header>
-			{#if selectedEntry}
-				<CompendiumDetail
-					type={activeType}
-					entry={selectedEntry}
-					onNavigate={handleNavigateEntity}
+				</Card.Root>
+			{:else if entries.length === 0}
+				<Card.Root class="py-12">
+					<Empty.Root>
+						<Empty.Header>
+							<Empty.Media variant="icon">
+								<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+							</Empty.Media>
+							<Empty.Title>No {activeCategory.label.toLowerCase()} found</Empty.Title>
+							<Empty.Description>
+								No entries matched your current search or filter criteria. Try broadening your query
+								or resetting active filters.
+							</Empty.Description>
+						</Empty.Header>
+						<Empty.Content>
+							<Button variant="outline" onclick={clearAllFilters}>
+								<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+								Reset Filters
+							</Button>
+						</Empty.Content>
+					</Empty.Root>
+				</Card.Root>
+			{:else if viewMode === 'table'}
+				<CompendiumTable
+					{activeType}
+					{entries}
+					{selectedKey}
+					{sortBy}
+					{sortOrder}
+					onToggleSortColumn={toggleSortColumn}
+					onSelectEntry={handleSelectEntry}
+				/>
+			{:else}
+				<CompendiumCardGrid
+					{activeType}
+					{entries}
+					{selectedKey}
+					onSelectEntry={handleSelectEntry}
 				/>
 			{/if}
-		</Sheet.Content>
-	</Sheet.Root>
-</div>
+
+			<!-- Pagination Bar -->
+			{#if entries.length > 0 || offset > 0}
+				<div class="flex items-center justify-between gap-4 pt-2">
+					<span class="text-xs text-muted-foreground">
+						Showing {offset + 1}–{offset + entries.length}
+					</span>
+					<div class="flex items-center gap-2">
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={offset === 0 || loading}
+							onclick={() => {
+								offset = Math.max(0, offset - PAGE_SIZE);
+								void loadEntries();
+							}}
+						>
+							<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} data-icon="inline-start" />
+							Previous
+						</Button>
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={entries.length < PAGE_SIZE || loading}
+							onclick={() => {
+								offset += PAGE_SIZE;
+								void loadEntries();
+							}}
+						>
+							Next
+							<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} data-icon="inline-end" />
+						</Button>
+					</div>
+				</div>
+			{/if}
+		</section>
+
+		<!-- Right Column (Desktop Split-Pane Stat-Block Reader) -->
+		{#if selectedEntry}
+			<aside
+				aria-label="Selected Entry Details"
+				class="sticky top-20 hidden max-h-[calc(100dvh-6rem)] min-w-0 overflow-y-auto lg:block"
+			>
+				<Card.Root class="p-6">
+					<CompendiumDetail
+						type={activeType}
+						entry={selectedEntry}
+						onNavigate={handleNavigateEntity}
+						onClose={() => {
+							selectedKey = null;
+							syncUrlState(true);
+						}}
+					/>
+				</Card.Root>
+			</aside>
+		{/if}
+	</div>
+</main>
+
+<!-- Mobile / Tablet Slide-Over Detail Sheet -->
+<Sheet.Root bind:open={mobileSheetOpen}>
+	<Sheet.Content side="right" class="w-full overflow-y-auto p-6 sm:max-w-xl">
+		<Sheet.Header class="sr-only">
+			<Sheet.Title>{selectedEntry?.name ?? 'Compendium Entry'}</Sheet.Title>
+			<Sheet.Description>
+				Detailed rules and statistics for {selectedEntry?.name ?? 'the selected item'}.
+			</Sheet.Description>
+		</Sheet.Header>
+		{#if selectedEntry}
+			<CompendiumDetail type={activeType} entry={selectedEntry} onNavigate={handleNavigateEntity} />
+		{/if}
+	</Sheet.Content>
+</Sheet.Root>
