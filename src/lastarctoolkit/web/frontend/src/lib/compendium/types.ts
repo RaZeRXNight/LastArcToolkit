@@ -205,11 +205,17 @@ export interface QuerySchemaResponse {
 	>;
 }
 
+export interface FilterOption {
+	value: string;
+	label: string;
+}
+
 export interface FilterFieldDef {
 	key: string;
 	label: string;
 	placeholder: string;
-	kind?: 'text' | 'number' | 'boolean';
+	kind?: 'text' | 'number' | 'boolean' | 'select';
+	options?: FilterOption[];
 }
 
 export interface CategoryMeta {
@@ -266,8 +272,27 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 			{ value: 'initiative', label: 'Initiative' }
 		],
 		filters: [
-			{ key: 'hit_points', label: 'Hit Points', placeholder: 'e.g. 30+Vit' },
-			{ key: 'mana_points', label: 'Mana Points', placeholder: 'e.g. 6+Mnd' }
+			{
+				key: 'hit_points',
+				label: 'Base Hit Points',
+				placeholder: 'Any Hit Points',
+				kind: 'select',
+				options: [
+					{ value: '18+Vit', label: '18 + Vit ( +4 / Lv )' },
+					{ value: '24+Vit', label: '24 + Vit ( +5 / Lv )' },
+					{ value: '30+Vit', label: '30 + Vit ( +6 / Lv )' }
+				]
+			},
+			{
+				key: 'mana_points',
+				label: 'Base Mana Points',
+				placeholder: 'Any Mana Points',
+				kind: 'select',
+				options: [
+					{ value: '6+Mnd', label: '6 + Mnd ( +2 / Lv )' },
+					{ value: '12+Mnd', label: '12 + Mnd ( +3 / Lv )' }
+				]
+			}
 		]
 	},
 	{
@@ -295,7 +320,20 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 			{ value: 'id', label: 'Book Order' }
 		],
 		filters: [
-			{ key: 'attribute', label: 'Attribute', placeholder: 'e.g. Agi, Int, Str' },
+			{
+				key: 'attribute',
+				label: 'Attribute',
+				placeholder: 'All Attributes',
+				kind: 'select',
+				options: [
+					{ value: 'Str', label: 'Strength (Str)' },
+					{ value: 'Agi', label: 'Agility (Agi)' },
+					{ value: 'Vit', label: 'Vitality (Vit)' },
+					{ value: 'Int', label: 'Intelligence (Int)' },
+					{ value: 'Mnd', label: 'Mind (Mnd)' },
+					{ value: 'Chr', label: 'Charisma (Chr)' }
+				]
+			},
 			{ key: 'trained_only', label: 'Training Requirement', placeholder: 'Any', kind: 'boolean' },
 			{
 				key: 'armour_check_penalty',
@@ -328,7 +366,19 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 			{ value: 'check', label: 'Check' },
 			{ value: 'id', label: 'Book Order' }
 		],
-		filters: [{ key: 'check', label: 'Perform Check', placeholder: 'e.g. Will, Perform' }]
+		filters: [
+			{
+				key: 'check',
+				label: 'Perform Check Type',
+				placeholder: 'All Check Types',
+				kind: 'select',
+				options: [
+					{ value: 'Will Defence', label: 'Vs. Will Defence' },
+					{ value: 'Fort', label: 'Vs. Fortitude Defence' },
+					{ value: 'determines the effect', label: 'Tiered DC Check' }
+				]
+			}
+		]
 	},
 	{
 		type: 'magick',
@@ -345,10 +395,46 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 			{ value: 'id', label: 'Book Order' }
 		],
 		filters: [
-			{ key: 'school', label: 'Magick School', placeholder: 'e.g. White, Black, Green' },
-			{ key: 'mp_cost', label: 'MP Cost', placeholder: 'Exact MP (e.g. 4)', kind: 'number' },
-			{ key: 'time', label: 'Casting Time', placeholder: 'e.g. Primary Action' },
-			{ key: 'target', label: 'Target', placeholder: 'e.g. One creature' }
+			{
+				key: 'school',
+				label: 'Magick School',
+				placeholder: 'All Schools',
+				kind: 'select',
+				options: [
+					{ value: 'Black Magick', label: 'Black Magick' },
+					{ value: 'Blue Magick', label: 'Blue Magick' },
+					{ value: 'Green Magick', label: 'Green Magick' },
+					{ value: 'Red Magick', label: 'Red Magick' },
+					{ value: 'White Magick', label: 'White Magick' }
+				]
+			},
+			{
+				key: 'mp_cost',
+				label: 'MP Cost',
+				placeholder: 'Any MP Cost',
+				kind: 'select',
+				options: [
+					{ value: '0', label: '0 MP' },
+					{ value: '4', label: '4 MP' },
+					{ value: '6', label: '6 MP' },
+					{ value: '10', label: '10 MP' },
+					{ value: '16', label: '16 MP' },
+					{ value: '24', label: '24 MP' },
+					{ value: '34', label: '34 MP' }
+				]
+			},
+			{
+				key: 'time',
+				label: 'Casting Time',
+				placeholder: 'Any Casting Time',
+				kind: 'select',
+				options: [
+					{ value: 'Primary Action', label: 'Primary Action' },
+					{ value: 'Secondary Action', label: 'Secondary Action' },
+					{ value: 'All-out Action', label: 'All-out Action' }
+				]
+			},
+			{ key: 'target', label: 'Target', placeholder: 'e.g. One creature, Area' }
 		]
 	},
 	{
@@ -390,10 +476,69 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 			{ value: 'id', label: 'Book Order' }
 		],
 		filters: [
-			{ key: 'category', label: 'Category', placeholder: 'e.g. Axes, Alchemical' },
-			{ key: 'availability', label: 'Availability', placeholder: 'e.g. Common, Rare' },
-			{ key: 'cost', label: 'Cost', placeholder: 'Exact cost (e.g. 400)' },
-			{ key: 'bulk', label: 'Bulk', placeholder: 'e.g. 1 bulk' }
+			{
+				key: 'category',
+				label: 'Category',
+				placeholder: 'All Categories',
+				kind: 'select',
+				options: [
+					{ value: 'Axes', label: 'Axes' },
+					{ value: 'Bludgeons', label: 'Bludgeons' },
+					{ value: 'Knives', label: 'Knives' },
+					{ value: 'Polearms', label: 'Polearms' },
+					{ value: 'Swords', label: 'Swords' },
+					{ value: 'Bows', label: 'Bows' },
+					{ value: 'Crossbows', label: 'Crossbows' },
+					{ value: 'Arrows', label: 'Arrows' },
+					{ value: 'Bolts', label: 'Bolts' },
+					{ value: 'Staves', label: 'Staves' },
+					{ value: 'Shields', label: 'Shields' },
+					{ value: 'Light Armour', label: 'Light Armour' },
+					{ value: 'Heavy Armour', label: 'Heavy Armour' },
+					{ value: 'Mystic Armour', label: 'Mystic Armour' },
+					{ value: 'Instruments', label: 'Instruments' },
+					{ value: 'Accessories', label: 'Accessories' },
+					{ value: 'Potions', label: 'Potions' },
+					{ value: 'Poisons', label: 'Poisons' },
+					{ value: 'Black Magick Scrolls', label: 'Black Magick Scrolls' },
+					{ value: 'Blue Magick Scrolls', label: 'Blue Magick Scrolls' },
+					{ value: 'Green Magick Scrolls', label: 'Green Magick Scrolls' },
+					{ value: 'Red Magick Scrolls', label: 'Red Magick Scrolls' },
+					{ value: 'White Magick Scrolls', label: 'White Magick Scrolls' },
+					{ value: 'Orchestral Scores', label: 'Orchestral Scores' },
+					{ value: 'Prosthetics', label: 'Prosthetics' },
+					{ value: 'General Equipment', label: 'General Equipment' },
+					{ value: 'Mounts', label: 'Mounts' },
+					{ value: 'Resources', label: 'Resources' }
+				]
+			},
+			{
+				key: 'availability',
+				label: 'Availability',
+				placeholder: 'All Availabilities',
+				kind: 'select',
+				options: [
+					{ value: 'Common', label: 'Common' },
+					{ value: 'Uncommon', label: 'Uncommon' },
+					{ value: 'Rare', label: 'Rare' },
+					{ value: 'Exotic', label: 'Exotic' },
+					{ value: 'Epic', label: 'Epic' },
+					{ value: 'Legendary', label: 'Legendary' },
+					{ value: 'Mythic', label: 'Mythic' }
+				]
+			},
+			{
+				key: 'bulk',
+				label: 'Bulk',
+				placeholder: 'Any Bulk',
+				kind: 'select',
+				options: [
+					{ value: 'Light bulk', label: 'Light Bulk (1/10)' },
+					{ value: '1 bulk', label: '1 Bulk' },
+					{ value: '2 bulk', label: '2 Bulk' }
+				]
+			},
+			{ key: 'cost', label: 'Cost', placeholder: 'Exact cost (e.g. 400)' }
 		]
 	},
 	{
@@ -415,11 +560,107 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 			{ value: 'id', label: 'Book Order' }
 		],
 		filters: [
-			{ key: 'cr', label: 'Challenge Rating (CR)', placeholder: 'Exact CR (e.g. 1/2, 4)' },
-			{ key: 'monster_type', label: 'Creature Type', placeholder: 'e.g. undead, humanoid' },
-			{ key: 'size', label: 'Size', placeholder: 'Exact size (e.g. Small, Large)' },
-			{ key: 'alignment', label: 'Alignment', placeholder: 'e.g. chaotic, neutral' },
-			{ key: 'level', label: 'Level', placeholder: 'Exact level (e.g. 1, 5)' }
+			{
+				key: 'cr',
+				label: 'Challenge Rating (CR)',
+				placeholder: 'Any CR',
+				kind: 'select',
+				options: [
+					{ value: '1/2', label: 'CR 1/2' },
+					{ value: '1', label: 'CR 1' },
+					{ value: '2', label: 'CR 2' },
+					{ value: '3', label: 'CR 3' },
+					{ value: '4', label: 'CR 4' },
+					{ value: '5', label: 'CR 5' },
+					{ value: '6', label: 'CR 6' },
+					{ value: '7', label: 'CR 7' },
+					{ value: '8', label: 'CR 8' },
+					{ value: '9', label: 'CR 9' },
+					{ value: '10', label: 'CR 10' },
+					{ value: '11', label: 'CR 11' }
+				]
+			},
+			{
+				key: 'monster_type',
+				label: 'Creature Type',
+				placeholder: 'All Creature Types',
+				kind: 'select',
+				options: [
+					{ value: 'Beast', label: 'Beast' },
+					{ value: 'Beastkin', label: 'Beastkin' },
+					{ value: 'Celestial', label: 'Celestial' },
+					{ value: 'Construct', label: 'Construct' },
+					{ value: 'Dragon', label: 'Dragon' },
+					{ value: 'Elemental', label: 'Elemental' },
+					{ value: 'Fae', label: 'Fae' },
+					{ value: 'Gawro', label: 'Gawro' },
+					{ value: 'Giant', label: 'Giant' },
+					{ value: 'Goblin', label: 'Goblin' },
+					{ value: 'Half-Elf', label: 'Half-Elf' },
+					{ value: 'Halfling', label: 'Halfling' },
+					{ value: 'Human', label: 'Human' },
+					{ value: 'Incorporeal', label: 'Incorporeal' },
+					{ value: 'Infernal', label: 'Infernal' },
+					{ value: 'Lycan', label: 'Lycan' },
+					{ value: 'Nonheroic', label: 'Nonheroic NPC' },
+					{ value: 'Orc', label: 'Orc' },
+					{ value: 'Undead', label: 'Undead' },
+					{ value: 'Vampyre', label: 'Vampyre' }
+				]
+			},
+			{
+				key: 'size',
+				label: 'Size',
+				placeholder: 'All Sizes',
+				kind: 'select',
+				options: [
+					{ value: 'Fine', label: 'Fine' },
+					{ value: 'Diminutive', label: 'Diminutive' },
+					{ value: 'Tiny', label: 'Tiny' },
+					{ value: 'Small', label: 'Small' },
+					{ value: 'Medium', label: 'Medium' },
+					{ value: 'Large', label: 'Large' },
+					{ value: 'Huge', label: 'Huge' },
+					{ value: 'Gargantuan', label: 'Gargantuan' },
+					{ value: 'Colossal', label: 'Colossal' }
+				]
+			},
+			{
+				key: 'alignment',
+				label: 'Alignment',
+				placeholder: 'All Alignments',
+				kind: 'select',
+				options: [
+					{ value: 'Pure Good', label: 'Pure Good' },
+					{ value: 'Neutral Good', label: 'Neutral Good' },
+					{ value: 'Corrupt Good', label: 'Corrupt Good' },
+					{ value: 'Pure Neutral', label: 'Pure Neutral' },
+					{ value: 'Neutral', label: 'Neutral' },
+					{ value: 'Corrupt Neutral', label: 'Corrupt Neutral' },
+					{ value: 'Pure Evil', label: 'Pure Evil' },
+					{ value: 'Neutral Evil', label: 'Neutral Evil' },
+					{ value: 'Corrupt Evil', label: 'Corrupt Evil' }
+				]
+			},
+			{
+				key: 'level',
+				label: 'Level',
+				placeholder: 'Any Level',
+				kind: 'select',
+				options: [
+					{ value: '1', label: 'Level 1' },
+					{ value: '2', label: 'Level 2' },
+					{ value: '3', label: 'Level 3' },
+					{ value: '4', label: 'Level 4' },
+					{ value: '5', label: 'Level 5' },
+					{ value: '6', label: 'Level 6' },
+					{ value: '7', label: 'Level 7' },
+					{ value: '8', label: 'Level 8' },
+					{ value: '9', label: 'Level 9' },
+					{ value: '10', label: 'Level 10' },
+					{ value: '11', label: 'Level 11' }
+				]
+			}
 		]
 	}
 ];

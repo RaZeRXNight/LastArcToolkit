@@ -1,90 +1,35 @@
 <script lang="ts">
 	import * as Alert from '#lib/components/ui/alert/index.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import * as Collapsible from '#lib/components/ui/collapsible/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
-	import * as Field from '#lib/components/ui/field/index.js';
-	import * as InputGroup from '#lib/components/ui/input-group/index.js';
-	import { Input } from '#lib/components/ui/input/index.js';
-	import * as Select from '#lib/components/ui/select/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
-	import * as Table from '#lib/components/ui/table/index.js';
-	import * as Tabs from '#lib/components/ui/tabs/index.js';
-	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		AlertCircleIcon,
-		ArrowDown01Icon,
 		ArrowLeft01Icon,
 		ArrowRight01Icon,
-		ArrowUp01Icon,
-		Award01Icon,
-		Book02Icon,
-		BookOpen01Icon,
-		Cancel01Icon,
-		Compass01Icon,
-		CrownIcon,
-		FilterHorizontalIcon,
-		FlashIcon,
-		GridViewIcon,
-		Layers01Icon,
-		LeftToRightListBulletIcon,
-		MagicWand01Icon,
-		MusicNote01Icon,
 		RefreshIcon,
-		Search01Icon,
-		Shield01Icon,
-		SkullIcon,
-		SparklesIcon,
-		Sword01Icon,
-		UserGroupIcon
+		Search01Icon
 	} from '@hugeicons/core-free-icons';
-	import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/svelte';
+	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onMount } from 'svelte';
+	import CompendiumCardGrid from './CompendiumCardGrid.svelte';
 	import CompendiumDetail from './CompendiumDetail.svelte';
+	import CompendiumDomainHub from './CompendiumDomainHub.svelte';
+	import CompendiumHeader from './CompendiumHeader.svelte';
+	import CompendiumTable from './CompendiumTable.svelte';
+	import CompendiumToolbar from './CompendiumToolbar.svelte';
 	import {
 		CATEGORY_MAP,
 		COMPENDIUM_CATEGORIES,
-		COMPENDIUM_DOMAINS,
 		fetchCompendium,
 		getEntryKey,
 		isElementType,
-		type ClassEntry,
 		type CompendiumEntry,
-		type ElementType,
-		type EquipageEntry,
-		type MagickEntry,
-		type MonsterEntry,
-		type NamedDescription,
-		type PerformanceEntry,
-		type RaceEntry,
-		type SkillEntry,
-		type TechnickEntry
+		type ElementType
 	} from './types.js';
-
-	const CATEGORY_ICONS: Record<ElementType, IconSvgElement> = {
-		classes: CrownIcon,
-		races: UserGroupIcon,
-		skills: Compass01Icon,
-		technicks: Sword01Icon,
-		performances: MusicNote01Icon,
-		magick: MagicWand01Icon,
-		magick_schools: Book02Icon,
-		high_arcana: SparklesIcon,
-		equipage: Shield01Icon,
-		monsters: SkullIcon
-	};
-
-	const DOMAIN_ICONS: Record<string, IconSvgElement> = {
-		character: Award01Icon,
-		magick: FlashIcon,
-		equipment: Shield01Icon,
-		bestiary: SkullIcon
-	};
 
 	const PAGE_SIZE = 50;
 
@@ -97,6 +42,17 @@
 	let viewMode = $state<'table' | 'cards'>('table');
 	let hubOpen = $state(true);
 	let filtersOpen = $state(false);
+	let isDark = $state(true);
+
+	function applyTheme(dark: boolean) {
+		isDark = dark;
+		if (typeof document !== 'undefined') {
+			document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+		}
+		if (typeof localStorage !== 'undefined') {
+			localStorage.setItem('theme', dark ? 'dark' : 'light');
+		}
+	}
 
 	// Use $state.raw for API payloads since they are replaced wholesale
 	let entries = $state.raw<CompendiumEntry[]>([]);
@@ -109,11 +65,12 @@
 	let activeCategory = $derived(CATEGORY_MAP[activeType]);
 
 	let activeFilterList = $derived.by(() => {
-		const list: { key: string; label: string; value: string }[] = [];
+		const list: { key: string; label: string; value: string; displayValue: string }[] = [];
 		for (const def of activeCategory.filters) {
 			const val = filters[def.key]?.trim();
 			if (val) {
-				list.push({ key: def.key, label: def.label, value: val });
+				const optLabel = def.options?.find((o) => o.value === val)?.label ?? val;
+				list.push({ key: def.key, label: def.label, value: val, displayValue: optLabel });
 			}
 		}
 		return list;
@@ -123,10 +80,6 @@
 		if (!selectedKey) return null;
 		return entries.find((item) => getEntryKey(activeType, item) === selectedKey) ?? null;
 	});
-
-	let currentSortLabel = $derived(
-		activeCategory.sortFields.find((f) => f.value === sortBy)?.label ?? sortBy
-	);
 
 	let abortController: AbortController | null = null;
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -255,9 +208,21 @@
 		selectCategory(targetType, name);
 	}
 
-	function updateFilter(key: string, value: string) {
+	function updateFilter(key: string, value: string, immediate = false) {
 		filters[key] = value;
-		scheduleLoad();
+		if (immediate) {
+			if (debounceTimer) clearTimeout(debounceTimer);
+			offset = 0;
+			void loadEntries();
+		} else {
+			scheduleLoad();
+		}
+	}
+
+	function clearSearch() {
+		searchQuery = '';
+		offset = 0;
+		void loadEntries();
 	}
 
 	function clearAllFilters() {
@@ -313,6 +278,9 @@
 	}
 
 	onMount(() => {
+		const savedTheme = localStorage.getItem('theme');
+		const prefersDark = savedTheme ? savedTheme === 'dark' : true;
+		applyTheme(prefersDark);
 		applyUrlParams();
 	});
 </script>
@@ -323,373 +291,55 @@
 	<title>{activeCategory.label} — Last Arc Toolkit Compendium</title>
 </svelte:head>
 
-{#snippet sortHeader(field: string, label: string)}
-	{@const isActive = sortBy === field}
-	<Table.Head class="text-start">
-		<button
-			type="button"
-			onclick={() => toggleSortColumn(field)}
-			class="hover:text-foreground inline-flex items-center gap-1 font-semibold transition-colors"
-		>
-			<span>{label}</span>
-			{#if isActive}
-				<HugeiconsIcon
-					icon={sortOrder === 'asc' ? ArrowUp01Icon : ArrowDown01Icon}
-					strokeWidth={2}
-					class="size-3.5"
-				/>
-			{/if}
-		</button>
-	</Table.Head>
-{/snippet}
-
-{#snippet entrySummary(entry: CompendiumEntry)}
-	{#if activeType === 'monsters'}
-		{@const m = entry as MonsterEntry}
-		{m.header?.description || `${m.header?.size ?? ''} ${m.header?.type ?? ''} (${m.header?.alignment ?? 'unaligned'})`.trim()}
-	{:else if activeType === 'classes'}
-		{@const c = entry as ClassEntry}
-		{c.description || `HP: ${c.hit_points ?? '—'} · MP: ${c.mana_points ?? '—'}`}
-	{:else if activeType === 'races'}
-		{@const r = entry as RaceEntry}
-		{r.traits?.map((t) => t.name).join(', ') || 'Playable race'}
-	{:else if activeType === 'equipage'}
-		{@const eq = entry as EquipageEntry}
-		{eq.description || `${eq.category}${eq.bulk ? ` · ${eq.bulk}` : ''}`}
-	{:else if activeType === 'magick'}
-		{@const sp = entry as MagickEntry}
-		{sp.description || `${sp.school ?? 'Magick'} · ${sp.target ?? ''}`}
-	{:else if activeType === 'performances'}
-		{@const p = entry as PerformanceEntry}
-		{p.description || p.check || ''}
-	{:else if activeType === 'skills'}
-		{@const s = entry as SkillEntry}
-		{s.description || `${s.attribute ?? ''} skill`}
-	{:else if activeType === 'technicks'}
-		{@const t = entry as TechnickEntry}
-		{t.description || t.special || ''}
-	{:else}
-		{@const n = entry as NamedDescription}
-		{n.description || ''}
-	{/if}
-{/snippet}
-
-<div class="bg-background text-foreground min-h-dvh w-full scroll-pt-20">
-	<!-- Top Sticky Nexus Bar -->
-	<header
-		class="bg-background/95 border-border sticky top-0 z-30 border-b backdrop-blur supports-[backdrop-filter]:bg-background/80"
-	>
-		<div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
-			<div class="flex items-center gap-3">
-				<div
-					class="bg-primary text-primary-foreground flex size-9 items-center justify-center rounded-xl shadow-xs"
-				>
-					<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-5" />
-				</div>
-				<div class="flex flex-col">
-					<div class="flex items-center gap-2">
-						<span class="text-base font-bold tracking-tight">Last Arc Nexus</span>
-						<Badge variant="secondary">Compendium</Badge>
-					</div>
-					<span class="text-muted-foreground hidden text-xs sm:inline">
-						Rules, Bestiary, Classes, Magick & Equipment Reference
-					</span>
-				</div>
-			</div>
-
-			<!-- Global Search & View Controls -->
-			<div class="flex flex-1 items-center justify-end gap-2 sm:max-w-xl">
-				<InputGroup.Root class="max-w-md flex-1">
-					<InputGroup.Addon align="inline-start">
-						<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
-					</InputGroup.Addon>
-					<InputGroup.Input
-						type="search"
-						placeholder={`Search ${activeCategory.label.toLowerCase()} by name or text...`}
-						value={searchQuery}
-						oninput={(e) => {
-							searchQuery = e.currentTarget.value;
-							scheduleLoad();
-						}}
-						aria-label={`Search ${activeCategory.label}`}
-					/>
-					{#if searchQuery}
-						<InputGroup.Addon align="inline-end">
-							<InputGroup.Button
-								size="icon-xs"
-								variant="ghost"
-								onclick={() => {
-									searchQuery = '';
-									offset = 0;
-									void loadEntries();
-								}}
-								aria-label="Clear search"
-							>
-								<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
-							</InputGroup.Button>
-						</InputGroup.Addon>
-					{/if}
-				</InputGroup.Root>
-
-				<Button
-					variant={hubOpen ? 'secondary' : 'outline'}
-					size="sm"
-					onclick={() => (hubOpen = !hubOpen)}
-					class="shrink-0"
-				>
-					<HugeiconsIcon icon={Layers01Icon} strokeWidth={2} data-icon="inline-start" />
-					<span class="hidden sm:inline">Categories</span>
-				</Button>
-			</div>
-		</div>
-	</header>
+<div class="min-h-dvh w-full scroll-pt-20 bg-background text-foreground">
+	<CompendiumHeader
+		categoryLabel={activeCategory.label}
+		{searchQuery}
+		{hubOpen}
+		{isDark}
+		onSearchInput={(value) => {
+			searchQuery = value;
+			scheduleLoad();
+		}}
+		onClearSearch={clearSearch}
+		onToggleHub={() => (hubOpen = !hubOpen)}
+		onToggleTheme={applyTheme}
+	/>
 
 	<main class="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
-		<!-- Demiplane-Inspired Compendium Domain Hub -->
-		<Collapsible.Root bind:open={hubOpen}>
-			<Collapsible.Content>
-				<section aria-label="Compendium Domains" class="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-					{#each COMPENDIUM_DOMAINS as domain (domain.id)}
-						{@const domainCategories = COMPENDIUM_CATEGORIES.filter((c) => c.domain === domain.id)}
-						{@const DomainIcon = DOMAIN_ICONS[domain.id]}
-						<Card.Root class="flex flex-col justify-between py-4">
-							<Card.Header class="px-4 py-0">
-								<div class="flex items-center gap-2.5">
-									<div
-										class="bg-primary/10 text-primary flex size-8 shrink-0 items-center justify-center rounded-lg"
-									>
-										<HugeiconsIcon icon={DomainIcon} strokeWidth={2} class="size-4" />
-									</div>
-									<div class="min-w-0">
-										<Card.Title class="text-sm font-bold">{domain.title}</Card.Title>
-										<Card.Description class="line-clamp-1 text-xs">
-											{domain.subtitle}
-										</Card.Description>
-									</div>
-								</div>
-							</Card.Header>
-							<Card.Content class="flex flex-wrap gap-1.5 px-4 pt-3 pb-0">
-								{#each domainCategories as cat (cat.type)}
-									{@const CatIcon = CATEGORY_ICONS[cat.type]}
-									{@const isSelected = activeType === cat.type}
-									<Button
-										variant={isSelected ? 'default' : 'outline'}
-										size="xs"
-										onclick={() => selectCategory(cat.type)}
-									>
-										<HugeiconsIcon icon={CatIcon} strokeWidth={2} data-icon="inline-start" />
-										<span>{cat.label}</span>
-									</Button>
-								{/each}
-							</Card.Content>
-						</Card.Root>
-					{/each}
-				</section>
-			</Collapsible.Content>
-		</Collapsible.Root>
+		<CompendiumDomainHub
+			bind:open={hubOpen}
+			{activeType}
+			onSelectCategory={(type) => selectCategory(type)}
+		/>
 
-		<!-- Quick Category Navigation Strip -->
-		<div class="flex flex-col gap-3">
-			<div class="overflow-x-auto pb-1">
-				<Tabs.Root
-					value={activeType}
-					onValueChange={(val) => {
-						if (isElementType(val)) selectCategory(val);
-					}}
-				>
-					<Tabs.List class="w-max min-w-full justify-start">
-						{#each COMPENDIUM_CATEGORIES as cat (cat.type)}
-							{@const CatIcon = CATEGORY_ICONS[cat.type]}
-							<Tabs.Trigger value={cat.type} class="gap-1.5 px-3">
-								<HugeiconsIcon icon={CatIcon} strokeWidth={2} class="size-4" />
-								<span>{cat.label}</span>
-							</Tabs.Trigger>
-						{/each}
-					</Tabs.List>
-				</Tabs.Root>
-			</div>
-
-			<!-- Active Category Banner + Filter & Sort Controls -->
-			<Card.Root class="py-4">
-				<Card.Content class="flex flex-col gap-4 px-4 py-0">
-					<div class="flex flex-wrap items-center justify-between gap-4">
-						<div class="flex min-w-0 flex-col gap-1">
-							<div class="flex flex-wrap items-center gap-2.5">
-								<h1 class="text-xl font-bold tracking-tight">{activeCategory.label}</h1>
-								<Badge variant="secondary">
-									{#if loading}
-										<Spinner class="me-1 size-3" />
-									{/if}
-									{entries.length} {entries.length === 1 ? activeCategory.singular : activeCategory.label}
-								</Badge>
-							</div>
-							<p class="text-muted-foreground text-sm">{activeCategory.blurb}</p>
-						</div>
-
-						<!-- Sort, Filter Toggle & View Mode Switcher -->
-						<div class="flex flex-wrap items-center gap-2">
-							{#if activeCategory.filters.length > 0}
-								<Button
-									variant={filtersOpen || activeFilterList.length > 0 ? 'secondary' : 'outline'}
-									size="sm"
-									onclick={() => (filtersOpen = !filtersOpen)}
-								>
-									<HugeiconsIcon icon={FilterHorizontalIcon} strokeWidth={2} data-icon="inline-start" />
-									<span>Filters</span>
-									{#if activeFilterList.length > 0}
-										<Badge variant="default" class="ms-1 px-1.5 py-0 text-[10px]">
-											{activeFilterList.length}
-										</Badge>
-									{/if}
-								</Button>
-							{/if}
-
-							<!-- Sort By Select -->
-							<div class="flex items-center gap-1.5">
-								<Select.Root
-									type="single"
-									value={sortBy}
-									onValueChange={(val) => {
-										if (val) {
-											sortBy = val;
-											offset = 0;
-											void loadEntries();
-										}
-									}}
-								>
-									<Select.Trigger size="sm" aria-label="Sort by field">
-										<span class="text-muted-foreground text-xs">Sort:</span>
-										<span class="font-medium">{currentSortLabel}</span>
-									</Select.Trigger>
-									<Select.Content>
-										<Select.Group>
-											{#each activeCategory.sortFields as field (field.value)}
-												<Select.Item value={field.value} label={field.label}>
-													{field.label}
-												</Select.Item>
-											{/each}
-										</Select.Group>
-									</Select.Content>
-								</Select.Root>
-
-								<Button
-									variant="outline"
-									size="icon-sm"
-									onclick={() => {
-										sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
-										offset = 0;
-										void loadEntries();
-									}}
-									aria-label={`Sort order: ${sortOrder === 'asc' ? 'Ascending' : 'Descending'}`}
-									title={sortOrder === 'asc' ? 'Ascending' : 'Descending'}
-								>
-									<HugeiconsIcon
-										icon={sortOrder === 'asc' ? ArrowUp01Icon : ArrowDown01Icon}
-										strokeWidth={2}
-									/>
-								</Button>
-							</div>
-
-							<!-- Table vs Cards ToggleGroup -->
-							<ToggleGroup.Root
-								type="single"
-								variant="outline"
-								size="sm"
-								value={viewMode}
-								onValueChange={(val) => {
-									if (val === 'table' || val === 'cards') viewMode = val;
-								}}
-								aria-label="Display mode"
-							>
-								<ToggleGroup.Item value="table" aria-label="Table view">
-									<HugeiconsIcon icon={LeftToRightListBulletIcon} strokeWidth={2} />
-								</ToggleGroup.Item>
-								<ToggleGroup.Item value="cards" aria-label="Card grid view">
-									<HugeiconsIcon icon={GridViewIcon} strokeWidth={2} />
-								</ToggleGroup.Item>
-							</ToggleGroup.Root>
-						</div>
-					</div>
-
-					<!-- Expandable Category-Specific Filters -->
-					{#if activeCategory.filters.length > 0 && filtersOpen}
-						<div class="border-border border-t pt-4">
-							<Field.FieldGroup class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-								{#each activeCategory.filters as filterDef (filterDef.key)}
-									<Field.Field>
-										<Field.FieldLabel for={`filter-${filterDef.key}`}>
-											{filterDef.label}
-										</Field.FieldLabel>
-										{#if filterDef.kind === 'boolean'}
-											<ToggleGroup.Root
-												type="single"
-												variant="outline"
-												size="sm"
-												value={filters[filterDef.key] ?? ''}
-												onValueChange={(val) => updateFilter(filterDef.key, val ?? '')}
-											>
-												<ToggleGroup.Item value="">Any</ToggleGroup.Item>
-												<ToggleGroup.Item value="true">Yes</ToggleGroup.Item>
-												<ToggleGroup.Item value="false">No</ToggleGroup.Item>
-											</ToggleGroup.Root>
-										{:else}
-											<Input
-												id={`filter-${filterDef.key}`}
-												type={filterDef.kind === 'number' ? 'number' : 'text'}
-												placeholder={filterDef.placeholder}
-												value={filters[filterDef.key] ?? ''}
-												oninput={(e) => updateFilter(filterDef.key, e.currentTarget.value)}
-											/>
-										{/if}
-									</Field.Field>
-								{/each}
-							</Field.FieldGroup>
-						</div>
-					{/if}
-
-					<!-- Active Filter Chips -->
-					{#if searchQuery.trim() || activeFilterList.length > 0}
-						<div class="flex flex-wrap items-center gap-2 pt-1">
-							<span class="text-muted-foreground text-xs font-medium">Active filters:</span>
-							{#if searchQuery.trim()}
-								<Badge variant="secondary" class="gap-1">
-									<span>Search: "{searchQuery.trim()}"</span>
-									<button
-										type="button"
-										onclick={() => {
-											searchQuery = '';
-											offset = 0;
-											void loadEntries();
-										}}
-										aria-label="Remove search filter"
-										class="hover:text-foreground ms-1"
-									>
-										<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} class="size-3" />
-									</button>
-								</Badge>
-							{/if}
-							{#each activeFilterList as chip (chip.key)}
-								<Badge variant="secondary" class="gap-1">
-									<span>{chip.label}: {chip.value}</span>
-									<button
-										type="button"
-										onclick={() => updateFilter(chip.key, '')}
-										aria-label={`Remove ${chip.label} filter`}
-										class="hover:text-foreground ms-1"
-									>
-										<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} class="size-3" />
-									</button>
-								</Badge>
-							{/each}
-							<Button variant="ghost" size="xs" onclick={clearAllFilters}>
-								<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
-								<span>Reset all</span>
-							</Button>
-						</div>
-					{/if}
-				</Card.Content>
-			</Card.Root>
-		</div>
+		<CompendiumToolbar
+			{activeType}
+			{activeCategory}
+			entryCount={entries.length}
+			{loading}
+			{searchQuery}
+			{filters}
+			bind:filtersOpen
+			{activeFilterList}
+			{sortBy}
+			{sortOrder}
+			bind:viewMode
+			onSelectCategory={(type) => selectCategory(type)}
+			onSortByChange={(val) => {
+				sortBy = val;
+				offset = 0;
+				void loadEntries();
+			}}
+			onToggleSortOrder={() => {
+				sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
+				offset = 0;
+				void loadEntries();
+			}}
+			onUpdateFilter={updateFilter}
+			onClearSearch={clearSearch}
+			onClearAllFilters={clearAllFilters}
+		/>
 
 		<!-- Error State -->
 		{#if errorMessage}
@@ -698,9 +348,7 @@
 				<Alert.Title>Failed to query compendium</Alert.Title>
 				<Alert.Description class="flex flex-wrap items-center justify-between gap-2">
 					<span>{errorMessage}</span>
-					<Button variant="outline" size="xs" onclick={() => void loadEntries()}>
-						Retry
-					</Button>
+					<Button variant="outline" size="xs" onclick={() => void loadEntries()}>Retry</Button>
 				</Alert.Description>
 			</Alert.Root>
 		{/if}
@@ -744,244 +392,28 @@
 						</Empty.Root>
 					</Card.Root>
 				{:else if viewMode === 'table'}
-					<!-- TABLE VIEW -->
-					<Card.Root class="overflow-hidden py-0">
-						<div class="overflow-x-auto">
-							<Table.Root>
-								<Table.Header>
-									<Table.Row class="bg-muted/40">
-										{@render sortHeader('name', 'Name')}
-
-										{#if activeType === 'monsters'}
-											{@render sortHeader('cr', 'CR')}
-											{@render sortHeader('level', 'Level')}
-											{@render sortHeader('size', 'Size & Type')}
-											{@render sortHeader('hp', 'HP / MP')}
-										{:else if activeType === 'classes'}
-											{@render sortHeader('hit_points', 'Hit Points')}
-											{@render sortHeader('mana_points', 'Mana Points')}
-											{@render sortHeader('initiative', 'Initiative')}
-										{:else if activeType === 'races'}
-											<Table.Head class="text-start font-semibold">Adjustments</Table.Head>
-											<Table.Head class="text-start font-semibold">Traits</Table.Head>
-										{:else if activeType === 'equipage'}
-											{@render sortHeader('category', 'Category')}
-											{@render sortHeader('cost', 'Cost')}
-											{@render sortHeader('availability', 'Availability')}
-											{@render sortHeader('bulk', 'Bulk')}
-										{:else if activeType === 'magick'}
-											{@render sortHeader('school', 'School')}
-											{@render sortHeader('mp_cost', 'MP')}
-											{@render sortHeader('time', 'Time')}
-											{@render sortHeader('target', 'Target')}
-										{:else if activeType === 'performances'}
-											{@render sortHeader('check', 'Check')}
-											<Table.Head class="text-start font-semibold">DC Tiers</Table.Head>
-										{:else if activeType === 'skills'}
-											{@render sortHeader('attribute', 'Attribute')}
-											{@render sortHeader('trained_only', 'Training')}
-											<Table.Head class="text-start font-semibold">Actions</Table.Head>
-										{:else if activeType === 'technicks'}
-											<Table.Head class="text-start font-semibold">Prerequisites</Table.Head>
-											<Table.Head class="text-start font-semibold">Summary</Table.Head>
-										{:else}
-											<Table.Head class="text-start font-semibold">Description</Table.Head>
-										{/if}
-									</Table.Row>
-								</Table.Header>
-
-								<Table.Body>
-									{#each entries as entry (getEntryKey(activeType, entry))}
-										{@const entryKey = getEntryKey(activeType, entry)}
-										{@const isSelected = selectedKey === entryKey}
-										<Table.Row
-											onclick={() => handleSelectEntry(entry)}
-											onkeydown={(e) => {
-												if (e.key === 'Enter' || e.key === ' ') {
-													e.preventDefault();
-													handleSelectEntry(entry);
-												}
-											}}
-											tabindex={0}
-											role="button"
-											aria-selected={isSelected}
-											class={cn(
-												'cursor-pointer transition-colors',
-												isSelected && 'bg-accent/70 hover:bg-accent'
-											)}
-										>
-											<Table.Cell class="font-semibold">
-												<span class="text-foreground">{entry.name}</span>
-											</Table.Cell>
-
-											{#if activeType === 'monsters'}
-												{@const m = entry as MonsterEntry}
-												<Table.Cell>
-													{#if m.header?.cr}
-														<Badge variant="secondary">CR {m.header.cr}</Badge>
-													{:else}
-														<span class="text-muted-foreground">—</span>
-													{/if}
-												</Table.Cell>
-												<Table.Cell class="font-mono text-xs">
-													{m.header?.level ? `Lv. ${m.header.level}` : '—'}
-												</Table.Cell>
-												<Table.Cell class="text-muted-foreground text-xs capitalize">
-													{[m.header?.size, m.header?.type].filter(Boolean).join(' ') || '—'}
-												</Table.Cell>
-												<Table.Cell class="font-mono text-xs">
-													{m.header?.hp ?? '—'}{m.header?.mp ? ` / ${m.header.mp} MP` : ''}
-												</Table.Cell>
-											{:else if activeType === 'classes'}
-												{@const c = entry as ClassEntry}
-												<Table.Cell class="text-xs">{c.hit_points || '—'}</Table.Cell>
-												<Table.Cell class="text-xs">{c.mana_points || '—'}</Table.Cell>
-												<Table.Cell class="font-mono text-xs">{c.initiative || '—'}</Table.Cell>
-											{:else if activeType === 'races'}
-												{@const r = entry as RaceEntry}
-												<Table.Cell class="text-xs">
-													{r.metadata?.attribute_adjustments ||
-														Object.values(r.metadata ?? {})[0] ||
-														'—'}
-												</Table.Cell>
-												<Table.Cell class="text-muted-foreground max-w-xs truncate text-xs">
-													{r.traits?.map((t) => t.name).join(', ') || '—'}
-												</Table.Cell>
-											{:else if activeType === 'equipage'}
-												{@const eq = entry as EquipageEntry}
-												<Table.Cell>
-													<Badge variant="outline">{eq.category}</Badge>
-												</Table.Cell>
-												<Table.Cell class="font-mono text-xs">
-													{eq.cost ? `${eq.cost} gil` : '—'}
-												</Table.Cell>
-												<Table.Cell class="text-xs">{eq.availability || '—'}</Table.Cell>
-												<Table.Cell class="text-muted-foreground text-xs">
-													{eq.bulk || '—'}
-												</Table.Cell>
-											{:else if activeType === 'magick'}
-												{@const sp = entry as MagickEntry}
-												<Table.Cell>
-													{#if sp.school}
-														<Badge variant="outline">{sp.school}</Badge>
-													{:else}
-														—
-													{/if}
-												</Table.Cell>
-												<Table.Cell>
-													<Badge variant="secondary">{sp.mp_cost ?? 0} MP</Badge>
-												</Table.Cell>
-												<Table.Cell class="text-xs">{sp.time || '—'}</Table.Cell>
-												<Table.Cell class="text-muted-foreground max-w-48 truncate text-xs">
-													{sp.target || '—'}
-												</Table.Cell>
-											{:else if activeType === 'performances'}
-												{@const p = entry as PerformanceEntry}
-												<Table.Cell class="text-xs">{p.check || '—'}</Table.Cell>
-												<Table.Cell class="text-xs">
-													{p.dc_effects?.length ? `${p.dc_effects.length} DC tiers` : '—'}
-												</Table.Cell>
-											{:else if activeType === 'skills'}
-												{@const sk = entry as SkillEntry}
-												<Table.Cell>
-													{#if sk.attribute}
-														<Badge variant="secondary">{sk.attribute}</Badge>
-													{:else}
-														—
-													{/if}
-												</Table.Cell>
-												<Table.Cell class="text-xs">
-													{sk.trained_only ? 'Trained Only' : 'Untrained'}
-												</Table.Cell>
-												<Table.Cell class="text-muted-foreground text-xs">
-													{sk.actions?.length ? `${sk.actions.length} actions` : '—'}
-												</Table.Cell>
-											{:else if activeType === 'technicks'}
-												{@const t = entry as TechnickEntry}
-												<Table.Cell class="text-xs">
-													{#if t.prerequisites && t.prerequisites.length > 0}
-														<div class="flex flex-wrap gap-1">
-															{#each t.prerequisites as pre (pre)}
-																<Badge variant="outline">{pre}</Badge>
-															{/each}
-														</div>
-													{:else}
-														<span class="text-muted-foreground">None</span>
-													{/if}
-												</Table.Cell>
-												<Table.Cell class="text-muted-foreground max-w-xs truncate text-xs">
-													{t.description || '—'}
-												</Table.Cell>
-											{:else}
-												{@const nd = entry as NamedDescription}
-												<Table.Cell class="text-muted-foreground max-w-md truncate text-xs">
-													{nd.description || '—'}
-												</Table.Cell>
-											{/if}
-										</Table.Row>
-									{/each}
-								</Table.Body>
-							</Table.Root>
-						</div>
-					</Card.Root>
+					<CompendiumTable
+						{activeType}
+						{entries}
+						{selectedKey}
+						{sortBy}
+						{sortOrder}
+						onToggleSortColumn={toggleSortColumn}
+						onSelectEntry={handleSelectEntry}
+					/>
 				{:else}
-					<!-- CARD GRID VIEW -->
-					<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-						{#each entries as entry (getEntryKey(activeType, entry))}
-							{@const entryKey = getEntryKey(activeType, entry)}
-							{@const isSelected = selectedKey === entryKey}
-							<Card.Root
-								onclick={() => handleSelectEntry(entry)}
-								onkeydown={(e) => {
-									if (e.key === 'Enter' || e.key === ' ') {
-										e.preventDefault();
-										handleSelectEntry(entry);
-									}
-								}}
-								tabindex={0}
-								role="button"
-								aria-selected={isSelected}
-								class={cn(
-									'hover:border-primary/50 cursor-pointer py-4 transition-all',
-									isSelected && 'border-primary ring-primary/30 ring-2'
-								)}
-							>
-								<Card.Header class="px-4 py-0">
-									<div class="flex items-start justify-between gap-2">
-										<Card.Title class="text-base font-bold">{entry.name}</Card.Title>
-										{#if activeType === 'monsters'}
-											{@const m = entry as MonsterEntry}
-											{#if m.header?.cr}
-												<Badge variant="secondary">CR {m.header.cr}</Badge>
-											{/if}
-										{:else if activeType === 'magick'}
-											{@const sp = entry as MagickEntry}
-											<Badge variant="secondary">{sp.mp_cost ?? 0} MP</Badge>
-										{:else if activeType === 'equipage'}
-											{@const eq = entry as EquipageEntry}
-											<Badge variant="outline">{eq.category}</Badge>
-										{:else if activeType === 'skills'}
-											{@const sk = entry as SkillEntry}
-											{#if sk.attribute}
-												<Badge variant="secondary">{sk.attribute}</Badge>
-											{/if}
-										{/if}
-									</div>
-								</Card.Header>
-								<Card.Content class="px-4 pt-2 pb-0">
-									<p class="text-muted-foreground line-clamp-2 text-sm">
-										{@render entrySummary(entry)}
-									</p>
-								</Card.Content>
-							</Card.Root>
-						{/each}
-					</div>
+					<CompendiumCardGrid
+						{activeType}
+						{entries}
+						{selectedKey}
+						onSelectEntry={handleSelectEntry}
+					/>
 				{/if}
 
 				<!-- Pagination Bar -->
 				{#if entries.length > 0 || offset > 0}
 					<div class="flex items-center justify-between gap-4 pt-2">
-						<span class="text-muted-foreground text-xs">
+						<span class="text-xs text-muted-foreground">
 							Showing {offset + 1}–{offset + entries.length}
 						</span>
 						<div class="flex items-center gap-2">
