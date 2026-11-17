@@ -8,38 +8,38 @@
 @plugin '@tailwindcss/typography';
 
 :root {
-	--background: oklch(1 0 0);
-	--foreground: oklch(0.145 0 0);
-	--card: oklch(1 0 0);
-	--card-foreground: oklch(0.145 0 0);
-	--popover: oklch(1 0 0);
-	--popover-foreground: oklch(0.145 0 0);
-	--primary: oklch(0.205 0 0);
-	--primary-foreground: oklch(0.985 0 0);
-	--secondary: oklch(0.97 0 0);
-	--secondary-foreground: oklch(0.205 0 0);
-	--muted: oklch(0.97 0 0);
-	--muted-foreground: oklch(0.556 0 0);
-	--accent: oklch(0.97 0 0);
-	--accent-foreground: oklch(0.205 0 0);
-	--destructive: oklch(0.577 0.245 27.325);
-	--border: oklch(0.922 0 0);
-	--input: oklch(0.922 0 0);
-	--ring: oklch(0.708 0 0);
+	--background: var(--color-base-100, oklch(1 0 0));
+	--foreground: var(--color-base-content, oklch(0.145 0 0));
+	--card: var(--color-base-200, oklch(1 0 0));
+	--card-foreground: var(--color-base-content, oklch(0.145 0 0));
+	--popover: var(--color-base-200, oklch(1 0 0));
+	--popover-foreground: var(--color-base-content, oklch(0.145 0 0));
+	--primary: var(--color-primary, oklch(0.205 0 0));
+	--primary-foreground: var(--color-primary-content, oklch(0.985 0 0));
+	--secondary: var(--color-secondary, oklch(0.97 0 0));
+	--secondary-foreground: var(--color-secondary-content, oklch(0.205 0 0));
+	--muted: var(--color-base-200, oklch(0.97 0 0));
+	--muted-foreground: color-mix(in oklch, var(--foreground) 65%, transparent);
+	--accent: var(--color-accent, oklch(0.97 0 0));
+	--accent-foreground: var(--color-accent-content, oklch(0.205 0 0));
+	--destructive: var(--color-error, oklch(0.577 0.245 27.325));
+	--border: var(--color-base-300, oklch(0.922 0 0));
+	--input: var(--color-base-300, oklch(0.922 0 0));
+	--ring: var(--color-primary, oklch(0.708 0 0));
 	--chart-1: oklch(0.87 0 0);
 	--chart-2: oklch(0.556 0 0);
 	--chart-3: oklch(0.439 0 0);
 	--chart-4: oklch(0.371 0 0);
 	--chart-5: oklch(0.269 0 0);
-	--radius: 0.625rem;
-	--sidebar: oklch(0.985 0 0);
-	--sidebar-foreground: oklch(0.145 0 0);
-	--sidebar-primary: oklch(0.205 0 0);
-	--sidebar-primary-foreground: oklch(0.985 0 0);
-	--sidebar-accent: oklch(0.97 0 0);
-	--sidebar-accent-foreground: oklch(0.205 0 0);
-	--sidebar-border: oklch(0.922 0 0);
-	--sidebar-ring: oklch(0.708 0 0);
+	--radius: var(--radius-box, 0.625rem);
+	--sidebar: var(--color-base-200, oklch(0.985 0 0));
+	--sidebar-foreground: var(--color-base-content, oklch(0.145 0 0));
+	--sidebar-primary: var(--color-primary, oklch(0.205 0 0));
+	--sidebar-primary-foreground: var(--color-primary-content, oklch(0.985 0 0));
+	--sidebar-accent: var(--color-base-300, oklch(0.97 0 0));
+	--sidebar-accent-foreground: var(--color-base-content, oklch(0.205 0 0));
+	--sidebar-border: var(--color-base-300, oklch(0.922 0 0));
+	--sidebar-ring: var(--color-primary, oklch(0.708 0 0));
 }
 
 .dark {
