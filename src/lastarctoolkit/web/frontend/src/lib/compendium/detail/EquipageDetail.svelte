@@ -34,7 +34,7 @@
 	});
 </script>
 
-<section class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+<section class="grid grid-cols-1 gap-2 sm:grid-cols-3">
 	{@render statPill('Category', item.category)}
 	{@render statPill('Cost', item.cost ? `${item.cost} gil` : '—')}
 	{@render statPill('Availability', item.availability)}

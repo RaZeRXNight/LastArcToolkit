@@ -25,7 +25,7 @@
 	<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
 		Vitals & Senses
 	</h3>
-	<div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+	<div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
 		{@render statPill('Hit Points (HP)', h.hp)}
 		{@render statPill('Magic Points (MP)', h.mp)}
 		{@render statPill('Initiative', h.init)}
@@ -42,7 +42,7 @@
 {#if Object.keys(def).length > 0}
 	<section class="flex flex-col gap-3">
 		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Defence</h3>
-		<div class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+		<div class="grid grid-cols-1 gap-2 sm:grid-cols-4">
 			{@render statPill('Reflex', def.ref)}
 			{@render statPill('Fortitude', def.fort)}
 			{@render statPill('Will', def.will)}
@@ -66,7 +66,7 @@
 	<section class="flex flex-col gap-3">
 		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Offence</h3>
 		{#if off.space || off.reach}
-			<div class="grid grid-cols-2 gap-2">
+			<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 				{@render statPill('Space', off.space)}
 				{@render statPill('Reach', off.reach)}
 			</div>

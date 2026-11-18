@@ -53,6 +53,7 @@
 		onUpdateFilter: (key: string, value: string, immediate?: boolean) => void;
 		onClearSearch: () => void;
 		onClearAllFilters: () => void;
+		onViewModeChange?: (mode: 'table' | 'cards') => void;
 	}
 
 	let {
@@ -72,7 +73,8 @@
 		onToggleSortOrder,
 		onUpdateFilter,
 		onClearSearch,
-		onClearAllFilters
+		onClearAllFilters,
+		onViewModeChange
 	}: Props = $props();
 
 	let currentSortLabel = $derived(
@@ -81,7 +83,7 @@
 </script>
 
 <div class="flex flex-col gap-3">
-	<div class="overflow-x-auto pb-1">
+	<div class="overflow-x-auto rounded-4xl bg-muted">
 		<Tabs.Root
 			value={activeType}
 			onValueChange={(val) => {
@@ -91,7 +93,7 @@
 			<Tabs.List class="w-max min-w-full justify-start">
 				{#each COMPENDIUM_CATEGORIES as cat (cat.type)}
 					{@const CatIcon = CATEGORY_ICONS[cat.type]}
-					<Tabs.Trigger value={cat.type} class="gap-1.5 px-3">
+					<Tabs.Trigger value={cat.type} class="gap-1.5 rounded-4xl px-3">
 						<HugeiconsIcon icon={CatIcon} strokeWidth={2} class="size-4" />
 						<span>{cat.label}</span>
 					</Tabs.Trigger>
@@ -208,7 +210,10 @@
 							size="sm"
 							value={viewMode}
 							onValueChange={(val) => {
-								if (val === 'table' || val === 'cards') viewMode = val;
+								if (val === 'table' || val === 'cards') {
+									viewMode = val;
+									onViewModeChange?.(val);
+								}
 							}}
 							aria-label="Display mode"
 						>

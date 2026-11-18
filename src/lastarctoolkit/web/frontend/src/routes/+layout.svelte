@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
@@ -24,6 +23,7 @@
 	let { children }: LayoutProps = $props();
 
 	let isDark = $state(true);
+	let isMobileNav = $state(false);
 	let navMenuValue = $state('');
 	let domainSubValue = $state('');
 
@@ -41,20 +41,6 @@
 		domainSubValue = '';
 	}
 
-	function handleCompendiumClick() {
-		closeNavMenus();
-		void goto(resolve('/compendium'));
-	}
-
-	function handleDomainClick(defaultType?: ElementType) {
-		closeNavMenus();
-		if (defaultType) {
-			void goto(resolve(`/compendium?type=${defaultType}`));
-		} else {
-			void goto(resolve('/compendium'));
-		}
-	}
-
 	function applyTheme(dark: boolean) {
 		isDark = dark;
 		if (typeof document !== 'undefined') {
@@ -70,6 +56,14 @@
 		const savedTheme = localStorage.getItem('theme');
 		const prefersDark = savedTheme ? savedTheme === 'dark' : true;
 		applyTheme(prefersDark);
+
+		const mediaQuery = window.matchMedia('(max-width: 767px), (hover: none)');
+		isMobileNav = mediaQuery.matches;
+		const handleMediaChange = (e: MediaQueryListEvent) => {
+			isMobileNav = e.matches;
+		};
+		mediaQuery.addEventListener('change', handleMediaChange);
+		return () => mediaQuery.removeEventListener('change', handleMediaChange);
 	});
 </script>
 
@@ -82,9 +76,9 @@
 		class="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
 	>
 		<div
-			class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6"
+			class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-3 sm:gap-4 sm:px-6"
 		>
-			<div class="flex flex-wrap items-center gap-4 sm:gap-6">
+			<div class="flex flex-wrap items-center gap-3 sm:gap-6">
 				<a href={resolve('/')} class="flex items-center gap-3 outline-none">
 					<div
 						class="flex size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs"
@@ -94,7 +88,7 @@
 					<div class="flex flex-col">
 						<div class="flex items-center gap-2">
 							<span class="text-base font-bold tracking-tight">Last Arc Nexus</span>
-							<Badge variant="secondary">Compendium</Badge>
+							<Badge variant="secondary" class="hidden sm:inline-flex">Compendium</Badge>
 						</div>
 						<span class="hidden text-xs text-muted-foreground sm:inline">
 							Rules, Bestiary, Classes, Magick & Equipment Reference
@@ -110,20 +104,25 @@
 					onValueChange={(v) => {
 						if (!v) domainSubValue = '';
 					}}
+					class="static sm:relative"
 				>
 					<NavigationMenu.List>
-						<NavigationMenu.Item value="compendium">
-							<NavigationMenu.Trigger onclick={handleCompendiumClick} class="gap-1.5">
+						<NavigationMenu.Item
+							value="compendium"
+							openOnHover={!isMobileNav}
+							class="static sm:relative"
+						>
+							<NavigationMenu.Trigger class="gap-1.5">
 								<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-4" />
 								<span>Compendium</span>
 							</NavigationMenu.Trigger>
 
 							<NavigationMenu.Content
-								class="p-2 group-data-[viewport=false]/navigation-menu:overflow-visible"
+								class="absolute inset-x-3 top-full left-auto mt-1.5 max-h-[calc(100dvh-4.5rem)] w-auto p-2 group-data-[viewport=false]/navigation-menu:overflow-y-auto sm:inset-x-auto sm:left-0 sm:max-h-[calc(100dvh-5rem)] md:max-h-none md:group-data-[viewport=false]/navigation-menu:overflow-visible"
 							>
 								<NavigationMenu.Sub orientation="vertical" bind:value={domainSubValue}>
 									<NavigationMenu.List
-										class="flex w-72 flex-col items-stretch justify-start gap-1 sm:w-80"
+										class="flex w-full flex-col items-stretch justify-start gap-1 sm:w-80"
 									>
 										{#each COMPENDIUM_DOMAINS as domain (domain.id)}
 											{@const domainCategories = COMPENDIUM_CATEGORIES.filter(
@@ -132,14 +131,20 @@
 											{@const DomainIcon = DOMAIN_ICONS[domain.id]}
 											{@const isDomainActive = activeDomain === domain.id}
 
-											<NavigationMenu.Item value={domain.id} class="w-full">
+											<NavigationMenu.Item
+												value={domain.id}
+												openOnHover={!isMobileNav}
+												class="w-full"
+											>
 												{#if domainCategories.length === 1}
 													{@const singleCategory = domainCategories[0]}
 													<NavigationMenu.Link
 														href={resolve(`/compendium?type=${singleCategory.type}`)}
 														active={isDomainActive}
-														onpointerenter={() => {
-															domainSubValue = '';
+														onpointerenter={(e) => {
+															if (e.pointerType === 'mouse' && !isMobileNav) {
+																domainSubValue = '';
+															}
 														}}
 														onclick={closeNavMenus}
 														class={cn(
@@ -165,10 +170,11 @@
 													</NavigationMenu.Link>
 												{:else}
 													<NavigationMenu.Trigger
-														onpointerenter={() => {
-															domainSubValue = domain.id;
+														onpointerenter={(e) => {
+															if (e.pointerType === 'mouse' && !isMobileNav) {
+																domainSubValue = domain.id;
+															}
 														}}
-														onclick={() => handleDomainClick(domainCategories[0]?.type)}
 														class={cn(
 															'flex h-auto w-full items-start justify-between gap-2.5 rounded-xl px-3 py-2.5 text-left [&>svg:last-child]:mt-1 [&>svg:last-child]:shrink-0 md:[&>svg:last-child]:-rotate-90 md:[&>svg:last-child]:group-data-open/navigation-menu-trigger:-rotate-90',
 															isDomainActive && 'bg-muted/60'
@@ -194,7 +200,7 @@
 													</NavigationMenu.Trigger>
 
 													<NavigationMenu.Content
-														class="top-full left-0 mt-1 w-full p-2.5 group-data-[viewport=false]/navigation-menu:overflow-visible before:pointer-events-auto before:invisible md:top-0 md:left-full md:mt-0 md:ml-3 md:w-108 md:group-data-[viewport=false]/navigation-menu:top-0 md:group-data-[viewport=false]/navigation-menu:mt-0 md:before:visible md:before:absolute md:before:top-0 md:before:-left-1.5 md:before:h-full md:before:w-1.5"
+														class="top-full left-0 mt-1 w-full p-2.5 group-data-[viewport=false]/navigation-menu:overflow-visible group-data-[viewport=false]/navigation-menu:bg-muted/30 group-data-[viewport=false]/navigation-menu:shadow-none before:pointer-events-auto before:invisible md:top-0 md:left-full md:mt-0 md:ml-3 md:w-108 md:group-data-[viewport=false]/navigation-menu:top-0 md:group-data-[viewport=false]/navigation-menu:mt-0 md:group-data-[viewport=false]/navigation-menu:bg-popover md:group-data-[viewport=false]/navigation-menu:shadow-2xl md:before:visible md:before:absolute md:before:top-0 md:before:-left-1.5 md:before:h-full md:before:w-1.5"
 													>
 														<div
 															class="mb-2 flex items-center justify-between px-2 pt-0.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"

@@ -12,7 +12,7 @@
 	let { skill, onNavigate }: Props = $props();
 </script>
 
-<section class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+<section class="grid grid-cols-1 gap-2 sm:grid-cols-4">
 	{@render statPill('Key Attribute', skill.attribute)}
 	{@render statPill('Trained Only', skill.trained_only ? 'Yes' : 'No')}
 	{@render statPill('Armour Check Penalty', skill.armour_check_penalty ? 'Applies' : 'None')}

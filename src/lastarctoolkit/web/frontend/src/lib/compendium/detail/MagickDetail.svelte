@@ -9,7 +9,7 @@
 	let { spell }: Props = $props();
 </script>
 
-<section class="grid grid-cols-2 gap-2 sm:grid-cols-4">
+<section class="grid grid-cols-1 gap-2 sm:grid-cols-4">
 	{@render statPill('School', spell.school)}
 	{@render statPill('MP Cost', spell.mp_cost)}
 	{@render statPill('Casting Time', spell.time)}

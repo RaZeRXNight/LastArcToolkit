@@ -14,6 +14,7 @@
 		Search01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import { onMount } from 'svelte';
 	import CompendiumCardGrid from './CompendiumCardGrid.svelte';
 	import CompendiumDetail from './CompendiumDetail.svelte';
 	import CompendiumTable from './CompendiumTable.svelte';
@@ -36,7 +37,12 @@
 	let sortBy = $state('name');
 	let sortOrder = $state<'asc' | 'desc'>('asc');
 	let offset = $state(0);
-	let viewMode = $state<'table' | 'cards'>('table');
+	let viewMode = $state<'table' | 'cards'>(
+		typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+			? 'cards'
+			: 'table'
+	);
+	let userSelectedViewMode = false;
 	let filtersOpen = $state(false);
 
 	// Use $state.raw for API payloads since they are replaced wholesale
@@ -272,6 +278,20 @@
 	afterNavigate(() => {
 		applyUrlParams();
 	});
+
+	onMount(() => {
+		const mediaQuery = window.matchMedia('(max-width: 767px)');
+		if (!userSelectedViewMode) {
+			viewMode = mediaQuery.matches ? 'cards' : 'table';
+		}
+		const handleMediaChange = (e: MediaQueryListEvent) => {
+			if (!userSelectedViewMode) {
+				viewMode = e.matches ? 'cards' : 'table';
+			}
+		};
+		mediaQuery.addEventListener('change', handleMediaChange);
+		return () => mediaQuery.removeEventListener('change', handleMediaChange);
+	});
 </script>
 
 <svelte:window onpopstate={() => applyUrlParams()} />
@@ -292,6 +312,10 @@
 		{sortBy}
 		{sortOrder}
 		bind:viewMode
+		onViewModeChange={(mode) => {
+			userSelectedViewMode = true;
+			viewMode = mode;
+		}}
 		onSelectCategory={(type) => selectCategory(type)}
 		onSearchInput={(value) => {
 			searchQuery = value;
