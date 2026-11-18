@@ -5,7 +5,9 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { cn } from '#lib/utils.js';
-	import { afterNavigate } from '$app/navigation';
+	import { afterNavigate, pushState, replaceState } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import {
 		AlertCircleIcon,
 		ArrowLeft01Icon,
@@ -102,8 +104,16 @@
 		if (selectedEntry) url.searchParams.set('item', selectedEntry.name);
 		else url.searchParams.delete('item');
 
-		const fn = replace ? window.history.replaceState : window.history.pushState;
-		fn.call(window.history, {}, '', url.toString());
+		const queryString = url.searchParams.toString();
+		const target =
+			page.route.id === '/'
+				? resolve(queryString ? `/?${queryString}` : '/')
+				: resolve(queryString ? `/compendium?${queryString}` : '/compendium');
+		if (replace) {
+			replaceState(target, page.state);
+		} else {
+			pushState(target, page.state);
+		}
 	}
 
 	async function loadEntries(preferredItemName?: string | null) {
@@ -172,17 +182,19 @@
 
 	function selectCategory(nextType: ElementType, targetItemName?: string) {
 		if (debounceTimer) clearTimeout(debounceTimer);
+		if (activeType !== nextType) {
+			entries = [];
+			selectedKey = null;
+		}
 		activeType = nextType;
 		filters = {};
+		filtersOpen = false;
+		searchQuery = targetItemName ?? '';
 		offset = 0;
 
 		const validSort = CATEGORY_MAP[nextType].sortFields.some((s) => s.value === sortBy);
 		if (!validSort) {
 			sortBy = 'name';
-		}
-
-		if (targetItemName) {
-			searchQuery = targetItemName;
 		}
 
 		void loadEntries(targetItemName ?? null);
@@ -243,6 +255,10 @@
 		const params = new URLSearchParams(window.location.search);
 		const urlType = params.get('type');
 		if (isElementType(urlType)) {
+			if (activeType !== urlType) {
+				entries = [];
+				selectedKey = null;
+			}
 			activeType = urlType;
 		}
 		searchQuery = params.get('query') ?? '';
@@ -267,9 +283,7 @@
 			if (val) nextFilters[def.key] = val;
 		}
 		filters = nextFilters;
-		if (Object.keys(nextFilters).length > 0) {
-			filtersOpen = true;
-		}
+		filtersOpen = Object.keys(nextFilters).length > 0;
 
 		const initialItem = params.get('item');
 		void loadEntries(initialItem);

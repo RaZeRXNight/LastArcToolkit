@@ -27,6 +27,11 @@ export default defineConfig({
 			})
 		})
 	],
+	server: {
+		proxy: {
+			'/v1/api': 'http://127.0.0.1:8000'
+		}
+	},
 	test: {
 		expect: { requireAssertions: true },
 		projects: [
