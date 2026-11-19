@@ -10,8 +10,8 @@ This program was developed for the Last Arc Analogue Tactics TTRPG.
 
 ## Installation
 
-`uv run main --install-completion` This will install LastArcToolkit as
-a cli tool into your PATH.
+`uv tool install .` in the root directory of the project will install
+LastArcToolkit as a cli tool into your PATH.
 
 ## How to Use
 

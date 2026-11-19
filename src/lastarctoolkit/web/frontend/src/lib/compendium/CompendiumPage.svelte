@@ -373,7 +373,7 @@
 	>
 		<!-- Left/Primary Column: Results Browser -->
 		<section aria-label={`${activeCategory.label} Results`} class="flex min-w-0 flex-col gap-4">
-			{#if initialized && entries.length === 0}
+			{#if initialized && !loading && entries.length === 0}
 				<Card.Root class="py-12">
 					<Empty.Root>
 						<Empty.Header>
@@ -401,6 +401,7 @@
 					{selectedKey}
 					{sortBy}
 					{sortOrder}
+					{loading}
 					onToggleSortColumn={toggleSortColumn}
 					onSelectEntry={handleSelectEntry}
 				/>
@@ -451,11 +452,8 @@
 
 		<!-- Right Column (Desktop Split-Pane Stat-Block Reader) -->
 		{#if selectedEntry}
-			<aside
-				aria-label="Selected Entry Details"
-				class="sticky top-20 hidden max-h-[calc(100dvh-6rem)] min-w-0 overflow-y-auto lg:block"
-			>
-				<Card.Root class="p-6">
+			<aside aria-label="Selected Entry Details" class="sticky top-20 hidden min-w-0 lg:block">
+				<Card.Root class="overflow-hidden p-6">
 					<CompendiumDetail
 						type={activeType}
 						entry={selectedEntry}
@@ -477,7 +475,7 @@
 
 <!-- Mobile / Tablet Slide-Over Detail Sheet -->
 <Sheet.Root bind:open={mobileSheetOpen}>
-	<Sheet.Content side="right" class="w-full overflow-y-auto p-6 sm:max-w-xl">
+	<Sheet.Content side="right" class="w-full overflow-hidden p-6 sm:max-w-xl">
 		<Sheet.Header class="sr-only">
 			<Sheet.Title>{selectedEntry?.name ?? 'Compendium Entry'}</Sheet.Title>
 			<Sheet.Description>
@@ -488,6 +486,7 @@
 			<CompendiumDetail
 				type={activeType}
 				entry={selectedEntry}
+				class="h-[calc(100dvh-3rem)] max-h-none"
 				onNavigate={handleNavigateEntity}
 				onFilter={(key, value) => {
 					mobileSheetOpen = false;

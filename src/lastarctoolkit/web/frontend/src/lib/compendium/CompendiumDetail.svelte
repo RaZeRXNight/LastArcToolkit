@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
+	import { cn } from '#lib/utils.js';
 	import { Cancel01Icon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import ClassDetail from './detail/ClassDetail.svelte';
@@ -30,19 +32,22 @@
 	interface Props {
 		type: ElementType;
 		entry: CompendiumEntry;
+		class?: string;
 		onNavigate?: (targetType: ElementType, name: string) => void;
 		onFilter?: (key: string, value: string) => void;
 		onClose?: () => void;
 	}
 
-	let { type, entry, onNavigate, onFilter, onClose }: Props = $props();
+	let { type, entry, class: className, onNavigate, onFilter, onClose }: Props = $props();
 
 	let categoryMeta = $derived(CATEGORY_MAP[type]);
 </script>
 
-<article class="flex min-w-0 flex-col gap-6">
-	<!-- Top Banner / Title -->
-	<header class="flex items-start justify-between gap-4">
+<article
+	class={cn('flex h-[calc(100dvh-23rem)] max-h-[38rem] min-h-80 min-w-0 flex-col gap-4', className)}
+>
+	<!-- Top Banner / Title (Pinned) -->
+	<header class="flex shrink-0 items-start justify-between gap-4">
 		<div class="flex min-w-0 flex-col gap-2">
 			<div class="flex flex-wrap items-center gap-2">
 				<Badge variant="default">{categoryMeta.singular}</Badge>
@@ -118,30 +123,34 @@
 		{/if}
 	</header>
 
-	<Separator />
+	<Separator class="shrink-0" />
 
-	{#if type === 'monsters'}
-		<MonsterDetail monster={entry as MonsterEntry} {onNavigate} />
-	{:else if type === 'classes'}
-		<ClassDetail cls={entry as ClassEntry} {onNavigate} />
-	{:else if type === 'races'}
-		<RaceDetail race={entry as RaceEntry} {onNavigate} />
-	{:else if type === 'equipage'}
-		<EquipageDetail item={entry as EquipageEntry} {onNavigate} />
-	{:else if type === 'magick'}
-		<MagickDetail spell={entry as MagickEntry} />
-	{:else if type === 'performances'}
-		<PerformanceDetail perf={entry as PerformanceEntry} />
-	{:else if type === 'skills'}
-		<SkillDetail skill={entry as SkillEntry} {onNavigate} />
-	{:else if type === 'technicks'}
-		<TechnickDetail tech={entry as TechnickEntry} />
-	{:else}
-		{@const simple = entry as NamedDescription}
-		{#if simple.description}
-			<p class="text-sm leading-relaxed whitespace-pre-line text-foreground/90">
-				{simple.description}
-			</p>
-		{/if}
-	{/if}
+	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 pe-3">
+		<div class="flex min-w-0 flex-col gap-6">
+			{#if type === 'monsters'}
+				<MonsterDetail monster={entry as MonsterEntry} {onNavigate} />
+			{:else if type === 'classes'}
+				<ClassDetail cls={entry as ClassEntry} {onNavigate} />
+			{:else if type === 'races'}
+				<RaceDetail race={entry as RaceEntry} {onNavigate} />
+			{:else if type === 'equipage'}
+				<EquipageDetail item={entry as EquipageEntry} {onNavigate} />
+			{:else if type === 'magick'}
+				<MagickDetail spell={entry as MagickEntry} />
+			{:else if type === 'performances'}
+				<PerformanceDetail perf={entry as PerformanceEntry} />
+			{:else if type === 'skills'}
+				<SkillDetail skill={entry as SkillEntry} {onNavigate} />
+			{:else if type === 'technicks'}
+				<TechnickDetail tech={entry as TechnickEntry} />
+			{:else}
+				{@const simple = entry as NamedDescription}
+				{#if simple.description}
+					<p class="text-sm leading-relaxed whitespace-pre-line text-foreground/90">
+						{simple.description}
+					</p>
+				{/if}
+			{/if}
+		</div>
+	</ScrollArea.Root>
 </article>
