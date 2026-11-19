@@ -1076,7 +1076,43 @@ def test_equipage_magick_performance_serializers_and_filters() -> None:
         assert performance_to_dict(perfs[0]) == perf_data
 
 
+def test_postgres_engine_uses_queue_pool_configuration() -> None:
+    """PostgreSQL URLs configure SQLAlchemy QueuePool with pooling settings."""
 
+    from sqlalchemy.pool import QueuePool, StaticPool
 
+    from lastarctoolkit.database import (
+        DEFAULT_MAX_OVERFLOW,
+        DEFAULT_POOL_PRE_PING,
+        DEFAULT_POOL_RECYCLE,
+        DEFAULT_POOL_SIZE,
+        DEFAULT_POOL_TIMEOUT,
+        DEFAULT_POOL_USE_LIFO,
+        _build_engine,
+    )
 
+    pg_engine = _build_engine(
+        "postgresql://postgres:password@localhost:5432/postgres"
+    )
+    assert isinstance(pg_engine.pool, QueuePool)
+    assert pg_engine.pool.size() == DEFAULT_POOL_SIZE
+    assert pg_engine.pool._max_overflow == DEFAULT_MAX_OVERFLOW
+    assert pg_engine.pool._timeout == DEFAULT_POOL_TIMEOUT
+    assert pg_engine.pool._recycle == DEFAULT_POOL_RECYCLE
+    assert pg_engine.pool._pre_ping is DEFAULT_POOL_PRE_PING
+    assert pg_engine.pool._pool.use_lifo is DEFAULT_POOL_USE_LIFO
+
+    custom_pg_engine = _build_engine(
+        "postgresql://postgres:password@localhost:5432/postgres",
+        pool_size=20,
+        max_overflow=0,
+        pool_use_lifo=True,
+    )
+    assert isinstance(custom_pg_engine.pool, QueuePool)
+    assert custom_pg_engine.pool.size() == 20
+    assert custom_pg_engine.pool._max_overflow == 0
+    assert custom_pg_engine.pool._pool.use_lifo is True
+
+    sqlite_engine = _build_engine("sqlite://")
+    assert isinstance(sqlite_engine.pool, StaticPool)
 
