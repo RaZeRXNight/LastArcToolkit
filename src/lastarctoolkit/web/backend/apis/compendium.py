@@ -7,6 +7,16 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from lastarctoolkit.shared.constants import (
+    BOOL_FILTER_KEYS,
+    DEFAULT_QUERY_LIMIT,
+    DEFAULT_QUERY_OFFSET,
+    INT_FILTER_KEYS,
+    MAX_QUERY_LIMIT,
+    MIN_QUERY_LIMIT,
+    RESERVED_QUERY_PARAMS,
+    UUID_FILTER_KEYS,
+)
 from lastarctoolkit.shared.database_query import (
     get_element_query_registry,
     query_elements,
@@ -16,12 +26,10 @@ from lastarctoolkit.shared.database_query import (
 router = APIRouter(prefix="/v1/api", tags=["compendium"])
 compendium_router = router
 
-_RESERVED_QUERY_PARAMS = frozenset(
-    {"type", "element_type", "sort_by", "sort_order", "limit", "offset"}
-)
-_INT_FILTER_KEYS = frozenset({"mp_cost"})
-_BOOL_FILTER_KEYS = frozenset({"trained_only", "armour_check_penalty"})
-_UUID_FILTER_KEYS = frozenset({"source_id"})
+_RESERVED_QUERY_PARAMS = RESERVED_QUERY_PARAMS
+_INT_FILTER_KEYS = INT_FILTER_KEYS
+_BOOL_FILTER_KEYS = BOOL_FILTER_KEYS
+_UUID_FILTER_KEYS = UUID_FILTER_KEYS
 
 
 def _parse_int_param(name: str, value: str | None) -> int | None:
@@ -77,13 +85,19 @@ def get_query_schema() -> dict[str, Any]:
 
     registry = get_element_query_registry()
     return {
+        "pagination": {
+            "default_limit": DEFAULT_QUERY_LIMIT,
+            "max_limit": MAX_QUERY_LIMIT,
+            "min_limit": MIN_QUERY_LIMIT,
+            "default_offset": DEFAULT_QUERY_OFFSET,
+        },
         "elements": {
             spec.element_type.value: {
                 "allowed_filters": list(spec.allowed_filters),
                 "sort_fields": list(spec.sort_fields),
             }
             for spec in registry.values()
-        }
+        },
     }
 
 

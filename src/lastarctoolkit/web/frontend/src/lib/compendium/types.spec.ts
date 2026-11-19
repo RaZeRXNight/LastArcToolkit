@@ -43,7 +43,7 @@ describe('compendium helpers and query builder', () => {
 			filters: { cr: '4', size: '   ' },
 			sort_by: 'name',
 			sort_order: 'desc',
-			limit: 50,
+			limit: 20,
 			offset: 0
 		});
 

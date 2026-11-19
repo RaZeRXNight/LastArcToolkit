@@ -849,10 +849,28 @@ def test_get_monsters_filtering_sorting_and_pagination() -> None:
             get_monsters(session, sort_by="invalid_column")
         with pytest.raises(ValueError, match="Unsupported sort_order"):
             get_monsters(session, sort_order="sideways")
-        with pytest.raises(ValueError, match="limit must be >= 0"):
+        with pytest.raises(ValueError, match="limit must be between 1 and 20"):
             get_monsters(session, limit=-1)
+        with pytest.raises(ValueError, match="limit must be between 1 and 20"):
+            get_monsters(session, limit=0)
+        with pytest.raises(ValueError, match="limit must be between 1 and 20"):
+            get_monsters(session, limit=21)
         with pytest.raises(ValueError, match="offset must be >= 0"):
             get_monsters(session, offset=-1)
+
+        # Forced default pagination limit (DEFAULT_QUERY_LIMIT = 10)
+        populate_database(
+            {
+                "monsters": [
+                    {"name": f"Extra Monster {idx:02d}"} for idx in range(15)
+                ]
+            },
+            source_name="Extra Source",
+        )
+        default_page = get_monsters(session)
+        assert len(default_page) == 10
+        max_page = get_monsters(session, limit=20)
+        assert len(max_page) == 18
 
 
 def test_race_class_skill_technick_serializers_and_filters() -> None:

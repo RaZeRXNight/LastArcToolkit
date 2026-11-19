@@ -48,9 +48,9 @@ def _resolve_magick(
     key = name.casefold()
     if cache is not None and key in cache:
         return cache[key]
-    magick = get_magick_by_name(
-        session, name, source_id=book.uuid
-    ) or create_magick(session, book, {"name": name})
+    magick = get_magick_by_name(session, name, source_id=book.uuid) or create_magick(
+        session, book, {"name": name}
+    )
     if cache is not None:
         cache[key] = magick
     return magick
@@ -98,18 +98,16 @@ def create_equipage_item(
         else None
     )
     item.crafting = (
-        str(data["crafting"]).strip()
-        if data.get("crafting") is not None
-        else None
+        str(data["crafting"]).strip() if data.get(
+            "crafting") is not None else None
     )
     item.cursed_item = (
         str(data["cursed_item"]).strip()
         if data.get("cursed_item") is not None
         else None
     )
-    item.bulk = (
-        str(data["bulk"]).strip() if data.get("bulk") is not None else None
-    )
+    item.bulk = str(data["bulk"]).strip() if data.get(
+        "bulk") is not None else None
 
     properties = dict(data.get("properties") or {})
     for key, value in data.items():
@@ -137,8 +135,7 @@ def create_equipage_item(
                 continue
             seen_magicks.add(m_name.casefold())
             magick = _resolve_magick(
-                session, book, m_name, cache=_magick_cache
-            )
+                session, book, m_name, cache=_magick_cache)
             item.magick_links.append(
                 MagickEquipage(
                     magick=magick,
@@ -154,8 +151,7 @@ def create_equipage_item(
 def create_equipage(
     session: Session,
     source: Book | UUID | str,
-    equipage_data: Iterable[dict[str, Any]]
-    | dict[str, Iterable[dict[str, Any]]],
+    equipage_data: Iterable[dict[str, Any]] | dict[str, Iterable[dict[str, Any]]],
 ) -> list[Equipage]:
     """Persist parsed equipage records (a list of item dicts or a category-keyed dict)."""
 
@@ -168,10 +164,7 @@ def create_equipage(
             if not isinstance(items, Iterable):
                 continue
             for item in items:
-                if (
-                    not isinstance(item, dict)
-                    or not str(item.get("name", "")).strip()
-                ):
+                if not isinstance(item, dict) or not str(item.get("name", "")).strip():
                     continue
                 created.append(
                     create_equipage_item(
@@ -188,7 +181,8 @@ def create_equipage(
         if not isinstance(item, dict) or not str(item.get("name", "")).strip():
             continue
         created.append(
-            create_equipage_item(session, book, item, _magick_cache=magick_cache)
+            create_equipage_item(session, book, item,
+                                 _magick_cache=magick_cache)
         )
     return created
 
@@ -284,11 +278,7 @@ def equipage_to_dict(item: Equipage) -> dict[str, Any]:
         result["availability"] = item.availability
     if item.description is not None:
         result["description"] = item.description
-    if (
-        item.crafting is not None
-        or "description" in result
-        or "availability" in result
-    ):
+    if item.crafting is not None or "description" in result or "availability" in result:
         result["crafting"] = item.crafting
     if item.cursed_item is not None:
         result["cursed_item"] = item.cursed_item

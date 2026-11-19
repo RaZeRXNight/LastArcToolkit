@@ -485,6 +485,12 @@ def test_query_monsters_filtering_sorting_and_pagination() -> None:
     assert invalid_filter.exit_code == 1
     assert "Unsupported filter(s) for 'monsters'" in invalid_filter.output
 
+    # Passing a limit exceeding MAX_QUERY_LIMIT (20) exits with non-zero error code
+    exceed_limit = runner.invoke(
+        app, ["query", "monsters", "--limit", "25"]
+    )
+    assert exceed_limit.exit_code != 0
+
 
 def test_races_classes_skills_technicks_cli_commands(
     monkeypatch: pytest.MonkeyPatch,

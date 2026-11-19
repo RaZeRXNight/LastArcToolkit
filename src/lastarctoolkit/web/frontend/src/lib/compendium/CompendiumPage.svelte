@@ -31,7 +31,7 @@
 		type ElementType
 	} from './types.js';
 
-	const PAGE_SIZE = 50;
+	const PAGE_SIZE = 20;
 
 	let activeType = $state<ElementType>('monsters');
 	let searchQuery = $state('');
