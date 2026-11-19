@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
+	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		getEntryKey,
@@ -21,10 +23,24 @@
 		activeType: ElementType;
 		entries: CompendiumEntry[];
 		selectedKey: string | null;
+		loading?: boolean;
 		onSelectEntry: (entry: CompendiumEntry) => void;
 	}
 
-	let { activeType, entries, selectedKey, onSelectEntry }: Props = $props();
+	let { activeType, entries, selectedKey, loading = false, onSelectEntry }: Props = $props();
+
+	const DOT_FRAMES = ['.', '..', '...'] as const;
+	let dotStep = $state(0);
+	let loadingDots = $derived(DOT_FRAMES[dotStep]);
+
+	function trackLoadingDots(node: HTMLElement) {
+		void node;
+		dotStep = 0;
+		const interval = setInterval(() => {
+			dotStep = (dotStep + 1) % DOT_FRAMES.length;
+		}, 400);
+		return () => clearInterval(interval);
+	}
 </script>
 
 {#snippet entrySummary(entry: CompendiumEntry)}
@@ -59,161 +75,185 @@
 	{/if}
 {/snippet}
 
-<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-	{#each entries as entry (getEntryKey(activeType, entry))}
-		{@const entryKey = getEntryKey(activeType, entry)}
-		{@const isSelected = selectedKey === entryKey}
-		<Card.Root
-			onclick={() => onSelectEntry(entry)}
-			onkeydown={(e) => {
-				if (e.key === 'Enter' || e.key === ' ') {
-					e.preventDefault();
-					onSelectEntry(entry);
-				}
-			}}
-			tabindex={0}
-			role="button"
-			aria-selected={isSelected}
-			class={cn(
-				'cursor-pointer py-4 transition-all hover:border-primary/50',
-				isSelected && 'border-primary ring-2 ring-primary/30'
-			)}
-		>
-			<Card.Header class="flex min-w-0 flex-col gap-2 px-4 py-0">
-				<div class="flex flex-wrap items-start justify-between gap-2">
-					<Card.Title class="min-w-0 text-base font-bold break-words">{entry.name}</Card.Title>
-					{#if activeType === 'monsters'}
-						{@const m = entry as MonsterEntry}
-						{#if m.header?.cr}
-							<Badge variant="secondary">CR {m.header.cr}</Badge>
-						{/if}
-					{:else if activeType === 'magick'}
-						{@const sp = entry as MagickEntry}
-						<Badge variant="secondary">{sp.mp_cost ?? 0} MP</Badge>
-					{:else if activeType === 'equipage'}
-						{@const eq = entry as EquipageEntry}
-						<Badge variant="outline">{eq.category}</Badge>
-					{:else if activeType === 'skills'}
-						{@const sk = entry as SkillEntry}
-						{#if sk.attribute}
-							<Badge variant="secondary">{sk.attribute}</Badge>
-						{/if}
-					{:else if activeType === 'performances'}
-						{@const p = entry as PerformanceEntry}
-						{#if p.dc_effects?.length}
-							<Badge variant="secondary">{p.dc_effects.length} DC tiers</Badge>
-						{/if}
-					{/if}
-				</div>
+<div
+	class="relative flex h-[calc(100dvh-23rem)] max-h-[38rem] min-h-80 flex-col overflow-hidden rounded-2xl"
+>
+	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 pe-3">
+		<div class="grid grid-cols-1 gap-4 p-0.5 sm:grid-cols-2" aria-busy={loading}>
+			{#each entries as entry (getEntryKey(activeType, entry))}
+				{@const entryKey = getEntryKey(activeType, entry)}
+				{@const isSelected = selectedKey === entryKey}
+				<Card.Root
+					onclick={() => onSelectEntry(entry)}
+					onkeydown={(e) => {
+						if (e.key === 'Enter' || e.key === ' ') {
+							e.preventDefault();
+							onSelectEntry(entry);
+						}
+					}}
+					tabindex={0}
+					role="button"
+					aria-selected={isSelected}
+					class={cn(
+						'cursor-pointer py-4 transition-all hover:border-primary/50',
+						isSelected && 'border-primary ring-2 ring-primary/30'
+					)}
+				>
+					<Card.Header class="flex min-w-0 flex-col gap-2 px-4 py-0">
+						<div class="flex flex-wrap items-start justify-between gap-2">
+							<Card.Title class="min-w-0 text-base font-bold break-words">{entry.name}</Card.Title>
+							{#if activeType === 'monsters'}
+								{@const m = entry as MonsterEntry}
+								{#if m.header?.cr}
+									<Badge variant="secondary">CR {m.header.cr}</Badge>
+								{/if}
+							{:else if activeType === 'magick'}
+								{@const sp = entry as MagickEntry}
+								<Badge variant="secondary">{sp.mp_cost ?? 0} MP</Badge>
+							{:else if activeType === 'equipage'}
+								{@const eq = entry as EquipageEntry}
+								<Badge variant="outline">{eq.category}</Badge>
+							{:else if activeType === 'skills'}
+								{@const sk = entry as SkillEntry}
+								{#if sk.attribute}
+									<Badge variant="secondary">{sk.attribute}</Badge>
+								{/if}
+							{:else if activeType === 'performances'}
+								{@const p = entry as PerformanceEntry}
+								{#if p.dc_effects?.length}
+									<Badge variant="secondary">{p.dc_effects.length} DC tiers</Badge>
+								{/if}
+							{/if}
+						</div>
 
-				<!-- Category Metadata Badges -->
-				{#if activeType === 'monsters'}
-					{@const m = entry as MonsterEntry}
-					{@const sizeAndType = [m.header?.size, m.header?.type].filter(Boolean).join(' ')}
-					<div class="flex flex-wrap items-center gap-1.5">
-						{#if m.header?.level}
-							<Badge variant="outline" class="font-mono text-[11px]">Lv. {m.header.level}</Badge>
-						{/if}
-						{#if sizeAndType}
-							<Badge variant="outline" class="text-[11px] capitalize">{sizeAndType}</Badge>
-						{/if}
-						{#if m.header?.hp}
-							<Badge variant="outline" class="font-mono text-[11px]">
-								{m.header.hp} HP{m.header.mp ? ` / ${m.header.mp} MP` : ''}
-							</Badge>
-						{/if}
-					</div>
-				{:else if activeType === 'classes'}
-					{@const c = entry as ClassEntry}
-					<div class="flex flex-wrap items-center gap-1.5">
-						{#if c.hit_points}
-							<Badge variant="secondary" class="text-[11px]">HP: {c.hit_points}</Badge>
-						{/if}
-						{#if c.mana_points}
-							<Badge variant="outline" class="text-[11px]">MP: {c.mana_points}</Badge>
-						{/if}
-						{#if c.initiative}
-							<Badge variant="outline" class="text-[11px]">Init: {c.initiative}</Badge>
-						{/if}
-					</div>
-				{:else if activeType === 'races'}
-					{@const r = entry as RaceEntry}
-					{@const adj = r.metadata?.attribute_adjustments || Object.values(r.metadata ?? {})[0]}
-					{#if adj}
-						<div class="flex flex-wrap items-center gap-1.5">
-							<Badge variant="secondary" class="text-[11px]">{adj}</Badge>
-						</div>
-					{/if}
-				{:else if activeType === 'equipage'}
-					{@const eq = entry as EquipageEntry}
-					{#if eq.cost || eq.availability || eq.bulk}
-						<div class="flex flex-wrap items-center gap-1.5">
-							{#if eq.cost}
-								<Badge variant="secondary" class="font-mono text-[11px]">{eq.cost} gil</Badge>
+						<!-- Category Metadata Badges -->
+						{#if activeType === 'monsters'}
+							{@const m = entry as MonsterEntry}
+							{@const sizeAndType = [m.header?.size, m.header?.type].filter(Boolean).join(' ')}
+							<div class="flex flex-wrap items-center gap-1.5">
+								{#if m.header?.level}
+									<Badge variant="outline" class="font-mono text-[11px]">Lv. {m.header.level}</Badge
+									>
+								{/if}
+								{#if sizeAndType}
+									<Badge variant="outline" class="text-[11px] capitalize">{sizeAndType}</Badge>
+								{/if}
+								{#if m.header?.hp}
+									<Badge variant="outline" class="font-mono text-[11px]">
+										{m.header.hp} HP{m.header.mp ? ` / ${m.header.mp} MP` : ''}
+									</Badge>
+								{/if}
+							</div>
+						{:else if activeType === 'classes'}
+							{@const c = entry as ClassEntry}
+							<div class="flex flex-wrap items-center gap-1.5">
+								{#if c.hit_points}
+									<Badge variant="secondary" class="text-[11px]">HP: {c.hit_points}</Badge>
+								{/if}
+								{#if c.mana_points}
+									<Badge variant="outline" class="text-[11px]">MP: {c.mana_points}</Badge>
+								{/if}
+								{#if c.initiative}
+									<Badge variant="outline" class="text-[11px]">Init: {c.initiative}</Badge>
+								{/if}
+							</div>
+						{:else if activeType === 'races'}
+							{@const r = entry as RaceEntry}
+							{@const adj = r.metadata?.attribute_adjustments || Object.values(r.metadata ?? {})[0]}
+							{#if adj}
+								<div class="flex flex-wrap items-center gap-1.5">
+									<Badge variant="secondary" class="text-[11px]">{adj}</Badge>
+								</div>
 							{/if}
-							{#if eq.availability}
-								<Badge variant="outline" class="text-[11px]">{eq.availability}</Badge>
+						{:else if activeType === 'equipage'}
+							{@const eq = entry as EquipageEntry}
+							{#if eq.cost || eq.availability || eq.bulk}
+								<div class="flex flex-wrap items-center gap-1.5">
+									{#if eq.cost}
+										<Badge variant="secondary" class="font-mono text-[11px]">{eq.cost} gil</Badge>
+									{/if}
+									{#if eq.availability}
+										<Badge variant="outline" class="text-[11px]">{eq.availability}</Badge>
+									{/if}
+									{#if eq.bulk}
+										<Badge variant="outline" class="text-[11px]">{eq.bulk}</Badge>
+									{/if}
+								</div>
 							{/if}
-							{#if eq.bulk}
-								<Badge variant="outline" class="text-[11px]">{eq.bulk}</Badge>
+						{:else if activeType === 'magick'}
+							{@const sp = entry as MagickEntry}
+							{#if sp.school || sp.time || sp.target}
+								<div class="flex flex-wrap items-center gap-1.5">
+									{#if sp.school}
+										<Badge variant="outline" class="text-[11px]">{sp.school}</Badge>
+									{/if}
+									{#if sp.time}
+										<Badge variant="outline" class="text-[11px]">{sp.time}</Badge>
+									{/if}
+									{#if sp.target}
+										<Badge variant="outline" class="text-[11px]">{sp.target}</Badge>
+									{/if}
+								</div>
 							{/if}
-						</div>
-					{/if}
-				{:else if activeType === 'magick'}
-					{@const sp = entry as MagickEntry}
-					{#if sp.school || sp.time || sp.target}
-						<div class="flex flex-wrap items-center gap-1.5">
-							{#if sp.school}
-								<Badge variant="outline" class="text-[11px]">{sp.school}</Badge>
+						{:else if activeType === 'performances'}
+							{@const p = entry as PerformanceEntry}
+							{#if p.check}
+								<div class="flex flex-wrap items-center gap-1.5">
+									<Badge variant="outline" class="text-[11px]">{p.check}</Badge>
+								</div>
 							{/if}
-							{#if sp.time}
-								<Badge variant="outline" class="text-[11px]">{sp.time}</Badge>
-							{/if}
-							{#if sp.target}
-								<Badge variant="outline" class="text-[11px]">{sp.target}</Badge>
-							{/if}
-						</div>
-					{/if}
-				{:else if activeType === 'performances'}
-					{@const p = entry as PerformanceEntry}
-					{#if p.check}
-						<div class="flex flex-wrap items-center gap-1.5">
-							<Badge variant="outline" class="text-[11px]">{p.check}</Badge>
-						</div>
-					{/if}
-				{:else if activeType === 'skills'}
-					{@const sk = entry as SkillEntry}
-					<div class="flex flex-wrap items-center gap-1.5">
-						<Badge variant="outline" class="text-[11px]">
-							{sk.trained_only ? 'Trained Only' : 'Untrained'}
-						</Badge>
-						{#if sk.actions?.length}
-							<Badge variant="outline" class="text-[11px]">{sk.actions.length} actions</Badge>
+						{:else if activeType === 'skills'}
+							{@const sk = entry as SkillEntry}
+							<div class="flex flex-wrap items-center gap-1.5">
+								<Badge variant="outline" class="text-[11px]">
+									{sk.trained_only ? 'Trained Only' : 'Untrained'}
+								</Badge>
+								{#if sk.actions?.length}
+									<Badge variant="outline" class="text-[11px]">{sk.actions.length} actions</Badge>
+								{/if}
+								{#if sk.armour_check_penalty}
+									<Badge variant="destructive" class="text-[11px]">ACP</Badge>
+								{/if}
+							</div>
+						{:else if activeType === 'technicks'}
+							{@const t = entry as TechnickEntry}
+							<div class="flex flex-wrap items-center gap-1">
+								{#if t.prerequisites && t.prerequisites.length > 0}
+									{#each t.prerequisites as pre (pre)}
+										<Badge variant="outline" class="text-[11px]">{pre}</Badge>
+									{/each}
+								{:else}
+									<Badge variant="outline" class="text-[11px] text-muted-foreground">
+										No Prerequisites
+									</Badge>
+								{/if}
+							</div>
 						{/if}
-						{#if sk.armour_check_penalty}
-							<Badge variant="destructive" class="text-[11px]">ACP</Badge>
-						{/if}
-					</div>
-				{:else if activeType === 'technicks'}
-					{@const t = entry as TechnickEntry}
-					<div class="flex flex-wrap items-center gap-1">
-						{#if t.prerequisites && t.prerequisites.length > 0}
-							{#each t.prerequisites as pre (pre)}
-								<Badge variant="outline" class="text-[11px]">{pre}</Badge>
-							{/each}
-						{:else}
-							<Badge variant="outline" class="text-[11px] text-muted-foreground">
-								No Prerequisites
-							</Badge>
-						{/if}
-					</div>
-				{/if}
-			</Card.Header>
-			<Card.Content class="px-4 pt-2 pb-0">
-				<p class="line-clamp-2 text-sm text-muted-foreground">
-					{@render entrySummary(entry)}
+					</Card.Header>
+					<Card.Content class="px-4 pt-2 pb-0">
+						<p class="line-clamp-2 text-sm text-muted-foreground">
+							{@render entrySummary(entry)}
+						</p>
+					</Card.Content>
+				</Card.Root>
+			{/each}
+		</div>
+	</ScrollArea.Root>
+
+	{#if loading}
+		<!-- Darkening backdrop over the card grid + centered rounded box -->
+		<div
+			{@attach trackLoadingDots}
+			class="absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-background/75 backdrop-blur-[2px]"
+		>
+			<div
+				class="flex flex-col items-center justify-center gap-3.5 rounded-2xl border border-border bg-card px-8 py-6 shadow-lg"
+			>
+				<Spinner class="size-10 text-primary" />
+				<p class="text-sm font-semibold text-foreground">
+					Loading<span class="inline-block w-4 text-start">{loadingDots}</span>
 				</p>
-			</Card.Content>
-		</Card.Root>
-	{/each}
+			</div>
+		</div>
+	{/if}
 </div>

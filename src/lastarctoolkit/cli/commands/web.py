@@ -1,4 +1,6 @@
-"""CLI sub-application exposing FastAPI CLI commands under ``lastarctoolkit web``."""
+"""
+CLI sub-application exposing FastAPI CLI commands under ``lastarctoolkit web``.
+"""
 
 from __future__ import annotations
 

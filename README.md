@@ -17,7 +17,16 @@ LastArcToolkit as a cli tool into your PATH.
 
 Executing the program through the CLI, here are some commands.
 
-- `uv run main` will automatically call `--help` to get you started.
+- `LastArcToolkit --help` will get you started.
+- `LastArcToolkit database populate file.name` will populate the db by
+parsing the target pdf (currently on the demo version).
+- `LastArcToolkit database reset` Will Drop Every Table in your db.
+- `LastArcToolkit query <monsters, races, etc>` will act as a CLI
+to your populated database.
+
+If serving the web application it'll need the `.env` file to be
+copied from `.env.example`. You'll place the link to your database
+in the environment file.
 
 ## Future Features
 

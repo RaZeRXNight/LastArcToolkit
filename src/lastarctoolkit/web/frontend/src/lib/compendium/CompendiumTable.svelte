@@ -128,7 +128,7 @@
 {/snippet}
 
 <Card.Root
-	class="flex h-[calc(100dvh-23rem)] max-h-[38rem] min-h-80 flex-col gap-0 overflow-hidden py-0"
+	class="flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 flex-col gap-0 overflow-hidden py-0"
 >
 	<!-- Fixed Table Header (outside ScrollArea) -->
 	<div class="shrink-0 border-b border-border bg-muted/40">

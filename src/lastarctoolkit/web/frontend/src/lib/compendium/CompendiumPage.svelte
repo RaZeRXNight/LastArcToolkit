@@ -410,6 +410,7 @@
 					{activeType}
 					{entries}
 					{selectedKey}
+					{loading}
 					onSelectEntry={handleSelectEntry}
 				/>
 			{/if}

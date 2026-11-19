@@ -19,7 +19,8 @@ env: dict[str, str | None] = {**dotenv_values(".env"), **os.environ}
 DEFAULT_DATABASE_URL = env.get("LASTARC_DATABASE_URL")
 
 if not DEFAULT_DATABASE_URL:
-    raise OSError("Empty Database URL")
+    print("Empty Database URL, Falling Back to DEFAULT... sqlite:///lastarctoolkit.db")
+    DEFAULT_DATABASE_URL = "sqlite:///lastarctoolkit.db"
 
 
 def _parse_int(env_map: Mapping[str, str | None], key: str, default: int) -> int:
