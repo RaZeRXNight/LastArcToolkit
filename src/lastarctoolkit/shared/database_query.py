@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from enum import Enum
 from pathlib import Path
 from typing import Any, TypeVar
 from uuid import UUID
@@ -12,7 +11,42 @@ from uuid import UUID
 from sqlalchemy import Select, func, or_
 from sqlalchemy.orm import Session
 
+from lastarctoolkit.shared.constants import (
+    ALLOWED_SORT_ORDERS,
+    DEFAULT_QUERY_LIMIT,
+    DEFAULT_QUERY_OFFSET,
+    DEFAULT_SORT_BY,
+    DEFAULT_SORT_ORDER,
+    ELEMENT_ALLOWED_FILTERS,
+    ELEMENT_SORT_FIELDS,
+    ELEMENT_TYPE_ALIASES,
+    MAX_QUERY_LIMIT,
+    MIN_QUERY_LIMIT,
+    ElementType,
+)
+
 TModel = TypeVar("TModel")
+
+_ELEMENT_TYPE_ALIASES = ELEMENT_TYPE_ALIASES
+
+
+def resolve_pagination(
+    limit: int | None = None,
+    offset: int | None = None,
+) -> tuple[int, int]:
+    """Validate and resolve *limit* and *offset* against forced pagination bounds."""
+
+    resolved_limit = DEFAULT_QUERY_LIMIT if limit is None else limit
+    if resolved_limit < MIN_QUERY_LIMIT or resolved_limit > MAX_QUERY_LIMIT:
+        raise ValueError(
+            f"limit must be between {MIN_QUERY_LIMIT} and {MAX_QUERY_LIMIT}, got {limit}"
+        )
+
+    resolved_offset = DEFAULT_QUERY_OFFSET if offset is None else offset
+    if resolved_offset < 0:
+        raise ValueError(f"offset must be >= 0, got {offset}")
+
+    return resolved_limit, resolved_offset
 
 
 def apply_query_options(
@@ -27,21 +61,21 @@ def apply_query_options(
     eq_filters: Sequence[tuple[Any, Any]] = (),
     bool_filters: Sequence[tuple[Any, bool | None]] = (),
     sort_columns: dict[str, Any] | None = None,
-    sort_by: str = "id",
-    sort_order: str = "asc",
+    sort_by: str = DEFAULT_SORT_BY,
+    sort_order: str = DEFAULT_SORT_ORDER,
     limit: int | None = None,
     offset: int | None = None,
 ) -> Select[tuple[TModel]]:
-    """Validate and apply filtering, sorting, and pagination to *stmt*."""
+    """Validate and apply filtering, sorting, and forced pagination to *stmt*."""
 
-    if sort_order not in ("asc", "desc"):
+    if sort_order not in ALLOWED_SORT_ORDERS:
         raise ValueError(
             f"Unsupported sort_order '{sort_order}'. Expected 'asc' or 'desc'."
         )
-    if limit is not None and limit < 0:
-        raise ValueError(f"limit must be >= 0, got {limit}")
-    if offset is not None and offset < 0:
-        raise ValueError(f"offset must be >= 0, got {offset}")
+    resolved_limit, resolved_offset = resolve_pagination(
+        limit=limit,
+        offset=offset,
+    )
 
     resolved_sort_columns = (
         sort_columns if sort_columns is not None else {"id": model.id}
@@ -76,54 +110,9 @@ def apply_query_options(
     ordering = column.desc() if sort_order == "desc" else column.asc()
     stmt = stmt.order_by(ordering, model.id.asc())
 
-    if offset is not None:
-        stmt = stmt.offset(offset)
-
-    if limit is not None:
-        stmt = stmt.limit(limit)
+    stmt = stmt.offset(resolved_offset).limit(resolved_limit)
 
     return stmt
-
-
-class ElementType(str, Enum):
-    """Supported compendium element types for database and PDF queries."""
-
-    monsters = "monsters"
-    races = "races"
-    classes = "classes"
-    equipage = "equipage"
-    skills = "skills"
-    technicks = "technicks"
-    magick = "magick"
-    magick_schools = "magick_schools"
-    high_arcana = "high_arcana"
-    performances = "performances"
-
-
-_ELEMENT_TYPE_ALIASES: dict[str, ElementType] = {
-    "monster": ElementType.monsters,
-    "monsters": ElementType.monsters,
-    "race": ElementType.races,
-    "races": ElementType.races,
-    "class": ElementType.classes,
-    "classes": ElementType.classes,
-    "base_classes": ElementType.classes,
-    "equipage": ElementType.equipage,
-    "skill": ElementType.skills,
-    "skills": ElementType.skills,
-    "technick": ElementType.technicks,
-    "technicks": ElementType.technicks,
-    "magick": ElementType.magick,
-    "magicks": ElementType.magick,
-    "spells": ElementType.magick,
-    "magick_schools": ElementType.magick_schools,
-    "magick-schools": ElementType.magick_schools,
-    "schools": ElementType.magick_schools,
-    "high_arcana": ElementType.high_arcana,
-    "high-arcana": ElementType.high_arcana,
-    "performance": ElementType.performances,
-    "performances": ElementType.performances,
-}
 
 
 @dataclass(frozen=True)
@@ -214,142 +203,80 @@ def get_element_query_registry() -> dict[ElementType, ElementQuerySpec]:
             db_query=get_monsters,
             serializer=monster_to_dict,
             pdf_extractor=lambda parser: list(parser.parseMonsters()),
-            allowed_filters=(
-                "source_id",
-                "query",
-                "name",
-                "cr",
-                "monster_type",
-                "size",
-                "alignment",
-                "level",
-            ),
-            sort_fields=(
-                "id",
-                "name",
-                "cr",
-                "xp",
-                "hp",
-                "mp",
-                "level",
-                "size",
-                "type",
-                "alignment",
-            ),
+            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.monsters],
+            sort_fields=ELEMENT_SORT_FIELDS[ElementType.monsters],
         ),
         ElementType.races: ElementQuerySpec(
             element_type=ElementType.races,
             db_query=get_races,
             serializer=race_to_dict,
             pdf_extractor=lambda parser: list(parser.parseRaces()),
-            allowed_filters=("source_id", "query", "name"),
-            sort_fields=("id", "name"),
+            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.races],
+            sort_fields=ELEMENT_SORT_FIELDS[ElementType.races],
         ),
         ElementType.classes: ElementQuerySpec(
             element_type=ElementType.classes,
             db_query=get_classes,
             serializer=class_to_dict,
             pdf_extractor=lambda parser: list(parser.parseClasses()),
-            allowed_filters=(
-                "source_id",
-                "query",
-                "name",
-                "hit_points",
-                "mana_points",
-            ),
-            sort_fields=(
-                "id",
-                "name",
-                "hit_points",
-                "mana_points",
-                "initiative",
-            ),
+            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.classes],
+            sort_fields=ELEMENT_SORT_FIELDS[ElementType.classes],
         ),
         ElementType.equipage: ElementQuerySpec(
             element_type=ElementType.equipage,
             db_query=get_equipage,
             serializer=equipage_to_dict,
             pdf_extractor=_extract_pdf_equipage,
-            allowed_filters=(
-                "source_id",
-                "query",
-                "name",
-                "category",
-                "availability",
-                "cost",
-                "bulk",
-            ),
-            sort_fields=(
-                "id",
-                "name",
-                "category",
-                "cost",
-                "availability",
-                "bulk",
-            ),
+            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.equipage],
+            sort_fields=ELEMENT_SORT_FIELDS[ElementType.equipage],
         ),
         ElementType.skills: ElementQuerySpec(
             element_type=ElementType.skills,
             db_query=get_skills,
             serializer=skill_to_dict,
             pdf_extractor=lambda parser: list(parser.parseSkills()),
-            allowed_filters=(
-                "source_id",
-                "query",
-                "name",
-                "attribute",
-                "trained_only",
-                "armour_check_penalty",
-            ),
-            sort_fields=("id", "name", "attribute", "trained_only"),
+            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.skills],
+            sort_fields=ELEMENT_SORT_FIELDS[ElementType.skills],
         ),
         ElementType.technicks: ElementQuerySpec(
             element_type=ElementType.technicks,
             db_query=get_technicks,
             serializer=technick_to_dict,
             pdf_extractor=lambda parser: list(parser.parseTechnicks()),
-            allowed_filters=("source_id", "query", "name"),
-            sort_fields=("id", "name"),
+            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.technicks],
+            sort_fields=ELEMENT_SORT_FIELDS[ElementType.technicks],
         ),
         ElementType.magick: ElementQuerySpec(
             element_type=ElementType.magick,
             db_query=get_magicks,
             serializer=magick_to_dict,
             pdf_extractor=_extract_pdf_spells,
-            allowed_filters=(
-                "source_id",
-                "query",
-                "name",
-                "school",
-                "mp_cost",
-                "time",
-                "target",
-            ),
-            sort_fields=("id", "name", "mp_cost", "school", "time", "target"),
+            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.magick],
+            sort_fields=ELEMENT_SORT_FIELDS[ElementType.magick],
         ),
         ElementType.magick_schools: ElementQuerySpec(
             element_type=ElementType.magick_schools,
             db_query=get_magick_schools,
             serializer=magick_school_to_dict,
             pdf_extractor=_extract_pdf_schools,
-            allowed_filters=("source_id", "query", "name"),
-            sort_fields=("id", "name"),
+            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.magick_schools],
+            sort_fields=ELEMENT_SORT_FIELDS[ElementType.magick_schools],
         ),
         ElementType.high_arcana: ElementQuerySpec(
             element_type=ElementType.high_arcana,
             db_query=get_high_arcana,
             serializer=high_arcana_to_dict,
             pdf_extractor=_extract_pdf_high_arcana,
-            allowed_filters=("source_id", "query", "name"),
-            sort_fields=("id", "name"),
+            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.high_arcana],
+            sort_fields=ELEMENT_SORT_FIELDS[ElementType.high_arcana],
         ),
         ElementType.performances: ElementQuerySpec(
             element_type=ElementType.performances,
             db_query=get_performances,
             serializer=performance_to_dict,
             pdf_extractor=lambda parser: list(parser.parsePerformances()),
-            allowed_filters=("source_id", "query", "name", "check"),
-            sort_fields=("id", "name", "check"),
+            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.performances],
+            sort_fields=ELEMENT_SORT_FIELDS[ElementType.performances],
         ),
     }
     return _ELEMENT_QUERY_REGISTRY
@@ -362,7 +289,7 @@ def resolve_element_type(element_type: ElementType | str) -> ElementType:
         return element_type
 
     normalized = str(element_type).strip().lower()
-    resolved = _ELEMENT_TYPE_ALIASES.get(normalized)
+    resolved = ELEMENT_TYPE_ALIASES.get(normalized)
     if resolved is None:
         valid = ", ".join(e.value for e in ElementType)
         raise ValueError(
@@ -384,8 +311,8 @@ def query_elements(
     element_type: ElementType | str,
     *,
     filters: Mapping[str, Any] | None = None,
-    sort_by: str = "id",
-    sort_order: str = "asc",
+    sort_by: str = DEFAULT_SORT_BY,
+    sort_order: str = DEFAULT_SORT_ORDER,
     limit: int | None = None,
     offset: int | None = None,
     session: Session | None = None,
@@ -416,8 +343,8 @@ def query_elements(
         db_options_provided = any(
             [
                 bool(active_filters),
-                sort_by != "id",
-                sort_order != "asc",
+                sort_by != DEFAULT_SORT_BY,
+                sort_order != DEFAULT_SORT_ORDER,
                 limit is not None,
                 offset is not None,
             ]
@@ -442,14 +369,19 @@ def query_elements(
             f"Allowed sort fields: {valid_sort}."
         )
 
+    resolved_limit, resolved_offset = resolve_pagination(
+        limit=limit,
+        offset=offset,
+    )
+
     if session is not None:
         records = spec.db_query(
             session,
             **active_filters,
             sort_by=sort_by,
             sort_order=sort_order,
-            limit=limit,
-            offset=offset,
+            limit=resolved_limit,
+            offset=resolved_offset,
         )
         return [spec.serializer(record) for record in records]
 
@@ -462,8 +394,8 @@ def query_elements(
             **active_filters,
             sort_by=sort_by,
             sort_order=sort_order,
-            limit=limit,
-            offset=offset,
+            limit=resolved_limit,
+            offset=resolved_offset,
         )
         return [spec.serializer(record) for record in records]
 
@@ -476,4 +408,5 @@ __all__ = [
     "get_element_query_spec",
     "query_elements",
     "resolve_element_type",
+    "resolve_pagination",
 ]

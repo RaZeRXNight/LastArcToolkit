@@ -40,8 +40,12 @@ class pdfparser(ABC):
     def __init__(self, path: str = ""):
         self.pdfPath = path
         self.doc = pymupdf.open(path)
+        self._sectionHashMap: dict[str, tuple[int, int]] | None = None
 
     def createSectionHashMap(self) -> dict[str, tuple[int, int]]:
+        if self._sectionHashMap is not None:
+            return self._sectionHashMap
+
         sections = self.getSections()
         sectionHashMap = {}
 
@@ -51,6 +55,7 @@ class pdfparser(ABC):
                 continue
             sectionHashMap[section.lower()] = self._getSection(section)
 
+        self._sectionHashMap = sectionHashMap
         return sectionHashMap
 
     def getSections(self, minimumLevel=1) -> list[str]:

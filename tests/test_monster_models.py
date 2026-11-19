@@ -849,10 +849,28 @@ def test_get_monsters_filtering_sorting_and_pagination() -> None:
             get_monsters(session, sort_by="invalid_column")
         with pytest.raises(ValueError, match="Unsupported sort_order"):
             get_monsters(session, sort_order="sideways")
-        with pytest.raises(ValueError, match="limit must be >= 0"):
+        with pytest.raises(ValueError, match="limit must be between 1 and 20"):
             get_monsters(session, limit=-1)
+        with pytest.raises(ValueError, match="limit must be between 1 and 20"):
+            get_monsters(session, limit=0)
+        with pytest.raises(ValueError, match="limit must be between 1 and 20"):
+            get_monsters(session, limit=21)
         with pytest.raises(ValueError, match="offset must be >= 0"):
             get_monsters(session, offset=-1)
+
+        # Forced default pagination limit (DEFAULT_QUERY_LIMIT = 10)
+        populate_database(
+            {
+                "monsters": [
+                    {"name": f"Extra Monster {idx:02d}"} for idx in range(15)
+                ]
+            },
+            source_name="Extra Source",
+        )
+        default_page = get_monsters(session)
+        assert len(default_page) == 10
+        max_page = get_monsters(session, limit=20)
+        assert len(max_page) == 18
 
 
 def test_race_class_skill_technick_serializers_and_filters() -> None:
@@ -1076,7 +1094,43 @@ def test_equipage_magick_performance_serializers_and_filters() -> None:
         assert performance_to_dict(perfs[0]) == perf_data
 
 
+def test_postgres_engine_uses_queue_pool_configuration() -> None:
+    """PostgreSQL URLs configure SQLAlchemy QueuePool with pooling settings."""
 
+    from sqlalchemy.pool import QueuePool, StaticPool
 
+    from lastarctoolkit.database import (
+        DEFAULT_MAX_OVERFLOW,
+        DEFAULT_POOL_PRE_PING,
+        DEFAULT_POOL_RECYCLE,
+        DEFAULT_POOL_SIZE,
+        DEFAULT_POOL_TIMEOUT,
+        DEFAULT_POOL_USE_LIFO,
+        _build_engine,
+    )
 
+    pg_engine = _build_engine(
+        "postgresql://postgres:password@localhost:5432/postgres"
+    )
+    assert isinstance(pg_engine.pool, QueuePool)
+    assert pg_engine.pool.size() == DEFAULT_POOL_SIZE
+    assert pg_engine.pool._max_overflow == DEFAULT_MAX_OVERFLOW
+    assert pg_engine.pool._timeout == DEFAULT_POOL_TIMEOUT
+    assert pg_engine.pool._recycle == DEFAULT_POOL_RECYCLE
+    assert pg_engine.pool._pre_ping is DEFAULT_POOL_PRE_PING
+    assert pg_engine.pool._pool.use_lifo is DEFAULT_POOL_USE_LIFO
+
+    custom_pg_engine = _build_engine(
+        "postgresql://postgres:password@localhost:5432/postgres",
+        pool_size=20,
+        max_overflow=0,
+        pool_use_lifo=True,
+    )
+    assert isinstance(custom_pg_engine.pool, QueuePool)
+    assert custom_pg_engine.pool.size() == 20
+    assert custom_pg_engine.pool._max_overflow == 0
+    assert custom_pg_engine.pool._pool.use_lifo is True
+
+    sqlite_engine = _build_engine("sqlite://")
+    assert isinstance(sqlite_engine.pool, StaticPool)
 

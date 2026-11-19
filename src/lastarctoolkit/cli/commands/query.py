@@ -12,8 +12,13 @@ from uuid import UUID
 import typer
 
 from lastarctoolkit.dataExtractors import pdfParserV1
-from lastarctoolkit.shared.database_query import (
+from lastarctoolkit.shared.constants import (
+    DEFAULT_QUERY_LIMIT,
+    MAX_QUERY_LIMIT,
+    MIN_QUERY_LIMIT,
     ElementType,
+)
+from lastarctoolkit.shared.database_query import (
     query_elements,
     resolve_element_type,
 )
@@ -305,8 +310,12 @@ def query_command(
         typer.Option(
             "--limit",
             "-l",
-            min=1,
-            help="Maximum number of entries to return.",
+            min=MIN_QUERY_LIMIT,
+            max=MAX_QUERY_LIMIT,
+            help=(
+                "Maximum number of entries to return "
+                f"(default: {DEFAULT_QUERY_LIMIT}, max: {MAX_QUERY_LIMIT})."
+            ),
         ),
     ] = None,
     offset: Annotated[

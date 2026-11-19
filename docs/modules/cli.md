@@ -14,7 +14,7 @@ arguments. It currently supports the following categories:
 - Equipage
 - Classes
 - Races
-- Techniks
+- Technicks
 - Magicks
 - Skills
 
