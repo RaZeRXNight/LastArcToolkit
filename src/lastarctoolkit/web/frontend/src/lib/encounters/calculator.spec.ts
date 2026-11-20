@@ -8,6 +8,7 @@ import {
 	formatInitDie,
 	parseInitDie,
 	parseStatInt,
+	resolveStatInput,
 	rollAllInitiatives,
 	sortCombatantsByInitiative,
 	syncCombatantsWithPartyAndRoster
@@ -134,5 +135,17 @@ describe('Encounter Tracker & Client Helpers', () => {
 		const next = advanceTurn(state, 1);
 		expect(next.round_number).toBe(2);
 		expect(next.active_turn_index).toBe(0);
+	});
+
+	it('resolves direct numbers, relative deltas, and arithmetic expressions for HP/MP inputs', () => {
+		expect(resolveStatInput(24, 30, '18')).toBe(18);
+		expect(resolveStatInput(24, 30, '-5')).toBe(19);
+		expect(resolveStatInput(24, 30, '+4')).toBe(28);
+		expect(resolveStatInput(24, 30, '24-7')).toBe(17);
+		expect(resolveStatInput(10, 30, '10 + 8 - 3')).toBe(15);
+		expect(resolveStatInput(24, 30, '+20')).toBe(30);
+		expect(resolveStatInput(5, 30, '-12')).toBe(0);
+		expect(resolveStatInput(24, 30, 'invalid')).toBe(24);
+		expect(resolveStatInput(24, 30, '')).toBe(24);
 	});
 });

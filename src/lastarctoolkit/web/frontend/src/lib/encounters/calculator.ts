@@ -422,6 +422,21 @@ export function applyCombatantDelta(
 	};
 }
 
+export function resolveStatInput(currentValue: number, maxValue: number, rawInput: string): number {
+	const cleaned = rawInput.trim().replace(/\s+/g, '');
+	if (!cleaned || !/^(?:[+-]?\d+)+$/.test(cleaned)) {
+		return currentValue;
+	}
+
+	const isRelative = cleaned.startsWith('+') || cleaned.startsWith('-');
+	const terms = cleaned.match(/[+-]?\d+/g);
+	if (!terms) return currentValue;
+
+	const sum = terms.reduce((acc, term) => acc + Number.parseInt(term, 10), 0);
+	const rawResult = isRelative ? currentValue + sum : sum;
+	return Math.max(0, Math.min(Math.max(0, maxValue), rawResult));
+}
+
 export function advanceTurn(
 	state: EncounterStateData,
 	direction: 1 | -1 = 1

@@ -717,15 +717,17 @@
 	<title>{encounterName} — Last Arc Encounter Builder & Tracker</title>
 </svelte:head>
 
-<main class="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
+<main class="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6">
 	<!-- Page Header + Mode Switcher -->
-	<div class="flex flex-wrap items-center justify-between gap-4">
-		<div class="flex flex-col gap-1">
+	<div class="flex flex-wrap items-center justify-between gap-3">
+		<div class="flex flex-col gap-0.5">
 			<div class="flex flex-wrap items-center gap-2">
-				<h1 class="text-2xl font-bold tracking-tight">Encounter Architect & Combat Tracker</h1>
+				<h1 class="text-xl font-bold tracking-tight sm:text-2xl">
+					Encounter Architect & Combat Tracker
+				</h1>
 				<Badge variant="secondary">Last Arc Tactics</Badge>
 			</div>
-			<p class="text-sm text-muted-foreground">
+			<p class="text-xs text-muted-foreground sm:text-sm">
 				Build balanced encounters using Last Arc APL &amp; CR/3 rules, then track initiative, HP,
 				MP, and status conditions live.
 			</p>
@@ -774,32 +776,31 @@
 		</Alert.Root>
 	{/if}
 
-	<!-- Always-Visible Party Configuration & Last Arc Difficulty Gauge -->
-	<EncounterDifficultyBanner
-		{campaigns}
-		{selectedCampaignId}
-		{playerCount}
-		{partyLevel}
-		{playerLevels}
-		{customLevelsMode}
-		{difficulty}
-		onSelectCampaign={(id) => void handleSelectCampaign(id)}
-		onChangePartySize={handleChangePartySize}
-		onChangeUniformLevel={handleChangeUniformLevel}
-		onChangeIndividualLevel={handleChangeIndividualLevel}
-		onToggleCustomLevels={(enabled) => {
-			customLevelsMode = enabled;
-			if (!enabled) {
-				playerLevels = Array.from({ length: playerCount }, () => partyLevel);
-				syncTrackerCombatants({ preserveExisting: true });
-				void refreshDifficulty();
-			}
-		}}
-	/>
-
 	<!-- Main Workspace -->
-	<div class="flex min-w-0 flex-col gap-6">
+	<div class="flex min-w-0 flex-col gap-4">
 		{#if activeTab === 'builder'}
+			<!-- Party Configuration & Last Arc Difficulty Gauge -->
+			<EncounterDifficultyBanner
+				{campaigns}
+				{selectedCampaignId}
+				{playerCount}
+				{partyLevel}
+				{playerLevels}
+				{customLevelsMode}
+				{difficulty}
+				onSelectCampaign={(id) => void handleSelectCampaign(id)}
+				onChangePartySize={handleChangePartySize}
+				onChangeUniformLevel={handleChangeUniformLevel}
+				onChangeIndividualLevel={handleChangeIndividualLevel}
+				onToggleCustomLevels={(enabled) => {
+					customLevelsMode = enabled;
+					if (!enabled) {
+						playerLevels = Array.from({ length: playerCount }, () => partyLevel);
+						syncTrackerCombatants({ preserveExisting: true });
+						void refreshDifficulty();
+					}
+				}}
+			/>
 			<!-- Mobile Quick Roster Bar (< xl) -->
 			<div
 				class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 xl:hidden"
