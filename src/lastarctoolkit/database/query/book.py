@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
@@ -10,16 +11,29 @@ from sqlalchemy.orm import Session
 from lastarctoolkit.database.models.book_models import Book
 
 
-def get_book_by_id(session: Session, book_uuid: UUID) -> Book | None:
+def get_book_by_id(session: Session, book_uuid: UUID | str) -> Book | None:
     """Return the :class:`Book` with primary key *book_uuid*, or ``None``."""
 
-    return session.get(Book, book_uuid)
+    resolved_uuid = (
+        UUID(book_uuid) if isinstance(book_uuid, str) else book_uuid
+    )
+    return session.get(Book, resolved_uuid)
 
 
 def get_book_by_name(session: Session, name: str) -> Book | None:
     """Return the :class:`Book` matching *name*, or ``None``."""
 
     return session.scalar(select(Book).where(Book.name == name))
+
+
+def get_books(session: Session) -> list[Book]:
+    """Return all :class:`Book` records ordered by name."""
+
+    return list(
+        session.scalars(
+            select(Book).order_by(Book.name.asc(), Book.created_at.asc())
+        ).all()
+    )
 
 
 def create_book(
@@ -61,9 +75,24 @@ def get_or_create_book(session: Session, source: Book | UUID | str) -> Book:
     return create_book(session, source)
 
 
+def book_to_dict(book: Book) -> dict[str, Any]:
+    """Serialize a :class:`Book` model to a dictionary."""
+
+    return {
+        "uuid": str(book.uuid),
+        "name": book.name,
+        "created_at": book.created_at.isoformat() if book.created_at else None,
+        "last_updated": (
+            book.last_updated.isoformat() if book.last_updated else None
+        ),
+    }
+
+
 __all__ = [
+    "book_to_dict",
     "create_book",
     "get_book_by_id",
     "get_book_by_name",
+    "get_books",
     "get_or_create_book",
 ]
