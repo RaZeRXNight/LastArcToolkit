@@ -25,10 +25,13 @@ from lastarctoolkit.database.query.encounter import (
     get_or_create_encounter_state,
     initialize_encounter_state_from_roster,
     list_encounters,
+    parse_cr_value,
+    parse_xp_value,
     update_encounter,
     update_encounter_state,
 )
 from lastarctoolkit.database.query.monster import (
+    _MONSTER_SORT_COLUMNS,
     get_monster_by_id,
     monster_to_dict,
 )
@@ -37,19 +40,6 @@ from lastarctoolkit.web.backend.apis.auth import DbSessionDep, OptionalUserDep
 
 router = APIRouter(prefix="/v1/api/encounters", tags=["encounters"])
 encounters_router = router
-
-_BUILDER_MONSTER_SORT_COLUMNS: dict[str, Any] = {
-    "id": Monster.id,
-    "name": Monster.name,
-    "cr": Monster.challenge_rating,
-    "xp": Monster.experience,
-    "hp": Monster.hit_points,
-    "mp": Monster.magic_points,
-    "level": Monster.level,
-    "size": Monster.size,
-    "type": Monster.monster_type,
-    "alignment": Monster.alignment,
-}
 
 
 class EncounterCalculateRequest(BaseModel):
@@ -214,7 +204,7 @@ def query_encounter_monsters_endpoint(
                 (Monster.size, size),
                 (Monster.level, level),
             ),
-            sort_columns=_BUILDER_MONSTER_SORT_COLUMNS,
+            sort_columns=_MONSTER_SORT_COLUMNS,
             sort_by=sort_by,
             sort_order=sort_order,
             limit=limit,
@@ -228,6 +218,8 @@ def query_encounter_monsters_endpoint(
         {
             "id": m.id,
             "source_id": str(m.source_id),
+            "cr_value": parse_cr_value(m.challenge_rating),
+            "xp_value": parse_xp_value(m.experience, m.challenge_rating),
             **monster_to_dict(m),
         }
         for m in monsters

@@ -18,6 +18,7 @@ from lastarctoolkit.database.models.web_models import (
     AuthVerification,
     User,
 )
+from lastarctoolkit.shared.encounter_logic import resolve_uuid as _resolve_uuid
 
 DEFAULT_SESSION_TTL_DAYS = 7
 DEFAULT_VERIFICATION_TTL_HOURS = 1
@@ -25,10 +26,6 @@ _SCRYPT_N = 16384
 _SCRYPT_R = 8
 _SCRYPT_P = 1
 _SCRYPT_DKLEN = 64
-
-
-def _resolve_uuid(value: UUID | str) -> UUID:
-    return value if isinstance(value, UUID) else UUID(str(value).strip())
 
 
 def _ensure_utc(dt: datetime) -> datetime:

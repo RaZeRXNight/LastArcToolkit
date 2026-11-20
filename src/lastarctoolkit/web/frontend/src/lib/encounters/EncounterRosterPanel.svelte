@@ -19,7 +19,6 @@
 		Sword01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { parseCrValue, parseXpValue } from './calculator.js';
 	import type {
 		BuilderMonsterEntry,
 		EncounterDifficulty,
@@ -179,8 +178,8 @@
 				{#each roster as item (item.monster_id)}
 					{@const m = item.monster}
 					{@const h = m?.header ?? {}}
-					{@const crNum = parseCrValue(h.cr)}
-					{@const unitXp = parseXpValue(h.xp, h.cr)}
+					{@const crNum = m?.cr_value ?? 0}
+					{@const unitXp = m?.xp_value ?? 0}
 					{@const lineCr = Math.round((crNum * item.count + Number.EPSILON) * 100) / 100}
 					{@const lineXp = unitXp * item.count}
 					<div

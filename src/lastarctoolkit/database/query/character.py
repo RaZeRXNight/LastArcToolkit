@@ -9,10 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models.web_models import Character, User
-
-
-def _resolve_uuid(value: UUID | str) -> UUID:
-    return value if isinstance(value, UUID) else UUID(str(value).strip())
+from lastarctoolkit.shared.encounter_logic import resolve_uuid as _resolve_uuid
 
 
 def get_character_by_id(

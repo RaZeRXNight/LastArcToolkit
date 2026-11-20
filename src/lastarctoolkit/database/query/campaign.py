@@ -24,10 +24,7 @@ from lastarctoolkit.database.query.character import (
     character_to_dict,
     get_character_by_id,
 )
-
-
-def _resolve_uuid(value: UUID | str) -> UUID:
-    return value if isinstance(value, UUID) else UUID(str(value).strip())
+from lastarctoolkit.shared.encounter_logic import resolve_uuid as _resolve_uuid
 
 
 def get_campaign_by_id(

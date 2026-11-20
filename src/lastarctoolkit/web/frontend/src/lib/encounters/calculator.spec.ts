@@ -3,29 +3,13 @@ import {
 	advanceTurn,
 	applyCombatantDelta,
 	buildCombatantsFromRoster,
-	calculateEncounterDifficulty,
-	parseCrValue,
+	createEmptyDifficulty,
 	parseStatInt,
-	parseXpValue
+	rollAllInitiatives,
+	sortCombatantsByInitiative
 } from './calculator.js';
 
-describe('Encounter Calculator & Tracker Mechanics', () => {
-	it('parses fractional and integer CR values accurately', () => {
-		expect(parseCrValue('1/2')).toBe(0.5);
-		expect(parseCrValue('1/4')).toBe(0.25);
-		expect(parseCrValue('4')).toBe(4);
-		expect(parseCrValue(8)).toBe(8);
-		expect(parseCrValue(null)).toBe(0);
-		expect(parseCrValue('')).toBe(0);
-	});
-
-	it('parses XP values from statblocks and falls back to CR table', () => {
-		expect(parseXpValue('1,200', '4')).toBe(1200);
-		expect(parseXpValue(null, '1/2')).toBe(100);
-		expect(parseXpValue(undefined, '4')).toBe(800);
-		expect(parseXpValue(500)).toBe(500);
-	});
-
+describe('Encounter Tracker & Client Helpers', () => {
 	it('extracts integer values from stat strings', () => {
 		expect(parseStatInt('+5', 0)).toBe(5);
 		expect(parseStatInt('-2', 0)).toBe(-2);
@@ -33,55 +17,14 @@ describe('Encounter Calculator & Tracker Mechanics', () => {
 		expect(parseStatInt(undefined, 12)).toBe(12);
 	});
 
-	it('calculates Last Arc encounter difficulty and APL adjustments', () => {
-		// 4 level-4 players -> Base APL = 4, Effective APL = 4
-		// 3 CR-4 monsters -> Total CR = 12, Encounter Score = 12 / 3 = 4.0 -> Moderate
-		const moderate = calculateEncounterDifficulty(
-			[
-				{
-					name: 'Owlbear',
-					header: { cr: '4', xp: '800', level: '5' },
-					count: 3
-				}
-			],
-			{ playerCount: 4, playerLevels: [4, 4, 4, 4] }
-		);
-
-		expect(moderate.average_party_level).toBe(4);
-		expect(moderate.party_size_adjustment).toBe(0);
-		expect(moderate.effective_apl).toBe(4);
-		expect(moderate.total_monsters).toBe(3);
-		expect(moderate.total_cr).toBe(12);
-		expect(moderate.encounter_score).toBe(4);
-		expect(moderate.total_xp).toBe(2400);
-		expect(moderate.xp_per_player).toBe(600);
-		expect(moderate.difficulty).toBe('moderate');
-		expect(moderate.is_balanced).toBe(true);
-
-		// Overleveled enemy warning (> APL + 5)
-		const deadlyOverleveled = calculateEncounterDifficulty(
-			[
-				{
-					name: 'Ancient Wyrm',
-					header: { cr: '12', level: '12' },
-					count: 1
-				}
-			],
-			{ playerCount: 4, playerLevels: [4, 4, 4, 4] }
-		);
-		expect(deadlyOverleveled.difficulty).toBe('deadly');
-		expect(deadlyOverleveled.overleveled_enemies).toContain('Ancient Wyrm');
-		expect(deadlyOverleveled.is_balanced).toBe(false);
-		expect(deadlyOverleveled.warnings.length).toBeGreaterThan(0);
-
-		// Party size adjustment (5 players -> +1 effective APL)
-		const fivePlayers = calculateEncounterDifficulty([], {
-			playerCount: 5,
-			playerLevels: [3, 3, 3, 3, 3]
-		});
-		expect(fivePlayers.party_size_adjustment).toBe(1);
-		expect(fivePlayers.effective_apl).toBe(4);
-		expect(fivePlayers.difficulty).toBe('trivial');
+	it('creates baseline empty difficulty state for a party', () => {
+		const empty = createEmptyDifficulty(5, [3, 3, 3, 3, 3]);
+		expect(empty.player_count).toBe(5);
+		expect(empty.average_party_level).toBe(3);
+		expect(empty.party_size_adjustment).toBe(1);
+		expect(empty.effective_apl).toBe(4);
+		expect(empty.total_monsters).toBe(0);
+		expect(empty.difficulty).toBe('trivial');
 	});
 
 	it('builds numbered combatant instances and manages HP/MP/turn order', () => {
@@ -108,6 +51,12 @@ describe('Encounter Calculator & Tracker Mechanics', () => {
 		expect(combatants[0].initiative).toBe(15);
 		expect(combatants.map((c) => c.name)).toContain('Goblin Scout #1');
 		expect(combatants.map((c) => c.name)).toContain('Goblin Scout #2');
+
+		const rerolled = rollAllInitiatives(combatants, () => 10);
+		expect(rerolled[0].initiative).toBe(15);
+
+		const sorted = sortCombatantsByInitiative(rerolled);
+		expect(sorted[0].name).toBe('Valen');
 
 		const damaged = applyCombatantDelta(combatants[1], { hpDelta: -15, mpDelta: -2 });
 		expect(damaged.hp_current).toBe(0);

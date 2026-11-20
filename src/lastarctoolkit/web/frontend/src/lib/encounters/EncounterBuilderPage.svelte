@@ -26,7 +26,8 @@
 	import {
 		advanceTurn,
 		buildCombatantsFromRoster,
-		calculateEncounterDifficulty,
+		calculateEncounterApi,
+		createEmptyDifficulty,
 		createEncounterApi,
 		deleteEncounterApi,
 		fetchBooks,
@@ -43,6 +44,7 @@
 		BookSource,
 		BuilderMonsterEntry,
 		CombatantInstance,
+		EncounterDifficulty,
 		EncounterMonsterItem,
 		EncounterRecord,
 		EncounterStateData
@@ -99,12 +101,30 @@
 	let inspectedMonster = $state.raw<BuilderMonsterEntry | null>(null);
 	let mobileSheetOpen = $state(false);
 
-	let difficulty = $derived(
-		calculateEncounterDifficulty(roster, {
-			playerCount,
-			playerLevels
-		})
-	);
+	let difficulty = $state.raw<EncounterDifficulty>(createEmptyDifficulty(4, [1, 1, 1, 1]));
+	let calcController: AbortController | null = null;
+
+	async function refreshDifficulty() {
+		calcController?.abort();
+		if (roster.length === 0) {
+			difficulty = createEmptyDifficulty(playerCount, playerLevels);
+			return;
+		}
+		const controller = new AbortController();
+		calcController = controller;
+		try {
+			difficulty = await calculateEncounterApi(
+				{
+					player_count: playerCount,
+					player_levels: playerLevels,
+					monsters: roster
+				},
+				controller.signal
+			);
+		} catch (err) {
+			if (err instanceof DOMException && err.name === 'AbortError') return;
+		}
+	}
 
 	let activeCampaign = $derived(
 		campaigns.find((c) => c.campaign_id === selectedCampaignId) ?? null
@@ -216,6 +236,11 @@
 		}
 		monsterCache = nextCache;
 		roster = nextRoster;
+		if (record.difficulty) {
+			difficulty = record.difficulty;
+		} else {
+			void refreshDifficulty();
+		}
 
 		if (record.state) {
 			stateData = {
@@ -243,6 +268,7 @@
 		}
 		offset = 0;
 		syncUrl();
+		void refreshDifficulty();
 		await Promise.all([loadBestiary(), refreshSavedEncounters()]);
 	}
 
@@ -260,12 +286,14 @@
 		} else {
 			playerLevels = playerLevels.slice(0, count);
 		}
+		void refreshDifficulty();
 	}
 
 	function handleChangeUniformLevel(nextLevel: number) {
 		const level = Math.max(1, Math.min(25, nextLevel));
 		partyLevel = level;
 		playerLevels = Array.from({ length: playerCount }, () => level);
+		void refreshDifficulty();
 	}
 
 	function handleChangeIndividualLevel(index: number, nextLevel: number) {
@@ -274,6 +302,7 @@
 		next[index] = level;
 		playerLevels = next;
 		partyLevel = Math.round(next.reduce((a, b) => a + b, 0) / next.length);
+		void refreshDifficulty();
 	}
 
 	function handleAddMonster(monster: BuilderMonsterEntry) {
@@ -290,6 +319,7 @@
 				monster
 			});
 		}
+		void refreshDifficulty();
 	}
 
 	function handleUpdateMonsterCount(monsterId: number, nextCount: number) {
@@ -299,6 +329,7 @@
 			const item = roster.find((r) => r.monster_id === monsterId);
 			if (item) item.count = nextCount;
 		}
+		void refreshDifficulty();
 	}
 
 	function handleUpdateMonsterCustomName(monsterId: number, customName: string) {
@@ -365,6 +396,7 @@
 		encounterName = 'New Tactical Encounter';
 		encounterSummary = '';
 		roster = [];
+		difficulty = createEmptyDifficulty(playerCount, playerLevels);
 		stateData = {
 			status: 'building',
 			round_number: 1,
@@ -638,6 +670,7 @@
 			customLevelsMode = enabled;
 			if (!enabled) {
 				playerLevels = Array.from({ length: playerCount }, () => partyLevel);
+				void refreshDifficulty();
 			}
 		}}
 	/>

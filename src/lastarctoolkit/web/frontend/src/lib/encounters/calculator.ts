@@ -3,108 +3,13 @@ import type {
 	BookSource,
 	BuilderMonsterEntry,
 	CombatantInstance,
-	DifficultyTier,
 	EncounterDifficulty,
 	EncounterMonsterItem,
 	EncounterRecord,
 	EncounterStateData
 } from './types.js';
 
-export const STANDARD_PARTY_SIZE = 4;
-export const ENCOUNTER_CR_DIVISOR = 3.0;
-export const MAX_BALANCED_APL_DELTA = 3.0;
-export const MAX_ENEMY_LEVEL_ABOVE_APL = 5.0;
-export const MIN_ENEMY_LEVEL_BELOW_APL = 3.0;
-export const XP_PER_CR = 200;
-
-export const CR_XP_TABLE: Record<string, number> = {
-	'1/8': 25,
-	'1/4': 50,
-	'1/3': 65,
-	'1/2': 100,
-	'1': 200,
-	'2': 400,
-	'3': 600,
-	'4': 800,
-	'5': 1000,
-	'6': 1200,
-	'7': 1400,
-	'8': 1600,
-	'9': 1800,
-	'10': 2000,
-	'11': 2200,
-	'12': 2400,
-	'13': 2600,
-	'14': 2800,
-	'15': 3000,
-	'16': 3200,
-	'17': 3400,
-	'18': 3600,
-	'19': 3800,
-	'20': 4000,
-	'21': 4200,
-	'22': 4400,
-	'23': 4600,
-	'24': 4800,
-	'25': 5000
-};
-
 const INT_PATTERN = /[-+]?\d+/;
-
-function round2(value: number): number {
-	return Math.round((value + Number.EPSILON) * 100) / 100;
-}
-
-export function parseCrValue(cr: string | number | null | undefined): number {
-	if (cr === null || cr === undefined) return 0.0;
-	if (typeof cr === 'number') return Number.isFinite(cr) ? cr : 0.0;
-	const text = String(cr).trim();
-	if (!text) return 0.0;
-	if (text.includes('/')) {
-		const [numPart, denPart] = text.split('/', 2);
-		const num = Number.parseFloat(numPart.trim());
-		const den = Number.parseFloat(denPart.trim());
-		if (Number.isFinite(num) && Number.isFinite(den) && den !== 0) {
-			return num / den;
-		}
-		return 0.0;
-	}
-	const parsed = Number.parseFloat(text);
-	if (Number.isFinite(parsed)) return parsed;
-	const match = INT_PATTERN.exec(text);
-	return match ? Number.parseFloat(match[0]) : 0.0;
-}
-
-export function parseXpValue(
-	xp: string | number | null | undefined,
-	cr?: string | number | null
-): number {
-	if (typeof xp === 'number' && Number.isFinite(xp)) {
-		return Math.max(0, Math.trunc(xp));
-	}
-	if (typeof xp === 'string' && xp.trim()) {
-		const cleaned = xp.replace(/,/g, '').trim();
-		const match = INT_PATTERN.exec(cleaned);
-		if (match) {
-			return Math.max(0, Number.parseInt(match[0], 10));
-		}
-	}
-	if (cr !== null && cr !== undefined) {
-		const crKey = String(cr).trim();
-		if (crKey in CR_XP_TABLE) {
-			return CR_XP_TABLE[crKey];
-		}
-		const numericCr = parseCrValue(cr);
-		if (numericCr > 0) {
-			const roundedKey = String(Math.round(numericCr));
-			if (roundedKey in CR_XP_TABLE) {
-				return CR_XP_TABLE[roundedKey];
-			}
-			return Math.round(numericCr * XP_PER_CR);
-		}
-	}
-	return 0;
-}
 
 export function parseStatInt(
 	raw: string | number | null | undefined,
@@ -116,188 +21,56 @@ export function parseStatInt(
 	return match ? Number.parseInt(match[0], 10) : defaultValue;
 }
 
-export interface MonsterCountInput {
-	name?: string;
-	cr?: string | number | null;
-	xp?: string | number | null;
-	level?: string | number | null;
-	header?: {
-		cr?: string;
-		xp?: string;
-		level?: string;
-	};
-	monster?: BuilderMonsterEntry;
-	count: number;
-}
-
-export function calculateEncounterDifficulty(
-	monstersWithCounts: MonsterCountInput[],
-	options: {
-		playerCount?: number;
-		playerLevels?: number[];
-	} = {}
+export function createEmptyDifficulty(
+	playerCount: number = 4,
+	playerLevels: number[] = [1, 1, 1, 1]
 ): EncounterDifficulty {
-	const resolvedCount = Math.max(1, Math.trunc(options.playerCount || STANDARD_PARTY_SIZE));
-	let levels = (options.playerLevels ?? [])
-		.filter((lv) => lv !== null && lv !== undefined && Number.isFinite(Number(lv)))
-		.map((lv) => Math.max(1, Math.trunc(Number(lv))));
+	const count = Math.max(1, Math.trunc(playerCount || 4));
+	const levels =
+		playerLevels.length > 0 ? playerLevels.slice(0, count) : Array.from({ length: count }, () => 1);
+	const avg = Math.round((levels.reduce((s, l) => s + l, 0) / levels.length) * 100) / 100;
+	const adj = count - 4;
+	const effectiveApl = Math.round((avg + adj) * 100) / 100;
+	const maxBalancedScore = Math.round((effectiveApl + 3) * 100) / 100;
 
-	if (levels.length === 0) {
-		levels = Array.from({ length: resolvedCount }, () => 1);
-	} else if (levels.length < resolvedCount) {
-		const lastLevel = levels[levels.length - 1];
-		while (levels.length < resolvedCount) {
-			levels.push(lastLevel);
-		}
-	} else if (levels.length > resolvedCount) {
-		levels = levels.slice(0, resolvedCount);
-	}
-
-	const baseApl = levels.reduce((sum, lv) => sum + lv, 0) / levels.length;
-	const partySizeAdjustment = resolvedCount - STANDARD_PARTY_SIZE;
-	const effectiveApl = baseApl + partySizeAdjustment;
-
-	let totalMonsters = 0;
-	let totalXp = 0;
-	let totalCr = 0.0;
-	let maxEnemyLevel = 0.0;
-	let minEnemyLevel: number | null = null;
-	const overleveledEnemies: string[] = [];
-	const underleveledEnemies: string[] = [];
-	const distinctActiveNames = new Set<string>();
-
-	for (const entry of monstersWithCounts) {
-		const qty = Math.max(0, Math.trunc(entry.count || 0));
-		if (qty <= 0) continue;
-
-		const sourceMonster = entry.monster ?? entry;
-		const header = sourceMonster.header ?? {};
-		const mName = String(sourceMonster.name ?? entry.name ?? 'Unknown');
-		const mCrRaw =
-			('cr' in sourceMonster ? sourceMonster.cr : undefined) ?? header.cr ?? entry.cr ?? null;
-		const mXpRaw =
-			('xp' in sourceMonster ? sourceMonster.xp : undefined) ?? header.xp ?? entry.xp ?? null;
-		const mLevelRaw =
-			('level' in sourceMonster ? sourceMonster.level : undefined) ??
-			header.level ??
-			entry.level ??
-			null;
-
-		const mCr = parseCrValue(mCrRaw);
-		const mXp = parseXpValue(mXpRaw, mCrRaw);
-		const mLevel =
-			mLevelRaw !== null && mLevelRaw !== undefined && String(mLevelRaw).trim() !== ''
-				? parseCrValue(mLevelRaw)
-				: mCr;
-
-		distinctActiveNames.add(mName);
-		totalMonsters += qty;
-		totalCr += mCr * qty;
-		totalXp += mXp * qty;
-
-		if (mLevel > maxEnemyLevel) {
-			maxEnemyLevel = mLevel;
-		}
-		if (minEnemyLevel === null || mLevel < minEnemyLevel) {
-			minEnemyLevel = mLevel;
-		}
-
-		if (mLevel > effectiveApl + MAX_ENEMY_LEVEL_ABOVE_APL) {
-			if (!overleveledEnemies.includes(mName)) {
-				overleveledEnemies.push(mName);
-			}
-		} else if (mLevel < effectiveApl - MIN_ENEMY_LEVEL_BELOW_APL) {
-			if (!underleveledEnemies.includes(mName)) {
-				underleveledEnemies.push(mName);
-			}
-		}
-	}
-
-	const xpPerPlayer = resolvedCount > 0 ? Math.floor(totalXp / resolvedCount) : 0;
-	const encounterScore = totalCr / ENCOUNTER_CR_DIVISOR;
-	const aplDelta = encounterScore - effectiveApl;
-
-	const easyScore = Math.max(0.25, effectiveApl - 1.0);
-	const moderateScore = Math.max(0.5, effectiveApl);
-	const hardScore = Math.max(1.0, effectiveApl + 1.5);
-	const deadlyScore = Math.max(1.5, effectiveApl + MAX_BALANCED_APL_DELTA);
-
-	let difficulty: DifficultyTier;
-	if (totalMonsters === 0 || totalCr <= 0) {
-		difficulty = 'trivial';
-	} else if (encounterScore > deadlyScore || overleveledEnemies.length > 0) {
-		difficulty = 'deadly';
-	} else if (encounterScore > hardScore) {
-		difficulty = 'hard';
-	} else if (encounterScore >= moderateScore) {
-		difficulty = 'moderate';
-	} else if (encounterScore >= easyScore) {
-		difficulty = 'easy';
-	} else {
-		difficulty = 'trivial';
-	}
-
-	const warnings: string[] = [];
-	if (overleveledEnemies.length > 0) {
-		warnings.push(
-			`Enemy level exceeds APL + ${Math.trunc(MAX_ENEMY_LEVEL_ABOVE_APL)} cap: ${overleveledEnemies.join(', ')}.`
-		);
-	}
-	if (encounterScore > effectiveApl + MAX_BALANCED_APL_DELTA) {
-		warnings.push(
-			`Encounter score (${round2(encounterScore)}) exceeds adjusted APL (${round2(effectiveApl)}) by more than ${Math.trunc(MAX_BALANCED_APL_DELTA)}.`
-		);
-	}
-	if (
-		underleveledEnemies.length > 0 &&
-		totalMonsters > 0 &&
-		underleveledEnemies.length === distinctActiveNames.size
-	) {
-		warnings.push(
-			"All enemies are significantly below the party's APL and may offer little challenge."
-		);
-	}
-
-	const crThresholds = {
-		easy: round2(easyScore * ENCOUNTER_CR_DIVISOR),
-		moderate: round2(moderateScore * ENCOUNTER_CR_DIVISOR),
-		hard: round2(hardScore * ENCOUNTER_CR_DIVISOR),
-		deadly: round2(deadlyScore * ENCOUNTER_CR_DIVISOR)
-	};
-
-	const thresholds = {
-		easy: Math.round(crThresholds.easy * XP_PER_CR),
-		moderate: Math.round(crThresholds.moderate * XP_PER_CR),
-		hard: Math.round(crThresholds.hard * XP_PER_CR),
-		deadly: Math.round(crThresholds.deadly * XP_PER_CR)
-	};
+	const easyCr = Math.round(Math.max(0.25, effectiveApl - 1) * 3 * 100) / 100;
+	const modCr = Math.round(Math.max(0.5, effectiveApl) * 3 * 100) / 100;
+	const hardCr = Math.round(Math.max(1.0, effectiveApl + 1.5) * 3 * 100) / 100;
+	const deadlyCr = Math.round(Math.max(1.5, effectiveApl + 3) * 3 * 100) / 100;
 
 	return {
-		player_count: resolvedCount,
+		player_count: count,
 		player_levels: levels,
-		average_party_level: round2(baseApl),
-		party_size_adjustment: partySizeAdjustment,
-		effective_apl: round2(effectiveApl),
-		total_monsters: totalMonsters,
-		total_cr: round2(totalCr),
-		encounter_score: round2(encounterScore),
-		effective_cr: round2(encounterScore),
-		apl_delta: round2(aplDelta),
-		max_balanced_score: round2(effectiveApl + MAX_BALANCED_APL_DELTA),
-		is_balanced:
-			totalMonsters > 0 &&
-			encounterScore <= effectiveApl + MAX_BALANCED_APL_DELTA &&
-			overleveledEnemies.length === 0,
-		max_enemy_level: round2(maxEnemyLevel),
-		min_enemy_level: minEnemyLevel !== null ? round2(minEnemyLevel) : 0.0,
-		overleveled_enemies: overleveledEnemies,
-		underleveled_enemies: underleveledEnemies,
-		warnings,
-		total_xp: totalXp,
-		xp_per_player: xpPerPlayer,
-		difficulty,
-		cr_thresholds: crThresholds,
-		thresholds
+		average_party_level: avg,
+		party_size_adjustment: adj,
+		effective_apl: effectiveApl,
+		total_monsters: 0,
+		total_cr: 0,
+		encounter_score: 0,
+		effective_cr: 0,
+		apl_delta: -effectiveApl,
+		max_balanced_score: maxBalancedScore,
+		is_balanced: false,
+		max_enemy_level: 0,
+		min_enemy_level: 0,
+		overleveled_enemies: [],
+		underleveled_enemies: [],
+		warnings: [],
+		total_xp: 0,
+		xp_per_player: 0,
+		difficulty: 'trivial',
+		cr_thresholds: {
+			easy: easyCr,
+			moderate: modCr,
+			hard: hardCr,
+			deadly: deadlyCr
+		},
+		thresholds: {
+			easy: Math.round(easyCr * 200),
+			moderate: Math.round(modCr * 200),
+			hard: Math.round(hardCr * 200),
+			deadly: Math.round(deadlyCr * 200)
+		}
 	};
 }
 
@@ -464,6 +237,34 @@ export function advanceTurn(
 }
 
 // --- API Helpers ---
+
+export async function calculateEncounterApi(
+	params: {
+		player_count: number;
+		player_levels: number[];
+		monsters: EncounterMonsterItem[];
+	},
+	signal?: AbortSignal
+): Promise<EncounterDifficulty> {
+	const res = await authFetch('/v1/api/encounters/calculate', {
+		method: 'POST',
+		signal,
+		body: JSON.stringify({
+			player_count: params.player_count,
+			player_levels: params.player_levels,
+			monsters: params.monsters.map((item) => ({
+				monster_id: item.monster_id,
+				count: item.count,
+				name: item.monster?.name,
+				header: item.monster?.header
+			}))
+		})
+	});
+	if (!res.ok) {
+		return createEmptyDifficulty(params.player_count, params.player_levels);
+	}
+	return (await res.json()) as EncounterDifficulty;
+}
 
 export async function fetchBooks(): Promise<BookSource[]> {
 	const res = await authFetch('/v1/api/books');

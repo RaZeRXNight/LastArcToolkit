@@ -5,6 +5,8 @@ export type DifficultyTier = 'trivial' | 'easy' | 'moderate' | 'hard' | 'deadly'
 export interface BuilderMonsterEntry extends MonsterEntry {
 	id: number;
 	source_id: string;
+	cr_value?: number;
+	xp_value?: number;
 }
 
 export interface EncounterMonsterItem {

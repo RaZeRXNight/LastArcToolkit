@@ -24,7 +24,6 @@
 		SkullIcon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { parseXpValue } from './calculator.js';
 	import type { BookSource, BuilderMonsterEntry, EncounterMonsterItem } from './types.js';
 
 	interface Props {
@@ -368,7 +367,7 @@
 						{#each monsters as m (m.id)}
 							{@const h = m.header ?? {}}
 							{@const inRosterCount = rosterCounts[m.id] ?? 0}
-							{@const xpVal = parseXpValue(h.xp, h.cr)}
+							{@const xpVal = m.xp_value ?? 0}
 							{@const isInspected = inspectedMonsterId === m.id}
 							<Table.Row class={cn(isInspected && 'bg-muted/60')}>
 								<Table.Cell>
