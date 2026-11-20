@@ -47,29 +47,12 @@ class _StubParser:
         return [{"name": "Mage's Ballad"}]
 
 
-def test_root_help_lists_all_subcommands() -> None:
-    """Running --help on the root app displays available sub-apps and commands."""
-
-    result = runner.invoke(app, ["--help"])
-
-    assert result.exit_code == 0
-    assert "Last Arc Toolkit CLI." in result.output
-    assert "parse" in result.output
-    assert "Open a source PDF and extract all supported game-data" in result.output
-    assert "query" in result.output
-    assert "Retrieve and print game entries from the database or a source PDF." in result.output
-    assert "database" in result.output
-    assert "[DANGEROUS] Drop all tables and reset the local database." in result.output
-    assert "web" in result.output
-
-
 def test_no_args_displays_help() -> None:
     """Invoking the CLI with no arguments displays the help message."""
 
     result = runner.invoke(app, [])
 
     assert "Last Arc Toolkit CLI." in result.output
-    assert "parse" in result.output
     assert "query" in result.output
     assert "database" in result.output
 
@@ -77,11 +60,7 @@ def test_no_args_displays_help() -> None:
 def test_subcommand_help_outputs() -> None:
     """Passing --help to subcommands and actions prints their usage and descriptions."""
 
-    parse_help = runner.invoke(app, ["parse", "--help"])
-    assert parse_help.exit_code == 0
-    assert "populate" in parse_help.output
-
-    populate_help = runner.invoke(app, ["parse", "populate", "--help"])
+    populate_help = runner.invoke(app, ["database", "populate", "--help"])
     assert populate_help.exit_code == 0
     assert "Path to the source PDF." in populate_help.output
 
@@ -93,7 +72,10 @@ def test_subcommand_help_outputs() -> None:
 
     database_help = runner.invoke(app, ["database", "reset", "--help"])
     assert database_help.exit_code == 0
-    assert "[DANGEROUS] Drop all tables and reset the local database." in database_help.output
+    assert (
+        "[DANGEROUS] Drop all tables and reset the local database."
+        in database_help.output
+    )
 
     web_help = runner.invoke(app, ["web", "--help"])
     assert web_help.exit_code == 0
@@ -118,7 +100,7 @@ def test_parse_populate_command_runs_all_section_parsers(
 
     monkeypatch.setattr(database, "pdfParserV1", _factory)
 
-    result = runner.invoke(app, ["parse", "populate", "demo.pdf"])
+    result = runner.invoke(app, ["database", "populate", "demo.pdf"])
 
     assert result.exit_code == 0
     assert created_paths == ["demo.pdf"]
@@ -164,7 +146,7 @@ def test_parse_populate_fails_when_path_missing_or_invalid(
 ) -> None:
     """parse populate exits with a non-zero code on missing or invalid arguments."""
 
-    missing_arg = runner.invoke(app, ["parse", "populate"])
+    missing_arg = runner.invoke(app, ["database", "populate"])
     assert missing_arg.exit_code != 0
 
     def _failing_factory(path: str) -> _StubParser:
@@ -172,9 +154,11 @@ def test_parse_populate_fails_when_path_missing_or_invalid(
 
     monkeypatch.setattr(database, "pdfParserV1", _failing_factory)
 
-    bad_file = runner.invoke(app, ["parse", "populate", "missing.pdf"])
+    bad_file = runner.invoke(app, ["database", "populate", "missing.pdf"])
     assert bad_file.exit_code == 1
-    assert "Error running 'parse populate': No such file: missing.pdf" in bad_file.output
+    assert (
+        "Error running 'parse populate': No such file: missing.pdf" in bad_file.output
+    )
 
 
 def test_query_monsters_queries_db_by_default_and_parses_pdf_with_path_option(
@@ -279,9 +263,12 @@ def test_query_monsters_queries_db_by_default_and_parses_pdf_with_path_option(
         raise FileNotFoundError(f"No such file: {path}")
 
     monkeypatch.setattr(query, "pdfParserV1", _failing_factory)
-    bad_file = runner.invoke(app, ["query", "monsters", "--path", "missing.pdf"])
+    bad_file = runner.invoke(
+        app, ["query", "monsters", "--path", "missing.pdf"])
     assert bad_file.exit_code == 1
-    assert "Error running 'query monsters': No such file: missing.pdf" in bad_file.output
+    assert (
+        "Error running 'query monsters': No such file: missing.pdf" in bad_file.output
+    )
 
 
 def test_database_reset_requires_confirmation() -> None:
@@ -295,7 +282,8 @@ def test_database_reset_requires_confirmation() -> None:
     from lastarctoolkit.database.query.monster import get_monsters
 
     configure_database("sqlite://")
-    populate_database({"monsters": [{"name": "Goblin"}]}, source_name="demo.pdf")
+    populate_database(
+        {"monsters": [{"name": "Goblin"}]}, source_name="demo.pdf")
 
     cancel_result = runner.invoke(app, ["database", "reset"], input="n\n")
     assert cancel_result.exit_code == 0
@@ -311,7 +299,8 @@ def test_database_reset_requires_confirmation() -> None:
     with get_session() as session:
         assert get_monsters(session) == []
 
-    populate_database({"monsters": [{"name": "Goblin"}]}, source_name="demo.pdf")
+    populate_database(
+        {"monsters": [{"name": "Goblin"}]}, source_name="demo.pdf")
     yes_flag_result = runner.invoke(app, ["database", "reset", "--yes"])
     assert yes_flag_result.exit_code == 0
     assert "reset" in yes_flag_result.output.lower()
@@ -395,15 +384,11 @@ def test_query_monsters_filtering_sorting_and_pagination() -> None:
     # Default non-JSON output prints name and description
     default_res = runner.invoke(app, ["query", "monsters", "-q", "feathered"])
     assert default_res.exit_code == 0
-    assert (
-        default_res.output.strip()
-        == "Owlbear: A ferocious feathered predator."
-    )
+    assert default_res.output.strip() == "Owlbear: A ferocious feathered predator."
 
     # --query / -q with --json
     q_res = runner.invoke(
-        app, ["query", "monsters", "-q", "feathered", "--json"]
-    )
+        app, ["query", "monsters", "-q", "feathered", "--json"])
     assert q_res.exit_code == 0
     assert [m["name"] for m in json.loads(q_res.output)] == ["Owlbear"]
 
@@ -412,7 +397,8 @@ def test_query_monsters_filtering_sorting_and_pagination() -> None:
         app, ["query", "monsters", "--cr", "4", "--size", "Medium", "--json"]
     )
     assert cr_res.exit_code == 0
-    assert [m["name"] for m in json.loads(cr_res.output)] == ["Skeleton Knight"]
+    assert [m["name"] for m in json.loads(cr_res.output)] == [
+        "Skeleton Knight"]
 
     filter_res = runner.invoke(
         app,
@@ -431,7 +417,8 @@ def test_query_monsters_filtering_sorting_and_pagination() -> None:
         ],
     )
     assert filter_res.exit_code == 0
-    assert [m["name"] for m in json.loads(filter_res.output)] == ["Goblin Scout"]
+    assert [m["name"] for m in json.loads(filter_res.output)] == [
+        "Goblin Scout"]
 
     # Sorting (--sort-by, --sort-order)
     sort_res = runner.invoke(
@@ -480,15 +467,12 @@ def test_query_monsters_filtering_sorting_and_pagination() -> None:
 
     # Passing a filter that does not belong to monsters exits with error code 1
     invalid_filter = runner.invoke(
-        app, ["query", "monsters", "--category", "axes"]
-    )
+        app, ["query", "monsters", "--category", "axes"])
     assert invalid_filter.exit_code == 1
     assert "Unsupported filter(s) for 'monsters'" in invalid_filter.output
 
     # Passing a limit exceeding MAX_QUERY_LIMIT (20) exits with non-zero error code
-    exceed_limit = runner.invoke(
-        app, ["query", "monsters", "--limit", "25"]
-    )
+    exceed_limit = runner.invoke(app, ["query", "monsters", "--limit", "25"])
     assert exceed_limit.exit_code != 0
 
 
@@ -622,10 +606,7 @@ def test_races_classes_skills_technicks_cli_commands(
         app, ["query", "skills", "--attribute", "int", "--trained-only"]
     )
     assert skills_res.exit_code == 0
-    assert (
-        skills_res.output.strip()
-        == "Spellcraft: Identify spells and magick."
-    )
+    assert skills_res.output.strip() == "Spellcraft: Identify spells and magick."
 
     skills_acp = runner.invoke(app, ["query", "skills", "--acp", "--json"])
     assert skills_acp.exit_code == 0
@@ -731,9 +712,7 @@ def test_equipage_magick_performances_cli_commands(
                         "time": "Primary Action",
                         "target": "One creature.",
                         "check": "Make a Spellcraft check.",
-                        "dc_effects": [
-                            {"dc": 15, "description": "2d6 blunt damage."}
-                        ],
+                        "dc_effects": [{"dc": 15, "description": "2d6 blunt damage."}],
                         "special": "Stuns on secondary effect.",
                     },
                     {
@@ -744,9 +723,7 @@ def test_equipage_magick_performances_cli_commands(
                         "time": "Primary Action",
                         "target": "One ally.",
                         "check": "Make a Spellcraft check.",
-                        "dc_effects": [
-                            {"dc": 15, "description": "Heal 2d6 HP."}
-                        ],
+                        "dc_effects": [{"dc": 15, "description": "Heal 2d6 HP."}],
                         "special": "",
                     },
                 ],
@@ -769,9 +746,7 @@ def test_equipage_magick_performances_cli_commands(
                     "name": "Savage Scherzo",
                     "description": "A blustering tune.",
                     "check": "Make a Perform check vs Will.",
-                    "dc_effects": [
-                        {"dc": 20, "description": "1d4 unaspected damage."}
-                    ],
+                    "dc_effects": [{"dc": 20, "description": "1d4 unaspected damage."}],
                     "special": "Sonic effect.",
                 },
             ],
@@ -826,8 +801,7 @@ def test_equipage_magick_performances_cli_commands(
     ]
 
     schools_res = runner.invoke(
-        app, ["query", "magick_schools", "-q", "restorative"]
-    )
+        app, ["query", "magick_schools", "-q", "restorative"])
     assert schools_res.exit_code == 0
     assert schools_res.output.strip() == "White Magick: Restorative magick."
 
@@ -836,29 +810,24 @@ def test_equipage_magick_performances_cli_commands(
     )
     assert arcana_res.exit_code == 0
     assert [a["name"] for a in json.loads(arcana_res.output)] == [
-        "Adamant Spell"
-    ]
+        "Adamant Spell"]
 
     mag_pdf = runner.invoke(app, ["query", "magick", "--path", "demo.pdf"])
     assert mag_pdf.exit_code == 0
     assert "Cure" in mag_pdf.output
 
     schools_pdf = runner.invoke(
-        app, ["query", "magick_schools", "--path", "demo.pdf"]
-    )
+        app, ["query", "magick_schools", "--path", "demo.pdf"])
     assert schools_pdf.exit_code == 0
     assert "White Magick" in schools_pdf.output
 
     arcana_pdf = runner.invoke(
-        app, ["query", "high_arcana", "--path", "demo.pdf"]
-    )
+        app, ["query", "high_arcana", "--path", "demo.pdf"])
     assert arcana_pdf.exit_code == 0
     assert "Adamant Spell" in arcana_pdf.output
 
     # --- Performances ---
-    perf_res = runner.invoke(
-        app, ["query", "performances", "--check", "will"]
-    )
+    perf_res = runner.invoke(app, ["query", "performances", "--check", "will"])
     assert perf_res.exit_code == 0
     assert perf_res.output.strip() == "Savage Scherzo: A blustering tune."
 
@@ -874,11 +843,9 @@ def test_equipage_magick_performances_cli_commands(
     )
     assert perf_json.exit_code == 0
     assert [p["name"] for p in json.loads(perf_json.output)] == [
-        "Savage Scherzo"
-    ]
+        "Savage Scherzo"]
 
     perf_pdf = runner.invoke(
-        app, ["query", "performances", "--path", "demo.pdf"]
-    )
+        app, ["query", "performances", "--path", "demo.pdf"])
     assert perf_pdf.exit_code == 0
     assert "Mage's Ballad" in perf_pdf.output

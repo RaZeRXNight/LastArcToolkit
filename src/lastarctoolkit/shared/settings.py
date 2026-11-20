@@ -69,7 +69,8 @@ class Settings(BaseSettings):
 
         if self.app_debug:
             return True
-        active_env = (self.fastapi_env or os.getenv("FASTAPI_ENV", "")).strip().lower()
+        active_env = (self.fastapi_env or os.getenv(
+            "FASTAPI_ENV", "")).strip().lower()
         return active_env in {"development", "dev", "debug"}
 
 
