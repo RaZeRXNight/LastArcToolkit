@@ -8,7 +8,7 @@ from typer.testing import CliRunner
 
 from lastarctoolkit import main
 from lastarctoolkit.cli import app
-from lastarctoolkit.cli.commands import database, query
+from lastarctoolkit.cli.commands import database, query, web
 from lastarctoolkit.shared.database_query import ElementType, query_elements
 
 runner = CliRunner()
@@ -81,6 +81,7 @@ def test_subcommand_help_outputs() -> None:
     assert web_help.exit_code == 0
     assert "dev" in web_help.output
     assert "run" in web_help.output
+    assert "build" in web_help.output
 
 
 def test_parse_populate_command_runs_all_section_parsers(
@@ -849,3 +850,46 @@ def test_equipage_magick_performances_cli_commands(
         app, ["query", "performances", "--path", "demo.pdf"])
     assert perf_pdf.exit_code == 0
     assert "Mage's Ballad" in perf_pdf.output
+
+
+def test_web_build_command_runs_npm_build_in_frontend_dir(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """web build executes `npm run build` inside the frontend directory and propagates errors."""
+
+    import subprocess
+
+    calls: list[tuple[list[str], Path]] = []
+
+    def _fake_run(cmd: list[str], cwd: Path, check: bool = False) -> subprocess.CompletedProcess[str]:
+        calls.append((cmd, cwd))
+        return subprocess.CompletedProcess(args=cmd, returncode=0)
+
+    monkeypatch.setattr(web.shutil, "which", lambda name: "/usr/bin/npm")
+    monkeypatch.setattr(web.subprocess, "run", _fake_run)
+
+    result = runner.invoke(app, ["web", "build"])
+    assert result.exit_code == 0
+    assert calls == [(["/usr/bin/npm", "run", "build"], web.FRONTEND_DIR)]
+
+    # Non-zero exit code from npm run build propagates
+    monkeypatch.setattr(
+        web.subprocess,
+        "run",
+        lambda cmd, cwd, check=False: subprocess.CompletedProcess(args=cmd, returncode=2),
+    )
+    failed_build = runner.invoke(app, ["web", "build"])
+    assert failed_build.exit_code == 2
+
+    # Missing npm executable exits with code 1
+    monkeypatch.setattr(web.shutil, "which", lambda name: None)
+    missing_npm = runner.invoke(app, ["web", "build"])
+    assert missing_npm.exit_code == 1
+    assert "'npm' executable not found" in missing_npm.output
+
+    # Missing frontend directory exits with code 1
+    monkeypatch.setattr(web, "FRONTEND_DIR", tmp_path / "missing_frontend")
+    missing_dir = runner.invoke(app, ["web", "build"])
+    assert missing_dir.exit_code == 1
+    assert "Frontend directory not found" in missing_dir.output

@@ -85,7 +85,7 @@ def parse_cr_value(cr: str | int | float | None) -> float:
 
 def parse_xp_value(
     xp: str | int | None,
-    cr: str | int | float | None = None,
+    cr: str | float | None = None,
 ) -> int:
     """Parse an XP value from a statblock string or fall back to its CR XP table value."""
 
@@ -103,10 +103,10 @@ def parse_xp_value(
             return CR_XP_TABLE[cr_key]
         numeric_cr = parse_cr_value(cr)
         if numeric_cr > 0:
-            rounded_key = str(int(round(numeric_cr)))
+            rounded_key = str(round(numeric_cr))
             if rounded_key in CR_XP_TABLE:
                 return CR_XP_TABLE[rounded_key]
-            return int(round(numeric_cr * XP_PER_CR))
+            return round(numeric_cr * XP_PER_CR)
     return 0
 
 
@@ -164,9 +164,7 @@ def calculate_encounter_difficulty(
 
     resolved_count = max(1, int(player_count or STANDARD_PARTY_SIZE))
     if player_levels:
-        levels = [
-            max(1, int(lv)) for lv in player_levels if lv is not None
-        ]
+        levels = [max(1, int(lv)) for lv in player_levels if lv is not None]
     else:
         levels = []
     if not levels:
@@ -194,8 +192,7 @@ def calculate_encounter_difficulty(
         if qty <= 0:
             continue
         m_name, m_cr_raw, m_xp_raw, m_level_raw = _extract_monster_fields(
-            monster_item
-        )
+            monster_item)
 
         m_cr = parse_cr_value(m_cr_raw)
         m_xp = parse_xp_value(m_xp_raw, m_cr_raw)
@@ -249,11 +246,15 @@ def calculate_encounter_difficulty(
     if overleveled_enemies:
         names_str = ", ".join(overleveled_enemies)
         warnings.append(
-            f"Enemy level exceeds APL + {int(MAX_ENEMY_LEVEL_ABOVE_APL)} cap: {names_str}."
+            f"Enemy level exceeds APL + {int(MAX_ENEMY_LEVEL_ABOVE_APL)} cap: {
+                names_str
+            }."
         )
     if encounter_score > effective_apl + MAX_BALANCED_APL_DELTA:
         warnings.append(
-            f"Encounter score ({round(encounter_score, 2)}) exceeds adjusted APL ({round(effective_apl, 2)}) by more than {int(MAX_BALANCED_APL_DELTA)}."
+            f"Encounter score ({round(encounter_score, 2)}) exceeds adjusted APL ({
+                round(effective_apl, 2)
+            }) by more than {int(MAX_BALANCED_APL_DELTA)}."
         )
     if (
         underleveled_enemies
@@ -271,8 +272,7 @@ def calculate_encounter_difficulty(
         "deadly": round(deadly_score * ENCOUNTER_CR_DIVISOR, 2),
     }
     xp_thresholds = {
-        key: int(round(cr_val * XP_PER_CR))
-        for key, cr_val in cr_thresholds.items()
+        key: round(cr_val * XP_PER_CR) for key, cr_val in cr_thresholds.items()
     }
 
     return {
@@ -286,9 +286,7 @@ def calculate_encounter_difficulty(
         "encounter_score": round(encounter_score, 2),
         "effective_cr": round(encounter_score, 2),
         "apl_delta": round(apl_delta, 2),
-        "max_balanced_score": round(
-            effective_apl + MAX_BALANCED_APL_DELTA, 2
-        ),
+        "max_balanced_score": round(effective_apl + MAX_BALANCED_APL_DELTA, 2),
         "is_balanced": (
             total_monsters > 0
             and encounter_score <= effective_apl + MAX_BALANCED_APL_DELTA
@@ -315,16 +313,18 @@ def build_combatant_instances(
     *,
     roll_initiative: bool = False,
 ) -> list[dict[str, Any]]:
-    """Build initiative-sorted combatant dictionaries from campaign characters and encounter monsters."""
+    """
+    Build initiative-sorted combatant dictionaries from campaign characters and
+    encounter monsters.
+    """
 
     combatants: list[dict[str, Any]] = []
 
     for char in characters:
         init_mod = parse_stat_int(getattr(char, "init_bonus", None), default=0)
         init_val = (
-            random.randint(1, 20) + init_mod
-            if roll_initiative
-            else 10 + init_mod
+            random.randint(1, 20) +
+            init_mod if roll_initiative else 10 + init_mod
         )
         raw_hp = getattr(char, "max_hp", None)
         raw_mp = getattr(char, "max_mp", None)
@@ -362,9 +362,8 @@ def build_combatant_instances(
         for idx in range(1, count + 1):
             display_name = f"{base_name} #{idx}" if count > 1 else base_name
             init_val = (
-                random.randint(1, 20) + init_mod
-                if roll_initiative
-                else 10 + init_mod
+                random.randint(1, 20) +
+                init_mod if roll_initiative else 10 + init_mod
             )
             combatants.append(
                 {

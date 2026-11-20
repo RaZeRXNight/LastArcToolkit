@@ -9,6 +9,7 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
+	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		ArrowDown01Icon,
@@ -18,6 +19,8 @@
 		Cancel01Icon,
 		EyeIcon,
 		FilterHorizontalIcon,
+		GridViewIcon,
+		LeftToRightListBulletIcon,
 		PlusSignIcon,
 		RefreshIcon,
 		Search01Icon,
@@ -39,10 +42,12 @@
 		levelFilter: string;
 		sortBy: string;
 		sortOrder: 'asc' | 'desc';
+		viewMode?: 'table' | 'cards';
 		offset: number;
 		pageSize: number;
 		loading: boolean;
 		inspectedMonsterId: number | null;
+		onViewModeChange?: (mode: 'table' | 'cards') => void;
 		onSearchChange: (val: string) => void;
 		onSourceChange: (val: string) => void;
 		onFilterChange: (key: 'cr' | 'monster_type' | 'size' | 'level', val: string) => void;
@@ -67,10 +72,12 @@
 		levelFilter,
 		sortBy,
 		sortOrder,
+		viewMode = $bindable('table'),
 		offset,
 		pageSize,
 		loading,
 		inspectedMonsterId,
+		onViewModeChange,
 		onSearchChange,
 		onSourceChange,
 		onFilterChange,
@@ -109,16 +116,16 @@
 <Card.Root class="py-4">
 	<Card.Header class="px-4 py-0">
 		<div class="flex flex-wrap items-center justify-between gap-2">
-			<div class="flex items-center gap-2">
+			<div class="flex flex-wrap items-center gap-2">
 				<HugeiconsIcon icon={SkullIcon} strokeWidth={2} class="size-4 text-primary" />
 				<Card.Title class="text-base font-bold">Bestiary Catalog</Card.Title>
 				<Badge variant="secondary">{monsters.length} shown</Badge>
 				{#if selectedCampaignId}
-					<Badge variant="outline">Filtered by Campaign Sources</Badge>
+					<Badge variant="outline">Campaign Sources</Badge>
 				{/if}
 			</div>
 
-			<div class="flex items-center gap-1.5">
+			<div class="flex flex-wrap items-center gap-1.5">
 				<Button
 					variant={filtersOpen || activeFilterCount > 0 ? 'secondary' : 'outline'}
 					size="xs"
@@ -139,6 +146,28 @@
 						<span>Reset</span>
 					</Button>
 				{/if}
+
+				<!-- Table vs Cards ToggleGroup -->
+				<ToggleGroup.Root
+					type="single"
+					variant="outline"
+					size="sm"
+					value={viewMode}
+					onValueChange={(val) => {
+						if (val === 'table' || val === 'cards') {
+							viewMode = val;
+							onViewModeChange?.(val);
+						}
+					}}
+					aria-label="Bestiary display mode"
+				>
+					<ToggleGroup.Item value="table" aria-label="Table view">
+						<HugeiconsIcon icon={LeftToRightListBulletIcon} strokeWidth={2} />
+					</ToggleGroup.Item>
+					<ToggleGroup.Item value="cards" aria-label="Card grid view">
+						<HugeiconsIcon icon={GridViewIcon} strokeWidth={2} />
+					</ToggleGroup.Item>
+				</ToggleGroup.Root>
 			</div>
 		</div>
 	</Card.Header>
@@ -171,7 +200,7 @@
 				{/if}
 			</InputGroup.Root>
 
-			<div class="flex items-center gap-1.5">
+			<div class="flex items-center justify-end gap-1.5">
 				<Select.Root
 					type="single"
 					value={sortBy}
@@ -210,7 +239,6 @@
 		{#if filtersOpen}
 			<div class="border-t border-border pt-3">
 				<Field.FieldGroup class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-					<!-- CR Filter -->
 					<Field.Field>
 						<Field.FieldLabel for="eb-filter-cr">Challenge Rating</Field.FieldLabel>
 						<Select.Root
@@ -232,7 +260,6 @@
 						</Select.Root>
 					</Field.Field>
 
-					<!-- Creature Type Filter -->
 					<Field.Field>
 						<Field.FieldLabel for="eb-filter-type">Creature Type</Field.FieldLabel>
 						<Select.Root
@@ -254,7 +281,6 @@
 						</Select.Root>
 					</Field.Field>
 
-					<!-- Size Filter -->
 					<Field.Field>
 						<Field.FieldLabel for="eb-filter-size">Size</Field.FieldLabel>
 						<Select.Root
@@ -276,7 +302,6 @@
 						</Select.Root>
 					</Field.Field>
 
-					<!-- Level Filter -->
 					<Field.Field>
 						<Field.FieldLabel for="eb-filter-level">Level</Field.FieldLabel>
 						<Select.Root
@@ -298,7 +323,6 @@
 						</Select.Root>
 					</Field.Field>
 
-					<!-- Book Source Filter -->
 					<Field.Field>
 						<Field.FieldLabel for="eb-filter-source">Source Book</Field.FieldLabel>
 						<Select.Root
@@ -325,11 +349,11 @@
 			</div>
 		{/if}
 
-		<!-- Monster Catalog Table -->
+		<!-- Monster Catalog Results (Table or Mobile-Friendly Cards) -->
 		{#if loading}
 			<div class="flex flex-col gap-2 py-2">
 				{#each [1, 2, 3, 4, 5, 6] as row (row)}
-					<Skeleton class="h-11 w-full rounded-lg" />
+					<Skeleton class="h-12 w-full rounded-lg" />
 				{/each}
 			</div>
 		{:else if monsters.length === 0}
@@ -350,6 +374,84 @@
 					</Button>
 				</Empty.Content>
 			</Empty.Root>
+		{:else if viewMode === 'cards'}
+			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+				{#each monsters as m (m.id)}
+					{@const h = m.header ?? {}}
+					{@const inRosterCount = rosterCounts[m.id] ?? 0}
+					{@const xpVal = m.xp_value ?? 0}
+					{@const isInspected = inspectedMonsterId === m.id}
+					<Card.Root
+						class={cn(
+							'py-3 transition-all hover:border-primary/50',
+							isInspected && 'border-primary ring-2 ring-primary/30'
+						)}
+					>
+						<Card.Header class="flex flex-col gap-2 px-3.5 py-0">
+							<div class="flex items-start justify-between gap-2">
+								<button
+									type="button"
+									onclick={() => onInspectMonster(m)}
+									class="min-w-0 text-left text-sm font-bold text-foreground hover:text-primary hover:underline"
+								>
+									{m.name}
+								</button>
+								<div class="flex shrink-0 items-center gap-1">
+									{#if inRosterCount > 0}
+										<Badge variant="default" class="px-1.5 py-0 font-mono text-[10px]">
+											&times;{inRosterCount}
+										</Badge>
+									{/if}
+									{#if h.cr}
+										<Badge variant="secondary" class="font-mono text-[10px]">CR {h.cr}</Badge>
+									{/if}
+								</div>
+							</div>
+
+							<div class="flex flex-wrap items-center gap-1.5">
+								{#if h.level}
+									<Badge variant="outline" class="font-mono text-[10px]">Lv {h.level}</Badge>
+								{/if}
+								{#if h.hp}
+									<Badge variant="outline" class="font-mono text-[10px]">
+										{h.hp} HP / {h.mp ?? '0'} MP
+									</Badge>
+								{/if}
+								{#if xpVal > 0}
+									<Badge variant="outline" class="font-mono text-[10px]">
+										{xpVal.toLocaleString()} XP
+									</Badge>
+								{/if}
+							</div>
+
+							<div class="flex items-center justify-between gap-2 pt-1">
+								<span class="truncate text-xs text-muted-foreground capitalize">
+									{[h.size, h.type].filter(Boolean).join(' • ') || 'Creature'}
+								</span>
+								<div class="flex items-center gap-1">
+									<Button
+										variant="ghost"
+										size="icon-xs"
+										onclick={() => onInspectMonster(m)}
+										aria-label={`Inspect ${m.name}`}
+									>
+										<HugeiconsIcon icon={EyeIcon} strokeWidth={2} />
+									</Button>
+									<Button
+										variant="secondary"
+										size="xs"
+										onclick={() => onAddMonster(m)}
+										aria-label={`Add ${m.name} to encounter`}
+									>
+										<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} data-icon="inline-start" />
+										<span>Add</span>
+									</Button>
+								</div>
+							</div>
+						</Card.Header>
+					</Card.Root>
+				{/each}
+			</div>
 		{:else}
 			<div class="overflow-x-auto rounded-lg border border-border">
 				<Table.Root>
@@ -430,8 +532,10 @@
 					</Table.Body>
 				</Table.Root>
 			</div>
+		{/if}
 
-			<!-- Pagination Row -->
+		<!-- Pagination Row -->
+		{#if monsters.length > 0 || offset > 0}
 			<div class="flex items-center justify-between gap-2 pt-1">
 				<span class="text-xs text-muted-foreground">
 					Showing {offset + 1}–{offset + monsters.length}

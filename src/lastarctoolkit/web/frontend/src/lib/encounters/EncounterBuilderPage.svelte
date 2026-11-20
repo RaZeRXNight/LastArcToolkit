@@ -4,6 +4,7 @@
 	import type { ElementType } from '#lib/compendium/types.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
@@ -90,6 +91,12 @@
 	let sortBy = $state('name');
 	let sortOrder = $state<'asc' | 'desc'>('asc');
 	let offset = $state(0);
+	let viewMode = $state<'table' | 'cards'>(
+		typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
+			? 'cards'
+			: 'table'
+	);
+	let userSelectedViewMode = false;
 
 	let loadingBestiary = $state(true);
 	let savingEncounter = $state(false);
@@ -97,9 +104,10 @@
 	let errorMessage = $state<string | null>(null);
 	let statusMessage = $state<string | null>(null);
 
-	// Statblock Inspector
+	// Statblock Inspector & Mobile Roster Drawer
 	let inspectedMonster = $state.raw<BuilderMonsterEntry | null>(null);
 	let mobileSheetOpen = $state(false);
+	let mobileRosterOpen = $state(false);
 
 	let difficulty = $state.raw<EncounterDifficulty>(createEmptyDifficulty(4, [1, 1, 1, 1]));
 	let calcController: AbortController | null = null;
@@ -588,7 +596,18 @@
 	});
 
 	onMount(() => {
+		const mediaQuery = window.matchMedia('(max-width: 767px)');
+		if (!userSelectedViewMode) {
+			viewMode = mediaQuery.matches ? 'cards' : 'table';
+		}
+		const handleMediaChange = (e: MediaQueryListEvent) => {
+			if (!userSelectedViewMode) {
+				viewMode = e.matches ? 'cards' : 'table';
+			}
+		};
+		mediaQuery.addEventListener('change', handleMediaChange);
 		void initFromUrl();
+		return () => mediaQuery.removeEventListener('change', handleMediaChange);
 	});
 </script>
 
@@ -685,9 +704,34 @@
 		<!-- Left / Primary Workspace -->
 		<div class="flex min-w-0 flex-col gap-6">
 			{#if activeTab === 'builder'}
+				<!-- Mobile Quick Roster Bar (< xl) -->
+				<div
+					class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 xl:hidden"
+				>
+					<div class="flex items-center gap-2">
+						<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4 text-primary" />
+						<span class="text-sm font-bold">{encounterName}</span>
+						<Badge variant="secondary">{difficulty.total_monsters} foes</Badge>
+					</div>
+					<div class="flex items-center gap-1.5">
+						<Button variant="outline" size="xs" onclick={() => (mobileRosterOpen = true)}>
+							<span>Roster ({roster.length})</span>
+						</Button>
+						<Button
+							variant="default"
+							size="xs"
+							disabled={roster.length === 0}
+							onclick={() => void handleLaunchTracker()}
+						>
+							<HugeiconsIcon icon={PlayIcon} strokeWidth={2} data-icon="inline-start" />
+							<span>Tracker</span>
+						</Button>
+					</div>
+				</div>
+
 				<div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
-					<!-- Roster Panel (Top on mobile, Right 5 cols on XL) -->
-					<div class="xl:order-2 xl:col-span-5">
+					<!-- Roster Panel (Desktop XL column) -->
+					<div class="hidden xl:order-2 xl:col-span-5 xl:block">
 						<EncounterRosterPanel
 							{encounterId}
 							{encounterName}
@@ -724,6 +768,11 @@
 							{levelFilter}
 							{sortBy}
 							{sortOrder}
+							bind:viewMode
+							onViewModeChange={(mode) => {
+								userSelectedViewMode = true;
+								viewMode = mode;
+							}}
 							{offset}
 							pageSize={PAGE_SIZE}
 							loading={loadingBestiary}
@@ -854,6 +903,41 @@
 		{/if}
 	</div>
 </main>
+
+<!-- Mobile Slide-Over Roster Sheet (< xl) -->
+<Sheet.Root bind:open={mobileRosterOpen}>
+	<Sheet.Content side="right" class="w-full overflow-y-auto p-6 sm:max-w-xl">
+		<Sheet.Header class="sr-only">
+			<Sheet.Title>{encounterName} Roster</Sheet.Title>
+			<Sheet.Description>Manage encounter monsters, title, and notes.</Sheet.Description>
+		</Sheet.Header>
+		<EncounterRosterPanel
+			{encounterId}
+			{encounterName}
+			{encounterSummary}
+			{roster}
+			{savedEncounters}
+			{difficulty}
+			saving={savingEncounter}
+			onNameChange={(v) => (encounterName = v)}
+			onSummaryChange={(v) => (encounterSummary = v)}
+			onUpdateMonsterCount={handleUpdateMonsterCount}
+			onUpdateMonsterCustomName={handleUpdateMonsterCustomName}
+			onInspectMonster={(m) => {
+				mobileRosterOpen = false;
+				handleInspectMonster(m);
+			}}
+			onSaveEncounter={() => void handleSaveEncounter()}
+			onNewEncounter={handleNewEncounter}
+			onDeleteEncounter={() => void handleDeleteEncounter()}
+			onLoadEncounter={(id) => void handleLoadEncounter(id)}
+			onLaunchTracker={() => {
+				mobileRosterOpen = false;
+				void handleLaunchTracker();
+			}}
+		/>
+	</Sheet.Content>
+</Sheet.Root>
 
 <!-- Mobile Slide-Over Statblock Sheet -->
 <Sheet.Root bind:open={mobileSheetOpen}>
