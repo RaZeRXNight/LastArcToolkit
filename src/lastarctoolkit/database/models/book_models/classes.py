@@ -17,10 +17,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .base import Base
+from ..base import Base
 from .books import Book
 
 if TYPE_CHECKING:
+    from ..web_models.characters import Character
     from .skills import Skill
     from .technicks import Technick
 
@@ -67,6 +68,9 @@ class BaseClass(Base):
     )
     technicks: Mapped[list[Technick]] = relationship(
         secondary="class_technicks", viewonly=True
+    )
+    characters: Mapped[list[Character]] = relationship(
+        back_populates="base_class"
     )
 
 

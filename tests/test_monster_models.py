@@ -3,9 +3,9 @@
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from lastarctoolkit.database.models import (
+from lastarctoolkit.database.models.base import Base
+from lastarctoolkit.database.models.book_models import (
     Ability,
-    Base,
     BaseClass,
     Behavior,
     Book,
@@ -29,6 +29,20 @@ from lastarctoolkit.database.models import (
     Skill,
     SkillAction,
     Technick,
+)
+from lastarctoolkit.database.models.web_models import (
+    AuthAccount,
+    AuthSession,
+    AuthVerification,
+    Campaign,
+    CampaignCharacter,
+    CampaignEncounter,
+    CampaignSource,
+    Character,
+    Encounter,
+    EncounterMonster,
+    EncounterState,
+    User,
 )
 
 
@@ -1133,4 +1147,169 @@ def test_postgres_engine_uses_queue_pool_configuration() -> None:
 
     sqlite_engine = _build_engine("sqlite://")
     assert isinstance(sqlite_engine.pool, StaticPool)
+
+
+def test_web_models_and_book_models_foreign_keys_round_trip() -> None:
+    """Web models (Auth, Character, Campaign, Encounter) link properly with book_models."""
+
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import event
+
+    engine = create_engine("sqlite://")
+
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_fks(dbapi_connection, _connection_record) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+    Base.metadata.create_all(engine)
+
+    now = datetime.now(UTC)
+    source = Book(name="Last Arc Core Rulebook")
+    race = Race(source=source, name="Hume")
+    base_class = BaseClass(source=source, name="Warrior")
+    goblin = Monster(source=source, name="Goblin Scout", challenge_rating="1/2")
+
+    gm_user = User(
+        name="GM Ramza",
+        email="ramza@ivalice.example",
+        email_verified=True,
+    )
+    player_user = User(
+        name="Agrias",
+        email="agrias@ivalice.example",
+        email_verified=True,
+    )
+    auth_account = AuthAccount(
+        user=gm_user,
+        account_id="ramza@ivalice.example",
+        provider_id="credential",
+        password="scrypt$salt$hash",
+    )
+    auth_session = AuthSession(
+        user=gm_user,
+        token="session-token-123",
+        expires_at=now + timedelta(days=7),
+    )
+    verification = AuthVerification(
+        identifier="ramza@ivalice.example",
+        value="verify-code-456",
+        expires_at=now + timedelta(hours=1),
+    )
+
+    character = Character(
+        user=player_user,
+        name="Agrias Oaks",
+        level=5,
+        race=race,
+        base_class=base_class,
+        max_hp=48,
+        max_mp=18,
+        init_bonus="+3",
+    )
+
+    campaign = Campaign(
+        creator=gm_user,
+        name="War of the Lions",
+        description="A tactical campaign across Ivalice.",
+        public=True,
+    )
+    campaign_source = CampaignSource(
+        campaign=campaign,
+        book=source,
+        enabled=True,
+    )
+    campaign_character = CampaignCharacter(
+        campaign=campaign,
+        character=character,
+        user=player_user,
+        active=True,
+    )
+
+    encounter = Encounter(
+        creator=gm_user,
+        name="Ambush at Dorter",
+        summary="Archers on the rooftops.",
+        player_count=4,
+        player_levels=[5, 5, 5, 5],
+    )
+    encounter_state = EncounterState(
+        encounter=encounter,
+        status="active",
+        round_number=2,
+        active_turn_index=1,
+        combatants=[
+            {
+                "instance_id": "goblin-1",
+                "type": "monster",
+                "name": "Goblin Scout #1",
+                "initiative": 14,
+                "hp_current": 10,
+                "hp_max": 12,
+                "mp_current": 0,
+                "mp_max": 0,
+            }
+        ],
+    )
+    encounter_monster = EncounterMonster(
+        encounter=encounter,
+        monster=goblin,
+        creator=gm_user,
+        count=3,
+    )
+    campaign_encounter = CampaignEncounter(
+        campaign=campaign,
+        encounter=encounter,
+    )
+
+    with Session(engine) as session:
+        session.add_all(
+            [
+                source,
+                gm_user,
+                player_user,
+                auth_account,
+                auth_session,
+                verification,
+                character,
+                campaign,
+                campaign_source,
+                campaign_character,
+                encounter,
+                encounter_state,
+                encounter_monster,
+                campaign_encounter,
+            ]
+        )
+        session.commit()
+
+        stored_campaign = session.scalar(
+            select(Campaign).where(Campaign.name == "War of the Lions")
+        )
+        assert stored_campaign is not None
+        assert stored_campaign.creator.email == "ramza@ivalice.example"
+        assert stored_campaign.public is True
+        assert [b.name for b in stored_campaign.sources] == [
+            "Last Arc Core Rulebook"
+        ]
+        assert stored_campaign.campaign_sources[0].enabled is True
+        assert [c.name for c in stored_campaign.characters] == ["Agrias Oaks"]
+        assert stored_campaign.campaign_characters[0].active is True
+        assert stored_campaign.campaign_characters[0].user_id == player_user.id
+        assert [e.name for e in stored_campaign.encounters] == [
+            "Ambush at Dorter"
+        ]
+
+        stored_encounter = stored_campaign.encounters[0]
+        assert stored_encounter.player_count == 4
+        assert stored_encounter.state is not None
+        assert stored_encounter.state.status == "active"
+        assert stored_encounter.state.round_number == 2
+        assert len(stored_encounter.encounter_monsters) == 1
+        assert stored_encounter.encounter_monsters[0].count == 3
+        assert stored_encounter.encounter_monsters[0].monster.name == "Goblin Scout"
+        assert stored_encounter.encounter_monsters[0].creator_id == gm_user.id
+
 

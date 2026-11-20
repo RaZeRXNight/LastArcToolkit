@@ -7,7 +7,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from lastarctoolkit.database.models import Book
+from lastarctoolkit.database.models.book_models import Book
 
 
 def get_book_by_id(session: Session, book_uuid: UUID) -> Book | None:

@@ -16,10 +16,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .base import Base
+from ..base import Base
 from .books import Book
 
 if TYPE_CHECKING:
+    from ..web_models.encounters import Encounter, EncounterMonster
     from .magick import Magick
     from .performances import Performance
     from .skills import MonsterSkill
@@ -116,6 +117,12 @@ class Monster(Base):
     )
     skill_links: Mapped[list[MonsterSkill]] = relationship(
         back_populates="monster", cascade="all, delete-orphan"
+    )
+    encounter_monsters: Mapped[list[EncounterMonster]] = relationship(
+        back_populates="monster", cascade="all, delete-orphan"
+    )
+    encounters: Mapped[list[Encounter]] = relationship(
+        secondary="encounter_monsters", viewonly=True
     )
 
 
