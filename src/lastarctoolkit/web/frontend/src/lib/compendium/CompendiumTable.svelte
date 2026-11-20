@@ -253,7 +253,10 @@
 								<Table.Cell
 									class="hidden text-xs whitespace-normal text-muted-foreground sm:table-cell"
 								>
-									{r.traits?.map((t) => t.name).join(', ') || '—'}
+									{r.traits
+										?.filter((t) => !/^(special senses|known languages?)$/i.test(t.name))
+										.map((t) => t.name)
+										.join(', ') || '—'}
 								</Table.Cell>
 							{:else if activeType === 'equipage'}
 								{@const eq = entry as EquipageEntry}
