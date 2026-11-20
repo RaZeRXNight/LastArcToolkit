@@ -20,13 +20,8 @@
 		Search01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import {
-		CATEGORY_ICONS,
-		COMPENDIUM_CATEGORIES,
-		isElementType,
-		type CategoryMeta,
-		type ElementType
-	} from './types.js';
+	import { CATEGORY_ICONS, COMPENDIUM_CATEGORIES } from '#lib/constants.js';
+	import { isElementType, type CategoryMeta, type ElementType } from './types.js';
 
 	interface ActiveFilterChip {
 		key: string;

@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import Enum
 
 DEFAULT_QUERY_LIMIT: int = 10
-MAX_QUERY_LIMIT: int = 20
+MAX_QUERY_LIMIT: int = 15
 MIN_QUERY_LIMIT: int = 1
 DEFAULT_QUERY_OFFSET: int = 0
 

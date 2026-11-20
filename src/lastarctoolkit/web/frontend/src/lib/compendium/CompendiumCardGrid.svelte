@@ -3,6 +3,7 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { DOT_FRAMES, LOADING_DOTS_INTERVAL_MS } from '#lib/constants.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		getEntryKey,
@@ -36,7 +37,6 @@
 		viewportRef?.scrollTo({ top: 0, left: 0 });
 	});
 
-	const DOT_FRAMES = ['.', '..', '...'] as const;
 	let dotStep = $state(0);
 	let loadingDots = $derived(DOT_FRAMES[dotStep]);
 
@@ -45,7 +45,7 @@
 		dotStep = 0;
 		const interval = setInterval(() => {
 			dotStep = (dotStep + 1) % DOT_FRAMES.length;
-		}, 400);
+		}, LOADING_DOTS_INTERVAL_MS);
 		return () => clearInterval(interval);
 	}
 </script>

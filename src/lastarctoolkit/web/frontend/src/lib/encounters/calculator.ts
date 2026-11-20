@@ -1,4 +1,13 @@
 import { authFetch } from '#lib/auth/client.svelte.js';
+import {
+	DEFAULT_INIT_DIE,
+	DIE_PATTERN,
+	INT_PATTERN,
+	MAX_INIT_DIE,
+	MIN_INIT_DIE,
+	PAGE_SIZE,
+	VALID_INIT_DICE
+} from '#lib/constants.js';
 import type {
 	BookSource,
 	BuilderMonsterEntry,
@@ -9,13 +18,7 @@ import type {
 	EncounterStateData
 } from './types.js';
 
-const INT_PATTERN = /[-+]?\d+/;
-const DIE_PATTERN = /d\s*(\d+)/i;
-
-export const VALID_INIT_DICE = [4, 6, 8, 10, 12] as const;
-export const MIN_INIT_DIE = 4;
-export const MAX_INIT_DIE = 12;
-export const DEFAULT_INIT_DIE = 8;
+export { DEFAULT_INIT_DIE, MAX_INIT_DIE, MIN_INIT_DIE, VALID_INIT_DICE };
 
 export function parseStatInt(
 	raw: string | number | null | undefined,
@@ -514,7 +517,7 @@ export async function fetchBuilderMonsters(
 	if (params.level?.trim()) search.set('level', params.level.trim());
 	if (params.sort_by) search.set('sort_by', params.sort_by);
 	if (params.sort_order) search.set('sort_order', params.sort_order);
-	search.set('limit', String(params.limit ?? 20));
+	search.set('limit', String(params.limit ?? PAGE_SIZE));
 	if (params.offset && params.offset > 0) search.set('offset', String(params.offset));
 
 	const res = await authFetch(`/v1/api/encounters/monsters?${search.toString()}`, { signal });

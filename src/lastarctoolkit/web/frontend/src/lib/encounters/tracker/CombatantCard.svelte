@@ -15,7 +15,8 @@
 		UserIcon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { COMMON_CONDITIONS, type BuilderMonsterEntry, type CombatantInstance } from '../types.js';
+	import { COMMON_CONDITIONS } from '#lib/constants.js';
+	import { type BuilderMonsterEntry, type CombatantInstance } from '../types.js';
 
 	interface Props {
 		combatant: CombatantInstance;

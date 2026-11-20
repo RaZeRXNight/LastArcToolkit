@@ -2,14 +2,13 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { authState } from '#lib/auth/client.svelte.js';
+	import { isElementType, type ElementType } from '#lib/compendium/types.js';
 	import {
 		CATEGORY_ICONS,
 		COMPENDIUM_CATEGORIES,
 		COMPENDIUM_DOMAINS,
-		DOMAIN_ICONS,
-		isElementType,
-		type ElementType
-	} from '#lib/compendium/types.js';
+		DOMAIN_ICONS
+	} from '#lib/constants.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as NavigationMenu from '#lib/components/ui/navigation-menu/index.js';

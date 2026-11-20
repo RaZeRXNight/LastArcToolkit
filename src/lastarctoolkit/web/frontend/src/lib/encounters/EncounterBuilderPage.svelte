@@ -45,6 +45,7 @@
 		updateEncounterStateApi,
 		type PartyCharacterCombatInput
 	} from './calculator.js';
+	import { PAGE_SIZE } from '#lib/constants.js';
 	import type {
 		BookSource,
 		BuilderMonsterEntry,
@@ -54,8 +55,6 @@
 		EncounterRecord,
 		EncounterStateData
 	} from './types.js';
-
-	const PAGE_SIZE = 20;
 
 	let activeTab = $state<'builder' | 'tracker'>('builder');
 

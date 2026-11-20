@@ -1,3 +1,5 @@
+import { TOKEN_STORAGE_KEY } from '#lib/constants.js';
+
 export interface AuthUser {
 	id: string;
 	name: string;
@@ -24,8 +26,6 @@ export interface AuthPayload {
 	session: AuthSessionData;
 	token: string;
 }
-
-const TOKEN_STORAGE_KEY = 'lastarc_session_token';
 
 function readStoredToken(): string | null {
 	if (typeof localStorage === 'undefined') return null;

@@ -21,17 +21,14 @@
 	import CompendiumDetail from './CompendiumDetail.svelte';
 	import CompendiumTable from './CompendiumTable.svelte';
 	import CompendiumToolbar from './CompendiumToolbar.svelte';
+	import { CATEGORY_MAP, COMPENDIUM_CATEGORIES, PAGE_SIZE } from '#lib/constants.js';
 	import {
-		CATEGORY_MAP,
-		COMPENDIUM_CATEGORIES,
 		fetchCompendium,
 		getEntryKey,
 		isElementType,
 		type CompendiumEntry,
 		type ElementType
 	} from './types.js';
-
-	const PAGE_SIZE = 20;
 
 	let activeType = $state<ElementType>('monsters');
 	let searchQuery = $state('');

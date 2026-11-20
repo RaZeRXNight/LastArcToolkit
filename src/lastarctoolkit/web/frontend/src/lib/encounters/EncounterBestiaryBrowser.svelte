@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { CATEGORY_MAP } from '#lib/compendium/types.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -11,6 +10,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
+	import { CATEGORY_MAP, DOT_FRAMES, LOADING_DOTS_INTERVAL_MS } from '#lib/constants.js';
 	import { resolve } from '$app/paths';
 	import {
 		ArrowDown01Icon,
@@ -94,7 +94,6 @@
 		viewportRef?.scrollTo({ top: 0, left: 0 });
 	});
 
-	const DOT_FRAMES = ['.', '..', '...'] as const;
 	let dotStep = $state(0);
 	let loadingDots = $derived(DOT_FRAMES[dotStep]);
 
@@ -103,7 +102,7 @@
 		dotStep = 0;
 		const interval = setInterval(() => {
 			dotStep = (dotStep + 1) % DOT_FRAMES.length;
-		}, 400);
+		}, LOADING_DOTS_INTERVAL_MS);
 		return () => clearInterval(interval);
 	}
 

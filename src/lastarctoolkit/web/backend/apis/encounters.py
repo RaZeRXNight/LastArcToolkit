@@ -35,6 +35,12 @@ from lastarctoolkit.database.query.monster import (
     get_monster_by_id,
     monster_to_dict,
 )
+from lastarctoolkit.shared.constants import (
+    DEFAULT_QUERY_LIMIT,
+    DEFAULT_QUERY_OFFSET,
+    MAX_QUERY_LIMIT,
+    MIN_QUERY_LIMIT,
+)
 from lastarctoolkit.shared.database_query import apply_query_options
 from lastarctoolkit.web.backend.apis.auth import DbSessionDep, OptionalUserDep
 
@@ -156,12 +162,16 @@ def query_encounter_monsters_endpoint(
     ] = "asc",
     limit: Annotated[
         int,
-        Query(description="Maximum number of monsters to return (1..20)."),
-    ] = 20,
+        Query(
+            description=(
+                f"Maximum number of monsters to return ({MIN_QUERY_LIMIT}..{MAX_QUERY_LIMIT})."
+            )
+        ),
+    ] = DEFAULT_QUERY_LIMIT,
     offset: Annotated[
         int,
         Query(description="Pagination offset."),
-    ] = 0,
+    ] = DEFAULT_QUERY_OFFSET,
 ) -> dict[str, Any]:
     """Query bestiary monsters with database ``id`` and ``source_id`` for the Encounter Builder."""
 

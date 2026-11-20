@@ -16,7 +16,8 @@
 		UserGroupIcon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { DIFFICULTY_META, type EncounterDifficulty } from './types.js';
+	import { DIFFICULTY_META } from '#lib/constants.js';
+	import { type EncounterDifficulty } from './types.js';
 
 	interface Props {
 		campaigns: CampaignRecord[];

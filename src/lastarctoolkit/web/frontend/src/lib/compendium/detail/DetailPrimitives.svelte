@@ -4,7 +4,8 @@
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { ArrowRight01Icon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { CATEGORY_MAP, type DCEffect, type ElementType } from '../types.js';
+	import { CATEGORY_MAP } from '#lib/constants.js';
+	import { type DCEffect, type ElementType } from '../types.js';
 
 	export function formatKeyLabel(rawKey: string): string {
 		return rawKey.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());

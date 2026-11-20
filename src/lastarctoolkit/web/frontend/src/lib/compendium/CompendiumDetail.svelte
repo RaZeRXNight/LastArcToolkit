@@ -14,8 +14,8 @@
 	import RaceDetail from './detail/RaceDetail.svelte';
 	import SkillDetail from './detail/SkillDetail.svelte';
 	import TechnickDetail from './detail/TechnickDetail.svelte';
+	import { CATEGORY_MAP } from '#lib/constants.js';
 	import {
-		CATEGORY_MAP,
 		type ClassEntry,
 		type CompendiumEntry,
 		type ElementType,

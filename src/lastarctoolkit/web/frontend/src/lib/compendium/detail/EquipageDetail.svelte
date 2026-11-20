@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { EQUIPAGE_RESERVED_KEYS } from '#lib/constants.js';
 	import type { ElementType, EquipageEntry } from '../types.js';
 	import { entityLink, formatKeyLabel, statPill } from './DetailPrimitives.svelte';
 
@@ -8,18 +9,6 @@
 	}
 
 	let { item, onNavigate }: Props = $props();
-
-	const EQUIPAGE_RESERVED_KEYS = new Set([
-		'name',
-		'category',
-		'cost',
-		'availability',
-		'description',
-		'crafting',
-		'cursed_item',
-		'bulk',
-		'magicks'
-	]);
 
 	let extraProps = $derived.by(() => {
 		const pairs: [string, string][] = [];

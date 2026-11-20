@@ -203,8 +203,8 @@ def test_query_schema_endpoint_lists_all_elements() -> None:
     assert response.status_code == 200
     payload = response.json()
     assert payload.get("pagination") == {
-        "default_limit": 10,
-        "max_limit": 20,
+        "default_limit": 5,
+        "max_limit": 10,
         "min_limit": 1,
         "default_offset": 0,
     }
@@ -335,16 +335,16 @@ def test_query_endpoint_validation_errors() -> None:
     assert "Invalid UUID for 'source_id'" in bad_uuid.json()["detail"]
 
     exceed_limit = client.get(
-        "/v1/api/query", params={"type": "monsters", "limit": "21"}
+        "/v1/api/query", params={"type": "monsters", "limit": "11"}
     )
     assert exceed_limit.status_code == 400
-    assert "limit must be between 1 and 20" in exceed_limit.json()["detail"]
+    assert "limit must be between 1 and 10" in exceed_limit.json()["detail"]
 
     zero_limit = client.get(
         "/v1/api/query", params={"type": "monsters", "limit": "0"}
     )
     assert zero_limit.status_code == 400
-    assert "limit must be between 1 and 20" in zero_limit.json()["detail"]
+    assert "limit must be between 1 and 10" in zero_limit.json()["detail"]
 
 
 def test_spa_serving_and_fallback(tmp_path: Path) -> None:
