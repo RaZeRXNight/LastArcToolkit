@@ -46,16 +46,20 @@ from lastarctoolkit.database.query import (
     get_user_characters,
     hash_password,
     initialize_encounter_state_from_roster,
+    join_combat,
     list_campaigns,
     list_encounters,
     parse_cr_value,
+    parse_init_die,
     parse_stat_int,
     parse_xp_value,
     remove_campaign_character,
     revoke_auth_session,
     revoke_user_sessions,
+    roll_all_initiatives,
     set_campaign_sources,
     set_encounter_monsters,
+    sort_combatants_by_initiative,
     update_campaign,
     update_character,
     update_encounter,
@@ -359,7 +363,7 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
                         "xp": "200",
                         "hp": "12",
                         "mp": "0",
-                        "init": "+2",
+                        "init": "d10",
                         "size": "Small",
                         "type": "humanoid",
                         "level": "1",
@@ -370,6 +374,9 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
                         "will": "+0",
                         "dr": "1/-",
                     },
+                    "statistics": {
+                        "attributes": {"str": "10", "agi": "14"},
+                    },
                 },
                 {
                     "name": "Owlbear",
@@ -378,7 +385,7 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
                         "xp": "1,200",
                         "hp": "52",
                         "mp": "10",
-                        "init": "+5",
+                        "init": "d6",
                         "size": "Large",
                         "type": "magical beast",
                         "level": "5",
@@ -387,6 +394,9 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
                         "ref": "+4",
                         "fort": "+8",
                         "will": "+3",
+                    },
+                    "statistics": {
+                        "attributes": {"str": "18", "agi": "12"},
                     },
                 },
             ]
@@ -405,6 +415,11 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
     assert parse_xp_value(None, "1/2") == 100
     assert parse_stat_int("+5") == 5
     assert parse_stat_int("52 (8d8+16)") == 52
+    assert parse_init_die("d6") == 6
+    assert parse_init_die("1d8.") == 8
+    assert parse_init_die("d10") == 10
+    assert parse_init_die("d12") == 12
+    assert parse_init_die("d20") == 12
 
     with get_session() as session:
         gm = create_user_with_password(
@@ -418,7 +433,8 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
                 "level": 3,
                 "max_hp": 36,
                 "max_mp": 12,
-                "init_bonus": "+4",
+                "init_bonus": "d8",
+                "data": {"agi": 16},
             },
         )
         campaign = create_campaign(session, gm, {"name": "Chapter 1"})
@@ -538,8 +554,52 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
         assert "Owlbear" in names
         assert "Goblin Scout #1" in names
         assert "Goblin Scout #3" in names
-        # Owlbear (+5 -> 15) should sort before Delita (+4 -> 14) and Goblins (+2 -> 12)
+        # Owlbear (d6 -> 3) is lowest so it acts before Delita (d8 -> 4) and Goblins (d10 -> 5)
         assert state.combatants[0]["name"] == "Owlbear"
+        assert state.combatants[0]["initiative"] == 3
+        assert state.combatants[0]["init_die"] == "d6"
+        assert state.combatants[1]["name"] == "Delita Heiral"
+        assert state.combatants[1]["initiative"] == 4
+        assert state.combatants[1]["init_die"] == "d8"
+        assert all(1 <= c["initiative"] <= 12 for c in state.combatants)
+
+        # Group initiative uses the creature with the largest initiative die (Goblin d10 -> 5)
+        group_state = initialize_encounter_state_from_roster(
+            session,
+            encounter,
+            include_campaign_characters=True,
+            roll_initiative=False,
+            group_initiative=True,
+        )
+        # Delita (d8 -> 4) acts before the monster group (largest die d10 -> 5);
+        # within the monster group (all init 5), Goblin Scout (Agi 14) acts before Owlbear (Agi 12)
+        assert group_state.combatants[0]["name"] == "Delita Heiral"
+        assert group_state.combatants[1]["name"] == "Goblin Scout #1"
+        assert group_state.combatants[-1]["name"] == "Owlbear"
+
+        # Joining combat rolls initiative die and marks active 1/encounter abilities as used
+        joined_combatants = join_combat(
+            group_state.combatants,
+            {
+                "instance_id": "ally-1",
+                "type": "character",
+                "name": "Olan Durai",
+                "init_die": "d4",
+                "agi": 15,
+                "active_encounter_abilities": ["Galaxy Stop"],
+            },
+            roll_initiative=False,
+        )
+        olan = next(c for c in joined_combatants if c["name"] == "Olan Durai")
+        assert olan["initiative"] == 2
+        assert olan["joined_mid_round"] is True
+        assert olan["used_encounter_abilities"] == ["Galaxy Stop"]
+        assert olan["active_encounter_abilities"] == []
+
+        # Rolled initiatives stay strictly within 1..12 (never 20+)
+        rolled = roll_all_initiatives(state.combatants)
+        assert all(1 <= c["initiative"] <= 12 for c in rolled)
+        assert len(sort_combatants_by_initiative(rolled)) == len(rolled)
 
         # Update combat state (advance round / turn)
         update_encounter_state(
@@ -568,6 +628,23 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
             detach_campaign_encounter(session, campaign, encounter.id) is True
         )
         assert list_encounters(session, campaign_id=campaign.campaign_id) == []
+
+        # Standalone encounter (no linked campaign) populates creator's characters + standalone party slots
+        standalone_state = initialize_encounter_state_from_roster(
+            session,
+            encounter,
+            include_campaign_characters=True,
+            roll_initiative=False,
+        )
+        standalone_char_names = [
+            c["name"]
+            for c in standalone_state.combatants
+            if c["type"] == "character"
+        ]
+        assert "Delita Heiral" in standalone_char_names
+        assert "Player 2" in standalone_char_names
+        assert len(standalone_char_names) == 4
+
         attach_campaign_encounter(session, campaign, encounter)
         assert len(
             list_encounters(session, campaign_id=campaign.campaign_id)

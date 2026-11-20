@@ -3,18 +3,59 @@ import {
 	advanceTurn,
 	applyCombatantDelta,
 	buildCombatantsFromRoster,
+	buildPartyCharacters,
 	createEmptyDifficulty,
+	formatInitDie,
+	parseInitDie,
 	parseStatInt,
 	rollAllInitiatives,
-	sortCombatantsByInitiative
+	sortCombatantsByInitiative,
+	syncCombatantsWithPartyAndRoster
 } from './calculator.js';
 
 describe('Encounter Tracker & Client Helpers', () => {
-	it('extracts integer values from stat strings', () => {
+	it('builds party characters for standalone parties and user characters', () => {
+		const standalone = buildPartyCharacters({
+			playerCount: 4,
+			playerLevels: [2, 3, 4, 5],
+			partyLevel: 2
+		});
+		expect(standalone).toHaveLength(4);
+		expect(standalone.map((c) => c.name)).toEqual(['Player 1', 'Player 2', 'Player 3', 'Player 4']);
+		expect(standalone.map((c) => c.level)).toEqual([2, 3, 4, 5]);
+		expect(standalone[0].init_bonus).toBe('d8');
+
+		const withUserChars = buildPartyCharacters({
+			playerCount: 3,
+			playerLevels: [4, 4, 4],
+			partyLevel: 4,
+			userCharacters: [
+				{ id: 'u-1', name: 'Ramza', level: 4, max_hp: 40, max_mp: 15, init_bonus: 'd6' }
+			]
+		});
+		expect(withUserChars).toHaveLength(3);
+		expect(withUserChars[0].name).toBe('Ramza');
+		expect(withUserChars[1].name).toBe('Player 2');
+		expect(withUserChars[2].name).toBe('Player 3');
+
+		const synced = syncCombatantsWithPartyAndRoster([], [], withUserChars);
+		expect(synced).toHaveLength(3);
+		expect(synced.some((c) => c.name === 'Ramza' && c.type === 'character')).toBe(true);
+	});
+
+	it('extracts integer values from stat strings and parses Last Arc initiative dice', () => {
 		expect(parseStatInt('+5', 0)).toBe(5);
 		expect(parseStatInt('-2', 0)).toBe(-2);
 		expect(parseStatInt('52 HP', 10)).toBe(52);
 		expect(parseStatInt(undefined, 12)).toBe(12);
+
+		expect(parseInitDie('d6')).toBe(6);
+		expect(parseInitDie('1d8.')).toBe(8);
+		expect(parseInitDie('d10')).toBe(10);
+		expect(parseInitDie('d12')).toBe(12);
+		expect(parseInitDie('Bards have an initiative of 1d6.')).toBe(6);
+		expect(parseInitDie('d20')).toBe(12);
+		expect(formatInitDie('1d10')).toBe('d10');
 	});
 
 	it('creates baseline empty difficulty state for a party', () => {
@@ -27,7 +68,7 @@ describe('Encounter Tracker & Client Helpers', () => {
 		expect(empty.difficulty).toBe('trivial');
 	});
 
-	it('builds numbered combatant instances and manages HP/MP/turn order', () => {
+	it('builds numbered combatant instances with lowest-is-fastest initiative and Agi tie-breaking', () => {
 		const combatants = buildCombatantsFromRoster(
 			[
 				{
@@ -37,26 +78,46 @@ describe('Encounter Tracker & Client Helpers', () => {
 						id: 1,
 						source_id: 'book-1',
 						name: 'Goblin Scout',
-						header: { cr: '1/2', hp: '12', mp: '4', init: '+3' },
-						defence: { ref: '+4', fort: '+1', will: '+0', dr: '0' }
+						header: { cr: '1/2', hp: '12', mp: '4', init: 'd10' },
+						defence: { ref: '+4', fort: '+1', will: '+0', dr: '0' },
+						statistics: { attributes: { agi: '14' } }
 					}
 				}
 			],
-			[{ id: 'char-1', name: 'Valen', level: 3, max_hp: 32, max_mp: 14, init_bonus: '+5' }],
+			[{ id: 'char-1', name: 'Valen', level: 3, max_hp: 32, max_mp: 14, init_bonus: '1d6.' }],
 			{ rollInitiative: false }
 		);
 
 		expect(combatants).toHaveLength(3);
+		// Valen has d6 (midpoint 3), Goblins have d10 (midpoint 5) -> lowest goes first
 		expect(combatants[0].name).toBe('Valen');
-		expect(combatants[0].initiative).toBe(15);
-		expect(combatants.map((c) => c.name)).toContain('Goblin Scout #1');
-		expect(combatants.map((c) => c.name)).toContain('Goblin Scout #2');
+		expect(combatants[0].init_die).toBe('d6');
+		expect(combatants[0].initiative).toBe(3);
+		expect(combatants[1].name).toBe('Goblin Scout #1');
+		expect(combatants[1].init_die).toBe('d10');
+		expect(combatants[1].initiative).toBe(5);
+		expect(combatants[1].agi).toBe(14);
+		expect(combatants[2].name).toBe('Goblin Scout #2');
 
-		const rerolled = rollAllInitiatives(combatants, () => 10);
-		expect(rerolled[0].initiative).toBe(15);
+		// When all roll 4 on their dice, higher Agi (Goblin Agi 14 vs Valen Agi 0) acts first
+		const rerolled = rollAllInitiatives(combatants, () => 4);
+		expect(rerolled.every((c) => c.initiative === 4)).toBe(true);
+		expect(rerolled[0].name).toBe('Goblin Scout #1');
+		expect(rerolled[1].name).toBe('Goblin Scout #2');
+		expect(rerolled[2].name).toBe('Valen');
 
 		const sorted = sortCombatantsByInitiative(rerolled);
-		expect(sorted[0].name).toBe('Valen');
+		expect(sorted[0].name).toBe('Goblin Scout #1');
+
+		// Group initiative uses the largest monster die in the group
+		const groupRerolled = rollAllInitiatives(combatants, (sides) => sides, {
+			groupInitiative: true
+		});
+		// Valen rolls max on d6 (6), Goblins roll max on d10 (10)
+		expect(groupRerolled[0].name).toBe('Valen');
+		expect(groupRerolled[0].initiative).toBe(6);
+		expect(groupRerolled[1].initiative).toBe(10);
+		expect(groupRerolled[2].initiative).toBe(10);
 
 		const damaged = applyCombatantDelta(combatants[1], { hpDelta: -15, mpDelta: -2 });
 		expect(damaged.hp_current).toBe(0);

@@ -17,24 +17,37 @@ from lastarctoolkit.database.models.web_models import (
     EncounterState,
     User,
 )
+from lastarctoolkit.database.query.character import get_user_characters
 from lastarctoolkit.database.query.monster import (
     get_monster_by_id,
     monster_to_dict,
 )
 from lastarctoolkit.shared.encounter_logic import (
     CR_XP_TABLE,
+    DEFAULT_INIT_DIE,
     ENCOUNTER_CR_DIVISOR,
     MAX_BALANCED_APL_DELTA,
     MAX_ENEMY_LEVEL_ABOVE_APL,
+    MAX_INIT_DIE,
     MIN_ENEMY_LEVEL_BELOW_APL,
+    MIN_INIT_DIE,
     STANDARD_PARTY_SIZE,
+    VALID_INIT_DICE,
     XP_PER_CR,
     build_combatant_instances,
     calculate_encounter_difficulty,
+    extract_agi_score,
+    extract_init_die,
+    format_init_die,
+    join_combat,
     parse_cr_value,
+    parse_init_die,
     parse_stat_int,
     parse_xp_value,
     resolve_uuid,
+    roll_all_initiatives,
+    roll_init_die,
+    sort_combatants_by_initiative,
 )
 
 _CR_XP_TABLE = CR_XP_TABLE
@@ -250,6 +263,7 @@ def initialize_encounter_state_from_roster(
     *,
     include_campaign_characters: bool = True,
     roll_initiative: bool = False,
+    group_initiative: bool = False,
 ) -> EncounterState:
     """Populate :class:`EncounterState` combatants from the encounter's monsters and campaign party."""
 
@@ -278,10 +292,34 @@ def initialize_encounter_state_from_roster(
                 seen_char_ids.add(cc.character.id)
                 active_characters.append(cc.character)
 
+        if not active_characters:
+            if target.creator_id is not None:
+                for user_char in get_user_characters(session, target.creator_id):
+                    if user_char.id in seen_char_ids:
+                        continue
+                    seen_char_ids.add(user_char.id)
+                    active_characters.append(user_char)
+
+            player_count = max(1, int(target.player_count or 4))
+            levels = list(target.player_levels or [])
+            for idx in range(len(active_characters), player_count):
+                lvl = levels[idx] if idx < len(levels) else (levels[-1] if levels else 1)
+                active_characters.append(
+                    {
+                        "id": f"player-{idx + 1}",
+                        "name": f"Player {idx + 1}",
+                        "level": max(1, int(lvl)),
+                        "max_hp": 24,
+                        "max_mp": 10,
+                        "init_bonus": f"d{DEFAULT_INIT_DIE}",
+                    }
+                )
+
     state.combatants = build_combatant_instances(
         target.encounter_monsters,
         active_characters,
         roll_initiative=roll_initiative,
+        group_initiative=group_initiative,
     )
     state.status = "active"
     state.round_number = 1
@@ -579,26 +617,39 @@ def encounter_to_dict(
 
 __all__ = [
     "CR_XP_TABLE",
+    "DEFAULT_INIT_DIE",
     "ENCOUNTER_CR_DIVISOR",
     "MAX_BALANCED_APL_DELTA",
     "MAX_ENEMY_LEVEL_ABOVE_APL",
+    "MAX_INIT_DIE",
     "MIN_ENEMY_LEVEL_BELOW_APL",
+    "MIN_INIT_DIE",
     "STANDARD_PARTY_SIZE",
+    "VALID_INIT_DICE",
     "XP_PER_CR",
+    "build_combatant_instances",
     "calculate_encounter_difficulty",
     "create_encounter",
     "delete_encounter",
     "encounter_monster_to_dict",
     "encounter_state_to_dict",
     "encounter_to_dict",
+    "extract_agi_score",
+    "extract_init_die",
+    "format_init_die",
     "get_encounter_by_id",
     "get_or_create_encounter_state",
     "initialize_encounter_state_from_roster",
+    "join_combat",
     "list_encounters",
     "parse_cr_value",
+    "parse_init_die",
     "parse_stat_int",
     "parse_xp_value",
+    "roll_all_initiatives",
+    "roll_init_die",
     "set_encounter_monsters",
+    "sort_combatants_by_initiative",
     "update_encounter",
     "update_encounter_state",
     "upsert_encounter_monster",

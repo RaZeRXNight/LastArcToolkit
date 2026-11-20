@@ -80,6 +80,7 @@ class EncounterStateStartRequest(BaseModel):
 
     include_campaign_characters: bool = True
     roll_initiative: bool = False
+    group_initiative: bool = False
 
 
 class EncounterStateUpdateRequest(BaseModel):
@@ -451,6 +452,7 @@ def start_encounter_state_endpoint(
         encounter,
         include_campaign_characters=opts.include_campaign_characters,
         roll_initiative=opts.roll_initiative,
+        group_initiative=opts.group_initiative,
     )
     session.commit()
     return encounter_state_to_dict(state)

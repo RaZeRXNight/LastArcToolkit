@@ -141,23 +141,41 @@
 			entries = response.results;
 
 			if (preferredItemName) {
-				const match = response.results.find(
+				let match = response.results.find(
 					(r) => r.name.toLowerCase() === preferredItemName.toLowerCase()
 				);
-				if (match) {
-					selectedKey = getEntryKey(activeType, match);
+				if (!match && !searchQuery.trim()) {
+					const fallbackResponse = await fetchCompendium(
+						{
+							type: activeType,
+							query: preferredItemName,
+							filters,
+							sort_by: sortBy,
+							sort_order: sortOrder,
+							limit: PAGE_SIZE,
+							offset: 0
+						},
+						controller.signal
+					);
+					match = fallbackResponse.results.find(
+						(r) => r.name.toLowerCase() === preferredItemName.toLowerCase()
+					);
+					if (match) {
+						searchQuery = preferredItemName;
+						entries = fallbackResponse.results;
+					}
+				}
+				selectedKey = match ? getEntryKey(activeType, match) : null;
+				if (match && typeof window !== 'undefined' && window.innerWidth < 1024) {
+					mobileSheetOpen = true;
 				}
 			} else if (selectedKey) {
 				const stillPresent = response.results.some(
 					(r) => getEntryKey(activeType, r) === selectedKey
 				);
-				if (!stillPresent && response.results.length > 0) {
-					selectedKey = getEntryKey(activeType, response.results[0]);
-				} else if (response.results.length === 0) {
+				if (!stillPresent) {
 					selectedKey = null;
 				}
-			} else if (response.results.length > 0) {
-				selectedKey = getEntryKey(activeType, response.results[0]);
 			}
 
 			syncUrlState(true);
@@ -286,6 +304,10 @@
 		filtersOpen = Object.keys(nextFilters).length > 0;
 
 		const initialItem = params.get('item');
+		if (!initialItem) {
+			selectedKey = null;
+			mobileSheetOpen = false;
+		}
 		void loadEntries(initialItem);
 	}
 

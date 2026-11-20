@@ -49,7 +49,14 @@ MAX_ENEMY_LEVEL_ABOVE_APL = 5.0
 MIN_ENEMY_LEVEL_BELOW_APL = 3.0
 XP_PER_CR = 200
 
+# Last Arc Initiative System Constants (lowest roll is fastest; d4 fastest .. d12 slowest)
+VALID_INIT_DICE: tuple[int, ...] = (4, 6, 8, 10, 12)
+MIN_INIT_DIE = 4
+MAX_INIT_DIE = 12
+DEFAULT_INIT_DIE = 8
+
 _INT_PATTERN = re.compile(r"[-+]?\d+")
+_DIE_PATTERN = re.compile(r"d\s*(\d+)", re.IGNORECASE)
 
 
 def resolve_uuid(value: UUID | str) -> UUID:
@@ -119,6 +126,294 @@ def parse_stat_int(raw: str | int | None, default: int = 0) -> int:
         return raw
     match = _INT_PATTERN.search(str(raw))
     return int(match.group(0)) if match else default
+
+
+def parse_init_die(
+    raw: str | int | None,
+    default: int = DEFAULT_INIT_DIE,
+) -> int:
+    """Parse a Last Arc initiative die (e.g. ``'d6'``, ``'1d8.'``, ``'d12'``) into die sides.
+
+    Last Arc uses a lowest-is-fastest initiative system where combatants roll
+    their initiative die (``d4`` through ``d12``). Values outside ``4..12`` are
+    clamped to :data:`MIN_INIT_DIE`..:data:`MAX_INIT_DIE`.
+    """
+
+    if raw is None:
+        return default
+    if isinstance(raw, int):
+        if raw <= 0:
+            return default
+        return min(MAX_INIT_DIE, max(MIN_INIT_DIE, raw))
+
+    text = str(raw).strip()
+    if not text:
+        return default
+
+    die_match = _DIE_PATTERN.search(text)
+    if die_match:
+        sides = int(die_match.group(1))
+        if sides <= 0:
+            return default
+        return min(MAX_INIT_DIE, max(MIN_INIT_DIE, sides))
+
+    if text.startswith(("+", "-")):
+        return default
+
+    int_match = _INT_PATTERN.search(text)
+    if int_match:
+        val = int(int_match.group(0))
+        if val > 0:
+            return min(MAX_INIT_DIE, max(MIN_INIT_DIE, val))
+
+    return default
+
+
+def format_init_die(
+    raw: str | int | None,
+    default: int = DEFAULT_INIT_DIE,
+) -> str:
+    """Return canonical ``'d<N>'`` notation for an initiative die value."""
+
+    return f"d{parse_init_die(raw, default=default)}"
+
+
+def roll_init_die(
+    raw: str | int | None,
+    *,
+    roll_initiative: bool = True,
+    rng: Any = None,
+) -> int:
+    """Roll a Last Arc initiative die (`1..sides`), or return its passive midpoint (`sides // 2`)."""
+
+    sides = parse_init_die(raw)
+    if roll_initiative:
+        roller = getattr(rng, "randint", random.randint)
+        return int(roller(1, sides))
+    return max(1, sides // 2)
+
+
+def extract_agi_score(entity: Any, default: int = 0) -> int:
+    """Extract the Agility (`agi`) score from a :class:`Monster`, :class:`Character`, or dict."""
+
+    if entity is None:
+        return default
+
+    def _lookup_agi_in_dict(mapping: Any) -> Any:
+        if not isinstance(mapping, dict):
+            return None
+        for k, v in mapping.items():
+            if str(k).strip().casefold() in {"agi", "agility"} and v is not None:
+                return v
+        return None
+
+    if isinstance(entity, dict):
+        direct = _lookup_agi_in_dict(entity)
+        if direct is not None:
+            return parse_stat_int(direct, default=default)
+        from_attrs = _lookup_agi_in_dict(entity.get("attributes"))
+        if from_attrs is not None:
+            return parse_stat_int(from_attrs, default=default)
+        stats = entity.get("statistics")
+        if isinstance(stats, dict):
+            from_stats = _lookup_agi_in_dict(stats.get("attributes"))
+            if from_stats is not None:
+                return parse_stat_int(from_stats, default=default)
+        extra_data = entity.get("data")
+        if isinstance(extra_data, dict):
+            from_data = _lookup_agi_in_dict(extra_data) or _lookup_agi_in_dict(
+                extra_data.get("attributes")
+            )
+            if from_data is not None:
+                return parse_stat_int(from_data, default=default)
+        return default
+
+    direct_attr = getattr(entity, "agi", None)
+    if direct_attr is not None:
+        return parse_stat_int(direct_attr, default=default)
+
+    attrs = getattr(entity, "attributes", None)
+    from_attrs = _lookup_agi_in_dict(attrs)
+    if from_attrs is not None:
+        return parse_stat_int(from_attrs, default=default)
+
+    extra_data = getattr(entity, "data", None)
+    if isinstance(extra_data, dict):
+        from_data = _lookup_agi_in_dict(extra_data) or _lookup_agi_in_dict(
+            extra_data.get("attributes")
+        )
+        if from_data is not None:
+            return parse_stat_int(from_data, default=default)
+
+    return default
+
+
+def extract_init_die(entity: Any, default: int = DEFAULT_INIT_DIE) -> int:
+    """Extract the initiative die sides from a :class:`Monster`, :class:`Character`, or dict.
+
+    Maps directly to ``Monster.initiative`` (DB column ``init``) and
+    ``Character.init_bonus`` / ``Character.base_class.initiative``.
+    """
+
+    if entity is None:
+        return default
+
+    if isinstance(entity, dict):
+        header = entity.get("header")
+        header_dict = header if isinstance(header, dict) else {}
+        extra_data = entity.get("data")
+        data_dict = extra_data if isinstance(extra_data, dict) else {}
+        candidates = (
+            entity.get("init_die"),
+            entity.get("init"),
+            header_dict.get("init"),
+            entity.get("init_bonus"),
+            entity.get("class_initiative"),
+            data_dict.get("init_die"),
+            data_dict.get("init"),
+            data_dict.get("initiative"),
+            entity.get("initiative")
+            if isinstance(entity.get("initiative"), str)
+            else None,
+            header_dict.get("initiative"),
+        )
+    else:
+        base_class = getattr(entity, "base_class", None)
+        class_init = (
+            getattr(base_class, "initiative", None)
+            if base_class is not None
+            else None
+        )
+        extra_data = getattr(entity, "data", None)
+        data_dict = extra_data if isinstance(extra_data, dict) else {}
+        candidates = (
+            getattr(entity, "init_die", None),
+            getattr(entity, "initiative", None),
+            getattr(entity, "init", None),
+            getattr(entity, "init_bonus", None),
+            class_init,
+            data_dict.get("init_die"),
+            data_dict.get("init"),
+            data_dict.get("initiative"),
+        )
+
+    for candidate in candidates:
+        if candidate is None:
+            continue
+        parsed = parse_init_die(candidate, default=-1)
+        if parsed > 0:
+            return parsed
+
+    return default
+
+
+def sort_combatants_by_initiative(
+    combatants: Iterable[dict[str, Any]],
+    *,
+    coin_flip: bool = False,
+    rng: Any = None,
+) -> list[dict[str, Any]]:
+    """Sort combatants in Last Arc turn order:
+
+    1. Lowest ``initiative`` result acts first (ascending).
+    2. On a tie, the combatant with the higher ``agi`` score acts first (descending).
+    3. If still tied, flip a coin when *coin_flip* is ``True``, or fall back to name order.
+    """
+
+    coin_fn = getattr(rng, "random", random.random)
+    items = list(combatants)
+    items.sort(
+        key=lambda c: (
+            int(c.get("initiative", DEFAULT_INIT_DIE)),
+            -int(c.get("agi", extract_agi_score(c, default=0))),
+            float(coin_fn()) if coin_flip else 0.0,
+            str(c.get("name", "")),
+        )
+    )
+    return items
+
+
+def roll_all_initiatives(
+    combatants: Iterable[dict[str, Any]],
+    *,
+    group_initiative: bool = False,
+    rng: Any = None,
+) -> list[dict[str, Any]]:
+    """Re-roll initiative for all *combatants* using their ``init_die`` and sort in ascending order."""
+
+    items = [dict(c) for c in combatants]
+    group_monster_roll: int | None = None
+
+    if group_initiative:
+        monster_dice = [
+            extract_init_die(c)
+            for c in items
+            if c.get("type") == "monster" and not c.get("is_defeated", False)
+        ]
+        if monster_dice:
+            largest_die = max(monster_dice)
+            group_monster_roll = roll_init_die(
+                largest_die, roll_initiative=True, rng=rng
+            )
+
+    for item in items:
+        die_sides = extract_init_die(item)
+        item["init_die"] = f"d{die_sides}"
+        if group_initiative and item.get("type") == "monster" and group_monster_roll is not None:
+            item["initiative"] = group_monster_roll
+        else:
+            item["initiative"] = roll_init_die(
+                die_sides, roll_initiative=True, rng=rng
+            )
+
+    return sort_combatants_by_initiative(items, coin_flip=True, rng=rng)
+
+
+def join_combat(
+    combatants: Sequence[dict[str, Any]],
+    new_combatant: dict[str, Any],
+    *,
+    roll_initiative: bool = True,
+    rng: Any = None,
+) -> list[dict[str, Any]]:
+    """Add *new_combatant* to an ongoing encounter according to Last Arc Joining Combat rules.
+
+    When a character or creature enters an ongoing encounter, they roll their
+    initiative die and act on their initiative result after the combatant with
+    the highest initiative result has ended their turn. Joining combat with a
+    1/encounter ability active treats the ability as used for that encounter.
+    """
+
+    entrant = dict(new_combatant)
+    die_sides = extract_init_die(entrant)
+    agi_score = extract_agi_score(entrant)
+    entrant["init_die"] = f"d{die_sides}"
+    entrant["agi"] = agi_score
+
+    if roll_initiative or entrant.get("initiative") is None:
+        entrant["initiative"] = roll_init_die(
+            die_sides, roll_initiative=roll_initiative, rng=rng
+        )
+    else:
+        entrant["initiative"] = max(1, int(entrant["initiative"]))
+
+    active_abilities = list(entrant.get("active_encounter_abilities") or [])
+    if active_abilities:
+        used_abilities = list(entrant.get("used_encounter_abilities") or [])
+        for ability in active_abilities:
+            if ability not in used_abilities:
+                used_abilities.append(ability)
+        entrant["used_encounter_abilities"] = used_abilities
+        entrant["active_encounter_abilities"] = []
+
+    if combatants:
+        entrant["joined_mid_round"] = True
+
+    return sort_combatants_by_initiative(
+        [*combatants, entrant],
+        coin_flip=roll_initiative,
+        rng=rng,
+    )
 
 
 def _extract_monster_fields(
@@ -312,33 +607,54 @@ def build_combatant_instances(
     characters: Iterable[Any] = (),
     *,
     roll_initiative: bool = False,
+    group_initiative: bool = False,
+    rng: Any = None,
 ) -> list[dict[str, Any]]:
-    """
-    Build initiative-sorted combatant dictionaries from campaign characters and
-    encounter monsters.
+    """Build initiative-sorted combatant dictionaries from campaign characters and encounter monsters.
+
+    Follows Last Arc initiative rules:
+    - Each player rolls their class/character initiative die (``d4``..``d12``).
+    - GM monsters roll their ``init`` attribute die individually, or as a group
+      using the creature with the largest initiative die when *group_initiative*
+      is ``True``.
+    - Combatants act in ascending order (lowest roll goes first, highest last).
+    - Ties are broken by higher ``agi`` score, then a coin flip.
     """
 
     combatants: list[dict[str, Any]] = []
 
     for char in characters:
-        init_mod = parse_stat_int(getattr(char, "init_bonus", None), default=0)
-        init_val = (
-            random.randint(1, 20) +
-            init_mod if roll_initiative else 10 + init_mod
+        if isinstance(char, dict):
+            char_id = char.get("id", "unknown")
+            char_name = char.get("name", "Player")
+            char_level = char.get("level", 1)
+            raw_hp = char.get("max_hp")
+            raw_mp = char.get("max_mp")
+        else:
+            char_id = getattr(char, "id", "unknown")
+            char_name = getattr(char, "name", "Player")
+            char_level = getattr(char, "level", 1)
+            raw_hp = getattr(char, "max_hp", None)
+            raw_mp = getattr(char, "max_mp", None)
+
+        die_sides = extract_init_die(char)
+        agi_score = extract_agi_score(char)
+        init_val = roll_init_die(
+            die_sides, roll_initiative=roll_initiative, rng=rng
         )
-        raw_hp = getattr(char, "max_hp", None)
-        raw_mp = getattr(char, "max_mp", None)
         hp_max = raw_hp if raw_hp is not None else 24
         mp_max = raw_mp if raw_mp is not None else 10
         combatants.append(
             {
-                "instance_id": f"character-{char.id}",
+                "instance_id": f"character-{char_id}",
                 "type": "character",
-                "ref_id": str(char.id),
-                "name": char.name,
-                "level": char.level,
+                "ref_id": str(char_id),
+                "name": char_name,
+                "level": char_level,
                 "initiative": init_val,
-                "init_modifier": init_mod,
+                "init_die": f"d{die_sides}",
+                "init_modifier": 0,
+                "agi": agi_score,
                 "hp_current": hp_max,
                 "hp_max": hp_max,
                 "mp_current": mp_max,
@@ -349,66 +665,130 @@ def build_combatant_instances(
             }
         )
 
+    resolved_monsters: list[tuple[Any, Any, int, int]] = []
     for em in encounter_monsters:
-        monster = getattr(em, "monster", None)
-        count = int(getattr(em, "count", 0) or 0)
+        if isinstance(em, dict):
+            monster = em.get("monster") or em
+            count = int(em.get("count", 1) or 0)
+        else:
+            monster = getattr(em, "monster", None)
+            count = int(getattr(em, "count", 0) or 0)
         if monster is None or count <= 0:
             continue
-        base_name = getattr(em, "custom_name", None) or monster.name
-        hp_max = max(1, parse_stat_int(monster.hit_points, default=10))
-        mp_max = max(0, parse_stat_int(monster.magic_points, default=0))
-        init_mod = parse_stat_int(monster.initiative, default=0)
+        die_sides = extract_init_die(monster)
+        resolved_monsters.append((em, monster, count, die_sides))
+
+    group_monster_init: int | None = None
+    if group_initiative and resolved_monsters:
+        largest_monster_die = max(item[3] for item in resolved_monsters)
+        group_monster_init = roll_init_die(
+            largest_monster_die, roll_initiative=roll_initiative, rng=rng
+        )
+
+    for em, monster, count, die_sides in resolved_monsters:
+        if isinstance(em, dict):
+            custom_name = em.get("custom_name")
+            em_notes = em.get("notes") or ""
+        else:
+            custom_name = getattr(em, "custom_name", None)
+            em_notes = getattr(em, "notes", None) or ""
+
+        if isinstance(monster, dict):
+            header = monster.get("header") or {}
+            defence = monster.get("defence") or {}
+            monster_id = monster.get("id", monster.get("monster_id", "unknown"))
+            monster_name = str(monster.get("name", "Unknown"))
+            monster_cr = monster.get("cr", header.get("cr"))
+            monster_level = monster.get("level", header.get("level"))
+            raw_hp = monster.get("hp", header.get("hp"))
+            raw_mp = monster.get("mp", header.get("mp"))
+            def_ref = monster.get("ref", defence.get("ref"))
+            def_fort = monster.get("fort", defence.get("fort"))
+            def_will = monster.get("will", defence.get("will"))
+            def_dr = monster.get("dr", defence.get("dr"))
+        else:
+            monster_id = monster.id
+            monster_name = monster.name
+            monster_cr = monster.challenge_rating
+            monster_level = monster.level
+            raw_hp = monster.hit_points
+            raw_mp = monster.magic_points
+            def_ref = monster.reflex
+            def_fort = monster.fortitude
+            def_will = monster.will
+            def_dr = monster.damage_reduction
+
+        base_name = custom_name or monster_name
+        hp_max = max(1, parse_stat_int(raw_hp, default=10))
+        mp_max = max(0, parse_stat_int(raw_mp, default=0))
+        agi_score = extract_agi_score(monster)
 
         for idx in range(1, count + 1):
             display_name = f"{base_name} #{idx}" if count > 1 else base_name
             init_val = (
-                random.randint(1, 20) +
-                init_mod if roll_initiative else 10 + init_mod
+                group_monster_init
+                if group_monster_init is not None
+                else roll_init_die(
+                    die_sides, roll_initiative=roll_initiative, rng=rng
+                )
             )
             combatants.append(
                 {
-                    "instance_id": f"monster-{monster.id}-{idx}",
+                    "instance_id": f"monster-{monster_id}-{idx}",
                     "type": "monster",
-                    "ref_id": monster.id,
+                    "ref_id": monster_id,
                     "name": display_name,
-                    "cr": monster.challenge_rating,
+                    "cr": monster_cr,
+                    "level": monster_level,
                     "initiative": init_val,
-                    "init_modifier": init_mod,
+                    "init_die": f"d{die_sides}",
+                    "init_modifier": 0,
+                    "agi": agi_score,
                     "hp_current": hp_max,
                     "hp_max": hp_max,
                     "mp_current": mp_max,
                     "mp_max": mp_max,
                     "defences": {
-                        "ref": monster.reflex,
-                        "fort": monster.fortitude,
-                        "will": monster.will,
-                        "dr": monster.damage_reduction,
+                        "ref": def_ref,
+                        "fort": def_fort,
+                        "will": def_will,
+                        "dr": def_dr,
                     },
                     "conditions": [],
-                    "notes": getattr(em, "notes", None) or "",
+                    "notes": em_notes,
                     "is_defeated": False,
                 }
             )
 
-    combatants.sort(
-        key=lambda c: (int(c.get("initiative", 0)), str(c.get("name", ""))),
-        reverse=True,
+    return sort_combatants_by_initiative(
+        combatants, coin_flip=roll_initiative, rng=rng
     )
-    return combatants
 
 
 __all__ = [
     "CR_XP_TABLE",
+    "DEFAULT_INIT_DIE",
     "ENCOUNTER_CR_DIVISOR",
     "MAX_BALANCED_APL_DELTA",
     "MAX_ENEMY_LEVEL_ABOVE_APL",
+    "MAX_INIT_DIE",
     "MIN_ENEMY_LEVEL_BELOW_APL",
+    "MIN_INIT_DIE",
     "STANDARD_PARTY_SIZE",
+    "VALID_INIT_DICE",
     "XP_PER_CR",
     "build_combatant_instances",
     "calculate_encounter_difficulty",
+    "extract_agi_score",
+    "extract_init_die",
+    "format_init_die",
+    "join_combat",
     "parse_cr_value",
+    "parse_init_die",
     "parse_stat_int",
     "parse_xp_value",
     "resolve_uuid",
+    "roll_all_initiatives",
+    "roll_init_die",
+    "sort_combatants_by_initiative",
 ]

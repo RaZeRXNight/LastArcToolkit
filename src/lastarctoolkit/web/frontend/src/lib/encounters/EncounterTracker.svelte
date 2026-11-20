@@ -44,7 +44,6 @@
 		}) => void;
 		onSortByInitiative: () => void;
 		onSaveState: () => void;
-		onInspectMonster: (monster: BuilderMonsterEntry) => void;
 	}
 
 	let {
@@ -60,14 +59,13 @@
 		onRemoveCombatant,
 		onAddCustomCombatant,
 		onSortByInitiative,
-		onSaveState,
-		onInspectMonster
+		onSaveState
 	}: Props = $props();
 
 	let showAddCustom = $state(false);
 	let customName = $state('');
 	let customType = $state<'monster' | 'character' | 'custom'>('character');
-	let customInit = $state('12');
+	let customInit = $state('6');
 	let customHp = $state('24');
 	let customMp = $state('10');
 
@@ -80,7 +78,7 @@
 		onAddCustomCombatant({
 			name: clean,
 			type: customType,
-			initiative: Number.parseInt(customInit, 10) || 10,
+			initiative: Math.max(1, Number.parseInt(customInit, 10) || 6),
 			hp_max: Math.max(1, Number.parseInt(customHp, 10) || 20),
 			mp_max: Math.max(0, Number.parseInt(customMp, 10) || 0)
 		});
@@ -300,7 +298,6 @@
 					{onUpdateCombatant}
 					{onRemoveCombatant}
 					{onSortByInitiative}
-					{onInspectMonster}
 				/>
 			{/each}
 		</div>

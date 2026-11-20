@@ -68,7 +68,9 @@ export interface CombatantInstance {
 	cr?: string | null;
 	level?: number | string | null;
 	initiative: number;
+	init_die?: string;
 	init_modifier: number;
+	agi?: number;
 	hp_current: number;
 	hp_max: number;
 	mp_current: number;

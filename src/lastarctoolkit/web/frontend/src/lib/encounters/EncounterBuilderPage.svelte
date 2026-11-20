@@ -1,15 +1,16 @@
 <script lang="ts">
-	import { fetchCampaigns, type CampaignRecord } from '#lib/campaigns/types.js';
-	import CompendiumDetail from '#lib/compendium/CompendiumDetail.svelte';
-	import type { ElementType } from '#lib/compendium/types.js';
+	import {
+		fetchCampaigns,
+		fetchUserCharacters,
+		type CampaignRecord,
+		type CharacterRecord
+	} from '#lib/campaigns/types.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
-	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
-	import { cn } from '#lib/utils.js';
-	import { afterNavigate, goto, replaceState } from '$app/navigation';
+	import { afterNavigate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import {
@@ -27,6 +28,7 @@
 	import {
 		advanceTurn,
 		buildCombatantsFromRoster,
+		buildPartyCharacters,
 		calculateEncounterApi,
 		createEmptyDifficulty,
 		createEncounterApi,
@@ -38,8 +40,10 @@
 		rollAllInitiatives,
 		sortCombatantsByInitiative,
 		startEncounterStateApi,
+		syncCombatantsWithPartyAndRoster,
 		updateEncounterApi,
-		updateEncounterStateApi
+		updateEncounterStateApi,
+		type PartyCharacterCombatInput
 	} from './calculator.js';
 	import type {
 		BookSource,
@@ -66,21 +70,25 @@
 	let customLevelsMode = $state(false);
 	let roster = $state<EncounterMonsterItem[]>([]);
 
-	// Combat Tracker State
-	let stateData = $state<EncounterStateData>({
-		status: 'building',
-		round_number: 1,
-		active_turn_index: 0,
-		combatants: [],
-		log: []
-	});
-
-	// Bestiary Catalog State
+	// Bestiary Catalog & Party Sources State
 	let monsters = $state.raw<BuilderMonsterEntry[]>([]);
 	let monsterCache = $state<Record<number, BuilderMonsterEntry>>({});
 	let books = $state.raw<BookSource[]>([]);
 	let campaigns = $state.raw<CampaignRecord[]>([]);
+	let userCharacters = $state.raw<CharacterRecord[]>([]);
 	let savedEncounters = $state.raw<EncounterRecord[]>([]);
+
+	// Combat Tracker State (seeded with default Standalone Party characters)
+	let stateData = $state<EncounterStateData>({
+		status: 'building',
+		round_number: 1,
+		active_turn_index: 0,
+		combatants: buildCombatantsFromRoster(
+			[],
+			buildPartyCharacters({ playerCount: 4, playerLevels: [1, 1, 1, 1], partyLevel: 1 })
+		),
+		log: []
+	});
 
 	let selectedSourceId = $state('');
 	let searchQuery = $state('');
@@ -104,13 +112,69 @@
 	let errorMessage = $state<string | null>(null);
 	let statusMessage = $state<string | null>(null);
 
-	// Statblock Inspector & Mobile Roster Drawer
-	let inspectedMonster = $state.raw<BuilderMonsterEntry | null>(null);
-	let mobileSheetOpen = $state(false);
+	// Mobile Roster Drawer
 	let mobileRosterOpen = $state(false);
 
 	let difficulty = $state.raw<EncounterDifficulty>(createEmptyDifficulty(4, [1, 1, 1, 1]));
 	let calcController: AbortController | null = null;
+
+	let activeCampaign = $derived(
+		campaigns.find((c) => c.campaign_id === selectedCampaignId) ?? null
+	);
+
+	function getPartyCharacters(): PartyCharacterCombatInput[] {
+		const campaignCharacters: PartyCharacterCombatInput[] =
+			activeCampaign?.characters
+				.filter((cc) => cc.active && cc.character)
+				.map((cc) => ({
+					id: cc.character!.id,
+					name: cc.character!.name,
+					level: cc.character!.level,
+					max_hp: cc.character!.max_hp,
+					max_mp: cc.character!.max_mp,
+					init_bonus: cc.character!.init_bonus
+				})) ?? [];
+
+		const ownCharacters: PartyCharacterCombatInput[] = userCharacters.map((c) => ({
+			id: c.id,
+			name: c.name,
+			level: c.level,
+			max_hp: c.max_hp,
+			max_mp: c.max_mp,
+			init_bonus: c.init_bonus
+		}));
+
+		return buildPartyCharacters({
+			playerCount,
+			playerLevels,
+			partyLevel,
+			campaignCharacters,
+			userCharacters: ownCharacters
+		});
+	}
+
+	function syncTrackerCombatants(
+		options: { rollInitiative?: boolean; preserveExisting?: boolean } = {}
+	) {
+		const nextCombatants = syncCombatantsWithPartyAndRoster(
+			stateData.combatants,
+			roster,
+			getPartyCharacters(),
+			{
+				rollInitiative: options.rollInitiative ?? false,
+				preserveExisting: options.preserveExisting ?? true
+			}
+		);
+		const clampedTurn = Math.max(
+			0,
+			Math.min(stateData.active_turn_index, Math.max(0, nextCombatants.length - 1))
+		);
+		stateData = {
+			...stateData,
+			combatants: nextCombatants,
+			active_turn_index: clampedTurn
+		};
+	}
 
 	async function refreshDifficulty() {
 		calcController?.abort();
@@ -133,10 +197,6 @@
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 		}
 	}
-
-	let activeCampaign = $derived(
-		campaigns.find((c) => c.campaign_id === selectedCampaignId) ?? null
-	);
 
 	let abortController: AbortController | null = null;
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -186,9 +246,6 @@
 				nextCache[m.id] = m;
 			}
 			monsterCache = nextCache;
-			if (!inspectedMonster && res.results.length > 0) {
-				inspectedMonster = res.results[0];
-			}
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			errorMessage = err instanceof Error ? err.message : 'Failed to load bestiary.';
@@ -251,11 +308,21 @@
 		}
 
 		if (record.state) {
+			const incomingCombatants = [...(record.state.combatants ?? [])];
+			const hasCharacters = incomingCombatants.some((c) => c.type === 'character');
+			const resolvedCombatants = hasCharacters
+				? incomingCombatants
+				: syncCombatantsWithPartyAndRoster(incomingCombatants, nextRoster, getPartyCharacters(), {
+						rollInitiative: false,
+						preserveExisting: true
+					});
 			stateData = {
 				...record.state,
-				combatants: [...(record.state.combatants ?? [])],
+				combatants: resolvedCombatants,
 				log: [...(record.state.log ?? [])]
 			};
+		} else {
+			syncTrackerCombatants({ preserveExisting: true });
 		}
 		syncUrl();
 	}
@@ -273,8 +340,17 @@
 				partyLevel = activeChars[0].level;
 				customLevelsMode = activeChars.some((c) => c.level !== activeChars[0].level);
 			}
+		} else if (userCharacters.length > 0) {
+			playerCount = Math.max(playerCount, userCharacters.length);
+			playerLevels = Array.from(
+				{ length: playerCount },
+				(_, idx) => userCharacters[idx]?.level ?? partyLevel
+			);
+			partyLevel = playerLevels[0] ?? 1;
+			customLevelsMode = playerLevels.some((l) => l !== playerLevels[0]);
 		}
 		offset = 0;
+		syncTrackerCombatants({ preserveExisting: true });
 		syncUrl();
 		void refreshDifficulty();
 		await Promise.all([loadBestiary(), refreshSavedEncounters()]);
@@ -294,6 +370,7 @@
 		} else {
 			playerLevels = playerLevels.slice(0, count);
 		}
+		syncTrackerCombatants({ preserveExisting: true });
 		void refreshDifficulty();
 	}
 
@@ -301,6 +378,7 @@
 		const level = Math.max(1, Math.min(25, nextLevel));
 		partyLevel = level;
 		playerLevels = Array.from({ length: playerCount }, () => level);
+		syncTrackerCombatants({ preserveExisting: true });
 		void refreshDifficulty();
 	}
 
@@ -310,6 +388,7 @@
 		next[index] = level;
 		playerLevels = next;
 		partyLevel = Math.round(next.reduce((a, b) => a + b, 0) / next.length);
+		syncTrackerCombatants({ preserveExisting: true });
 		void refreshDifficulty();
 	}
 
@@ -327,6 +406,7 @@
 				monster
 			});
 		}
+		syncTrackerCombatants({ preserveExisting: true });
 		void refreshDifficulty();
 	}
 
@@ -337,6 +417,7 @@
 			const item = roster.find((r) => r.monster_id === monsterId);
 			if (item) item.count = nextCount;
 		}
+		syncTrackerCombatants({ preserveExisting: true });
 		void refreshDifficulty();
 	}
 
@@ -344,13 +425,7 @@
 		const item = roster.find((r) => r.monster_id === monsterId);
 		if (item) {
 			item.custom_name = customName;
-		}
-	}
-
-	function handleInspectMonster(monster: BuilderMonsterEntry) {
-		inspectedMonster = monster;
-		if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-			mobileSheetOpen = true;
+			syncTrackerCombatants({ preserveExisting: true });
 		}
 	}
 
@@ -409,7 +484,7 @@
 			status: 'building',
 			round_number: 1,
 			active_turn_index: 0,
-			combatants: [],
+			combatants: buildCombatantsFromRoster([], getPartyCharacters(), { rollInitiative: false }),
 			log: []
 		};
 		statusMessage = null;
@@ -442,19 +517,7 @@
 	}
 
 	function populateLocalTracker(rollInit: boolean) {
-		const activeChars =
-			activeCampaign?.characters
-				.filter((cc) => cc.active && cc.character)
-				.map((cc) => ({
-					id: cc.character!.id,
-					name: cc.character!.name,
-					level: cc.character!.level,
-					max_hp: cc.character!.max_hp,
-					max_mp: cc.character!.max_mp,
-					init_bonus: cc.character!.init_bonus
-				})) ?? [];
-
-		const combatants = buildCombatantsFromRoster(roster, activeChars, {
+		const combatants = buildCombatantsFromRoster(roster, getPartyCharacters(), {
 			rollInitiative: rollInit
 		});
 		stateData = {
@@ -475,7 +538,18 @@
 						include_campaign_characters: true,
 						roll_initiative: true
 					});
-					stateData = startedState;
+					const hasChars = startedState.combatants.some((c) => c.type === 'character');
+					stateData = hasChars
+						? startedState
+						: {
+								...startedState,
+								combatants: syncCombatantsWithPartyAndRoster(
+									startedState.combatants,
+									roster,
+									getPartyCharacters(),
+									{ rollInitiative: true, preserveExisting: false }
+								)
+							};
 				} catch {
 					populateLocalTracker(true);
 				}
@@ -528,12 +602,15 @@
 		hp_max: number;
 		mp_max: number;
 	}) {
+		const activeId = stateData.combatants[stateData.active_turn_index]?.instance_id;
 		const instance: CombatantInstance = {
 			instance_id: `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
 			type: custom.type,
 			name: custom.name,
 			initiative: custom.initiative,
+			init_die: 'd8',
 			init_modifier: 0,
+			agi: 0,
 			hp_current: custom.hp_max,
 			hp_max: custom.hp_max,
 			mp_current: custom.mp_max,
@@ -542,10 +619,18 @@
 			notes: '',
 			is_defeated: false
 		};
+		const sorted = sortCombatantsByInitiative([...stateData.combatants, instance]);
+		const nextTurnIdx = activeId
+			? Math.max(
+					0,
+					sorted.findIndex((c) => c.instance_id === activeId)
+				)
+			: stateData.active_turn_index;
 		stateData = {
 			...stateData,
 			status: 'active',
-			combatants: sortCombatantsByInitiative([...stateData.combatants, instance])
+			combatants: sorted,
+			active_turn_index: nextTurnIdx
 		};
 	}
 
@@ -560,9 +645,14 @@
 			activeTab = 'tracker';
 		}
 
-		const [loadedBooks, loadedCampaigns] = await Promise.all([fetchBooks(), fetchCampaigns(true)]);
+		const [loadedBooks, loadedCampaigns, loadedUserCharacters] = await Promise.all([
+			fetchBooks(),
+			fetchCampaigns(true),
+			fetchUserCharacters()
+		]);
 		books = loadedBooks;
 		campaigns = loadedCampaigns;
+		userCharacters = loadedUserCharacters;
 
 		if (urlCampaignId) {
 			selectedCampaignId = urlCampaignId;
@@ -578,6 +668,19 @@
 					customLevelsMode = activeChars.some((c) => c.level !== activeChars[0].level);
 				}
 			}
+		} else if (!urlEncounterId && loadedUserCharacters.length > 0) {
+			playerCount = Math.max(playerCount, loadedUserCharacters.length);
+			playerLevels = Array.from(
+				{ length: playerCount },
+				(_, idx) => loadedUserCharacters[idx]?.level ?? partyLevel
+			);
+			partyLevel = playerLevels[0] ?? 1;
+			customLevelsMode = playerLevels.some((l) => l !== playerLevels[0]);
+		}
+
+		if (!urlEncounterId) {
+			syncTrackerCombatants({ preserveExisting: false });
+			void refreshDifficulty();
 		}
 
 		await Promise.all([
@@ -689,217 +792,192 @@
 			customLevelsMode = enabled;
 			if (!enabled) {
 				playerLevels = Array.from({ length: playerCount }, () => partyLevel);
+				syncTrackerCombatants({ preserveExisting: true });
 				void refreshDifficulty();
 			}
 		}}
 	/>
 
-	<!-- Main Workspace + Sticky Statblock Inspector -->
-	<div
-		class={cn(
-			'grid grid-cols-1 items-start gap-6',
-			inspectedMonster && 'lg:grid-cols-[minmax(0,1fr)_26rem] xl:grid-cols-[minmax(0,1fr)_30rem]'
-		)}
-	>
-		<!-- Left / Primary Workspace -->
-		<div class="flex min-w-0 flex-col gap-6">
-			{#if activeTab === 'builder'}
-				<!-- Mobile Quick Roster Bar (< xl) -->
-				<div
-					class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 xl:hidden"
-				>
-					<div class="flex items-center gap-2">
-						<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4 text-primary" />
-						<span class="text-sm font-bold">{encounterName}</span>
-						<Badge variant="secondary">{difficulty.total_monsters} foes</Badge>
-					</div>
-					<div class="flex items-center gap-1.5">
-						<Button variant="outline" size="xs" onclick={() => (mobileRosterOpen = true)}>
-							<span>Roster ({roster.length})</span>
-						</Button>
-						<Button
-							variant="default"
-							size="xs"
-							disabled={roster.length === 0}
-							onclick={() => void handleLaunchTracker()}
-						>
-							<HugeiconsIcon icon={PlayIcon} strokeWidth={2} data-icon="inline-start" />
-							<span>Tracker</span>
-						</Button>
-					</div>
-				</div>
-
-				<div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
-					<!-- Roster Panel (Desktop XL column) -->
-					<div class="hidden xl:order-2 xl:col-span-5 xl:block">
-						<EncounterRosterPanel
-							{encounterId}
-							{encounterName}
-							{encounterSummary}
-							{roster}
-							{savedEncounters}
-							{difficulty}
-							saving={savingEncounter}
-							onNameChange={(v) => (encounterName = v)}
-							onSummaryChange={(v) => (encounterSummary = v)}
-							onUpdateMonsterCount={handleUpdateMonsterCount}
-							onUpdateMonsterCustomName={handleUpdateMonsterCustomName}
-							onInspectMonster={handleInspectMonster}
-							onSaveEncounter={() => void handleSaveEncounter()}
-							onNewEncounter={handleNewEncounter}
-							onDeleteEncounter={() => void handleDeleteEncounter()}
-							onLoadEncounter={(id) => void handleLoadEncounter(id)}
-							onLaunchTracker={() => void handleLaunchTracker()}
-						/>
-					</div>
-
-					<!-- Bestiary Browser (Left 7 cols on XL) -->
-					<div class="xl:order-1 xl:col-span-7">
-						<EncounterBestiaryBrowser
-							{monsters}
-							{roster}
-							{books}
-							{selectedCampaignId}
-							{selectedSourceId}
-							{searchQuery}
-							{crFilter}
-							{typeFilter}
-							{sizeFilter}
-							{levelFilter}
-							{sortBy}
-							{sortOrder}
-							bind:viewMode
-							onViewModeChange={(mode) => {
-								userSelectedViewMode = true;
-								viewMode = mode;
-							}}
-							{offset}
-							pageSize={PAGE_SIZE}
-							loading={loadingBestiary}
-							inspectedMonsterId={inspectedMonster?.id ?? null}
-							onSearchChange={(val) => {
-								searchQuery = val;
-								scheduleBestiaryLoad();
-							}}
-							onSourceChange={(val) => {
-								selectedSourceId = val;
-								offset = 0;
-								void loadBestiary();
-							}}
-							onFilterChange={(key, val) => {
-								if (key === 'cr') crFilter = val;
-								else if (key === 'monster_type') typeFilter = val;
-								else if (key === 'size') sizeFilter = val;
-								else if (key === 'level') levelFilter = val;
-								offset = 0;
-								void loadBestiary();
-							}}
-							onSortChange={(field) => {
-								sortBy = field;
-								offset = 0;
-								void loadBestiary();
-							}}
-							onToggleSortOrder={() => {
-								sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
-								offset = 0;
-								void loadBestiary();
-							}}
-							onPageChange={(nextOffset) => {
-								offset = nextOffset;
-								void loadBestiary();
-							}}
-							onResetFilters={() => {
-								searchQuery = '';
-								crFilter = '';
-								typeFilter = '';
-								sizeFilter = '';
-								levelFilter = '';
-								selectedSourceId = '';
-								offset = 0;
-								void loadBestiary();
-							}}
-							onAddMonster={handleAddMonster}
-							onInspectMonster={handleInspectMonster}
-						/>
-					</div>
-				</div>
-			{:else}
-				<EncounterTracker
-					{encounterName}
-					{stateData}
-					monsterLookup={monsterCache}
-					{savingState}
-					onPrevTurn={() => {
-						const next = advanceTurn(stateData, -1);
-						stateData = { ...stateData, ...next };
-					}}
-					onNextTurn={() => {
-						const next = advanceTurn(stateData, 1);
-						stateData = { ...stateData, ...next };
-					}}
-					onRollAllInitiatives={() => {
-						stateData = {
-							...stateData,
-							combatants: rollAllInitiatives(stateData.combatants),
-							active_turn_index: 0
-						};
-					}}
-					onRebuildFromRoster={(rollInit) => {
-						if (encounterId) {
-							void startEncounterStateApi(encounterId, {
-								include_campaign_characters: true,
-								roll_initiative: rollInit
-							}).then((res) => {
-								stateData = res;
-							});
-						} else {
-							populateLocalTracker(rollInit);
-						}
-					}}
-					onUpdateCombatant={handleUpdateCombatant}
-					onRemoveCombatant={handleRemoveCombatant}
-					onAddCustomCombatant={handleAddCustomCombatant}
-					onSortByInitiative={() => {
-						stateData = {
-							...stateData,
-							combatants: sortCombatantsByInitiative(stateData.combatants)
-						};
-					}}
-					onSaveState={() => {
-						if (encounterId) {
-							void persistStateIfSaved();
-						} else {
-							void handleSaveEncounter();
-						}
-					}}
-					onInspectMonster={handleInspectMonster}
-				/>
-			{/if}
-		</div>
-
-		<!-- Right Column: Sticky Monster Statblock Reader (Desktop) -->
-		{#if inspectedMonster}
-			<aside
-				aria-label="Inspected Creature Statblock"
-				class="sticky top-20 hidden min-w-0 lg:block"
+	<!-- Main Workspace -->
+	<div class="flex min-w-0 flex-col gap-6">
+		{#if activeTab === 'builder'}
+			<!-- Mobile Quick Roster Bar (< xl) -->
+			<div
+				class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 xl:hidden"
 			>
-				<Card.Root class="overflow-hidden p-5">
-					<CompendiumDetail
-						type="monsters"
-						entry={inspectedMonster}
-						onNavigate={(targetType: ElementType, name: string) => {
-							void goto(
-								resolve(
-									`/compendium?type=${encodeURIComponent(targetType)}&item=${encodeURIComponent(name)}`
-								)
-							);
-						}}
-						onClose={() => {
-							inspectedMonster = null;
-						}}
+				<div class="flex items-center gap-2">
+					<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4 text-primary" />
+					<span class="text-sm font-bold">{encounterName}</span>
+					<Badge variant="secondary">{difficulty.total_monsters} foes</Badge>
+				</div>
+				<div class="flex items-center gap-1.5">
+					<Button variant="outline" size="xs" onclick={() => (mobileRosterOpen = true)}>
+						<span>Roster ({roster.length})</span>
+					</Button>
+					<Button
+						variant="default"
+						size="xs"
+						disabled={roster.length === 0}
+						onclick={() => void handleLaunchTracker()}
+					>
+						<HugeiconsIcon icon={PlayIcon} strokeWidth={2} data-icon="inline-start" />
+						<span>Tracker</span>
+					</Button>
+				</div>
+			</div>
+
+			<div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+				<!-- Roster Panel (Desktop XL column) -->
+				<div class="hidden xl:order-2 xl:col-span-5 xl:block">
+					<EncounterRosterPanel
+						{encounterId}
+						{encounterName}
+						{encounterSummary}
+						{roster}
+						{savedEncounters}
+						{difficulty}
+						saving={savingEncounter}
+						onNameChange={(v) => (encounterName = v)}
+						onSummaryChange={(v) => (encounterSummary = v)}
+						onUpdateMonsterCount={handleUpdateMonsterCount}
+						onUpdateMonsterCustomName={handleUpdateMonsterCustomName}
+						onSaveEncounter={() => void handleSaveEncounter()}
+						onNewEncounter={handleNewEncounter}
+						onDeleteEncounter={() => void handleDeleteEncounter()}
+						onLoadEncounter={(id) => void handleLoadEncounter(id)}
+						onLaunchTracker={() => void handleLaunchTracker()}
 					/>
-				</Card.Root>
-			</aside>
+				</div>
+
+				<!-- Bestiary Browser (Left 7 cols on XL) -->
+				<div class="xl:order-1 xl:col-span-7">
+					<EncounterBestiaryBrowser
+						{monsters}
+						{roster}
+						{books}
+						{selectedCampaignId}
+						{selectedSourceId}
+						{searchQuery}
+						{crFilter}
+						{typeFilter}
+						{sizeFilter}
+						{levelFilter}
+						{sortBy}
+						{sortOrder}
+						bind:viewMode
+						onViewModeChange={(mode) => {
+							userSelectedViewMode = true;
+							viewMode = mode;
+						}}
+						{offset}
+						pageSize={PAGE_SIZE}
+						loading={loadingBestiary}
+						onSearchChange={(val) => {
+							searchQuery = val;
+							scheduleBestiaryLoad();
+						}}
+						onSourceChange={(val) => {
+							selectedSourceId = val;
+							offset = 0;
+							void loadBestiary();
+						}}
+						onFilterChange={(key, val) => {
+							if (key === 'cr') crFilter = val;
+							else if (key === 'monster_type') typeFilter = val;
+							else if (key === 'size') sizeFilter = val;
+							else if (key === 'level') levelFilter = val;
+							offset = 0;
+							void loadBestiary();
+						}}
+						onSortChange={(field) => {
+							sortBy = field;
+							offset = 0;
+							void loadBestiary();
+						}}
+						onToggleSortOrder={() => {
+							sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
+							offset = 0;
+							void loadBestiary();
+						}}
+						onPageChange={(nextOffset) => {
+							offset = nextOffset;
+							void loadBestiary();
+						}}
+						onResetFilters={() => {
+							searchQuery = '';
+							crFilter = '';
+							typeFilter = '';
+							sizeFilter = '';
+							levelFilter = '';
+							selectedSourceId = '';
+							offset = 0;
+							void loadBestiary();
+						}}
+						onAddMonster={handleAddMonster}
+					/>
+				</div>
+			</div>
+		{:else}
+			<EncounterTracker
+				{encounterName}
+				{stateData}
+				monsterLookup={monsterCache}
+				{savingState}
+				onPrevTurn={() => {
+					const next = advanceTurn(stateData, -1);
+					stateData = { ...stateData, ...next };
+				}}
+				onNextTurn={() => {
+					const next = advanceTurn(stateData, 1);
+					stateData = { ...stateData, ...next };
+				}}
+				onRollAllInitiatives={() => {
+					stateData = {
+						...stateData,
+						combatants: rollAllInitiatives(stateData.combatants),
+						active_turn_index: 0
+					};
+				}}
+				onRebuildFromRoster={(rollInit) => {
+					if (encounterId) {
+						void startEncounterStateApi(encounterId, {
+							include_campaign_characters: true,
+							roll_initiative: rollInit
+						}).then((res) => {
+							const hasChars = res.combatants.some((c) => c.type === 'character');
+							stateData = hasChars
+								? res
+								: {
+										...res,
+										combatants: syncCombatantsWithPartyAndRoster(
+											res.combatants,
+											roster,
+											getPartyCharacters(),
+											{ rollInitiative: rollInit, preserveExisting: false }
+										)
+									};
+						});
+					} else {
+						populateLocalTracker(rollInit);
+					}
+				}}
+				onUpdateCombatant={handleUpdateCombatant}
+				onRemoveCombatant={handleRemoveCombatant}
+				onAddCustomCombatant={handleAddCustomCombatant}
+				onSortByInitiative={() => {
+					stateData = {
+						...stateData,
+						combatants: sortCombatantsByInitiative(stateData.combatants)
+					};
+				}}
+				onSaveState={() => {
+					if (encounterId) {
+						void persistStateIfSaved();
+					} else {
+						void handleSaveEncounter();
+					}
+				}}
+			/>
 		{/if}
 	</div>
 </main>
@@ -923,10 +1001,6 @@
 			onSummaryChange={(v) => (encounterSummary = v)}
 			onUpdateMonsterCount={handleUpdateMonsterCount}
 			onUpdateMonsterCustomName={handleUpdateMonsterCustomName}
-			onInspectMonster={(m) => {
-				mobileRosterOpen = false;
-				handleInspectMonster(m);
-			}}
 			onSaveEncounter={() => void handleSaveEncounter()}
 			onNewEncounter={handleNewEncounter}
 			onDeleteEncounter={() => void handleDeleteEncounter()}
@@ -936,32 +1010,5 @@
 				void handleLaunchTracker();
 			}}
 		/>
-	</Sheet.Content>
-</Sheet.Root>
-
-<!-- Mobile Slide-Over Statblock Sheet -->
-<Sheet.Root bind:open={mobileSheetOpen}>
-	<Sheet.Content side="right" class="w-full overflow-hidden p-6 sm:max-w-xl">
-		<Sheet.Header class="sr-only">
-			<Sheet.Title>{inspectedMonster?.name ?? 'Monster Statblock'}</Sheet.Title>
-			<Sheet.Description>
-				Full statblock for {inspectedMonster?.name ?? 'the selected creature'}.
-			</Sheet.Description>
-		</Sheet.Header>
-		{#if inspectedMonster}
-			<CompendiumDetail
-				type="monsters"
-				entry={inspectedMonster}
-				class="h-[calc(100dvh-3rem)] max-h-none"
-				onNavigate={(targetType: ElementType, name: string) => {
-					mobileSheetOpen = false;
-					void goto(
-						resolve(
-							`/compendium?type=${encodeURIComponent(targetType)}&item=${encodeURIComponent(name)}`
-						)
-					);
-				}}
-			/>
-		{/if}
 	</Sheet.Content>
 </Sheet.Root>

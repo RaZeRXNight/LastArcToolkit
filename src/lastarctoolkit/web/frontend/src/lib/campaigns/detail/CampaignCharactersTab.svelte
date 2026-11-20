@@ -42,7 +42,7 @@
 	let newCharLevel = $state('1');
 	let newCharHp = $state('24');
 	let newCharMp = $state('10');
-	let newCharInit = $state('+2');
+	let newCharInit = $state('d8');
 
 	function submitNewCharacter(e: SubmitEvent) {
 		e.preventDefault();
@@ -53,7 +53,7 @@
 			level: Math.max(1, Number.parseInt(newCharLevel, 10) || 1),
 			max_hp: Math.max(1, Number.parseInt(newCharHp, 10) || 24),
 			max_mp: Math.max(0, Number.parseInt(newCharMp, 10) || 10),
-			init_bonus: newCharInit.trim() || '+0'
+			init_bonus: newCharInit.trim() || 'd8'
 		});
 		newCharName = '';
 	}
@@ -91,7 +91,7 @@
 							</Badge>
 						</div>
 						<span class="font-mono text-xs text-muted-foreground">
-							HP {ch?.max_hp ?? 24} • MP {ch?.max_mp ?? 10} • Init {ch?.init_bonus ?? '+0'}
+							HP {ch?.max_hp ?? 24} • MP {ch?.max_mp ?? 10} • Init {ch?.init_bonus ?? 'd8'}
 						</span>
 					</div>
 
@@ -204,11 +204,11 @@
 					<Input id="new-char-mp" type="number" min="0" class="font-mono" bind:value={newCharMp} />
 				</Field.Field>
 				<Field.Field>
-					<Field.FieldLabel for="new-char-init">Init Mod</Field.FieldLabel>
+					<Field.FieldLabel for="new-char-init">Init Die</Field.FieldLabel>
 					<Input
 						id="new-char-init"
 						type="text"
-						placeholder="+2"
+						placeholder="d8"
 						class="font-mono"
 						bind:value={newCharInit}
 					/>

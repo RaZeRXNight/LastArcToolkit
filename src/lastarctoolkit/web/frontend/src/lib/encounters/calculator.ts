@@ -10,6 +10,12 @@ import type {
 } from './types.js';
 
 const INT_PATTERN = /[-+]?\d+/;
+const DIE_PATTERN = /d\s*(\d+)/i;
+
+export const VALID_INIT_DICE = [4, 6, 8, 10, 12] as const;
+export const MIN_INIT_DIE = 4;
+export const MAX_INIT_DIE = 12;
+export const DEFAULT_INIT_DIE = 8;
 
 export function parseStatInt(
 	raw: string | number | null | undefined,
@@ -19,6 +25,70 @@ export function parseStatInt(
 	if (typeof raw === 'number' && Number.isFinite(raw)) return Math.trunc(raw);
 	const match = INT_PATTERN.exec(String(raw));
 	return match ? Number.parseInt(match[0], 10) : defaultValue;
+}
+
+export function parseInitDie(
+	raw: string | number | null | undefined,
+	defaultValue: number = DEFAULT_INIT_DIE
+): number {
+	if (raw === null || raw === undefined) return defaultValue;
+	if (typeof raw === 'number' && Number.isFinite(raw)) {
+		const trunc = Math.trunc(raw);
+		return trunc > 0 ? Math.min(MAX_INIT_DIE, Math.max(MIN_INIT_DIE, trunc)) : defaultValue;
+	}
+	const text = String(raw).trim();
+	if (!text) return defaultValue;
+
+	const dieMatch = DIE_PATTERN.exec(text);
+	if (dieMatch) {
+		const sides = Number.parseInt(dieMatch[1], 10);
+		return sides > 0 ? Math.min(MAX_INIT_DIE, Math.max(MIN_INIT_DIE, sides)) : defaultValue;
+	}
+
+	if (text.startsWith('+') || text.startsWith('-')) return defaultValue;
+
+	const intMatch = INT_PATTERN.exec(text);
+	if (intMatch) {
+		const val = Number.parseInt(intMatch[0], 10);
+		if (val > 0) return Math.min(MAX_INIT_DIE, Math.max(MIN_INIT_DIE, val));
+	}
+
+	return defaultValue;
+}
+
+export function formatInitDie(
+	raw: string | number | null | undefined,
+	defaultValue: number = DEFAULT_INIT_DIE
+): string {
+	return `d${parseInitDie(raw, defaultValue)}`;
+}
+
+export function rollInitDie(
+	raw: string | number | null | undefined,
+	options: { rollInitiative?: boolean; rollFn?: (sides: number) => number } = {}
+): number {
+	const sides = parseInitDie(raw);
+	if (options.rollInitiative ?? true) {
+		if (options.rollFn) {
+			return Math.min(sides, Math.max(1, Math.trunc(options.rollFn(sides))));
+		}
+		return Math.floor(Math.random() * sides) + 1;
+	}
+	return Math.max(1, Math.floor(sides / 2));
+}
+
+export function extractAgiScore(
+	attributes: Record<string, string | number> | null | undefined,
+	defaultValue: number = 0
+): number {
+	if (!attributes) return defaultValue;
+	for (const [key, val] of Object.entries(attributes)) {
+		const clean = key.trim().toLowerCase();
+		if ((clean === 'agi' || clean === 'agility') && val !== null && val !== undefined) {
+			return parseStatInt(val, defaultValue);
+		}
+	}
+	return defaultValue;
 }
 
 export function createEmptyDifficulty(
@@ -81,27 +151,122 @@ export interface PartyCharacterCombatInput {
 	max_hp?: number | null;
 	max_mp?: number | null;
 	init_bonus?: string | null;
+	init_die?: string | null;
+	agi?: number | null;
 }
 
-export function sortCombatantsByInitiative(combatants: CombatantInstance[]): CombatantInstance[] {
+export function buildPartyCharacters(params: {
+	playerCount: number;
+	playerLevels: number[];
+	partyLevel?: number;
+	campaignCharacters?: PartyCharacterCombatInput[];
+	userCharacters?: PartyCharacterCombatInput[];
+}): PartyCharacterCombatInput[] {
+	const count = Math.max(1, Math.trunc(params.playerCount || 4));
+	const campaignChars = params.campaignCharacters ?? [];
+	const userChars = params.userCharacters ?? [];
+
+	const combined = [...campaignChars, ...userChars];
+	const result: PartyCharacterCombatInput[] = [];
+	const seenIds = new Set<string>();
+
+	for (const char of combined) {
+		if (seenIds.has(char.id)) continue;
+		seenIds.add(char.id);
+		result.push(char);
+	}
+
+	for (let idx = result.length; idx < count; idx += 1) {
+		const level = params.playerLevels[idx] ?? params.partyLevel ?? 1;
+		const id = `player-${idx + 1}`;
+		if (seenIds.has(id)) continue;
+		seenIds.add(id);
+		result.push({
+			id,
+			name: `Player ${idx + 1}`,
+			level: Math.max(1, Math.trunc(level)),
+			max_hp: 24,
+			max_mp: 10,
+			init_bonus: `d${DEFAULT_INIT_DIE}`
+		});
+	}
+
+	return result;
+}
+
+export function sortCombatantsByInitiative(
+	combatants: CombatantInstance[],
+	options: { coinFlip?: boolean } = {}
+): CombatantInstance[] {
 	return [...combatants].sort((a, b) => {
-		const initDiff = (b.initiative || 0) - (a.initiative || 0);
+		const initDiff = (a.initiative ?? DEFAULT_INIT_DIE) - (b.initiative ?? DEFAULT_INIT_DIE);
 		if (initDiff !== 0) return initDiff;
-		return b.name.localeCompare(a.name);
+		const agiDiff = (b.agi ?? 0) - (a.agi ?? 0);
+		if (agiDiff !== 0) return agiDiff;
+		if (options.coinFlip) {
+			return Math.random() < 0.5 ? -1 : 1;
+		}
+		return a.name.localeCompare(b.name);
 	});
+}
+
+export function syncCombatantsWithPartyAndRoster(
+	existingCombatants: CombatantInstance[],
+	roster: EncounterMonsterItem[],
+	partyCharacters: PartyCharacterCombatInput[],
+	options: { rollInitiative?: boolean; groupInitiative?: boolean; preserveExisting?: boolean } = {}
+): CombatantInstance[] {
+	const fresh = buildCombatantsFromRoster(roster, partyCharacters, {
+		rollInitiative: options.rollInitiative ?? false,
+		groupInitiative: options.groupInitiative ?? false
+	});
+	if (!options.preserveExisting || existingCombatants.length === 0) {
+		return fresh;
+	}
+
+	const existingById = new Map(existingCombatants.map((c) => [c.instance_id, c]));
+	const freshIds = new Set(fresh.map((c) => c.instance_id));
+
+	const merged = fresh.map((item) => {
+		const prev = existingById.get(item.instance_id);
+		if (!prev) return item;
+		return {
+			...item,
+			initiative: options.rollInitiative ? item.initiative : prev.initiative,
+			hp_current: Math.min(item.hp_max, prev.hp_current),
+			mp_current: Math.min(item.mp_max, prev.mp_current),
+			conditions: [...prev.conditions],
+			notes: prev.notes || item.notes,
+			is_defeated: prev.is_defeated
+		};
+	});
+
+	const customCombatants = existingCombatants.filter(
+		(c) => c.type === 'custom' && !freshIds.has(c.instance_id)
+	);
+
+	return sortCombatantsByInitiative([...merged, ...customCombatants]);
 }
 
 export function buildCombatantsFromRoster(
 	roster: EncounterMonsterItem[],
 	partyCharacters: PartyCharacterCombatInput[] = [],
-	options: { rollInitiative?: boolean; rollFn?: () => number } = {}
+	options: {
+		rollInitiative?: boolean;
+		groupInitiative?: boolean;
+		rollFn?: (sides: number) => number;
+	} = {}
 ): CombatantInstance[] {
-	const rollD20 = options.rollFn ?? (() => Math.floor(Math.random() * 20) + 1);
+	const rollInitiative = options.rollInitiative ?? false;
 	const combatants: CombatantInstance[] = [];
 
 	for (const char of partyCharacters) {
-		const initMod = parseStatInt(char.init_bonus, 0);
-		const initVal = options.rollInitiative ? rollD20() + initMod : 10 + initMod;
+		const dieSides = parseInitDie(char.init_die ?? char.init_bonus, DEFAULT_INIT_DIE);
+		const initVal = rollInitDie(dieSides, {
+			rollInitiative,
+			rollFn: options.rollFn
+		});
+		const agiScore = char.agi ?? 0;
 		const hpMax = char.max_hp && char.max_hp > 0 ? char.max_hp : 24;
 		const mpMax = char.max_mp !== null && char.max_mp !== undefined ? Math.max(0, char.max_mp) : 10;
 
@@ -112,7 +277,9 @@ export function buildCombatantsFromRoster(
 			name: char.name,
 			level: char.level,
 			initiative: initVal,
-			init_modifier: initMod,
+			init_die: `d${dieSides}`,
+			init_modifier: 0,
+			agi: agiScore,
 			hp_current: hpMax,
 			hp_max: hpMax,
 			mp_current: mpMax,
@@ -123,20 +290,43 @@ export function buildCombatantsFromRoster(
 		});
 	}
 
-	for (const item of roster) {
+	const activeMonsterEntries = roster.filter(
+		(item) => Math.max(0, Math.trunc(item.count || 0)) > 0 && Boolean(item.monster)
+	);
+
+	let groupMonsterInit: number | null = null;
+	if (options.groupInitiative && activeMonsterEntries.length > 0) {
+		const largestDie = Math.max(
+			...activeMonsterEntries.map((item) =>
+				parseInitDie(item.monster?.header?.init, DEFAULT_INIT_DIE)
+			)
+		);
+		groupMonsterInit = rollInitDie(largestDie, {
+			rollInitiative,
+			rollFn: options.rollFn
+		});
+	}
+
+	for (const item of activeMonsterEntries) {
 		const qty = Math.max(0, Math.trunc(item.count || 0));
-		if (qty <= 0 || !item.monster) continue;
-		const monster = item.monster;
+		const monster = item.monster!;
 		const header = monster.header ?? {};
 		const def = monster.defence ?? {};
 		const baseName = item.custom_name?.trim() || monster.name;
 		const hpMax = Math.max(1, parseStatInt(header.hp, 10));
 		const mpMax = Math.max(0, parseStatInt(header.mp, 0));
-		const initMod = parseStatInt(header.init, 0);
+		const dieSides = parseInitDie(header.init, DEFAULT_INIT_DIE);
+		const agiScore = extractAgiScore(monster.statistics?.attributes, 0);
 
 		for (let idx = 1; idx <= qty; idx += 1) {
 			const displayName = qty > 1 ? `${baseName} #${idx}` : baseName;
-			const initVal = options.rollInitiative ? rollD20() + initMod : 10 + initMod;
+			const initVal =
+				groupMonsterInit !== null
+					? groupMonsterInit
+					: rollInitDie(dieSides, {
+							rollInitiative,
+							rollFn: options.rollFn
+						});
 			combatants.push({
 				instance_id: `monster-${monster.id}-${idx}`,
 				type: 'monster',
@@ -145,7 +335,9 @@ export function buildCombatantsFromRoster(
 				cr: header.cr ?? null,
 				level: header.level ?? null,
 				initiative: initVal,
-				init_modifier: initMod,
+				init_die: `d${dieSides}`,
+				init_modifier: 0,
+				agi: agiScore,
 				hp_current: hpMax,
 				hp_max: hpMax,
 				mp_current: mpMax,
@@ -163,19 +355,40 @@ export function buildCombatantsFromRoster(
 		}
 	}
 
-	return sortCombatantsByInitiative(combatants);
+	return sortCombatantsByInitiative(combatants, {
+		coinFlip: rollInitiative && !options.rollFn
+	});
 }
 
 export function rollAllInitiatives(
 	combatants: CombatantInstance[],
-	rollFn?: () => number
+	rollFn?: (sides: number) => number,
+	options: { groupInitiative?: boolean } = {}
 ): CombatantInstance[] {
-	const rollD20 = rollFn ?? (() => Math.floor(Math.random() * 20) + 1);
-	const updated = combatants.map((c) => ({
-		...c,
-		initiative: rollD20() + (c.init_modifier || 0)
-	}));
-	return sortCombatantsByInitiative(updated);
+	let groupMonsterInit: number | null = null;
+	if (options.groupInitiative) {
+		const monsterDice = combatants
+			.filter((c) => c.type === 'monster' && !c.is_defeated)
+			.map((c) => parseInitDie(c.init_die, DEFAULT_INIT_DIE));
+		if (monsterDice.length > 0) {
+			const largestDie = Math.max(...monsterDice);
+			groupMonsterInit = rollInitDie(largestDie, { rollInitiative: true, rollFn });
+		}
+	}
+
+	const updated = combatants.map((c) => {
+		const dieSides = parseInitDie(c.init_die, DEFAULT_INIT_DIE);
+		const initVal =
+			options.groupInitiative && c.type === 'monster' && groupMonsterInit !== null
+				? groupMonsterInit
+				: rollInitDie(dieSides, { rollInitiative: true, rollFn });
+		return {
+			...c,
+			init_die: `d${dieSides}`,
+			initiative: initVal
+		};
+	});
+	return sortCombatantsByInitiative(updated, { coinFlip: !rollFn });
 }
 
 export function applyCombatantDelta(
@@ -394,13 +607,18 @@ export async function deleteEncounterApi(encounterId: string): Promise<void> {
 
 export async function startEncounterStateApi(
 	encounterId: string,
-	options: { include_campaign_characters?: boolean; roll_initiative?: boolean } = {}
+	options: {
+		include_campaign_characters?: boolean;
+		roll_initiative?: boolean;
+		group_initiative?: boolean;
+	} = {}
 ): Promise<EncounterStateData> {
 	const res = await authFetch(`/v1/api/encounters/${encounterId}/state/start`, {
 		method: 'POST',
 		body: JSON.stringify({
 			include_campaign_characters: options.include_campaign_characters ?? true,
-			roll_initiative: options.roll_initiative ?? false
+			roll_initiative: options.roll_initiative ?? false,
+			group_initiative: options.group_initiative ?? false
 		})
 	});
 	const payload = await res.json().catch(() => ({}));

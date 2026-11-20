@@ -6,11 +6,12 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
+	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
-	import { Skeleton } from '#lib/components/ui/skeleton/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
-	import { cn } from '#lib/utils.js';
+	import { resolve } from '$app/paths';
 	import {
 		ArrowDown01Icon,
 		ArrowLeft01Icon,
@@ -46,7 +47,6 @@
 		offset: number;
 		pageSize: number;
 		loading: boolean;
-		inspectedMonsterId: number | null;
 		onViewModeChange?: (mode: 'table' | 'cards') => void;
 		onSearchChange: (val: string) => void;
 		onSourceChange: (val: string) => void;
@@ -56,7 +56,6 @@
 		onPageChange: (nextOffset: number) => void;
 		onResetFilters: () => void;
 		onAddMonster: (monster: BuilderMonsterEntry) => void;
-		onInspectMonster: (monster: BuilderMonsterEntry) => void;
 	}
 
 	let {
@@ -76,7 +75,6 @@
 		offset,
 		pageSize,
 		loading,
-		inspectedMonsterId,
 		onViewModeChange,
 		onSearchChange,
 		onSourceChange,
@@ -85,11 +83,29 @@
 		onToggleSortOrder,
 		onPageChange,
 		onResetFilters,
-		onAddMonster,
-		onInspectMonster
+		onAddMonster
 	}: Props = $props();
 
 	let filtersOpen = $state(false);
+	let viewportRef = $state<HTMLElement | null>(null);
+
+	$effect(() => {
+		void monsters;
+		viewportRef?.scrollTo({ top: 0, left: 0 });
+	});
+
+	const DOT_FRAMES = ['.', '..', '...'] as const;
+	let dotStep = $state(0);
+	let loadingDots = $derived(DOT_FRAMES[dotStep]);
+
+	function trackLoadingDots(node: HTMLElement) {
+		void node;
+		dotStep = 0;
+		const interval = setInterval(() => {
+			dotStep = (dotStep + 1) % DOT_FRAMES.length;
+		}, 400);
+		return () => clearInterval(interval);
+	}
 
 	const monsterMeta = CATEGORY_MAP.monsters;
 	const crOptions = monsterMeta.filters.find((f) => f.key === 'cr')?.options ?? [];
@@ -112,6 +128,17 @@
 		return counts;
 	});
 </script>
+
+{#snippet colGroup()}
+	<colgroup>
+		<col />
+		<col class="w-16" />
+		<col class="hidden w-16 sm:table-column" />
+		<col class="hidden w-24 md:table-column" />
+		<col class="hidden w-20 sm:table-column" />
+		<col class="w-28" />
+	</colgroup>
+{/snippet}
 
 <Card.Root class="py-4">
 	<Card.Header class="px-4 py-0">
@@ -350,13 +377,7 @@
 		{/if}
 
 		<!-- Monster Catalog Results (Table or Mobile-Friendly Cards) -->
-		{#if loading}
-			<div class="flex flex-col gap-2 py-2">
-				{#each [1, 2, 3, 4, 5, 6] as row (row)}
-					<Skeleton class="h-12 w-full rounded-lg" />
-				{/each}
-			</div>
-		{:else if monsters.length === 0}
+		{#if !loading && monsters.length === 0}
 			<Empty.Root class="py-8">
 				<Empty.Header>
 					<Empty.Media variant="icon">
@@ -375,162 +396,221 @@
 				</Empty.Content>
 			</Empty.Root>
 		{:else if viewMode === 'cards'}
-			<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-				{#each monsters as m (m.id)}
-					{@const h = m.header ?? {}}
-					{@const inRosterCount = rosterCounts[m.id] ?? 0}
-					{@const xpVal = m.xp_value ?? 0}
-					{@const isInspected = inspectedMonsterId === m.id}
-					<Card.Root
-						class={cn(
-							'py-3 transition-all hover:border-primary/50',
-							isInspected && 'border-primary ring-2 ring-primary/30'
-						)}
-					>
-						<Card.Header class="flex flex-col gap-2 px-3.5 py-0">
-							<div class="flex items-start justify-between gap-2">
-								<button
-									type="button"
-									onclick={() => onInspectMonster(m)}
-									class="min-w-0 text-left text-sm font-bold text-foreground hover:text-primary hover:underline"
-								>
-									{m.name}
-								</button>
-								<div class="flex shrink-0 items-center gap-1">
-									{#if inRosterCount > 0}
-										<Badge variant="default" class="px-1.5 py-0 font-mono text-[10px]">
-											&times;{inRosterCount}
-										</Badge>
-									{/if}
-									{#if h.cr}
-										<Badge variant="secondary" class="font-mono text-[10px]">CR {h.cr}</Badge>
-									{/if}
-								</div>
-							</div>
-
-							<div class="flex flex-wrap items-center gap-1.5">
-								{#if h.level}
-									<Badge variant="outline" class="font-mono text-[10px]">Lv {h.level}</Badge>
-								{/if}
-								{#if h.hp}
-									<Badge variant="outline" class="font-mono text-[10px]">
-										{h.hp} HP / {h.mp ?? '0'} MP
-									</Badge>
-								{/if}
-								{#if xpVal > 0}
-									<Badge variant="outline" class="font-mono text-[10px]">
-										{xpVal.toLocaleString()} XP
-									</Badge>
-								{/if}
-							</div>
-
-							<div class="flex items-center justify-between gap-2 pt-1">
-								<span class="truncate text-xs text-muted-foreground capitalize">
-									{[h.size, h.type].filter(Boolean).join(' • ') || 'Creature'}
-								</span>
-								<div class="flex items-center gap-1">
-									<Button
-										variant="ghost"
-										size="icon-xs"
-										onclick={() => onInspectMonster(m)}
-										aria-label={`Inspect ${m.name}`}
-									>
-										<HugeiconsIcon icon={EyeIcon} strokeWidth={2} />
-									</Button>
-									<Button
-										variant="secondary"
-										size="xs"
-										onclick={() => onAddMonster(m)}
-										aria-label={`Add ${m.name} to encounter`}
-									>
-										<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} data-icon="inline-start" />
-										<span>Add</span>
-									</Button>
-								</div>
-							</div>
-						</Card.Header>
-					</Card.Root>
-				{/each}
-			</div>
-		{:else}
-			<div class="overflow-x-auto rounded-lg border border-border">
-				<Table.Root>
-					<Table.Header>
-						<Table.Row>
-							<Table.Head>Creature</Table.Head>
-							<Table.Head class="w-16 text-center">CR</Table.Head>
-							<Table.Head class="hidden w-16 text-center sm:table-cell">Lv</Table.Head>
-							<Table.Head class="hidden w-20 text-center md:table-cell">HP / MP</Table.Head>
-							<Table.Head class="hidden w-20 text-right sm:table-cell">XP</Table.Head>
-							<Table.Head class="w-28 text-right">Actions</Table.Head>
-						</Table.Row>
-					</Table.Header>
-					<Table.Body>
+			<div
+				class="relative flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 flex-col overflow-hidden rounded-lg"
+			>
+				<ScrollArea.Root bind:viewportRef orientation="vertical" class="min-h-0 flex-1 pe-3">
+					<div class="grid grid-cols-1 gap-3 p-0.5 sm:grid-cols-2" aria-busy={loading}>
 						{#each monsters as m (m.id)}
 							{@const h = m.header ?? {}}
 							{@const inRosterCount = rosterCounts[m.id] ?? 0}
 							{@const xpVal = m.xp_value ?? 0}
-							{@const isInspected = inspectedMonsterId === m.id}
-							<Table.Row class={cn(isInspected && 'bg-muted/60')}>
-								<Table.Cell>
-									<div class="flex flex-col gap-0.5">
-										<div class="flex flex-wrap items-center gap-1.5">
-											<button
-												type="button"
-												onclick={() => onInspectMonster(m)}
-												class="text-left font-bold text-foreground hover:text-primary hover:underline"
-											>
-												{m.name}
-											</button>
+							<Card.Root class="py-3 transition-all hover:border-primary/50">
+								<Card.Header class="flex flex-col gap-2 px-3.5 py-0">
+									<div class="flex items-start justify-between gap-2">
+										<a
+											href={resolve(`/compendium?type=monsters&item=${encodeURIComponent(m.name)}`)}
+											class="min-w-0 text-left text-sm font-bold text-foreground hover:text-primary hover:underline"
+										>
+											{m.name}
+										</a>
+										<div class="flex shrink-0 items-center gap-1">
 											{#if inRosterCount > 0}
 												<Badge variant="default" class="px-1.5 py-0 font-mono text-[10px]">
 													&times;{inRosterCount}
 												</Badge>
 											{/if}
+											{#if h.cr}
+												<Badge variant="secondary" class="font-mono text-[10px]">CR {h.cr}</Badge>
+											{/if}
 										</div>
-										<span class="text-xs text-muted-foreground capitalize">
-											{[h.size, h.type, h.alignment].filter(Boolean).join(' • ') || 'Creature'}
+									</div>
+
+									<div class="flex flex-wrap items-center gap-1.5">
+										{#if h.level}
+											<Badge variant="outline" class="font-mono text-[10px]">Lv {h.level}</Badge>
+										{/if}
+										{#if h.hp}
+											<Badge variant="outline" class="font-mono text-[10px]">
+												{h.hp} HP / {h.mp ?? '0'} MP
+											</Badge>
+										{/if}
+										{#if xpVal > 0}
+											<Badge variant="outline" class="font-mono text-[10px]">
+												{xpVal.toLocaleString()} XP
+											</Badge>
+										{/if}
+									</div>
+
+									<div class="flex items-center justify-between gap-2 pt-1">
+										<span class="truncate text-xs text-muted-foreground capitalize">
+											{[h.size, h.type].filter(Boolean).join(' • ') || 'Creature'}
 										</span>
+										<div class="flex items-center gap-1">
+											<Button
+												variant="ghost"
+												size="icon-xs"
+												href={resolve(
+													`/compendium?type=monsters&item=${encodeURIComponent(m.name)}`
+												)}
+												aria-label={`View ${m.name} in Compendium`}
+												title="View in Compendium"
+											>
+												<HugeiconsIcon icon={EyeIcon} strokeWidth={2} />
+											</Button>
+											<Button
+												variant="secondary"
+												size="xs"
+												onclick={() => onAddMonster(m)}
+												aria-label={`Add ${m.name} to encounter`}
+											>
+												<HugeiconsIcon
+													icon={PlusSignIcon}
+													strokeWidth={2}
+													data-icon="inline-start"
+												/>
+												<span>Add</span>
+											</Button>
+										</div>
 									</div>
-								</Table.Cell>
-								<Table.Cell class="text-center font-mono text-xs font-semibold">
-									{h.cr ?? '—'}
-								</Table.Cell>
-								<Table.Cell class="hidden text-center font-mono text-xs sm:table-cell">
-									{h.level ?? '—'}
-								</Table.Cell>
-								<Table.Cell class="hidden text-center font-mono text-xs md:table-cell">
-									{h.hp ?? '—'} / {h.mp ?? '0'}
-								</Table.Cell>
-								<Table.Cell class="hidden text-right font-mono text-xs sm:table-cell">
-									{xpVal > 0 ? xpVal.toLocaleString() : '—'}
-								</Table.Cell>
-								<Table.Cell class="text-right">
-									<div class="flex items-center justify-end gap-1">
-										<Button
-											variant="ghost"
-											size="icon-xs"
-											onclick={() => onInspectMonster(m)}
-											aria-label={`Inspect ${m.name}`}
-											title="Inspect Statblock"
-										>
-											<HugeiconsIcon icon={EyeIcon} strokeWidth={2} />
-										</Button>
-										<Button
-											variant="secondary"
-											size="xs"
-											onclick={() => onAddMonster(m)}
-											aria-label={`Add ${m.name} to encounter`}
-										>
-											<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} data-icon="inline-start" />
-											<span>Add</span>
-										</Button>
-									</div>
-								</Table.Cell>
-							</Table.Row>
+								</Card.Header>
+							</Card.Root>
 						{/each}
-					</Table.Body>
-				</Table.Root>
+					</div>
+				</ScrollArea.Root>
+
+				{#if loading}
+					<div
+						{@attach trackLoadingDots}
+						class="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-background/75 backdrop-blur-[2px]"
+					>
+						<div
+							class="flex flex-col items-center justify-center gap-3.5 rounded-2xl border border-border bg-card px-8 py-6 shadow-lg"
+						>
+							<Spinner class="size-10 text-primary" />
+							<p class="text-sm font-semibold text-foreground">
+								Loading<span class="inline-block w-4 text-start">{loadingDots}</span>
+							</p>
+						</div>
+					</div>
+				{/if}
+			</div>
+		{:else}
+			<div
+				class="flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 flex-col gap-0 overflow-hidden rounded-lg border border-border"
+			>
+				<!-- Fixed Table Header (outside ScrollArea) -->
+				<div class="shrink-0 border-b border-border bg-muted/40">
+					<Table.Root class="table-fixed">
+						{@render colGroup()}
+						<Table.Header class="[&_tr]:border-b-0">
+							<Table.Row class="hover:bg-transparent">
+								<Table.Head>Creature</Table.Head>
+								<Table.Head class="text-center">CR</Table.Head>
+								<Table.Head class="hidden text-center sm:table-cell">Lv</Table.Head>
+								<Table.Head class="hidden text-center md:table-cell">HP / MP</Table.Head>
+								<Table.Head class="hidden text-right sm:table-cell">XP</Table.Head>
+								<Table.Head class="text-right">Actions</Table.Head>
+							</Table.Row>
+						</Table.Header>
+					</Table.Root>
+				</div>
+
+				<!-- Scrollable Table Body Only -->
+				<div class="relative flex min-h-0 flex-1 flex-col">
+					<ScrollArea.Root bind:viewportRef orientation="both" class="min-h-0 flex-1">
+						<Table.Root class="table-fixed">
+							{@render colGroup()}
+							<Table.Body aria-busy={loading}>
+								{#each monsters as m (m.id)}
+									{@const h = m.header ?? {}}
+									{@const inRosterCount = rosterCounts[m.id] ?? 0}
+									{@const xpVal = m.xp_value ?? 0}
+									<Table.Row>
+										<Table.Cell class="whitespace-normal">
+											<div class="flex flex-col gap-0.5">
+												<div class="flex flex-wrap items-center gap-1.5">
+													<a
+														href={resolve(
+															`/compendium?type=monsters&item=${encodeURIComponent(m.name)}`
+														)}
+														class="text-left font-bold text-foreground hover:text-primary hover:underline"
+													>
+														{m.name}
+													</a>
+													{#if inRosterCount > 0}
+														<Badge variant="default" class="px-1.5 py-0 font-mono text-[10px]">
+															&times;{inRosterCount}
+														</Badge>
+													{/if}
+												</div>
+												<span class="text-xs text-muted-foreground capitalize">
+													{[h.size, h.type, h.alignment].filter(Boolean).join(' • ') || 'Creature'}
+												</span>
+											</div>
+										</Table.Cell>
+										<Table.Cell class="text-center font-mono text-xs font-semibold">
+											{h.cr ?? '—'}
+										</Table.Cell>
+										<Table.Cell class="hidden text-center font-mono text-xs sm:table-cell">
+											{h.level ?? '—'}
+										</Table.Cell>
+										<Table.Cell class="hidden text-center font-mono text-xs md:table-cell">
+											{h.hp ?? '—'} / {h.mp ?? '0'}
+										</Table.Cell>
+										<Table.Cell class="hidden text-right font-mono text-xs sm:table-cell">
+											{xpVal > 0 ? xpVal.toLocaleString() : '—'}
+										</Table.Cell>
+										<Table.Cell class="text-right">
+											<div class="flex items-center justify-end gap-1">
+												<Button
+													variant="ghost"
+													size="icon-xs"
+													href={resolve(
+														`/compendium?type=monsters&item=${encodeURIComponent(m.name)}`
+													)}
+													aria-label={`View ${m.name} in Compendium`}
+													title="View in Compendium"
+												>
+													<HugeiconsIcon icon={EyeIcon} strokeWidth={2} />
+												</Button>
+												<Button
+													variant="secondary"
+													size="xs"
+													onclick={() => onAddMonster(m)}
+													aria-label={`Add ${m.name} to encounter`}
+												>
+													<HugeiconsIcon
+														icon={PlusSignIcon}
+														strokeWidth={2}
+														data-icon="inline-start"
+													/>
+													<span>Add</span>
+												</Button>
+											</div>
+										</Table.Cell>
+									</Table.Row>
+								{/each}
+							</Table.Body>
+						</Table.Root>
+					</ScrollArea.Root>
+
+					{#if loading}
+						<div
+							{@attach trackLoadingDots}
+							class="absolute inset-0 z-10 flex items-center justify-center bg-background/75 backdrop-blur-[2px]"
+						>
+							<div
+								class="flex flex-col items-center justify-center gap-3.5 rounded-2xl border border-border bg-card px-8 py-6 shadow-lg"
+							>
+								<Spinner class="size-10 text-primary" />
+								<p class="text-sm font-semibold text-foreground">
+									Loading<span class="inline-block w-4 text-start">{loadingDots}</span>
+								</p>
+							</div>
+						</div>
+					{/if}
+				</div>
 			</div>
 		{/if}
 

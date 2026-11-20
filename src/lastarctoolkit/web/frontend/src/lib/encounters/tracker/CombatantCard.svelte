@@ -5,6 +5,7 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { cn } from '#lib/utils.js';
+	import { resolve } from '$app/paths';
 	import {
 		Cancel01Icon,
 		Delete02Icon,
@@ -26,7 +27,6 @@
 		) => void;
 		onRemoveCombatant: (instanceId: string) => void;
 		onSortByInitiative: () => void;
-		onInspectMonster: (monster: BuilderMonsterEntry) => void;
 	}
 
 	let {
@@ -35,9 +35,18 @@
 		refMonster,
 		onUpdateCombatant,
 		onRemoveCombatant,
-		onSortByInitiative,
-		onInspectMonster
+		onSortByInitiative
 	}: Props = $props();
+
+	let monsterStatblockHref = $derived(
+		refMonster
+			? resolve(`/compendium?type=monsters&item=${encodeURIComponent(refMonster.name)}`)
+			: combatant.type === 'monster'
+				? resolve(
+						`/compendium?type=monsters&item=${encodeURIComponent(combatant.name.replace(/\s+#\d+$/, ''))}`
+					)
+				: null
+	);
 
 	let customHpDelta = $state('');
 	let customMpDelta = $state('');
@@ -132,6 +141,11 @@
 						>
 							{combatant.name}
 						</span>
+						{#if combatant.init_die}
+							<Badge variant="outline" class="font-mono text-[10px]">
+								Init {combatant.init_die}
+							</Badge>
+						{/if}
 						{#if combatant.cr}
 							<Badge variant="outline" class="font-mono text-[10px]">
 								CR {combatant.cr}
@@ -165,8 +179,8 @@
 			</div>
 
 			<div class="flex items-center gap-1.5">
-				{#if refMonster}
-					<Button variant="outline" size="xs" onclick={() => onInspectMonster(refMonster)}>
+				{#if monsterStatblockHref}
+					<Button variant="outline" size="xs" href={monsterStatblockHref}>
 						<HugeiconsIcon icon={EyeIcon} strokeWidth={2} data-icon="inline-start" />
 						<span>Statblock</span>
 					</Button>

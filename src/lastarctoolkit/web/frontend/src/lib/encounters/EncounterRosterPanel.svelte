@@ -9,6 +9,7 @@
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import { resolve } from '$app/paths';
 	import {
 		Delete02Icon,
 		EyeIcon,
@@ -19,12 +20,7 @@
 		Sword01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import type {
-		BuilderMonsterEntry,
-		EncounterDifficulty,
-		EncounterMonsterItem,
-		EncounterRecord
-	} from './types.js';
+	import type { EncounterDifficulty, EncounterMonsterItem, EncounterRecord } from './types.js';
 
 	interface Props {
 		encounterId: string | null;
@@ -38,7 +34,6 @@
 		onSummaryChange: (summary: string) => void;
 		onUpdateMonsterCount: (monsterId: number, nextCount: number) => void;
 		onUpdateMonsterCustomName: (monsterId: number, customName: string) => void;
-		onInspectMonster: (monster: BuilderMonsterEntry) => void;
 		onSaveEncounter: () => void;
 		onNewEncounter: () => void;
 		onDeleteEncounter: () => void;
@@ -58,7 +53,6 @@
 		onSummaryChange,
 		onUpdateMonsterCount,
 		onUpdateMonsterCustomName,
-		onInspectMonster,
 		onSaveEncounter,
 		onNewEncounter,
 		onDeleteEncounter,
@@ -189,13 +183,12 @@
 							<div class="flex min-w-0 flex-1 flex-col gap-0.5">
 								<div class="flex flex-wrap items-center gap-1.5">
 									{#if m}
-										<button
-											type="button"
-											onclick={() => onInspectMonster(m)}
+										<a
+											href={resolve(`/compendium?type=monsters&item=${encodeURIComponent(m.name)}`)}
 											class="truncate text-left text-sm font-bold text-foreground hover:text-primary hover:underline"
 										>
 											{m.name}
-										</button>
+										</a>
 									{:else}
 										<span class="text-sm font-bold">Monster #{item.monster_id}</span>
 									{/if}
@@ -207,7 +200,7 @@
 									{/if}
 								</div>
 								<span class="font-mono text-xs text-muted-foreground">
-									HP {h.hp ?? '10'} • MP {h.mp ?? '0'} • Init {h.init ?? '+0'} • Line: {lineCr} CR /
+									HP {h.hp ?? '10'} • MP {h.mp ?? '0'} • Init {h.init ?? 'd8'} • Line: {lineCr} CR /
 									{lineXp.toLocaleString()} XP
 								</span>
 							</div>
@@ -236,9 +229,9 @@
 									<Button
 										variant="ghost"
 										size="icon-xs"
-										onclick={() => onInspectMonster(m)}
-										aria-label={`Inspect ${m.name}`}
-										title="Inspect Statblock"
+										href={resolve(`/compendium?type=monsters&item=${encodeURIComponent(m.name)}`)}
+										aria-label={`View ${m.name} in Compendium`}
+										title="View in Compendium"
 									>
 										<HugeiconsIcon icon={EyeIcon} strokeWidth={2} />
 									</Button>
