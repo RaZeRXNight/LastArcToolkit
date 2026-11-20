@@ -322,16 +322,18 @@
 					</div>
 				</div>
 
-				<Button
-					variant="outline"
-					size="xs"
-					href={resolve(
-						`/compendium?type=monsters&item=${encodeURIComponent(effectiveMonster.name)}`
-					)}
-				>
-					<HugeiconsIcon icon={EyeIcon} strokeWidth={2} data-icon="inline-start" />
-					<span>Compendium</span>
-				</Button>
+				{#if selectedMonster}
+					<Button
+						variant="outline"
+						size="xs"
+						href={resolve(
+							`/compendium?type=monsters&item=${encodeURIComponent(selectedMonster.name)}`
+						)}
+					>
+						<HugeiconsIcon icon={EyeIcon} strokeWidth={2} data-icon="inline-start" />
+						<span>Compendium</span>
+					</Button>
+				{/if}
 			</div>
 
 			<Separator class="shrink-0" />

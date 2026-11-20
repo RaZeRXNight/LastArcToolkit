@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { authState } from '#lib/auth/client.svelte.js';
 	import {
 		fetchCampaigns,
 		fetchUserCharacters,
@@ -8,7 +9,10 @@
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { afterNavigate, replaceState } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -16,6 +20,7 @@
 	import {
 		AlertCircleIcon,
 		CheckmarkCircle02Icon,
+		Login01Icon,
 		PlayIcon,
 		Sword01Icon
 	} from '@hugeicons/core-free-icons';
@@ -134,14 +139,16 @@
 					init_bonus: cc.character!.init_bonus
 				})) ?? [];
 
-		const ownCharacters: PartyCharacterCombatInput[] = userCharacters.map((c) => ({
-			id: c.id,
-			name: c.name,
-			level: c.level,
-			max_hp: c.max_hp,
-			max_mp: c.max_mp,
-			init_bonus: c.init_bonus
-		}));
+		const ownCharacters: PartyCharacterCombatInput[] = activeCampaign
+			? []
+			: userCharacters.map((c) => ({
+					id: c.id,
+					name: c.name,
+					level: c.level,
+					max_hp: c.max_hp,
+					max_mp: c.max_mp,
+					init_bonus: c.init_bonus
+				}));
 
 		return buildPartyCharacters({
 			playerCount,
@@ -429,6 +436,10 @@
 	}
 
 	async function handleSaveEncounter(): Promise<EncounterRecord | null> {
+		if (!authState.isAuthenticated) {
+			authState.openSheet('sign-in');
+			return null;
+		}
 		savingEncounter = true;
 		errorMessage = null;
 		statusMessage = null;
@@ -690,10 +701,33 @@
 	}
 
 	afterNavigate(() => {
+		if (!authState.isAuthenticated) return;
 		const params = new URLSearchParams(window.location.search);
 		const idParam = params.get('id');
 		if (idParam && idParam !== encounterId) {
 			void handleLoadEncounter(idParam);
+		}
+	});
+
+	let lastAuthUserId: string | null = null;
+
+	$effect(() => {
+		if (!authState.initialized) return;
+		const currentUserId = authState.user?.id ?? null;
+		if (!currentUserId) {
+			lastAuthUserId = null;
+			campaigns = [];
+			userCharacters = [];
+			savedEncounters = [];
+			encounterId = null;
+			selectedCampaignId = null;
+			mobileRosterOpen = false;
+			loadingBestiary = false;
+			return;
+		}
+		if (currentUserId !== lastAuthUserId) {
+			lastAuthUserId = currentUserId;
+			void initFromUrl();
 		}
 	});
 
@@ -708,7 +742,6 @@
 			}
 		};
 		mediaQuery.addEventListener('change', handleMediaChange);
-		void initFromUrl();
 		return () => mediaQuery.removeEventListener('change', handleMediaChange);
 	});
 </script>
@@ -777,177 +810,207 @@
 	{/if}
 
 	<!-- Main Workspace -->
-	<div class="flex min-w-0 flex-col gap-4">
-		{#if activeTab === 'builder'}
-			<!-- Party Configuration & Last Arc Difficulty Gauge -->
-			<EncounterDifficultyBanner
-				{campaigns}
-				{selectedCampaignId}
-				{playerCount}
-				{partyLevel}
-				{playerLevels}
-				{customLevelsMode}
-				{difficulty}
-				onSelectCampaign={(id) => void handleSelectCampaign(id)}
-				onChangePartySize={handleChangePartySize}
-				onChangeUniformLevel={handleChangeUniformLevel}
-				onChangeIndividualLevel={handleChangeIndividualLevel}
-				onToggleCustomLevels={(enabled) => {
-					customLevelsMode = enabled;
-					if (!enabled) {
-						playerLevels = Array.from({ length: playerCount }, () => partyLevel);
-						syncTrackerCombatants({ preserveExisting: true });
-						void refreshDifficulty();
-					}
-				}}
-			/>
-			<!-- Mobile Quick Roster Bar (< xl) -->
-			<div
-				class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 xl:hidden"
-			>
-				<div class="flex items-center gap-2">
-					<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4 text-primary" />
-					<span class="text-sm font-bold">{encounterName}</span>
-					<Badge variant="secondary">{difficulty.total_monsters} foes</Badge>
+	{#if !authState.initialized}
+		<Card.Root class="flex items-center justify-center py-16">
+			<Spinner class="size-8 text-primary" />
+		</Card.Root>
+	{:else if !authState.isAuthenticated}
+		<Card.Root class="py-12">
+			<Empty.Root>
+				<Empty.Header>
+					<Empty.Media variant="icon">
+						<HugeiconsIcon icon={Login01Icon} strokeWidth={2} />
+					</Empty.Media>
+					<Empty.Title>Sign in to access the Encounter Architect &amp; Tracker</Empty.Title>
+					<Empty.Description>
+						Authentication is required to build, save, and run encounters or link campaign party
+						rosters.
+					</Empty.Description>
+				</Empty.Header>
+				<Empty.Content>
+					<div class="flex flex-wrap items-center justify-center gap-2">
+						<Button variant="default" size="sm" onclick={() => authState.openSheet('sign-in')}>
+							<HugeiconsIcon icon={Login01Icon} strokeWidth={2} data-icon="inline-start" />
+							<span>Sign In</span>
+						</Button>
+						<Button variant="outline" size="sm" onclick={() => authState.openSheet('sign-up')}>
+							<span>Create Account</span>
+						</Button>
+					</div>
+				</Empty.Content>
+			</Empty.Root>
+		</Card.Root>
+	{:else}
+		<div class="flex min-w-0 flex-col gap-4">
+			{#if activeTab === 'builder'}
+				<!-- Party Configuration & Last Arc Difficulty Gauge -->
+				<EncounterDifficultyBanner
+					{campaigns}
+					{selectedCampaignId}
+					{playerCount}
+					{partyLevel}
+					{playerLevels}
+					{customLevelsMode}
+					{difficulty}
+					onSelectCampaign={(id) => void handleSelectCampaign(id)}
+					onChangePartySize={handleChangePartySize}
+					onChangeUniformLevel={handleChangeUniformLevel}
+					onChangeIndividualLevel={handleChangeIndividualLevel}
+					onToggleCustomLevels={(enabled) => {
+						customLevelsMode = enabled;
+						if (!enabled) {
+							playerLevels = Array.from({ length: playerCount }, () => partyLevel);
+							syncTrackerCombatants({ preserveExisting: true });
+							void refreshDifficulty();
+						}
+					}}
+				/>
+				<!-- Mobile Quick Roster Bar (< xl) -->
+				<div
+					class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-4 py-3 xl:hidden"
+				>
+					<div class="flex items-center gap-2">
+						<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4 text-primary" />
+						<span class="text-sm font-bold">{encounterName}</span>
+						<Badge variant="secondary">{difficulty.total_monsters} foes</Badge>
+					</div>
+					<div class="flex items-center gap-1.5">
+						<Button variant="outline" size="xs" onclick={() => (mobileRosterOpen = true)}>
+							<span>Roster ({roster.length})</span>
+						</Button>
+						<Button
+							variant="default"
+							size="xs"
+							disabled={roster.length === 0}
+							onclick={() => void handleLaunchTracker()}
+						>
+							<HugeiconsIcon icon={PlayIcon} strokeWidth={2} data-icon="inline-start" />
+							<span>Tracker</span>
+						</Button>
+					</div>
 				</div>
-				<div class="flex items-center gap-1.5">
-					<Button variant="outline" size="xs" onclick={() => (mobileRosterOpen = true)}>
-						<span>Roster ({roster.length})</span>
-					</Button>
-					<Button
-						variant="default"
-						size="xs"
-						disabled={roster.length === 0}
-						onclick={() => void handleLaunchTracker()}
-					>
-						<HugeiconsIcon icon={PlayIcon} strokeWidth={2} data-icon="inline-start" />
-						<span>Tracker</span>
-					</Button>
-				</div>
-			</div>
 
-			<div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
-				<!-- Roster Panel (Desktop XL column) -->
-				<div class="hidden xl:order-2 xl:col-span-5 xl:block">
-					<EncounterRosterPanel
-						{encounterId}
-						{encounterName}
-						{encounterSummary}
-						{roster}
-						{savedEncounters}
-						{difficulty}
-						saving={savingEncounter}
-						onNameChange={(v) => (encounterName = v)}
-						onSummaryChange={(v) => (encounterSummary = v)}
-						onUpdateMonsterCount={handleUpdateMonsterCount}
-						onUpdateMonsterCustomName={handleUpdateMonsterCustomName}
-						onSaveEncounter={() => void handleSaveEncounter()}
-						onNewEncounter={handleNewEncounter}
-						onDeleteEncounter={() => void handleDeleteEncounter()}
-						onLoadEncounter={(id) => void handleLoadEncounter(id)}
-						onLaunchTracker={() => void handleLaunchTracker()}
-					/>
-				</div>
+				<div class="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+					<!-- Roster Panel (Desktop XL column) -->
+					<div class="hidden xl:order-2 xl:col-span-5 xl:block">
+						<EncounterRosterPanel
+							{encounterId}
+							{encounterName}
+							{encounterSummary}
+							{roster}
+							{savedEncounters}
+							{difficulty}
+							saving={savingEncounter}
+							onNameChange={(v) => (encounterName = v)}
+							onSummaryChange={(v) => (encounterSummary = v)}
+							onUpdateMonsterCount={handleUpdateMonsterCount}
+							onUpdateMonsterCustomName={handleUpdateMonsterCustomName}
+							onSaveEncounter={() => void handleSaveEncounter()}
+							onNewEncounter={handleNewEncounter}
+							onDeleteEncounter={() => void handleDeleteEncounter()}
+							onLoadEncounter={(id) => void handleLoadEncounter(id)}
+							onLaunchTracker={() => void handleLaunchTracker()}
+						/>
+					</div>
 
-				<!-- Bestiary Browser (Left 7 cols on XL) -->
-				<div class="xl:order-1 xl:col-span-7">
-					<EncounterBestiaryBrowser
-						{monsters}
-						{roster}
-						{books}
-						{selectedCampaignId}
-						{selectedSourceId}
-						{searchQuery}
-						{crFilter}
-						{typeFilter}
-						{sizeFilter}
-						{levelFilter}
-						{sortBy}
-						{sortOrder}
-						bind:viewMode
-						onViewModeChange={(mode) => {
-							userSelectedViewMode = true;
-							viewMode = mode;
-						}}
-						{offset}
-						pageSize={PAGE_SIZE}
-						loading={loadingBestiary}
-						onSearchChange={(val) => {
-							searchQuery = val;
-							scheduleBestiaryLoad();
-						}}
-						onSourceChange={(val) => {
-							selectedSourceId = val;
-							offset = 0;
-							void loadBestiary();
-						}}
-						onFilterChange={(key, val) => {
-							if (key === 'cr') crFilter = val;
-							else if (key === 'monster_type') typeFilter = val;
-							else if (key === 'size') sizeFilter = val;
-							else if (key === 'level') levelFilter = val;
-							offset = 0;
-							void loadBestiary();
-						}}
-						onSortChange={(field) => {
-							sortBy = field;
-							offset = 0;
-							void loadBestiary();
-						}}
-						onToggleSortOrder={() => {
-							sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
-							offset = 0;
-							void loadBestiary();
-						}}
-						onPageChange={(nextOffset) => {
-							offset = nextOffset;
-							void loadBestiary();
-						}}
-						onResetFilters={() => {
-							searchQuery = '';
-							crFilter = '';
-							typeFilter = '';
-							sizeFilter = '';
-							levelFilter = '';
-							selectedSourceId = '';
-							offset = 0;
-							void loadBestiary();
-						}}
-						onAddMonster={handleAddMonster}
-					/>
+					<!-- Bestiary Browser (Left 7 cols on XL) -->
+					<div class="xl:order-1 xl:col-span-7">
+						<EncounterBestiaryBrowser
+							{monsters}
+							{roster}
+							{books}
+							{selectedCampaignId}
+							{selectedSourceId}
+							{searchQuery}
+							{crFilter}
+							{typeFilter}
+							{sizeFilter}
+							{levelFilter}
+							{sortBy}
+							{sortOrder}
+							bind:viewMode
+							onViewModeChange={(mode) => {
+								userSelectedViewMode = true;
+								viewMode = mode;
+							}}
+							{offset}
+							pageSize={PAGE_SIZE}
+							loading={loadingBestiary}
+							onSearchChange={(val) => {
+								searchQuery = val;
+								scheduleBestiaryLoad();
+							}}
+							onSourceChange={(val) => {
+								selectedSourceId = val;
+								offset = 0;
+								void loadBestiary();
+							}}
+							onFilterChange={(key, val) => {
+								if (key === 'cr') crFilter = val;
+								else if (key === 'monster_type') typeFilter = val;
+								else if (key === 'size') sizeFilter = val;
+								else if (key === 'level') levelFilter = val;
+								offset = 0;
+								void loadBestiary();
+							}}
+							onSortChange={(field) => {
+								sortBy = field;
+								offset = 0;
+								void loadBestiary();
+							}}
+							onToggleSortOrder={() => {
+								sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
+								offset = 0;
+								void loadBestiary();
+							}}
+							onPageChange={(nextOffset) => {
+								offset = nextOffset;
+								void loadBestiary();
+							}}
+							onResetFilters={() => {
+								searchQuery = '';
+								crFilter = '';
+								typeFilter = '';
+								sizeFilter = '';
+								levelFilter = '';
+								selectedSourceId = '';
+								offset = 0;
+								void loadBestiary();
+							}}
+							onAddMonster={handleAddMonster}
+						/>
+					</div>
 				</div>
-			</div>
-		{:else}
-			<EncounterTracker
-				{encounterName}
-				{stateData}
-				monsterLookup={monsterCache}
-				{savingState}
-				onPrevTurn={() => {
-					const next = advanceTurn(stateData, -1);
-					stateData = { ...stateData, ...next };
-				}}
-				onNextTurn={() => {
-					const next = advanceTurn(stateData, 1);
-					stateData = { ...stateData, ...next };
-				}}
-				onRollAllInitiatives={() => {
-					stateData = {
-						...stateData,
-						combatants: rollAllInitiatives(stateData.combatants),
-						active_turn_index: 0
-					};
-				}}
-				onRebuildFromRoster={(rollInit) => {
-					if (encounterId) {
-						void startEncounterStateApi(encounterId, {
-							include_campaign_characters: true,
-							roll_initiative: rollInit
-						}).then((res) => {
-							const hasChars = res.combatants.some((c) => c.type === 'character');
-							stateData = hasChars
-								? res
-								: {
+			{:else}
+				<EncounterTracker
+					{encounterName}
+					{stateData}
+					monsterLookup={monsterCache}
+					{savingState}
+					onPrevTurn={() => {
+						const next = advanceTurn(stateData, -1);
+						stateData = { ...stateData, ...next };
+					}}
+					onNextTurn={() => {
+						const next = advanceTurn(stateData, 1);
+						stateData = { ...stateData, ...next };
+					}}
+					onRollAllInitiatives={() => {
+						stateData = {
+							...stateData,
+							combatants: rollAllInitiatives(stateData.combatants),
+							active_turn_index: 0
+						};
+					}}
+					onRebuildFromRoster={(rollInit) => {
+						populateLocalTracker(rollInit);
+						if (encounterId) {
+							void startEncounterStateApi(encounterId, {
+								include_campaign_characters: true,
+								roll_initiative: rollInit
+							})
+								.then((res) => {
+									stateData = {
 										...res,
 										combatants: syncCombatantsWithPartyAndRoster(
 											res.combatants,
@@ -956,30 +1019,33 @@
 											{ rollInitiative: rollInit, preserveExisting: false }
 										)
 									};
-						});
-					} else {
-						populateLocalTracker(rollInit);
-					}
-				}}
-				onUpdateCombatant={handleUpdateCombatant}
-				onRemoveCombatant={handleRemoveCombatant}
-				onAddCustomCombatant={handleAddCustomCombatant}
-				onSortByInitiative={() => {
-					stateData = {
-						...stateData,
-						combatants: sortCombatantsByInitiative(stateData.combatants)
-					};
-				}}
-				onSaveState={() => {
-					if (encounterId) {
-						void persistStateIfSaved();
-					} else {
-						void handleSaveEncounter();
-					}
-				}}
-			/>
-		{/if}
-	</div>
+								})
+								.catch((err) => {
+									errorMessage =
+										err instanceof Error ? err.message : 'Failed to reset encounter state.';
+								});
+						}
+					}}
+					onUpdateCombatant={handleUpdateCombatant}
+					onRemoveCombatant={handleRemoveCombatant}
+					onAddCustomCombatant={handleAddCustomCombatant}
+					onSortByInitiative={() => {
+						stateData = {
+							...stateData,
+							combatants: sortCombatantsByInitiative(stateData.combatants)
+						};
+					}}
+					onSaveState={() => {
+						if (encounterId) {
+							void persistStateIfSaved();
+						} else {
+							void handleSaveEncounter();
+						}
+					}}
+				/>
+			{/if}
+		</div>
+	{/if}
 </main>
 
 <!-- Mobile Slide-Over Roster Sheet (< xl) -->

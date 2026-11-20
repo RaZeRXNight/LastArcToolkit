@@ -472,8 +472,8 @@ def test_query_monsters_filtering_sorting_and_pagination() -> None:
     assert invalid_filter.exit_code == 1
     assert "Unsupported filter(s) for 'monsters'" in invalid_filter.output
 
-    # Passing a limit exceeding MAX_QUERY_LIMIT (10) exits with non-zero error code
-    exceed_limit = runner.invoke(app, ["query", "monsters", "--limit", "15"])
+    # Passing a limit exceeding MAX_QUERY_LIMIT (15) exits with non-zero error code
+    exceed_limit = runner.invoke(app, ["query", "monsters", "--limit", "16"])
     assert exceed_limit.exit_code != 0
 
 

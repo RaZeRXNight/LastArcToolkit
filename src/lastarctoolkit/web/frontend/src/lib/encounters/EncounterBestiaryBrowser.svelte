@@ -395,9 +395,7 @@
 				</Empty.Content>
 			</Empty.Root>
 		{:else if viewMode === 'cards'}
-			<div
-				class="relative flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 flex-col overflow-hidden rounded-lg"
-			>
+			<div class="relative flex max-h-124 min-h-60 flex-col overflow-hidden rounded-lg">
 				<ScrollArea.Root bind:viewportRef orientation="vertical" class="min-h-0 flex-1 pe-3">
 					<div class="grid grid-cols-1 gap-3 p-0.5 sm:grid-cols-2" aria-busy={loading}>
 						{#each monsters as m (m.id)}
@@ -496,7 +494,7 @@
 			</div>
 		{:else}
 			<div
-				class="flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 flex-col gap-0 overflow-hidden rounded-lg border border-border"
+				class="flex h-[calc(100dvh-23rem)] max-h-124 min-h-60 flex-col gap-0 overflow-hidden rounded-lg border border-border"
 			>
 				<!-- Fixed Table Header (outside ScrollArea) -->
 				<div class="shrink-0 border-b border-border bg-muted/40">

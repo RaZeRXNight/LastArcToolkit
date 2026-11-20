@@ -106,12 +106,22 @@ def get_current_user(
 CurrentUserDep = Annotated[User, Depends(get_current_user)]
 
 
-def _set_session_cookie(response: Response, token: str) -> None:
+def _set_session_cookie(
+    response: Response,
+    token: str,
+    request: Request | None = None,
+) -> None:
+    is_https = request is not None and (
+        request.url.scheme == "https"
+        or request.headers.get("x-forwarded-proto", "").strip().lower()
+        == "https"
+    )
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
         max_age=SESSION_MAX_AGE_SECONDS,
         httponly=True,
+        secure=is_https,
         samesite="lax",
         path="/",
     )
@@ -161,7 +171,7 @@ def sign_up_email(
         session.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    _set_session_cookie(response, auth_session.token)
+    _set_session_cookie(response, auth_session.token, request)
     return {
         "user": user_to_dict(user),
         "session": auth_session_to_dict(auth_session),
@@ -193,7 +203,7 @@ def sign_in_email(
     )
     session.commit()
 
-    _set_session_cookie(response, auth_session.token)
+    _set_session_cookie(response, auth_session.token, request)
     return {
         "user": user_to_dict(user),
         "session": auth_session_to_dict(auth_session),

@@ -22,13 +22,14 @@ from lastarctoolkit.database.query.encounter import (
     encounter_state_to_dict,
     encounter_to_dict,
     get_encounter_by_id,
-    get_or_create_encounter_state,
     initialize_encounter_state_from_roster,
     list_encounters,
     parse_cr_value,
     parse_xp_value,
     update_encounter,
     update_encounter_state,
+    user_can_edit_encounter,
+    user_can_view_encounter,
 )
 from lastarctoolkit.database.query.monster import (
     _MONSTER_SORT_COLUMNS,
@@ -42,7 +43,11 @@ from lastarctoolkit.shared.constants import (
     MIN_QUERY_LIMIT,
 )
 from lastarctoolkit.shared.database_query import apply_query_options
-from lastarctoolkit.web.backend.apis.auth import DbSessionDep, OptionalUserDep
+from lastarctoolkit.web.backend.apis.auth import (
+    CurrentUserDep,
+    DbSessionDep,
+    OptionalUserDep,
+)
 
 router = APIRouter(prefix="/v1/api/encounters", tags=["encounters"])
 encounters_router = router
@@ -100,16 +105,15 @@ class EncounterStateUpdateRequest(BaseModel):
 
 
 def _can_modify_encounter(encounter: Any, user: Any) -> bool:
-    if encounter.creator_id is None:
-        return True
     if user is None:
         return False
-    if encounter.creator_id == user.id:
-        return True
-    return any(
-        link.campaign is not None and link.campaign.creator_id == user.id
-        for link in encounter.campaign_links
-    )
+    return user_can_edit_encounter(encounter, user.id)
+
+
+def _can_view_encounter(encounter: Any, user: Any) -> bool:
+    if user is None:
+        return False
+    return user_can_view_encounter(encounter, user.id)
 
 
 @router.get("/monsters")
@@ -178,11 +182,15 @@ def query_encounter_monsters_endpoint(
     stmt = select(Monster)
 
     if campaign_id is not None:
+        if user is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication required.",
+            )
         campaign = get_campaign_by_id(session, campaign_id)
         if campaign is None:
             raise HTTPException(status_code=404, detail="Campaign not found.")
-        user_id = user.id if user is not None else None
-        if not user_can_view_campaign(campaign, user_id):
+        if not user_can_view_campaign(campaign, user.id):
             raise HTTPException(
                 status_code=403,
                 detail="You do not have permission to view this campaign.",
@@ -288,7 +296,7 @@ def calculate_encounter_endpoint(
 
 @router.get("")
 def list_encounters_endpoint(
-    user: OptionalUserDep,
+    user: CurrentUserDep,
     session: DbSessionDep,
     campaign_id: Annotated[
         UUID | None,
@@ -301,17 +309,14 @@ def list_encounters_endpoint(
         campaign = get_campaign_by_id(session, campaign_id)
         if campaign is None:
             raise HTTPException(status_code=404, detail="Campaign not found.")
-        user_id = user.id if user is not None else None
-        if not user_can_view_campaign(campaign, user_id):
+        if not user_can_view_campaign(campaign, user.id):
             raise HTTPException(
                 status_code=403,
                 detail="You do not have permission to view this campaign's encounters.",
             )
         encounters = list_encounters(session, campaign_id=campaign_id)
-    elif user is not None:
-        encounters = list_encounters(session, creator_id=user.id)
     else:
-        encounters = []
+        encounters = list_encounters(session, creator_id=user.id)
 
     return {
         "count": len(encounters),
@@ -322,7 +327,7 @@ def list_encounters_endpoint(
 @router.post("", status_code=201)
 def create_encounter_endpoint(
     payload: EncounterCreateRequest,
-    user: OptionalUserDep,
+    user: CurrentUserDep,
     session: DbSessionDep,
 ) -> dict[str, Any]:
     """Create a new encounter, monster roster, and initial combat state."""
@@ -332,7 +337,7 @@ def create_encounter_endpoint(
         target_campaign = get_campaign_by_id(session, payload.campaign_id)
         if target_campaign is None:
             raise HTTPException(status_code=404, detail="Campaign not found.")
-        if user is None or not user_can_edit_campaign(target_campaign, user.id):
+        if not user_can_edit_campaign(target_campaign, user.id):
             raise HTTPException(
                 status_code=403,
                 detail="Only the campaign creator can add encounters to this campaign.",
@@ -356,6 +361,7 @@ def create_encounter_endpoint(
 @router.get("/{encounter_id}")
 def get_encounter_endpoint(
     encounter_id: UUID,
+    user: CurrentUserDep,
     session: DbSessionDep,
 ) -> dict[str, Any]:
     """Fetch an encounter with its monster statblocks, difficulty breakdown, and state."""
@@ -363,6 +369,11 @@ def get_encounter_endpoint(
     encounter = get_encounter_by_id(session, encounter_id)
     if encounter is None:
         raise HTTPException(status_code=404, detail="Encounter not found.")
+    if not _can_view_encounter(encounter, user):
+        raise HTTPException(
+            status_code=403,
+            detail="You do not have permission to view this encounter.",
+        )
 
     return encounter_to_dict(encounter)
 
@@ -371,7 +382,7 @@ def get_encounter_endpoint(
 def update_encounter_endpoint(
     encounter_id: UUID,
     payload: EncounterUpdateRequest,
-    user: OptionalUserDep,
+    user: CurrentUserDep,
     session: DbSessionDep,
 ) -> dict[str, Any]:
     """Update an encounter's metadata, party configuration, monster roster, or state."""
@@ -390,7 +401,7 @@ def update_encounter_endpoint(
             session,
             encounter,
             payload.model_dump(exclude_unset=True),
-            actor_id=user.id if user is not None else None,
+            actor_id=user.id,
         )
         session.commit()
     except ValueError as exc:
@@ -403,7 +414,7 @@ def update_encounter_endpoint(
 @router.delete("/{encounter_id}")
 def delete_encounter_endpoint(
     encounter_id: UUID,
-    user: OptionalUserDep,
+    user: CurrentUserDep,
     session: DbSessionDep,
 ) -> dict[str, Any]:
     """Delete an encounter."""
@@ -425,6 +436,7 @@ def delete_encounter_endpoint(
 @router.get("/{encounter_id}/state")
 def get_encounter_state_endpoint(
     encounter_id: UUID,
+    user: CurrentUserDep,
     session: DbSessionDep,
 ) -> dict[str, Any]:
     """Fetch the combat tracker state for an encounter."""
@@ -432,16 +444,31 @@ def get_encounter_state_endpoint(
     encounter = get_encounter_by_id(session, encounter_id)
     if encounter is None:
         raise HTTPException(status_code=404, detail="Encounter not found.")
+    if not _can_view_encounter(encounter, user):
+        raise HTTPException(
+            status_code=403,
+            detail="You do not have permission to view this encounter's state.",
+        )
 
-    state = get_or_create_encounter_state(session, encounter)
-    session.commit()
-    return encounter_state_to_dict(state)
+    if encounter.state is not None:
+        return encounter_state_to_dict(encounter.state)
+
+    return {
+        "encounter_id": str(encounter.id),
+        "status": "building",
+        "round_number": 1,
+        "active_turn_index": 0,
+        "combatants": [],
+        "log": [],
+        "created_at": None,
+        "updated_at": None,
+    }
 
 
 @router.post("/{encounter_id}/state/start")
 def start_encounter_state_endpoint(
     encounter_id: UUID,
-    user: OptionalUserDep,
+    user: CurrentUserDep,
     session: DbSessionDep,
     payload: EncounterStateStartRequest | None = None,
 ) -> dict[str, Any]:
@@ -472,7 +499,7 @@ def start_encounter_state_endpoint(
 def update_encounter_state_endpoint(
     encounter_id: UUID,
     payload: EncounterStateUpdateRequest,
-    user: OptionalUserDep,
+    user: CurrentUserDep,
     session: DbSessionDep,
 ) -> dict[str, Any]:
     """Update the live combat tracker state for an encounter."""

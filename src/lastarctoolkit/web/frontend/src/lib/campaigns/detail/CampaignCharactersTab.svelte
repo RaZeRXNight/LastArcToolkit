@@ -14,6 +14,7 @@
 	interface Props {
 		campaign: CampaignRecord;
 		userCharacters: CharacterRecord[];
+		isCampaignCreator: boolean;
 		busy: boolean;
 		onToggleCharacterActive: (characterId: string, active: boolean) => void;
 		onRemoveCharacter: (characterId: string) => void;
@@ -30,6 +31,7 @@
 	let {
 		campaign,
 		userCharacters,
+		isCampaignCreator,
 		busy,
 		onToggleCharacterActive,
 		onRemoveCharacter,
@@ -95,7 +97,7 @@
 						</span>
 					</div>
 
-					{#if authState.isAuthenticated}
+					{#if authState.isAuthenticated && (isCampaignCreator || cc.user_id === authState.user?.id)}
 						<div class="flex items-center gap-1.5">
 							<Button
 								variant="outline"

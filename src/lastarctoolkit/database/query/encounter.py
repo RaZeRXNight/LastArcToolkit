@@ -17,6 +17,7 @@ from lastarctoolkit.database.models.web_models import (
     EncounterState,
     User,
 )
+from lastarctoolkit.database.query.campaign import user_can_view_campaign
 from lastarctoolkit.database.query.character import get_user_characters
 from lastarctoolkit.database.query.monster import (
     get_monster_by_id,
@@ -64,6 +65,43 @@ def get_encounter_by_id(
     except ValueError:
         return None
     return session.get(Encounter, resolved_id)
+
+
+def user_can_edit_encounter(
+    encounter: Encounter,
+    user_id: UUID | str | None,
+) -> bool:
+    """Return ``True`` when *user_id* is the encounter creator or creator of a linked campaign."""
+
+    if user_id is None:
+        return False
+    try:
+        resolved_user_id = resolve_uuid(user_id)
+    except ValueError:
+        return False
+    if encounter.creator_id is not None and encounter.creator_id == resolved_user_id:
+        return True
+    return any(
+        link.campaign is not None and link.campaign.creator_id == resolved_user_id
+        for link in encounter.campaign_links
+    )
+
+
+def user_can_view_encounter(
+    encounter: Encounter,
+    user_id: UUID | str | None,
+) -> bool:
+    """Return ``True`` when *user_id* may view *encounter*."""
+
+    if user_id is None:
+        return False
+    if user_can_edit_encounter(encounter, user_id):
+        return True
+    return any(
+        link.campaign is not None
+        and user_can_view_campaign(link.campaign, user_id)
+        for link in encounter.campaign_links
+    )
 
 
 def list_encounters(
@@ -293,14 +331,16 @@ def initialize_encounter_state_from_roster(
                 active_characters.append(cc.character)
 
         if not active_characters:
-            if target.creator_id is not None:
+            player_count = max(1, int(target.player_count or 4))
+            if not target.campaign_links and target.creator_id is not None:
                 for user_char in get_user_characters(session, target.creator_id):
+                    if len(active_characters) >= player_count:
+                        break
                     if user_char.id in seen_char_ids:
                         continue
                     seen_char_ids.add(user_char.id)
                     active_characters.append(user_char)
 
-            player_count = max(1, int(target.player_count or 4))
             levels = list(target.player_levels or [])
             for idx in range(len(active_characters), player_count):
                 lvl = levels[idx] if idx < len(levels) else (levels[-1] if levels else 1)
@@ -653,4 +693,6 @@ __all__ = [
     "update_encounter",
     "update_encounter_state",
     "upsert_encounter_monster",
+    "user_can_edit_encounter",
+    "user_can_view_encounter",
 ]

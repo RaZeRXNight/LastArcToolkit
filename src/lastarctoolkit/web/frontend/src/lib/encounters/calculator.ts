@@ -169,11 +169,11 @@ export function buildPartyCharacters(params: {
 	const campaignChars = params.campaignCharacters ?? [];
 	const userChars = params.userCharacters ?? [];
 
-	const combined = [...campaignChars, ...userChars];
+	const sourceChars = campaignChars.length > 0 ? campaignChars : userChars.slice(0, count);
 	const result: PartyCharacterCombatInput[] = [];
 	const seenIds = new Set<string>();
 
-	for (const char of combined) {
+	for (const char of sourceChars) {
 		if (seenIds.has(char.id)) continue;
 		seenIds.add(char.id);
 		result.push(char);

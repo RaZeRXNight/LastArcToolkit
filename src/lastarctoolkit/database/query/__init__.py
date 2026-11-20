@@ -83,6 +83,8 @@ from .encounter import (
     update_encounter,
     update_encounter_state,
     upsert_encounter_monster,
+    user_can_edit_encounter,
+    user_can_view_encounter,
 )
 from .equipage import (
     create_equipage,
@@ -265,7 +267,9 @@ __all__ = [
     "upsert_campaign_character",
     "upsert_encounter_monster",
     "user_can_edit_campaign",
+    "user_can_edit_encounter",
     "user_can_view_campaign",
+    "user_can_view_encounter",
     "user_to_dict",
     "verify_password",
 ]

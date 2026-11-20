@@ -148,4 +148,31 @@ describe('Encounter Tracker & Client Helpers', () => {
 		expect(resolveStatInput(24, 30, 'invalid')).toBe(24);
 		expect(resolveStatInput(24, 30, '')).toBe(24);
 	});
+
+	it('isolates campaign characters from unrelated user characters and caps standalone party size', () => {
+		const campaignParty = buildPartyCharacters({
+			playerCount: 2,
+			playerLevels: [3, 3],
+			campaignCharacters: [
+				{ id: 'c1', name: 'Agrias', level: 3 },
+				{ id: 'c2', name: 'Ramza', level: 3 }
+			],
+			userCharacters: [
+				{ id: 'u1', name: 'Unrelated Hero 1', level: 5 },
+				{ id: 'u2', name: 'Unrelated Hero 2', level: 5 }
+			]
+		});
+		expect(campaignParty.map((c) => c.name)).toEqual(['Agrias', 'Ramza']);
+
+		const standaloneParty = buildPartyCharacters({
+			playerCount: 2,
+			playerLevels: [4, 4],
+			userCharacters: [
+				{ id: 'u1', name: 'Hero 1', level: 4 },
+				{ id: 'u2', name: 'Hero 2', level: 4 },
+				{ id: 'u3', name: 'Hero 3', level: 4 }
+			]
+		});
+		expect(standaloneParty.map((c) => c.name)).toEqual(['Hero 1', 'Hero 2']);
+	});
 });

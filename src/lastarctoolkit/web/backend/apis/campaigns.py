@@ -25,11 +25,14 @@ from lastarctoolkit.database.query.campaign import (
     user_can_view_campaign,
 )
 from lastarctoolkit.database.query.character import get_character_by_id
-from lastarctoolkit.database.query.encounter import create_encounter
+from lastarctoolkit.database.query.encounter import (
+    create_encounter,
+    get_encounter_by_id,
+    user_can_edit_encounter,
+)
 from lastarctoolkit.web.backend.apis.auth import (
     CurrentUserDep,
     DbSessionDep,
-    OptionalUserDep,
 )
 
 router = APIRouter(prefix="/v1/api", tags=["campaigns"])
@@ -93,18 +96,18 @@ def list_books_endpoint(
 
 @router.get("/campaigns")
 def list_campaigns_endpoint(
-    user: OptionalUserDep,
+    user: CurrentUserDep,
     session: DbSessionDep,
     include_public: Annotated[
         bool,
         Query(description="Include public campaigns in the response."),
     ] = True,
 ) -> dict[str, Any]:
-    """List campaigns visible to the current user."""
+    """List campaigns visible to the authenticated user."""
 
     campaigns = list_campaigns(
         session,
-        user_id=user.id if user is not None else None,
+        user_id=user.id,
         include_public=include_public,
     )
     return {
@@ -143,7 +146,7 @@ def create_campaign_endpoint(
 @router.get("/campaigns/{campaign_id}")
 def get_campaign_endpoint(
     campaign_id: UUID,
-    user: OptionalUserDep,
+    user: CurrentUserDep,
     session: DbSessionDep,
 ) -> dict[str, Any]:
     """Get a campaign with its enabled sources, characters, and encounters."""
@@ -152,8 +155,7 @@ def get_campaign_endpoint(
     if campaign is None:
         raise HTTPException(status_code=404, detail="Campaign not found.")
 
-    user_id = user.id if user is not None else None
-    if not user_can_view_campaign(campaign, user_id):
+    if not user_can_view_campaign(campaign, user.id):
         raise HTTPException(
             status_code=403,
             detail="You do not have permission to view this campaign.",
@@ -339,7 +341,15 @@ def attach_or_create_campaign_encounter_endpoint(
 
     try:
         if payload.encounter_id is not None:
-            attach_campaign_encounter(session, campaign, payload.encounter_id)
+            target_encounter = get_encounter_by_id(session, payload.encounter_id)
+            if target_encounter is None:
+                raise HTTPException(status_code=404, detail="Encounter not found.")
+            if not user_can_edit_encounter(target_encounter, user.id):
+                raise HTTPException(
+                    status_code=403,
+                    detail="You do not have permission to attach this encounter.",
+                )
+            attach_campaign_encounter(session, campaign, target_encounter)
         else:
             active_chars = [
                 cc.character

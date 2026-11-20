@@ -150,6 +150,7 @@
 				<CampaignCharactersTab
 					{campaign}
 					{userCharacters}
+					{isCampaignCreator}
 					{busy}
 					{onToggleCharacterActive}
 					{onRemoveCharacter}

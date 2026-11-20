@@ -203,8 +203,8 @@ def test_query_schema_endpoint_lists_all_elements() -> None:
     assert response.status_code == 200
     payload = response.json()
     assert payload.get("pagination") == {
-        "default_limit": 5,
-        "max_limit": 10,
+        "default_limit": 10,
+        "max_limit": 15,
         "min_limit": 1,
         "default_offset": 0,
     }
@@ -335,16 +335,16 @@ def test_query_endpoint_validation_errors() -> None:
     assert "Invalid UUID for 'source_id'" in bad_uuid.json()["detail"]
 
     exceed_limit = client.get(
-        "/v1/api/query", params={"type": "monsters", "limit": "11"}
+        "/v1/api/query", params={"type": "monsters", "limit": "16"}
     )
     assert exceed_limit.status_code == 400
-    assert "limit must be between 1 and 10" in exceed_limit.json()["detail"]
+    assert "limit must be between 1 and 15" in exceed_limit.json()["detail"]
 
     zero_limit = client.get(
         "/v1/api/query", params={"type": "monsters", "limit": "0"}
     )
     assert zero_limit.status_code == 400
-    assert "limit must be between 1 and 10" in zero_limit.json()["detail"]
+    assert "limit must be between 1 and 15" in zero_limit.json()["detail"]
 
 
 def test_spa_serving_and_fallback(tmp_path: Path) -> None:
@@ -622,8 +622,16 @@ def test_characters_campaigns_and_encounters_endpoints_workflow() -> None:
     assert player_signup.status_code == 201
     player_user_id = player_signup.json()["user"]["id"]
 
-    # Unauthenticated character access rejected
+    # Unauthenticated access to characters, campaigns, and encounters rejected
     assert anon_client.get("/v1/api/characters").status_code == 401
+    assert anon_client.get("/v1/api/campaigns").status_code == 401
+    assert anon_client.get("/v1/api/encounters").status_code == 401
+    assert (
+        anon_client.post(
+            "/v1/api/encounters", json={"name": "Anon Encounter"}
+        ).status_code
+        == 401
+    )
 
     # Player creates a Character
     char_res = player_client.post(
@@ -748,6 +756,31 @@ def test_characters_campaigns_and_encounters_endpoints_workflow() -> None:
     assert enc_data["campaign_ids"] == [campaign_id]
     assert enc_data["difficulty"]["total_monsters"] == 3
     assert enc_data["state"]["status"] == "building"
+
+    # Unauthenticated encounter access is rejected (401); non-creator cannot modify encounter (403)
+    assert anon_client.get(f"/v1/api/encounters/{encounter_id}").status_code == 401
+    assert anon_client.get(f"/v1/api/encounters/{encounter_id}/state").status_code == 401
+    assert player_client.get(f"/v1/api/encounters/{encounter_id}").status_code == 200
+    assert (
+        player_client.put(
+            f"/v1/api/encounters/{encounter_id}", json={"name": "Hijacked"}
+        ).status_code
+        == 403
+    )
+
+    # Player cannot attach GM's encounter to Player's own campaign
+    player_camp = player_client.post(
+        "/v1/api/campaigns",
+        json={"name": "Player Campaign", "public": False},
+    ).json()
+    assert (
+        player_client.post(
+            f"/v1/api/campaigns/{player_camp['campaign_id']}/encounters",
+            json={"encounter_id": encounter_id},
+        ).status_code
+        == 403
+    )
+    player_client.delete(f"/v1/api/campaigns/{player_camp['campaign_id']}")
 
     # Start combat tracker state (expands 1 Owlbear + 2 Skeleton Knights + 1 active Campaign Character)
     start_res = gm_client.post(

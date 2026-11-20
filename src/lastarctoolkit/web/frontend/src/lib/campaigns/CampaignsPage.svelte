@@ -19,10 +19,10 @@
 		AlertCircleIcon,
 		CheckmarkCircle02Icon,
 		Globe02Icon,
+		Login01Icon,
 		UserGroupIcon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { onMount } from 'svelte';
 	import CampaignDetail from './CampaignDetail.svelte';
 	import CampaignList from './CampaignList.svelte';
 	import CampaignToolbar from './CampaignToolbar.svelte';
@@ -347,10 +347,27 @@
 		);
 	}
 
-	onMount(() => {
-		const params = new URLSearchParams(window.location.search);
-		const initialId = params.get('id');
-		void loadAll(initialId);
+	let lastAuthUserId: string | null = null;
+
+	$effect(() => {
+		if (!authState.initialized) return;
+		const currentUserId = authState.user?.id ?? null;
+		if (!currentUserId) {
+			lastAuthUserId = null;
+			campaigns = [];
+			userCharacters = [];
+			selectedCampaignId = null;
+			mobileSheetOpen = false;
+			showCreateForm = false;
+			loading = false;
+			return;
+		}
+		if (currentUserId !== lastAuthUserId) {
+			lastAuthUserId = currentUserId;
+			const params = new URLSearchParams(window.location.search);
+			const initialId = params.get('id');
+			void loadAll(initialId);
+		}
 	});
 </script>
 
@@ -455,67 +472,99 @@
 	{/if}
 
 	<!-- Main Split Content Area: Campaign Directory + Desktop Workspace -->
-	<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
-		<section aria-label="Campaign Directory" class="flex min-w-0 flex-col gap-4">
-			<CampaignList
-				campaigns={filteredCampaigns}
-				{selectedCampaignId}
-				{loading}
-				hasActiveFilters={Boolean(searchQuery.trim() || filterScope !== 'all')}
-				onSelectCampaign={(camp) => selectCampaign(camp, true)}
-				onResetFilters={() => {
-					searchQuery = '';
-					filterScope = 'all';
-				}}
-			/>
-		</section>
+	{#if !authState.initialized}
+		<Card.Root class="flex items-center justify-center py-16">
+			<Spinner class="size-8 text-primary" />
+		</Card.Root>
+	{:else if !authState.isAuthenticated}
+		<Card.Root class="py-12">
+			<Empty.Root>
+				<Empty.Header>
+					<Empty.Media variant="icon">
+						<HugeiconsIcon icon={Login01Icon} strokeWidth={2} />
+					</Empty.Media>
+					<Empty.Title>Sign in to access Campaigns &amp; Characters</Empty.Title>
+					<Empty.Description>
+						Authentication is required to view or manage campaigns, party rosters, and character
+						records.
+					</Empty.Description>
+				</Empty.Header>
+				<Empty.Content>
+					<div class="flex flex-wrap items-center justify-center gap-2">
+						<Button variant="default" size="sm" onclick={() => authState.openSheet('sign-in')}>
+							<HugeiconsIcon icon={Login01Icon} strokeWidth={2} data-icon="inline-start" />
+							<span>Sign In</span>
+						</Button>
+						<Button variant="outline" size="sm" onclick={() => authState.openSheet('sign-up')}>
+							<span>Create Account</span>
+						</Button>
+					</div>
+				</Empty.Content>
+			</Empty.Root>
+		</Card.Root>
+	{:else}
+		<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
+			<section aria-label="Campaign Directory" class="flex min-w-0 flex-col gap-4">
+				<CampaignList
+					campaigns={filteredCampaigns}
+					{selectedCampaignId}
+					{loading}
+					hasActiveFilters={Boolean(searchQuery.trim() || filterScope !== 'all')}
+					onSelectCampaign={(camp) => selectCampaign(camp, true)}
+					onResetFilters={() => {
+						searchQuery = '';
+						filterScope = 'all';
+					}}
+				/>
+			</section>
 
-		<!-- Desktop Campaign Workspace (Hidden on < lg where Slide-Over Sheet is used) -->
-		<aside aria-label="Selected Campaign Workspace" class="hidden min-w-0 lg:block">
-			{#if !selectedCampaign}
-				<Card.Root class="py-12">
-					<Empty.Root>
-						<Empty.Header>
-							<Empty.Media variant="icon">
-								<HugeiconsIcon icon={UserGroupIcon} strokeWidth={2} />
-							</Empty.Media>
-							<Empty.Title>Select or create a campaign</Empty.Title>
-							<Empty.Description>
-								Choose a campaign from the directory or sign in to create a new campaign.
-							</Empty.Description>
-						</Empty.Header>
-					</Empty.Root>
-				</Card.Root>
-			{:else}
-				<Card.Root class="overflow-hidden p-6">
-					<CampaignDetail
-						campaign={selectedCampaign}
-						{books}
-						{userCharacters}
-						{isCampaignCreator}
-						{busy}
-						bind:detailTab
-						onOpenBuilder={() =>
-							void goto(
-								resolve(
-									`/encounters?campaign_id=${encodeURIComponent(selectedCampaign!.campaign_id)}`
-								)
-							)}
-						onOpenEncounter={handleOpenEncounter}
-						onToggleCharacterActive={(id, active) => void handleToggleCharacterActive(id, active)}
-						onRemoveCharacter={(id) => void handleRemoveCampaignCharacter(id)}
-						onAssignExistingCharacter={(id) => void handleAssignExistingCharacter(id)}
-						onCreateAndAssignCharacter={(data) => void handleCreateAndAssignCharacter(data)}
-						onDetachEncounter={(id) => void handleDetachEncounter(id)}
-						onCreateEncounter={(data) => void handleCreateCampaignEncounter(data)}
-						onToggleBookSource={(id, enabled) => void handleToggleBookSource(id, enabled)}
-						onSaveSettings={(data) => void handleSaveSettings(data)}
-						onDeleteCampaign={() => void handleDeleteCampaign()}
-					/>
-				</Card.Root>
-			{/if}
-		</aside>
-	</div>
+			<!-- Desktop Campaign Workspace (Hidden on < lg where Slide-Over Sheet is used) -->
+			<aside aria-label="Selected Campaign Workspace" class="hidden min-w-0 lg:block">
+				{#if !selectedCampaign}
+					<Card.Root class="py-12">
+						<Empty.Root>
+							<Empty.Header>
+								<Empty.Media variant="icon">
+									<HugeiconsIcon icon={UserGroupIcon} strokeWidth={2} />
+								</Empty.Media>
+								<Empty.Title>Select or create a campaign</Empty.Title>
+								<Empty.Description>
+									Choose a campaign from the directory or create a new campaign above.
+								</Empty.Description>
+							</Empty.Header>
+						</Empty.Root>
+					</Card.Root>
+				{:else}
+					<Card.Root class="overflow-hidden p-6">
+						<CampaignDetail
+							campaign={selectedCampaign}
+							{books}
+							{userCharacters}
+							{isCampaignCreator}
+							{busy}
+							bind:detailTab
+							onOpenBuilder={() =>
+								void goto(
+									resolve(
+										`/encounters?campaign_id=${encodeURIComponent(selectedCampaign!.campaign_id)}`
+									)
+								)}
+							onOpenEncounter={handleOpenEncounter}
+							onToggleCharacterActive={(id, active) => void handleToggleCharacterActive(id, active)}
+							onRemoveCharacter={(id) => void handleRemoveCampaignCharacter(id)}
+							onAssignExistingCharacter={(id) => void handleAssignExistingCharacter(id)}
+							onCreateAndAssignCharacter={(data) => void handleCreateAndAssignCharacter(data)}
+							onDetachEncounter={(id) => void handleDetachEncounter(id)}
+							onCreateEncounter={(data) => void handleCreateCampaignEncounter(data)}
+							onToggleBookSource={(id, enabled) => void handleToggleBookSource(id, enabled)}
+							onSaveSettings={(data) => void handleSaveSettings(data)}
+							onDeleteCampaign={() => void handleDeleteCampaign()}
+						/>
+					</Card.Root>
+				{/if}
+			</aside>
+		</div>
+	{/if}
 </main>
 
 <!-- Mobile / Tablet Slide-Over Campaign Workspace Sheet -->

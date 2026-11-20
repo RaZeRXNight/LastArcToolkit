@@ -15,13 +15,9 @@
 	<link rel="icon" href={favicon} />
 </svelte:head>
 
-{#if isEncountersRoute}
+<div class="flex min-h-dvh w-full scroll-pt-20 flex-col bg-background text-foreground">
+	<NavMenu fullWidth={isEncountersRoute} />
 	{@render children()}
-{:else}
-	<div class="min-h-dvh w-full scroll-pt-20 bg-background text-foreground">
-		<NavMenu />
-		{@render children()}
-	</div>
-{/if}
+</div>
 
 <AuthSheet />

@@ -67,7 +67,9 @@ from lastarctoolkit.database.query import (
     upsert_campaign_character,
     upsert_encounter_monster,
     user_can_edit_campaign,
+    user_can_edit_encounter,
     user_can_view_campaign,
+    user_can_view_encounter,
     user_to_dict,
     verify_password,
 )
@@ -463,6 +465,10 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
         session.commit()
 
         assert get_encounter_by_id(session, encounter.id) == encounter
+        assert user_can_edit_encounter(encounter, gm.id) is True
+        assert user_can_view_encounter(encounter, gm.id) is True
+        assert user_can_edit_encounter(encounter, None) is False
+        assert user_can_view_encounter(encounter, None) is False
         assert [
             e.name
             for e in list_encounters(session, campaign_id=campaign.campaign_id)
