@@ -18,8 +18,7 @@ RESERVED_QUERY_PARAMS: frozenset[str] = frozenset(
 )
 INT_FILTER_KEYS: frozenset[str] = frozenset({"mp_cost"})
 BOOL_FILTER_KEYS: frozenset[str] = frozenset(
-    {"trained_only", "armour_check_penalty"}
-)
+    {"trained_only", "armour_check_penalty"})
 UUID_FILTER_KEYS: frozenset[str] = frozenset({"source_id"})
 
 

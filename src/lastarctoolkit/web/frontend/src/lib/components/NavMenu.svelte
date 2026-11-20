@@ -13,10 +13,13 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as NavigationMenu from '#lib/components/ui/navigation-menu/index.js';
+	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { cn } from '#lib/utils.js';
 	import {
+		ArrowDown01Icon,
 		BookOpen01Icon,
 		Login01Icon,
+		Menu01Icon,
 		Moon02Icon,
 		Sun03Icon,
 		Sword01Icon,
@@ -36,6 +39,10 @@
 	let isMobileNav = $state(false);
 	let navMenuValue = $state('');
 	let domainSubValue = $state('');
+	let mobileMenuOpen = $state(false);
+	let mobileCompendiumOpen = $state(false);
+	let mobileDomainId = $state('');
+	let mobileMenuRef = $state<HTMLDivElement | null>(null);
 
 	let activeType = $derived.by<ElementType | null>(() => {
 		const urlType = page.url.searchParams.get('type');
@@ -49,6 +56,30 @@
 	function closeNavMenus() {
 		navMenuValue = '';
 		domainSubValue = '';
+		mobileMenuOpen = false;
+		mobileCompendiumOpen = false;
+		mobileDomainId = '';
+	}
+
+	function toggleMobileMenu() {
+		mobileMenuOpen = !mobileMenuOpen;
+		if (!mobileMenuOpen) {
+			mobileCompendiumOpen = false;
+			mobileDomainId = '';
+		}
+	}
+
+	function handleDocumentPointerDown(e: PointerEvent) {
+		if (!mobileMenuOpen || !mobileMenuRef) return;
+		if (e.target instanceof Node && !mobileMenuRef.contains(e.target)) {
+			closeNavMenus();
+		}
+	}
+
+	function handleWindowKeyDown(e: KeyboardEvent) {
+		if (e.key === 'Escape' && mobileMenuOpen) {
+			closeNavMenus();
+		}
 	}
 
 	function applyTheme(dark: boolean) {
@@ -72,25 +103,251 @@
 		isMobileNav = mediaQuery.matches;
 		const handleMediaChange = (e: MediaQueryListEvent) => {
 			isMobileNav = e.matches;
+			if (!e.matches) {
+				mobileMenuOpen = false;
+			}
 		};
 		mediaQuery.addEventListener('change', handleMediaChange);
 		return () => mediaQuery.removeEventListener('change', handleMediaChange);
 	});
 </script>
 
+<svelte:document onpointerdown={handleDocumentPointerDown} />
+<svelte:window onkeydown={handleWindowKeyDown} />
+
 <header
 	class="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
 >
 	<div
 		class={cn(
-			'flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:gap-4 sm:px-6',
+			'relative flex items-center justify-between gap-2 px-4 py-3 sm:gap-4 sm:px-6',
 			fullWidth ? 'w-full' : 'mx-auto max-w-7xl'
 		)}
 	>
-		<div class="flex flex-wrap items-center gap-3 sm:gap-6">
-			<a href={resolve('/')} class="flex items-center gap-3 outline-none">
+		<div class="flex items-center gap-3 sm:gap-6">
+			<div bind:this={mobileMenuRef} class="md:hidden">
+				<Button
+					variant="outline"
+					size="icon"
+					class="rounded-xl"
+					onclick={toggleMobileMenu}
+					aria-expanded={mobileMenuOpen}
+					aria-controls="mobile-nav-dropdown"
+					aria-label="Toggle navigation menu"
+				>
+					<HugeiconsIcon icon={Menu01Icon} strokeWidth={2} class="size-5" />
+				</Button>
+
+				{#if mobileMenuOpen}
+					<nav
+						id="mobile-nav-dropdown"
+						aria-label="Mobile navigation"
+						class="absolute inset-x-3 top-full z-50 mt-1.5 flex max-h-[calc(100dvh-4.5rem)] flex-col gap-1 overflow-y-auto rounded-2xl bg-popover p-2 text-popover-foreground shadow-2xl ring-1 ring-foreground/5 sm:right-auto sm:left-4 sm:w-88"
+					>
+						<button
+							type="button"
+							onclick={() => {
+								mobileCompendiumOpen = !mobileCompendiumOpen;
+								if (!mobileCompendiumOpen) mobileDomainId = '';
+							}}
+							aria-expanded={mobileCompendiumOpen}
+							class={cn(
+								'flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors hover:bg-muted',
+								(page.url.pathname === '/compendium' || mobileCompendiumOpen) &&
+									'bg-muted/60 font-bold'
+							)}
+						>
+							<span class="flex items-center gap-2">
+								<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-4" />
+								<span>Compendium</span>
+							</span>
+							<HugeiconsIcon
+								icon={ArrowDown01Icon}
+								strokeWidth={2}
+								class={cn(
+									'size-3.5 transition-transform duration-200',
+									mobileCompendiumOpen && 'rotate-180'
+								)}
+							/>
+						</button>
+
+						{#if mobileCompendiumOpen}
+							<div class="flex flex-col gap-1 pl-2">
+								{#each COMPENDIUM_DOMAINS as domain (domain.id)}
+									{@const domainCategories = COMPENDIUM_CATEGORIES.filter(
+										(c) => c.domain === domain.id
+									)}
+									{@const DomainIcon = DOMAIN_ICONS[domain.id]}
+									{@const isDomainActive = activeDomain === domain.id}
+									{@const isDomainOpen = mobileDomainId === domain.id}
+
+									{#if domainCategories.length === 1}
+										{@const singleCategory = domainCategories[0]}
+										<a
+											href={resolve(`/compendium?type=${singleCategory.type}`)}
+											onclick={closeNavMenus}
+											class={cn(
+												'flex items-start gap-2.5 rounded-xl px-3 py-2 text-left transition-colors hover:bg-muted',
+												isDomainActive && 'bg-muted/60'
+											)}
+										>
+											<div
+												class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+											>
+												<HugeiconsIcon icon={DomainIcon} strokeWidth={2} class="size-4" />
+											</div>
+											<div class="flex min-w-0 flex-1 flex-col gap-0.5">
+												<span class="text-sm leading-tight font-bold text-foreground">
+													{domain.title}
+												</span>
+												<span class="line-clamp-2 text-xs leading-snug text-muted-foreground">
+													{domain.subtitle}
+												</span>
+											</div>
+										</a>
+									{:else}
+										<button
+											type="button"
+											onclick={() => {
+												mobileDomainId = isDomainOpen ? '' : domain.id;
+											}}
+											aria-expanded={isDomainOpen}
+											class={cn(
+												'flex w-full items-start justify-between gap-2.5 rounded-xl px-3 py-2 text-left transition-colors hover:bg-muted',
+												(isDomainActive || isDomainOpen) && 'bg-muted/60'
+											)}
+										>
+											<div class="flex min-w-0 flex-1 items-start gap-2.5">
+												<div
+													class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+												>
+													<HugeiconsIcon icon={DomainIcon} strokeWidth={2} class="size-4" />
+												</div>
+												<div class="flex min-w-0 flex-1 flex-col gap-0.5">
+													<span class="text-sm leading-tight font-bold text-foreground">
+														{domain.title}
+													</span>
+													<span class="line-clamp-2 text-xs leading-snug text-muted-foreground">
+														{domain.subtitle}
+													</span>
+												</div>
+											</div>
+											<HugeiconsIcon
+												icon={ArrowDown01Icon}
+												strokeWidth={2}
+												class={cn(
+													'mt-1 size-3.5 shrink-0 transition-transform duration-200',
+													isDomainOpen && 'rotate-180'
+												)}
+											/>
+										</button>
+
+										{#if isDomainOpen}
+											<ul class="flex flex-col gap-1 rounded-xl bg-muted/30 p-2">
+												{#each domainCategories as cat (cat.type)}
+													{@const CatIcon = CATEGORY_ICONS[cat.type]}
+													{@const isCatActive = activeType === cat.type}
+													<li>
+														<a
+															href={resolve(`/compendium?type=${cat.type}`)}
+															onclick={closeNavMenus}
+															class={cn(
+																'flex items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors hover:bg-muted',
+																isCatActive && 'bg-muted/60'
+															)}
+														>
+															<div
+																class={cn(
+																	'flex size-7 shrink-0 items-center justify-center rounded-md',
+																	isCatActive
+																		? 'bg-primary text-primary-foreground'
+																		: 'bg-primary/10 text-primary'
+																)}
+															>
+																<HugeiconsIcon icon={CatIcon} strokeWidth={2} class="size-4" />
+															</div>
+															<div class="flex min-w-0 flex-1 flex-col gap-0.5">
+																<span
+																	class="truncate text-sm leading-none font-semibold text-foreground"
+																>
+																	{cat.label}
+																</span>
+																<span class="truncate text-xs leading-tight text-muted-foreground">
+																	{cat.subtitle}
+																</span>
+															</div>
+														</a>
+													</li>
+												{/each}
+											</ul>
+										{/if}
+									{/if}
+								{/each}
+							</div>
+						{/if}
+
+						<a
+							href={resolve('/encounters')}
+							onclick={closeNavMenus}
+							class={cn(
+								'flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors hover:bg-muted',
+								page.url.pathname.startsWith('/encounters') && 'bg-muted/60 font-bold'
+							)}
+						>
+							<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4" />
+							<span>Encounters</span>
+						</a>
+
+						<a
+							href={resolve('/campaigns')}
+							onclick={closeNavMenus}
+							class={cn(
+								'flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors hover:bg-muted',
+								page.url.pathname.startsWith('/campaigns') && 'bg-muted/60 font-bold'
+							)}
+						>
+							<HugeiconsIcon icon={UserGroupIcon} strokeWidth={2} class="size-4" />
+							<span>Campaigns</span>
+						</a>
+
+						<Separator class="my-1" />
+
+						{#if authState.isAuthenticated && authState.user}
+							<Button
+								variant="outline"
+								size="sm"
+								class="w-full justify-center"
+								onclick={() => {
+									closeNavMenus();
+									authState.openSheet('sign-in');
+								}}
+								aria-label="Manage account"
+							>
+								<HugeiconsIcon icon={UserCircleIcon} strokeWidth={2} data-icon="inline-start" />
+								<span class="truncate">{authState.user.name}</span>
+							</Button>
+						{:else}
+							<Button
+								variant="outline"
+								size="sm"
+								class="w-full justify-center"
+								onclick={() => {
+									closeNavMenus();
+									authState.openSheet('sign-in');
+								}}
+								aria-label="Sign in"
+							>
+								<HugeiconsIcon icon={Login01Icon} strokeWidth={2} data-icon="inline-start" />
+								<span>Sign In</span>
+							</Button>
+						{/if}
+					</nav>
+				{/if}
+			</div>
+
+			<a href={resolve('/')} onclick={closeNavMenus} class="flex items-center gap-3 outline-none">
 				<div
-					class="flex size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs"
+					class="hidden size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs md:flex"
 				>
 					<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-5" />
 				</div>
@@ -113,7 +370,7 @@
 				onValueChange={(v) => {
 					if (!v) domainSubValue = '';
 				}}
-				class="static sm:relative"
+				class="hidden md:flex"
 			>
 				<NavigationMenu.List>
 					<NavigationMenu.Item
@@ -304,6 +561,7 @@
 				<Button
 					variant="outline"
 					size="sm"
+					class="hidden md:inline-flex"
 					onclick={() => authState.openSheet('sign-in')}
 					aria-label="Manage account"
 				>
@@ -314,6 +572,7 @@
 				<Button
 					variant="outline"
 					size="sm"
+					class="hidden md:inline-flex"
 					onclick={() => authState.openSheet('sign-in')}
 					aria-label="Sign in"
 				>
