@@ -44,6 +44,13 @@
 		onSelectEntry
 	}: Props = $props();
 
+	let viewportRef = $state<HTMLElement | null>(null);
+
+	$effect(() => {
+		void entries;
+		viewportRef?.scrollTo({ top: 0, left: 0 });
+	});
+
 	const DOT_FRAMES = ['.', '..', '...'] as const;
 	let dotStep = $state(0);
 	let loadingDots = $derived(DOT_FRAMES[dotStep]);
@@ -128,7 +135,7 @@
 {/snippet}
 
 <Card.Root
-	class="flex h-[calc(100dvh-23rem)] max-h-[38rem] min-h-80 flex-col gap-0 overflow-hidden py-0"
+	class="flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 flex-col gap-0 overflow-hidden py-0"
 >
 	<!-- Fixed Table Header (outside ScrollArea) -->
 	<div class="shrink-0 border-b border-border bg-muted/40">
@@ -180,7 +187,7 @@
 
 	<!-- Scrollable Table Body Only -->
 	<div class="relative flex min-h-0 flex-1 flex-col">
-		<ScrollArea.Root orientation="both" class="min-h-0 flex-1">
+		<ScrollArea.Root bind:viewportRef orientation="both" class="min-h-0 flex-1">
 			<Table.Root class="table-fixed">
 				{@render colGroup()}
 				<Table.Body aria-busy={loading}>
@@ -246,7 +253,10 @@
 								<Table.Cell
 									class="hidden text-xs whitespace-normal text-muted-foreground sm:table-cell"
 								>
-									{r.traits?.map((t) => t.name).join(', ') || '—'}
+									{r.traits
+										?.filter((t) => !/^(special senses|known languages?)$/i.test(t.name))
+										.map((t) => t.name)
+										.join(', ') || '—'}
 								</Table.Cell>
 							{:else if activeType === 'equipage'}
 								{@const eq = entry as EquipageEntry}

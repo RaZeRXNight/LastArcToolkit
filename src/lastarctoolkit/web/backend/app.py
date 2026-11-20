@@ -13,13 +13,22 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from lastarctoolkit.database import init_db
+from lastarctoolkit.shared.settings import settings
 from lastarctoolkit.web.backend.apis import compendium_router
 
 DEFAULT_FRONTEND_DIST_DIR = Path(
     __file__).resolve().parent.parent / "frontend" / "dist"
 
+_DISABLED_DOC_PATHS = frozenset(
+    {"docs", "docs/oauth2-redirect", "redoc", "openapi.json"}
+)
 
-def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
+
+def create_app(
+    frontend_dist_dir: Path | None = None,
+    *,
+    debug: bool | None = None,
+) -> FastAPI:
     """Create and configure the Last Arc Toolkit FastAPI application."""
 
     dist_dir = (
@@ -27,6 +36,7 @@ def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
         if frontend_dist_dir is not None
         else DEFAULT_FRONTEND_DIST_DIR
     )
+    is_debug = settings.is_debug if debug is None else debug
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -34,9 +44,13 @@ def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
         yield
 
     fastapi_app = FastAPI(
-        title="Last Arc Toolkit API",
+        title=settings.app_name or "Last Arc Toolkit API",
         version="0.1.0",
         description="Compendium query API and web server for Last Arc Toolkit.",
+        debug=is_debug,
+        docs_url="/docs" if is_debug else None,
+        redoc_url="/redoc" if is_debug else None,
+        openapi_url="/openapi.json" if is_debug else None,
         lifespan=lifespan,
     )
 
@@ -66,7 +80,13 @@ def create_app(frontend_dist_dir: Path | None = None) -> FastAPI:
     def serve_spa(full_path: str) -> Any:
         """Serve static files or fallback to the Svelte SPA index.html."""
 
-        if full_path in {"v1/api", "api"} or full_path.startswith(("v1/api/", "api/")):
+        normalized_path = full_path.strip("/")
+        if (
+            normalized_path in {"v1/api", "api"}
+            or normalized_path.startswith(("v1/api/", "api/"))
+            or normalized_path in _DISABLED_DOC_PATHS
+            or normalized_path.startswith(("docs/", "redoc/"))
+        ):
             raise HTTPException(status_code=404, detail="Not Found")
 
         if dist_dir.is_dir():

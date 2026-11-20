@@ -44,7 +44,7 @@
 </script>
 
 <article
-	class={cn('flex h-[calc(100dvh-23rem)] max-h-[38rem] min-h-80 min-w-0 flex-col gap-4', className)}
+	class={cn('flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 min-w-0 flex-col gap-4', className)}
 >
 	<!-- Top Banner / Title (Pinned) -->
 	<header class="flex shrink-0 items-start justify-between gap-4">
@@ -105,7 +105,7 @@
 					{/if}
 				{/if}
 			</div>
-			<h2 class="text-2xl font-bold tracking-tight break-words text-foreground">
+			<h2 class="text-2xl font-bold tracking-tight wrap-break-word text-foreground">
 				{entry.name}
 			</h2>
 		</div>

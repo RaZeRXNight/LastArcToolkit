@@ -390,3 +390,118 @@ def test_pyproject_fastapi_entrypoint_resolves() -> None:
 
     config = FastAPIConfig.resolve()
     assert config.entrypoint == "lastarctoolkit.web.backend.app:app"
+
+
+def test_settings_parsing_and_is_debug(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    """Settings loads values from an env file and environment variables and computes is_debug."""
+
+    from lastarctoolkit.shared.settings import Settings
+
+    env_file = tmp_path / "custom.env"
+    env_file.write_text(
+        "\n".join(
+            [
+                'APP_NAME="CustomLastArc"',
+                'APP_HOST="0.0.0.0"',
+                "APP_PORT=9090",
+                "APP_DEBUG=false",
+                'LASTARC_DATABASE_URL="   "',
+                "LASTARC_DB_POOL_SIZE=8",
+                "LASTARC_DB_MAX_OVERFLOW=16",
+                "LASTARC_DB_POOL_TIMEOUT=45.5",
+                "LASTARC_DB_POOL_RECYCLE=900",
+                "LASTARC_DB_POOL_PRE_PING=false",
+                "LASTARC_DB_POOL_USE_LIFO=true",
+                "LASTARC_DB_ECHO_POOL=debug",
+            ]
+        )
+    )
+
+    for key in (
+        "APP_NAME",
+        "APP_HOST",
+        "APP_PORT",
+        "APP_DEBUG",
+        "FASTAPI_ENV",
+        "LASTARC_DATABASE_URL",
+        "LASTARC_DB_POOL_SIZE",
+        "LASTARC_DB_MAX_OVERFLOW",
+        "LASTARC_DB_POOL_TIMEOUT",
+        "LASTARC_DB_POOL_RECYCLE",
+        "LASTARC_DB_POOL_PRE_PING",
+        "LASTARC_DB_POOL_USE_LIFO",
+        "LASTARC_DB_ECHO_POOL",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    loaded = Settings(_env_file=env_file)
+    assert loaded.app_name == "CustomLastArc"
+    assert loaded.app_host == "0.0.0.0"
+    assert loaded.app_port == 9090
+    assert loaded.app_debug is False
+    assert loaded.is_debug is False
+    assert loaded.lastarc_database_url is None
+    assert loaded.lastarc_db_pool_size == 8
+    assert loaded.lastarc_db_max_overflow == 16
+    assert loaded.lastarc_db_pool_timeout == 45.5
+    assert loaded.lastarc_db_pool_recycle == 900
+    assert loaded.lastarc_db_pool_pre_ping is False
+    assert loaded.lastarc_db_pool_use_lifo is True
+    assert loaded.lastarc_db_echo_pool == "debug"
+
+    # FASTAPI_ENV=development enables is_debug even when APP_DEBUG=false
+    monkeypatch.setenv("FASTAPI_ENV", "development")
+    assert loaded.is_debug is True
+
+    # APP_DEBUG=true enables is_debug even when FASTAPI_ENV is production
+    monkeypatch.setenv("FASTAPI_ENV", "production")
+    debug_loaded = Settings(_env_file=env_file, app_debug=True)
+    assert debug_loaded.is_debug is True
+
+
+def test_docs_endpoints_disabled_outside_debug_and_enabled_in_debug(
+    tmp_path: Path,
+) -> None:
+    """create_app disables /docs, /redoc, and /openapi.json when debug=False and enables them when debug=True."""
+
+    dist_dir = tmp_path / "dist"
+    dist_dir.mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<!doctype html><title>LastArc</title>")
+
+    prod_app = create_app(frontend_dist_dir=dist_dir, debug=False)
+    prod_client = TestClient(prod_app)
+
+    for doc_path in ("/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"):
+        res = prod_client.get(doc_path)
+        assert res.status_code == 404
+
+    dev_app = create_app(frontend_dist_dir=dist_dir, debug=True)
+    dev_client = TestClient(dev_app)
+
+    assert dev_client.get("/docs").status_code == 200
+    assert dev_client.get("/redoc").status_code == 200
+    assert dev_client.get("/openapi.json").status_code == 200
+
+
+def test_web_cli_defaults_use_settings_host_and_port() -> None:
+    """configure_web_cli_defaults wires settings.app_host and settings.app_port into web dev and web run."""
+
+    from fastapi_cli.cli import dev, run
+
+    from lastarctoolkit.cli.commands.web import configure_web_cli_defaults
+    from lastarctoolkit.shared.settings import Settings, settings
+
+    try:
+        custom_settings = Settings(_env_file=None, app_host="127.0.0.5", app_port=8765)
+        configure_web_cli_defaults(custom_settings)
+        assert dev.__kwdefaults__ is not None
+        assert run.__kwdefaults__ is not None
+        assert dev.__kwdefaults__["host"] == "127.0.0.5"
+        assert dev.__kwdefaults__["port"] == 8765
+        assert run.__kwdefaults__["host"] == "127.0.0.5"
+        assert run.__kwdefaults__["port"] == 8765
+    finally:
+        configure_web_cli_defaults(settings)

@@ -1,0 +1,85 @@
+"""Application and database configuration loaded via pydantic-settings."""
+
+from __future__ import annotations
+
+import os
+from typing import Any, Literal
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """Typed application and database settings sourced from environment and `.env`."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_name: str = "LastArcToolKit"
+    app_host: str = "127.0.0.1"
+    app_port: int = 8000
+    app_debug: bool = False
+    fastapi_env: str | None = None
+
+    lastarc_database_url: str | None = None
+    lastarc_db_pool_size: int = 5
+    lastarc_db_max_overflow: int = 10
+    lastarc_db_pool_timeout: float = 30.0
+    lastarc_db_pool_recycle: int = 1800
+    lastarc_db_pool_pre_ping: bool = True
+    lastarc_db_pool_use_lifo: bool = False
+    lastarc_db_echo_pool: bool | Literal["debug"] = False
+
+    @field_validator("lastarc_database_url", mode="before")
+    @classmethod
+    def _normalize_database_url(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return str(value)
+
+    @field_validator("lastarc_db_echo_pool", mode="before")
+    @classmethod
+    def _parse_echo_pool(cls, value: Any) -> bool | Literal["debug"]:
+        if value is None:
+            return False
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if not normalized:
+                return False
+            if normalized == "debug":
+                return "debug"
+            if normalized in {"1", "true", "yes", "on"}:
+                return True
+            if normalized in {"0", "false", "no", "off"}:
+                return False
+        return value
+
+    @property
+    def is_debug(self) -> bool:
+        """Return True when running in debug or development mode."""
+
+        if self.app_debug:
+            return True
+        active_env = (self.fastapi_env or os.getenv(
+            "FASTAPI_ENV", "")).strip().lower()
+        return active_env in {"development", "dev", "debug"}
+
+
+def get_settings() -> Settings:
+    """Instantiate and return the application settings."""
+
+    return Settings()
+
+
+settings = get_settings()
+
+__all__ = ["Settings", "get_settings", "settings"]

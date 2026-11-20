@@ -2,72 +2,31 @@
 
 from __future__ import annotations
 
-import os
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from dotenv import dotenv_values
 from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import QueuePool, StaticPool
 
 from lastarctoolkit.database.models import Base, Book
+from lastarctoolkit.shared.settings import settings
 
-env: dict[str, str | None] = {**dotenv_values(".env"), **os.environ}
-DEFAULT_DATABASE_URL = env.get("LASTARC_DATABASE_URL")
+DEFAULT_DATABASE_URL = settings.lastarc_database_url
 
 if not DEFAULT_DATABASE_URL:
-    raise OSError("Empty Database URL")
+    print("Empty Database URL, Falling Back to DEFAULT... sqlite:///lastarctoolkit.db")
+    DEFAULT_DATABASE_URL = "sqlite:///lastarctoolkit.db"
 
-
-def _parse_int(env_map: Mapping[str, str | None], key: str, default: int) -> int:
-    raw = env_map.get(key)
-    if raw is None or raw.strip() == "":
-        return default
-    return int(raw.strip())
-
-
-def _parse_float(env_map: Mapping[str, str | None], key: str, default: float) -> float:
-    raw = env_map.get(key)
-    if raw is None or raw.strip() == "":
-        return default
-    return float(raw.strip())
-
-
-def _parse_bool(env_map: Mapping[str, str | None], key: str, default: bool) -> bool:
-    raw = env_map.get(key)
-    if raw is None or raw.strip() == "":
-        return default
-    normalized = raw.strip().lower()
-    if normalized in {"1", "true", "yes", "on"}:
-        return True
-    if normalized in {"0", "false", "no", "off"}:
-        return False
-    raise ValueError(f"Invalid boolean value for {key}: {raw!r}")
-
-
-def _parse_echo_pool(
-    env_map: Mapping[str, str | None],
-    key: str,
-    default: bool | str = False,
-) -> bool | str:
-    raw = env_map.get(key)
-    if raw is None or raw.strip() == "":
-        return default
-    if raw.strip().lower() == "debug":
-        return "debug"
-    return _parse_bool(env_map, key, bool(default))
-
-
-DEFAULT_POOL_SIZE = _parse_int(env, "LASTARC_DB_POOL_SIZE", 5)
-DEFAULT_MAX_OVERFLOW = _parse_int(env, "LASTARC_DB_MAX_OVERFLOW", 10)
-DEFAULT_POOL_TIMEOUT = _parse_float(env, "LASTARC_DB_POOL_TIMEOUT", 30.0)
-DEFAULT_POOL_RECYCLE = _parse_int(env, "LASTARC_DB_POOL_RECYCLE", 1800)
-DEFAULT_POOL_PRE_PING = _parse_bool(env, "LASTARC_DB_POOL_PRE_PING", True)
-DEFAULT_POOL_USE_LIFO = _parse_bool(env, "LASTARC_DB_POOL_USE_LIFO", False)
-DEFAULT_ECHO_POOL = _parse_echo_pool(env, "LASTARC_DB_ECHO_POOL", False)
+DEFAULT_POOL_SIZE = settings.lastarc_db_pool_size
+DEFAULT_MAX_OVERFLOW = settings.lastarc_db_max_overflow
+DEFAULT_POOL_TIMEOUT = settings.lastarc_db_pool_timeout
+DEFAULT_POOL_RECYCLE = settings.lastarc_db_pool_recycle
+DEFAULT_POOL_PRE_PING = settings.lastarc_db_pool_pre_ping
+DEFAULT_POOL_USE_LIFO = settings.lastarc_db_pool_use_lifo
+DEFAULT_ECHO_POOL = settings.lastarc_db_echo_pool
 
 
 def _normalize_url(url: str) -> str:

@@ -12,20 +12,18 @@ from lastarctoolkit.database import (
 )
 from lastarctoolkit.dataExtractors import pdfParserV1
 
-parse_app = typer.Typer(
-    name="parse",
+database_app = typer.Typer(
+    name="database",
+    help="Interact with the database.",
+    no_args_is_help=True,
+)
+
+
+@database_app.command(
+    name="populate",
     help="Open a source PDF and extract all supported game-data sections.",
     no_args_is_help=True,
 )
-
-database_app = typer.Typer(
-    name="database",
-    help="[DANGEROUS] Drop all tables and reset the local database.",
-    no_args_is_help=True,
-)
-
-
-@parse_app.command("populate")
 def populate(
     path: Annotated[
         Path,

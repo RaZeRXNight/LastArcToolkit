@@ -10,6 +10,7 @@ requires-python = ">=3.14"
 dependencies = [
     "fastapi[standard]>=0.163.1",
     "psycopg2-binary>=2.9.13",
+    "pydantic-settings>=2.16.3",
     "pymupdf>=2.0",
     "python-dotenv>=1.2.4",
     "regex>=2026.9.29",

@@ -19,11 +19,11 @@
 			class="flex min-w-0 flex-col gap-0.5 rounded-lg border border-border bg-muted/40 px-3 py-2"
 		>
 			<span
-				class="text-[11px] font-semibold tracking-wider break-words text-muted-foreground uppercase"
+				class="wrap-break-words text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
 			>
 				{label}
 			</span>
-			<span class="text-sm font-medium break-words text-foreground">{value}</span>
+			<span class="wrap-break-words text-sm font-medium text-foreground">{value}</span>
 		</div>
 	{/if}
 {/snippet}
@@ -41,7 +41,7 @@
 		onclick={() => onNavigate?.(targetType, name)}
 		title={`View ${CATEGORY_MAP[targetType].singular}: ${name}`}
 	>
-		<span class="break-words">{name}{suffix ? ` (${suffix})` : ''}</span>
+		<span class="wrap-break-words">{name}{suffix ? ` (${suffix})` : ''}</span>
 		<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} data-icon="inline-end" />
 	</Button>
 {/snippet}
