@@ -105,7 +105,7 @@
 					{/if}
 				{/if}
 			</div>
-			<h2 class="wrap-break-words text-2xl font-bold tracking-tight text-foreground">
+			<h2 class="text-2xl font-bold tracking-tight wrap-break-word text-foreground">
 				{entry.name}
 			</h2>
 		</div>

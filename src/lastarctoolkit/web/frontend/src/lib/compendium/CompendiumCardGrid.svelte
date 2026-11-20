@@ -29,6 +29,13 @@
 
 	let { activeType, entries, selectedKey, loading = false, onSelectEntry }: Props = $props();
 
+	let viewportRef = $state<HTMLElement | null>(null);
+
+	$effect(() => {
+		void entries;
+		viewportRef?.scrollTo({ top: 0, left: 0 });
+	});
+
 	const DOT_FRAMES = ['.', '..', '...'] as const;
 	let dotStep = $state(0);
 	let loadingDots = $derived(DOT_FRAMES[dotStep]);
@@ -76,9 +83,9 @@
 {/snippet}
 
 <div
-	class="relative flex h-[calc(100dvh-23rem)] max-h-[38rem] min-h-80 flex-col overflow-hidden rounded-2xl"
+	class="relative flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 flex-col overflow-hidden rounded-2xl"
 >
-	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 pe-3">
+	<ScrollArea.Root bind:viewportRef orientation="vertical" class="min-h-0 flex-1 pe-3">
 		<div class="grid grid-cols-1 gap-4 p-0.5 sm:grid-cols-2" aria-busy={loading}>
 			{#each entries as entry (getEntryKey(activeType, entry))}
 				{@const entryKey = getEntryKey(activeType, entry)}

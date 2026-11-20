@@ -44,6 +44,13 @@
 		onSelectEntry
 	}: Props = $props();
 
+	let viewportRef = $state<HTMLElement | null>(null);
+
+	$effect(() => {
+		void entries;
+		viewportRef?.scrollTo({ top: 0, left: 0 });
+	});
+
 	const DOT_FRAMES = ['.', '..', '...'] as const;
 	let dotStep = $state(0);
 	let loadingDots = $derived(DOT_FRAMES[dotStep]);
@@ -180,7 +187,7 @@
 
 	<!-- Scrollable Table Body Only -->
 	<div class="relative flex min-h-0 flex-1 flex-col">
-		<ScrollArea.Root orientation="both" class="min-h-0 flex-1">
+		<ScrollArea.Root bind:viewportRef orientation="both" class="min-h-0 flex-1">
 			<Table.Root class="table-fixed">
 				{@render colGroup()}
 				<Table.Body aria-busy={loading}>
