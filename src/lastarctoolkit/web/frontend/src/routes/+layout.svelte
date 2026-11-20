@@ -2,6 +2,8 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import favicon from '#lib/assets/favicon.svg';
+	import AuthSheet from '#lib/auth/AuthSheet.svelte';
+	import { authState } from '#lib/auth/client.svelte.js';
 	import {
 		CATEGORY_ICONS,
 		COMPENDIUM_CATEGORIES,
@@ -14,7 +16,15 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as NavigationMenu from '#lib/components/ui/navigation-menu/index.js';
 	import { cn } from '#lib/utils.js';
-	import { BookOpen01Icon, Moon02Icon, Sun03Icon } from '@hugeicons/core-free-icons';
+	import {
+		BookOpen01Icon,
+		Login01Icon,
+		Moon02Icon,
+		Sun03Icon,
+		Sword01Icon,
+		UserCircleIcon,
+		UserGroupIcon
+	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onMount } from 'svelte';
 	import type { LayoutProps } from './$types';
@@ -56,6 +66,7 @@
 		const savedTheme = localStorage.getItem('theme');
 		const prefersDark = savedTheme ? savedTheme === 'dark' : true;
 		applyTheme(prefersDark);
+		void authState.refreshSession();
 
 		const mediaQuery = window.matchMedia('(max-width: 767px), (hover: none)');
 		isMobileNav = mediaQuery.matches;
@@ -260,11 +271,63 @@
 								</NavigationMenu.Sub>
 							</NavigationMenu.Content>
 						</NavigationMenu.Item>
+
+						<NavigationMenu.Item value="encounters">
+							<NavigationMenu.Link
+								href={resolve('/encounters')}
+								active={page.url.pathname.startsWith('/encounters')}
+								onclick={closeNavMenus}
+								class={cn(
+									'flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium',
+									page.url.pathname.startsWith('/encounters') && 'bg-muted/60 font-bold'
+								)}
+							>
+								<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4" />
+								<span>Encounters</span>
+							</NavigationMenu.Link>
+						</NavigationMenu.Item>
+
+						<NavigationMenu.Item value="campaigns">
+							<NavigationMenu.Link
+								href={resolve('/campaigns')}
+								active={page.url.pathname.startsWith('/campaigns')}
+								onclick={closeNavMenus}
+								class={cn(
+									'flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium',
+									page.url.pathname.startsWith('/campaigns') && 'bg-muted/60 font-bold'
+								)}
+							>
+								<HugeiconsIcon icon={UserGroupIcon} strokeWidth={2} class="size-4" />
+								<span>Campaigns</span>
+							</NavigationMenu.Link>
+						</NavigationMenu.Item>
 					</NavigationMenu.List>
 				</NavigationMenu.Root>
 			</div>
 
 			<div class="flex items-center gap-2">
+				{#if authState.isAuthenticated && authState.user}
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={() => authState.openSheet('sign-in')}
+						aria-label="Manage account"
+					>
+						<HugeiconsIcon icon={UserCircleIcon} strokeWidth={2} data-icon="inline-start" />
+						<span class="max-w-28 truncate">{authState.user.name}</span>
+					</Button>
+				{:else}
+					<Button
+						variant="outline"
+						size="sm"
+						onclick={() => authState.openSheet('sign-in')}
+						aria-label="Sign in"
+					>
+						<HugeiconsIcon icon={Login01Icon} strokeWidth={2} data-icon="inline-start" />
+						<span>Sign In</span>
+					</Button>
+				{/if}
+
 				<Button
 					variant="ghost"
 					size="icon-sm"
@@ -279,4 +342,6 @@
 	</header>
 
 	{@render children()}
+
+	<AuthSheet />
 </div>
