@@ -1,5 +1,5 @@
 <script lang="ts">
-	import CompendiumPage from '#lib/compendium/CompendiumPage.svelte';
+	import LandingPage from '#lib/landing/LandingPage.svelte';
 </script>
 
-<CompendiumPage />
+<LandingPage />

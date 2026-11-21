@@ -43,9 +43,12 @@
 	let mobileDomainId = $state('');
 	let mobileMenuRef = $state<HTMLDivElement | null>(null);
 
+	let isCompendiumRoute = $derived(page.url.pathname.startsWith('/compendium'));
+
 	let activeType = $derived.by<ElementType | null>(() => {
+		if (!isCompendiumRoute) return null;
 		const urlType = page.url.searchParams.get('type');
-		return isElementType(urlType) ? urlType : null;
+		return isElementType(urlType) ? urlType : 'monsters';
 	});
 
 	let activeDomain = $derived(
@@ -152,8 +155,7 @@
 							aria-expanded={mobileCompendiumOpen}
 							class={cn(
 								'flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors hover:bg-muted',
-								(page.url.pathname === '/compendium' || mobileCompendiumOpen) &&
-									'bg-muted/60 font-bold'
+								(isCompendiumRoute || mobileCompendiumOpen) && 'bg-muted/60 font-bold'
 							)}
 						>
 							<span class="flex items-center gap-2">
@@ -377,7 +379,9 @@
 						openOnHover={!isMobileNav}
 						class="static sm:relative"
 					>
-						<NavigationMenu.Trigger class="gap-1.5">
+						<NavigationMenu.Trigger
+							class={cn('gap-1.5', isCompendiumRoute && 'bg-muted/60 font-bold')}
+						>
 							<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-4" />
 							<span>Compendium</span>
 						</NavigationMenu.Trigger>

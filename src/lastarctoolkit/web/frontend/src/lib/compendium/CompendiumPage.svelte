@@ -102,10 +102,7 @@
 		else url.searchParams.delete('item');
 
 		const queryString = url.searchParams.toString();
-		const target =
-			page.route.id === '/'
-				? resolve(queryString ? `/?${queryString}` : '/')
-				: resolve(queryString ? `/compendium?${queryString}` : '/compendium');
+		const target = resolve(queryString ? `/compendium?${queryString}` : '/compendium');
 		if (replace) {
 			replaceState(target, page.state);
 		} else {
