@@ -963,6 +963,16 @@
 								offset = 0;
 								void loadBestiary();
 							}}
+							onToggleSortColumn={(field) => {
+								if (sortBy === field) {
+									sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
+								} else {
+									sortBy = field;
+									sortOrder = 'asc';
+								}
+								offset = 0;
+								void loadBestiary();
+							}}
 							onPageChange={(nextOffset) => {
 								offset = nextOffset;
 								void loadBestiary();

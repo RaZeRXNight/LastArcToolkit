@@ -527,10 +527,7 @@
 							href={resolve('/encounters')}
 							active={page.url.pathname.startsWith('/encounters')}
 							onclick={closeNavMenus}
-							class={cn(
-								'flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium',
-								page.url.pathname.startsWith('/encounters') && 'bg-muted/60 font-bold'
-							)}
+							class="flex items-center gap-1.5 px-3 py-2 text-sm font-medium"
 						>
 							<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4" />
 							<span>Encounters</span>
@@ -543,7 +540,7 @@
 							active={page.url.pathname.startsWith('/campaigns')}
 							onclick={closeNavMenus}
 							class={cn(
-								'flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-medium',
+								'flex items-center gap-1.5 px-3 py-2 text-sm font-medium',
 								page.url.pathname.startsWith('/campaigns') && 'bg-muted/60 font-bold'
 							)}
 						>

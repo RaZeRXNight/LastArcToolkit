@@ -163,8 +163,8 @@
 					}
 				}
 				selectedKey = match ? getEntryKey(activeType, match) : null;
-				if (match && typeof window !== 'undefined' && window.innerWidth < 1024) {
-					mobileSheetOpen = true;
+				if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+					mobileSheetOpen = Boolean(match);
 				}
 			} else if (selectedKey) {
 				const stillPresent = response.results.some(
@@ -221,11 +221,6 @@
 			mobileSheetOpen = true;
 		}
 		syncUrlState(true);
-	}
-
-	function handleNavigateEntity(targetType: ElementType, name: string) {
-		mobileSheetOpen = false;
-		selectCategory(targetType, name);
 	}
 
 	function updateFilter(key: string, value: string, immediate = false) {
@@ -477,11 +472,6 @@
 					<CompendiumDetail
 						type={activeType}
 						entry={selectedEntry}
-						onNavigate={handleNavigateEntity}
-						onFilter={(key, value) => {
-							filtersOpen = true;
-							updateFilter(key, value, true);
-						}}
 						onClose={() => {
 							selectedKey = null;
 							syncUrlState(true);
@@ -507,12 +497,6 @@
 				type={activeType}
 				entry={selectedEntry}
 				class="h-[calc(100dvh-3rem)] max-h-none"
-				onNavigate={handleNavigateEntity}
-				onFilter={(key, value) => {
-					mobileSheetOpen = false;
-					filtersOpen = true;
-					updateFilter(key, value, true);
-				}}
 			/>
 		{/if}
 	</Sheet.Content>

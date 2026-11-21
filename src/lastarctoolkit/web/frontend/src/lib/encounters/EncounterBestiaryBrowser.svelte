@@ -53,6 +53,7 @@
 		onFilterChange: (key: 'cr' | 'monster_type' | 'size' | 'level', val: string) => void;
 		onSortChange: (field: string) => void;
 		onToggleSortOrder: () => void;
+		onToggleSortColumn?: (field: string) => void;
 		onPageChange: (nextOffset: number) => void;
 		onResetFilters: () => void;
 		onAddMonster: (monster: BuilderMonsterEntry) => void;
@@ -81,6 +82,7 @@
 		onFilterChange,
 		onSortChange,
 		onToggleSortOrder,
+		onToggleSortColumn,
 		onPageChange,
 		onResetFilters,
 		onAddMonster
@@ -126,6 +128,16 @@
 		}
 		return counts;
 	});
+
+	function handleSortHeaderClick(field: string) {
+		if (onToggleSortColumn) {
+			onToggleSortColumn(field);
+		} else if (sortBy === field) {
+			onToggleSortOrder();
+		} else {
+			onSortChange(field);
+		}
+	}
 </script>
 
 {#snippet colGroup()}
@@ -137,6 +149,26 @@
 		<col class="hidden w-20 sm:table-column" />
 		<col class="w-28" />
 	</colgroup>
+{/snippet}
+
+{#snippet sortHeader(field: string, label: string, className?: string)}
+	{@const isActive = sortBy === field}
+	<Table.Head class={className}>
+		<button
+			type="button"
+			onclick={() => handleSortHeaderClick(field)}
+			class="inline-flex items-center gap-1 font-semibold transition-colors hover:text-foreground"
+		>
+			<span>{label}</span>
+			{#if isActive}
+				<HugeiconsIcon
+					icon={sortOrder === 'asc' ? ArrowUp01Icon : ArrowDown01Icon}
+					strokeWidth={2}
+					class="size-3.5"
+				/>
+			{/if}
+		</button>
+	</Table.Head>
 {/snippet}
 
 <Card.Root class="py-4">
@@ -406,7 +438,9 @@
 								<Card.Header class="flex flex-col gap-2 px-3.5 py-0">
 									<div class="flex items-start justify-between gap-2">
 										<a
-											href={resolve(`/compendium?type=monsters&item=${encodeURIComponent(m.name)}`)}
+											href={resolve(
+												`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
+											)}
 											class="min-w-0 text-left text-sm font-bold text-foreground hover:text-primary hover:underline"
 										>
 											{m.name}
@@ -448,7 +482,7 @@
 												variant="ghost"
 												size="icon-xs"
 												href={resolve(
-													`/compendium?type=monsters&item=${encodeURIComponent(m.name)}`
+													`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
 												)}
 												aria-label={`View ${m.name} in Compendium`}
 												title="View in Compendium"
@@ -502,11 +536,11 @@
 						{@render colGroup()}
 						<Table.Header class="[&_tr]:border-b-0">
 							<Table.Row class="hover:bg-transparent">
-								<Table.Head>Creature</Table.Head>
-								<Table.Head class="text-center">CR</Table.Head>
-								<Table.Head class="hidden text-center sm:table-cell">Lv</Table.Head>
-								<Table.Head class="hidden text-center md:table-cell">HP / MP</Table.Head>
-								<Table.Head class="hidden text-right sm:table-cell">XP</Table.Head>
+								{@render sortHeader('name', 'Creature')}
+								{@render sortHeader('cr', 'CR', 'text-center')}
+								{@render sortHeader('level', 'Lv', 'hidden text-center sm:table-cell')}
+								{@render sortHeader('hp', 'HP / MP', 'hidden text-center md:table-cell')}
+								{@render sortHeader('xp', 'XP', 'hidden text-right sm:table-cell')}
 								<Table.Head class="text-right">Actions</Table.Head>
 							</Table.Row>
 						</Table.Header>
@@ -529,7 +563,7 @@
 												<div class="flex flex-wrap items-center gap-1.5">
 													<a
 														href={resolve(
-															`/compendium?type=monsters&item=${encodeURIComponent(m.name)}`
+															`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
 														)}
 														class="text-left font-bold text-foreground hover:text-primary hover:underline"
 													>
@@ -564,7 +598,7 @@
 													variant="ghost"
 													size="icon-xs"
 													href={resolve(
-														`/compendium?type=monsters&item=${encodeURIComponent(m.name)}`
+														`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
 													)}
 													aria-label={`View ${m.name} in Compendium`}
 													title="View in Compendium"

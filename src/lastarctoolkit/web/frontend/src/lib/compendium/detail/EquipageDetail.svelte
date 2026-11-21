@@ -1,14 +1,13 @@
 <script lang="ts">
 	import { EQUIPAGE_RESERVED_KEYS } from '#lib/constants.js';
-	import type { ElementType, EquipageEntry } from '../types.js';
+	import type { EquipageEntry } from '../types.js';
 	import { entityLink, formatKeyLabel, statPill } from './DetailPrimitives.svelte';
 
 	interface Props {
 		item: EquipageEntry;
-		onNavigate?: (targetType: ElementType, name: string) => void;
 	}
 
-	let { item, onNavigate }: Props = $props();
+	let { item }: Props = $props();
 
 	let extraProps = $derived.by(() => {
 		const pairs: [string, string][] = [];
@@ -56,13 +55,13 @@
 {/if}
 
 {#if item.magicks && item.magicks.length > 0}
-	<section class="flex flex-col gap-2">
+	<section class="flex flex-col gap-1.5">
 		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
 			Associated Magick
 		</h3>
-		<div class="flex flex-wrap gap-1.5">
+		<div class="flex flex-wrap gap-x-3 gap-y-1">
 			{#each item.magicks as spellName (spellName)}
-				{@render entityLink('magick', spellName, onNavigate)}
+				{@render entityLink('magick', spellName)}
 			{/each}
 		</div>
 	</section>

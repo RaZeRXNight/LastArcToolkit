@@ -184,7 +184,9 @@
 								<div class="flex flex-wrap items-center gap-1.5">
 									{#if m}
 										<a
-											href={resolve(`/compendium?type=monsters&item=${encodeURIComponent(m.name)}`)}
+											href={resolve(
+												`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
+											)}
 											class="truncate text-left text-sm font-bold text-foreground hover:text-primary hover:underline"
 										>
 											{m.name}
@@ -229,7 +231,9 @@
 									<Button
 										variant="ghost"
 										size="icon-xs"
-										href={resolve(`/compendium?type=monsters&item=${encodeURIComponent(m.name)}`)}
+										href={resolve(
+											`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
+										)}
 										aria-label={`View ${m.name} in Compendium`}
 										title="View in Compendium"
 									>

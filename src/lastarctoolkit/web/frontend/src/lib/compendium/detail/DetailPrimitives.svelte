@@ -1,10 +1,8 @@
 <script module lang="ts">
 	import { Badge } from '#lib/components/ui/badge/index.js';
-	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import { ArrowRight01Icon } from '@hugeicons/core-free-icons';
-	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { CATEGORY_MAP } from '#lib/constants.js';
+	import { resolve } from '$app/paths';
 	import { type DCEffect, type ElementType } from '../types.js';
 
 	export function formatKeyLabel(rawKey: string): string {
@@ -29,22 +27,16 @@
 	{/if}
 {/snippet}
 
-{#snippet entityLink(
-	targetType: ElementType,
-	name: string,
-	onNavigate?: (targetType: ElementType, name: string) => void,
-	suffix?: string
-)}
-	<Button
-		variant="outline"
-		size="xs"
-		class="h-auto min-h-6 max-w-full py-1 text-left whitespace-normal"
-		onclick={() => onNavigate?.(targetType, name)}
+{#snippet entityLink(targetType: ElementType, name: string, suffix?: string)}
+	<a
+		href={resolve(
+			`/compendium?type=${targetType}&query=${encodeURIComponent(name)}&item=${encodeURIComponent(name)}`
+		)}
 		title={`View ${CATEGORY_MAP[targetType].singular}: ${name}`}
+		class="wrap-break-words text-sm font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
 	>
-		<span class="wrap-break-words">{name}{suffix ? ` (${suffix})` : ''}</span>
-		<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} data-icon="inline-end" />
-	</Button>
+		{name}{suffix ? ` (${suffix})` : ''}
+	</a>
 {/snippet}
 
 {#snippet dcEffectsTable(effects: DCEffect[] | undefined)}

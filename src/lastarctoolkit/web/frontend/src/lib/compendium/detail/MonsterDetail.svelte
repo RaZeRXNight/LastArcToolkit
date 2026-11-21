@@ -1,14 +1,13 @@
 <script lang="ts">
 	import * as Card from '#lib/components/ui/card/index.js';
-	import type { ElementType, MonsterEntry } from '../types.js';
+	import type { MonsterEntry } from '../types.js';
 	import { entityLink, statPill } from './DetailPrimitives.svelte';
 
 	interface Props {
 		monster: MonsterEntry;
-		onNavigate?: (targetType: ElementType, name: string) => void;
 	}
 
-	let { monster, onNavigate }: Props = $props();
+	let { monster }: Props = $props();
 
 	let h = $derived(monster.header ?? {});
 	let def = $derived(monster.defence ?? {});
@@ -84,21 +83,21 @@
 			</div>
 		{/if}
 		{#if off.spells && off.spells.length > 0}
-			<div class="flex flex-col gap-2">
+			<div class="flex flex-col gap-1.5">
 				<span class="text-xs font-medium text-muted-foreground">Known Spells</span>
-				<div class="flex flex-wrap gap-1.5">
+				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each off.spells as spellName (spellName)}
-						{@render entityLink('magick', spellName, onNavigate)}
+						{@render entityLink('magick', spellName)}
 					{/each}
 				</div>
 			</div>
 		{/if}
 		{#if off.performances && off.performances.length > 0}
-			<div class="flex flex-col gap-2">
+			<div class="flex flex-col gap-1.5">
 				<span class="text-xs font-medium text-muted-foreground">Performances</span>
-				<div class="flex flex-wrap gap-1.5">
+				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each off.performances as perfName (perfName)}
-						{@render entityLink('performances', perfName, onNavigate)}
+						{@render entityLink('performances', perfName)}
 					{/each}
 				</div>
 			</div>
@@ -124,22 +123,22 @@
 		{/if}
 
 		{#if stats.skills && Object.keys(stats.skills).length > 0}
-			<div class="flex flex-col gap-2">
+			<div class="flex flex-col gap-1.5">
 				<span class="text-xs font-medium text-muted-foreground">Skills</span>
-				<div class="flex flex-wrap gap-1.5">
+				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each Object.entries(stats.skills) as [skillName, mod] (skillName)}
-						{@render entityLink('skills', skillName, onNavigate, mod)}
+						{@render entityLink('skills', skillName, mod)}
 					{/each}
 				</div>
 			</div>
 		{/if}
 
 		{#if stats.technicks && stats.technicks.length > 0}
-			<div class="flex flex-col gap-2">
+			<div class="flex flex-col gap-1.5">
 				<span class="text-xs font-medium text-muted-foreground">Technicks</span>
-				<div class="flex flex-wrap gap-1.5">
+				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each stats.technicks as techName (techName)}
-						{@render entityLink('technicks', techName, onNavigate)}
+						{@render entityLink('technicks', techName)}
 					{/each}
 				</div>
 			</div>

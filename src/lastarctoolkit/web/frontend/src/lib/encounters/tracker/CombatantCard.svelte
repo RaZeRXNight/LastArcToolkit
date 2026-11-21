@@ -48,10 +48,12 @@
 
 	let monsterStatblockHref = $derived(
 		refMonster
-			? resolve(`/compendium?type=monsters&item=${encodeURIComponent(refMonster.name)}`)
+			? resolve(
+					`/compendium?type=monsters&query=${encodeURIComponent(refMonster.name)}&item=${encodeURIComponent(refMonster.name)}`
+				)
 			: combatant.type === 'monster'
 				? resolve(
-						`/compendium?type=monsters&item=${encodeURIComponent(combatant.name.replace(/\s+#\d+$/, ''))}`
+						`/compendium?type=monsters&query=${encodeURIComponent(combatant.name.replace(/\s+#\d+$/, ''))}&item=${encodeURIComponent(combatant.name.replace(/\s+#\d+$/, ''))}`
 					)
 				: null
 	);

@@ -15,6 +15,7 @@
 	import SkillDetail from './detail/SkillDetail.svelte';
 	import TechnickDetail from './detail/TechnickDetail.svelte';
 	import { CATEGORY_MAP } from '#lib/constants.js';
+	import { resolve } from '$app/paths';
 	import {
 		type ClassEntry,
 		type CompendiumEntry,
@@ -33,12 +34,10 @@
 		type: ElementType;
 		entry: CompendiumEntry;
 		class?: string;
-		onNavigate?: (targetType: ElementType, name: string) => void;
-		onFilter?: (key: string, value: string) => void;
 		onClose?: () => void;
 	}
 
-	let { type, entry, class: className, onNavigate, onFilter, onClose }: Props = $props();
+	let { type, entry, class: className, onClose }: Props = $props();
 
 	let categoryMeta = $derived(CATEGORY_MAP[type]);
 </script>
@@ -68,18 +67,13 @@
 				{:else if type === 'magick'}
 					{@const spell = entry as MagickEntry}
 					{#if spell.school}
-						{#if onFilter}
-							<Button
-								variant="outline"
-								size="xs"
-								onclick={() => onFilter('school', spell.school!)}
-								title={`Filter by Magick School: ${spell.school}`}
-							>
-								<span>{spell.school}</span>
-							</Button>
-						{:else}
-							<Badge variant="outline">{spell.school}</Badge>
-						{/if}
+						<a
+							href={resolve(`/compendium?type=magick&school=${encodeURIComponent(spell.school)}`)}
+							title={`Filter by Magick School: ${spell.school}`}
+							class="text-xs font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
+						>
+							{spell.school}
+						</a>
 					{/if}
 					{#if spell.mp_cost !== undefined}
 						<Badge variant="secondary">{spell.mp_cost} MP</Badge>
@@ -128,19 +122,19 @@
 	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 pe-3">
 		<div class="flex min-w-0 flex-col gap-6">
 			{#if type === 'monsters'}
-				<MonsterDetail monster={entry as MonsterEntry} {onNavigate} />
+				<MonsterDetail monster={entry as MonsterEntry} />
 			{:else if type === 'classes'}
-				<ClassDetail cls={entry as ClassEntry} {onNavigate} />
+				<ClassDetail cls={entry as ClassEntry} />
 			{:else if type === 'races'}
-				<RaceDetail race={entry as RaceEntry} {onNavigate} />
+				<RaceDetail race={entry as RaceEntry} />
 			{:else if type === 'equipage'}
-				<EquipageDetail item={entry as EquipageEntry} {onNavigate} />
+				<EquipageDetail item={entry as EquipageEntry} />
 			{:else if type === 'magick'}
 				<MagickDetail spell={entry as MagickEntry} />
 			{:else if type === 'performances'}
 				<PerformanceDetail perf={entry as PerformanceEntry} />
 			{:else if type === 'skills'}
-				<SkillDetail skill={entry as SkillEntry} {onNavigate} />
+				<SkillDetail skill={entry as SkillEntry} />
 			{:else if type === 'technicks'}
 				<TechnickDetail tech={entry as TechnickEntry} />
 			{:else}

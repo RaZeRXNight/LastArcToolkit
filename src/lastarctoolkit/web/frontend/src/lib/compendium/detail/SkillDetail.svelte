@@ -1,15 +1,14 @@
 <script lang="ts">
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import type { ElementType, SkillEntry } from '../types.js';
+	import type { SkillEntry } from '../types.js';
 	import { entityLink, statPill } from './DetailPrimitives.svelte';
 
 	interface Props {
 		skill: SkillEntry;
-		onNavigate?: (targetType: ElementType, name: string) => void;
 	}
 
-	let { skill, onNavigate }: Props = $props();
+	let { skill }: Props = $props();
 </script>
 
 <section class="grid grid-cols-1 gap-2 sm:grid-cols-4">
@@ -65,13 +64,13 @@
 {/if}
 
 {#if skill.classes && skill.classes.length > 0}
-	<section class="flex flex-col gap-2">
+	<section class="flex flex-col gap-1.5">
 		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
 			Class Skill For
 		</h3>
-		<div class="flex flex-wrap gap-1.5">
+		<div class="flex flex-wrap gap-x-3 gap-y-1">
 			{#each skill.classes as className (className)}
-				{@render entityLink('classes', className, onNavigate)}
+				{@render entityLink('classes', className)}
 			{/each}
 		</div>
 	</section>

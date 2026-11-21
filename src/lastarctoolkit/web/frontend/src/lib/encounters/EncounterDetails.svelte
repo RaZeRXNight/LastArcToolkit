@@ -1,6 +1,6 @@
 <script lang="ts">
 	import MonsterDetail from '#lib/compendium/detail/MonsterDetail.svelte';
-	import type { ElementType, MonsterEntry } from '#lib/compendium/types.js';
+	import type { MonsterEntry } from '#lib/compendium/types.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -11,7 +11,6 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
-	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
 		ArrowLeft01Icon,
@@ -110,10 +109,6 @@
 		});
 		customName = '';
 		showAddCustom = false;
-	}
-
-	function handleNavigateEntity(targetType: ElementType, name: string) {
-		void goto(resolve(`/compendium?type=${targetType}&item=${encodeURIComponent(name)}`));
 	}
 </script>
 
@@ -311,7 +306,18 @@
 					</div>
 					<div class="flex flex-wrap items-baseline gap-2">
 						<h3 class="text-lg font-bold tracking-tight text-foreground">
-							{effectiveMonster.name}
+							{#if selectedMonster}
+								<a
+									href={resolve(
+										`/compendium?type=monsters&query=${encodeURIComponent(selectedMonster.name)}&item=${encodeURIComponent(selectedMonster.name)}`
+									)}
+									class="hover:text-primary hover:underline"
+								>
+									{effectiveMonster.name}
+								</a>
+							{:else}
+								{effectiveMonster.name}
+							{/if}
 						</h3>
 						{#if selectedCombatant && selectedCombatant.name !== effectiveMonster.name}
 							<span class="text-xs font-medium text-muted-foreground">
@@ -323,16 +329,15 @@
 				</div>
 
 				{#if selectedMonster}
-					<Button
-						variant="outline"
-						size="xs"
+					<a
 						href={resolve(
-							`/compendium?type=monsters&item=${encodeURIComponent(selectedMonster.name)}`
+							`/compendium?type=monsters&query=${encodeURIComponent(selectedMonster.name)}&item=${encodeURIComponent(selectedMonster.name)}`
 						)}
+						class="inline-flex items-center gap-1 text-xs font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
 					>
-						<HugeiconsIcon icon={EyeIcon} strokeWidth={2} data-icon="inline-start" />
+						<HugeiconsIcon icon={EyeIcon} strokeWidth={2} class="size-3.5" />
 						<span>Compendium</span>
-					</Button>
+					</a>
 				{/if}
 			</div>
 
@@ -340,7 +345,7 @@
 
 			<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 pe-3">
 				<div class="flex min-w-0 flex-col gap-4 pb-2">
-					<MonsterDetail monster={effectiveMonster} onNavigate={handleNavigateEntity} />
+					<MonsterDetail monster={effectiveMonster} />
 				</div>
 			</ScrollArea.Root>
 		{:else}
