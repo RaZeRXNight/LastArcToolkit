@@ -60,10 +60,16 @@ export interface CampaignRecord {
 	updated_at: string | null;
 }
 
-export async function fetchCampaigns(includePublic = true): Promise<CampaignRecord[]> {
-	const res = await authFetch(`/v1/api/campaigns?include_public=${includePublic}`);
-	if (!res.ok) return [];
-	const data = (await res.json()) as { count: number; results: CampaignRecord[] };
+export async function fetchCampaigns(
+	includePublic = true,
+	signal?: AbortSignal
+): Promise<CampaignRecord[]> {
+	const res = await authFetch(`/v1/api/campaigns?include_public=${includePublic}`, { signal });
+	const payload = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to load campaigns.');
+	}
+	const data = payload as { count?: number; results?: CampaignRecord[] };
 	return data.results ?? [];
 }
 
@@ -214,10 +220,13 @@ export async function detachCampaignEncounterApi(
 	return payload as CampaignRecord;
 }
 
-export async function fetchUserCharacters(): Promise<CharacterRecord[]> {
-	const res = await authFetch('/v1/api/characters');
-	if (!res.ok) return [];
-	const data = (await res.json()) as { count: number; results: CharacterRecord[] };
+export async function fetchUserCharacters(signal?: AbortSignal): Promise<CharacterRecord[]> {
+	const res = await authFetch('/v1/api/characters', { signal });
+	const payload = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to load characters.');
+	}
+	const data = payload as { count?: number; results?: CharacterRecord[] };
 	return data.results ?? [];
 }
 

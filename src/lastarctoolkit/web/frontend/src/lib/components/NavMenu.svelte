@@ -42,6 +42,7 @@
 	let mobileCompendiumOpen = $state(false);
 	let mobileDomainId = $state('');
 	let mobileMenuRef = $state<HTMLDivElement | null>(null);
+	let mobileToggleRef = $state<HTMLElement | null>(null);
 
 	let isCompendiumRoute = $derived(page.url.pathname.startsWith('/compendium'));
 
@@ -81,6 +82,7 @@
 	function handleWindowKeyDown(e: KeyboardEvent) {
 		if (e.key === 'Escape' && mobileMenuOpen) {
 			closeNavMenus();
+			mobileToggleRef?.focus();
 		}
 	}
 
@@ -91,12 +93,23 @@
 			document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
 		}
 		if (typeof localStorage !== 'undefined') {
-			localStorage.setItem('theme', dark ? 'dark' : 'light');
+			try {
+				localStorage.setItem('theme', dark ? 'dark' : 'light');
+			} catch {
+				// Best-effort theme persistence when storage is unavailable or restricted
+			}
 		}
 	}
 
 	onMount(() => {
-		const savedTheme = localStorage.getItem('theme');
+		let savedTheme: string | null = null;
+		if (typeof localStorage !== 'undefined') {
+			try {
+				savedTheme = localStorage.getItem('theme');
+			} catch {
+				savedTheme = null;
+			}
+		}
 		const prefersDark = savedTheme ? savedTheme === 'dark' : true;
 		applyTheme(prefersDark);
 		void authState.refreshSession();
@@ -129,6 +142,7 @@
 		<div class="flex items-center gap-3 sm:gap-6">
 			<div bind:this={mobileMenuRef} class="md:hidden">
 				<Button
+					bind:ref={mobileToggleRef}
 					variant="outline"
 					size="icon"
 					class="rounded-xl"

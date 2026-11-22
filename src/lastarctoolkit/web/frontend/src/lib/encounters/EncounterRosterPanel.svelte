@@ -9,6 +9,7 @@
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import { MAX_MONSTER_COUNT } from '#lib/constants.js';
 	import { resolve } from '$app/paths';
 	import {
 		Delete02Icon,
@@ -221,6 +222,7 @@
 								<Button
 									variant="outline"
 									size="icon-xs"
+									disabled={item.count >= MAX_MONSTER_COUNT}
 									onclick={() => onUpdateMonsterCount(item.monster_id, item.count + 1)}
 									aria-label="Increase count"
 								>

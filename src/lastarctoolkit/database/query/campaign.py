@@ -147,9 +147,9 @@ def set_campaign_sources(
             if book_uuid in existing_by_book:
                 existing_by_book[book_uuid].enabled = enabled
             else:
-                target.campaign_sources.append(
-                    CampaignSource(book_id=book_uuid, enabled=enabled)
-                )
+                new_source = CampaignSource(book_id=book_uuid, enabled=enabled)
+                target.campaign_sources.append(new_source)
+                existing_by_book[book_uuid] = new_source
     else:
         enabled_book_ids: set[UUID] = set()
         for item in source_list:
@@ -173,9 +173,11 @@ def set_campaign_sources(
             if book_uuid in existing_by_book:
                 existing_by_book[book_uuid].enabled = is_enabled
             else:
-                target.campaign_sources.append(
-                    CampaignSource(book_id=book_uuid, enabled=is_enabled)
+                new_source = CampaignSource(
+                    book_id=book_uuid, enabled=is_enabled
                 )
+                target.campaign_sources.append(new_source)
+                existing_by_book[book_uuid] = new_source
 
     session.flush()
     return list(target.campaign_sources)

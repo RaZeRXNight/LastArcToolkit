@@ -89,7 +89,7 @@ def get_user_by_id(session: Session, user_id: UUID | str) -> User | None:
 def get_user_by_email(session: Session, email: str) -> User | None:
     """Return the :class:`User` matching *email* (case-insensitive), or ``None``."""
 
-    normalized = email.strip().casefold()
+    normalized = email.strip().lower()
     if not normalized:
         return None
     return session.scalar(

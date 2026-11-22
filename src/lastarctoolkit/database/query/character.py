@@ -9,7 +9,27 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models.web_models import Character, User
+from lastarctoolkit.database.query.class_ import get_class_by_id
+from lastarctoolkit.database.query.race import get_race_by_id
 from lastarctoolkit.shared.encounter_logic import resolve_uuid as _resolve_uuid
+
+
+def _validate_race_id(session: Session, race_id: Any) -> int | None:
+    if race_id is None:
+        return None
+    resolved_race_id = int(race_id)
+    if get_race_by_id(session, resolved_race_id) is None:
+        raise ValueError(f"Race with id {resolved_race_id} not found.")
+    return resolved_race_id
+
+
+def _validate_class_id(session: Session, class_id: Any) -> int | None:
+    if class_id is None:
+        return None
+    resolved_class_id = int(class_id)
+    if get_class_by_id(session, resolved_class_id) is None:
+        raise ValueError(f"Class with id {resolved_class_id} not found.")
+    return resolved_class_id
 
 
 def get_character_by_id(
@@ -55,8 +75,8 @@ def create_character(
     raw_level = data.get("level", 1)
     level = max(1, int(raw_level)) if raw_level is not None else 1
 
-    race_id = data.get("race_id")
-    class_id = data.get("class_id")
+    race_id = _validate_race_id(session, data.get("race_id"))
+    class_id = _validate_class_id(session, data.get("class_id"))
     max_hp = data.get("max_hp")
     max_mp = data.get("max_mp")
     init_bonus = data.get("init_bonus")
@@ -66,8 +86,8 @@ def create_character(
         user_id=user_id,
         name=name,
         level=level,
-        race_id=int(race_id) if race_id is not None else None,
-        class_id=int(class_id) if class_id is not None else None,
+        race_id=race_id,
+        class_id=class_id,
         max_hp=int(max_hp) if max_hp is not None else None,
         max_mp=int(max_mp) if max_mp is not None else None,
         init_bonus=(
@@ -107,14 +127,10 @@ def update_character(
         target.level = max(1, int(data["level"]))
 
     if "race_id" in data:
-        target.race_id = (
-            int(data["race_id"]) if data["race_id"] is not None else None
-        )
+        target.race_id = _validate_race_id(session, data["race_id"])
 
     if "class_id" in data:
-        target.class_id = (
-            int(data["class_id"]) if data["class_id"] is not None else None
-        )
+        target.class_id = _validate_class_id(session, data["class_id"])
 
     if "max_hp" in data:
         target.max_hp = (

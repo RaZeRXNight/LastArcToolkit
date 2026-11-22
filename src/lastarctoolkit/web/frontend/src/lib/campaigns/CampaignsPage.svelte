@@ -122,9 +122,15 @@
 			userCharacters = loadedChars;
 
 			const targetId = preferredCampaignId ?? selectedCampaignId;
+			const explicitMatch = preferredCampaignId
+				? (loadedCampaigns.find((c) => c.campaign_id === preferredCampaignId) ?? null)
+				: null;
 			const matched =
-				loadedCampaigns.find((c) => c.campaign_id === targetId) ?? loadedCampaigns[0] ?? null;
-			selectCampaign(matched, false);
+				explicitMatch ??
+				loadedCampaigns.find((c) => c.campaign_id === targetId) ??
+				loadedCampaigns[0] ??
+				null;
+			selectCampaign(matched, Boolean(explicitMatch));
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to load campaigns.';
 		} finally {
@@ -134,9 +140,6 @@
 
 	function replaceUpdatedCampaign(updated: CampaignRecord) {
 		campaigns = campaigns.map((c) => (c.campaign_id === updated.campaign_id ? updated : c));
-		if (selectedCampaignId === updated.campaign_id) {
-			selectCampaign(updated, false);
-		}
 	}
 
 	async function handleCreateCampaign(e: SubmitEvent) {
@@ -194,8 +197,10 @@
 			await deleteCampaignApi(deletedId);
 			const remaining = campaigns.filter((c) => c.campaign_id !== deletedId);
 			campaigns = remaining;
-			mobileSheetOpen = false;
-			selectCampaign(remaining[0] ?? null, false);
+			if (selectedCampaignId === deletedId) {
+				mobileSheetOpen = false;
+				selectCampaign(remaining[0] ?? null, false);
+			}
 			statusMessage = 'Campaign deleted.';
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Unable to delete campaign.';
@@ -213,7 +218,7 @@
 		try {
 			const existingMap: Record<string, boolean> = {};
 			for (const b of books) {
-				existingMap[b.uuid] = true;
+				existingMap[b.uuid] = false;
 			}
 			for (const s of currentSources) {
 				existingMap[s.book_id] = s.enabled;
@@ -233,29 +238,88 @@
 		}
 	}
 
+	let pendingUnassignedCharacter = $state<{
+		campaignId: string;
+		character: CharacterRecord;
+		signature: string;
+	} | null>(null);
+
+	async function retryPendingCharacterAssignment(): Promise<boolean> {
+		if (!pendingUnassignedCharacter) return false;
+		const { campaignId, character } = pendingUnassignedCharacter;
+		busy = true;
+		errorMessage = null;
+		try {
+			const updated = await upsertCampaignCharacterApi(campaignId, character.id, true);
+			pendingUnassignedCharacter = null;
+			replaceUpdatedCampaign(updated);
+			statusMessage = `Added ${character.name} to the campaign roster.`;
+			return true;
+		} catch (err) {
+			const reason = err instanceof Error ? err.message : 'Failed to assign character.';
+			errorMessage = `Character "${character.name}" was saved, but could not be assigned to the campaign: ${reason}`;
+			return false;
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function handleCreateAndAssignCharacter(data: {
 		name: string;
 		level: number;
 		max_hp: number;
 		max_mp: number;
 		init_bonus: string;
-	}) {
-		if (!selectedCampaign) return;
+	}): Promise<boolean> {
+		if (!selectedCampaign) return false;
 		if (!authState.isAuthenticated) {
 			authState.openSheet('sign-in');
-			return;
+			return false;
 		}
 		const targetCampaignId = selectedCampaign.campaign_id;
+		const signature = JSON.stringify({
+			name: data.name,
+			level: data.level,
+			max_hp: data.max_hp,
+			max_mp: data.max_mp,
+			init_bonus: data.init_bonus
+		});
+
+		if (
+			pendingUnassignedCharacter &&
+			pendingUnassignedCharacter.campaignId === targetCampaignId &&
+			pendingUnassignedCharacter.signature === signature
+		) {
+			return await retryPendingCharacterAssignment();
+		}
+
 		busy = true;
 		errorMessage = null;
+		let createdChar: CharacterRecord;
 		try {
-			const createdChar = await createCharacterApi(data);
+			createdChar = await createCharacterApi(data);
 			userCharacters = [...userCharacters, createdChar];
-			const updated = await upsertCampaignCharacterApi(targetCampaignId, createdChar.id, true);
-			replaceUpdatedCampaign(updated);
-			statusMessage = `Added ${createdChar.name} to the campaign roster.`;
+			pendingUnassignedCharacter = {
+				campaignId: targetCampaignId,
+				character: createdChar,
+				signature
+			};
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to create character.';
+			busy = false;
+			return false;
+		}
+
+		try {
+			const updated = await upsertCampaignCharacterApi(targetCampaignId, createdChar.id, true);
+			pendingUnassignedCharacter = null;
+			replaceUpdatedCampaign(updated);
+			statusMessage = `Added ${createdChar.name} to the campaign roster.`;
+			return true;
+		} catch (err) {
+			const reason = err instanceof Error ? err.message : 'Failed to assign character.';
+			errorMessage = `Character "${createdChar.name}" was saved, but could not be assigned to the campaign: ${reason}`;
+			return false;
 		} finally {
 			busy = false;
 		}
@@ -306,8 +370,11 @@
 		}
 	}
 
-	async function handleCreateCampaignEncounter(data: { name: string; summary: string }) {
-		if (!selectedCampaign) return;
+	async function handleCreateCampaignEncounter(data: {
+		name: string;
+		summary: string;
+	}): Promise<boolean> {
+		if (!selectedCampaign) return false;
 		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
 		errorMessage = null;
@@ -315,8 +382,10 @@
 			const updated = await attachOrCreateCampaignEncounterApi(targetCampaignId, data);
 			replaceUpdatedCampaign(updated);
 			statusMessage = 'Created new campaign encounter.';
+			return true;
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to create encounter.';
+			return false;
 		} finally {
 			busy = false;
 		}
@@ -366,6 +435,7 @@
 			newCampaignPublic = true;
 			errorMessage = null;
 			statusMessage = null;
+			pendingUnassignedCharacter = null;
 			loading = false;
 			return;
 		}
@@ -399,7 +469,19 @@
 		<Alert.Root variant="destructive">
 			<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
 			<Alert.Title>Campaign Error</Alert.Title>
-			<Alert.Description>{errorMessage}</Alert.Description>
+			<Alert.Description class="flex flex-wrap items-center justify-between gap-2">
+				<span>{errorMessage}</span>
+				{#if pendingUnassignedCharacter}
+					<Button
+						variant="outline"
+						size="xs"
+						disabled={busy}
+						onclick={() => void retryPendingCharacterAssignment()}
+					>
+						Retry Assignment
+					</Button>
+				{/if}
+			</Alert.Description>
 		</Alert.Root>
 	{/if}
 
@@ -543,7 +625,7 @@
 							</Empty.Header>
 						</Empty.Root>
 					</Card.Root>
-				{:else}
+				{:else if !mobileSheetOpen}
 					<Card.Root class="overflow-hidden p-6">
 						<CampaignDetail
 							campaign={selectedCampaign}
@@ -562,9 +644,9 @@
 							onToggleCharacterActive={(id, active) => void handleToggleCharacterActive(id, active)}
 							onRemoveCharacter={(id) => void handleRemoveCampaignCharacter(id)}
 							onAssignExistingCharacter={(id) => void handleAssignExistingCharacter(id)}
-							onCreateAndAssignCharacter={(data) => void handleCreateAndAssignCharacter(data)}
+							onCreateAndAssignCharacter={handleCreateAndAssignCharacter}
 							onDetachEncounter={(id) => void handleDetachEncounter(id)}
-							onCreateEncounter={(data) => void handleCreateCampaignEncounter(data)}
+							onCreateEncounter={handleCreateCampaignEncounter}
 							onToggleBookSource={(id, enabled) => void handleToggleBookSource(id, enabled)}
 							onSaveSettings={(data) => void handleSaveSettings(data)}
 							onDeleteCampaign={() => void handleDeleteCampaign()}
@@ -605,9 +687,9 @@
 				onToggleCharacterActive={(id, active) => void handleToggleCharacterActive(id, active)}
 				onRemoveCharacter={(id) => void handleRemoveCampaignCharacter(id)}
 				onAssignExistingCharacter={(id) => void handleAssignExistingCharacter(id)}
-				onCreateAndAssignCharacter={(data) => void handleCreateAndAssignCharacter(data)}
+				onCreateAndAssignCharacter={handleCreateAndAssignCharacter}
 				onDetachEncounter={(id) => void handleDetachEncounter(id)}
-				onCreateEncounter={(data) => void handleCreateCampaignEncounter(data)}
+				onCreateEncounter={handleCreateCampaignEncounter}
 				onToggleBookSource={(id, enabled) => void handleToggleBookSource(id, enabled)}
 				onSaveSettings={(data) => void handleSaveSettings(data)}
 				onDeleteCampaign={() => void handleDeleteCampaign()}

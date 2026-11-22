@@ -15,7 +15,7 @@
 		busy: boolean;
 		onOpenEncounter: (encounterId: string, mode: 'builder' | 'tracker') => void;
 		onDetachEncounter: (encounterId: string) => void;
-		onCreateEncounter: (data: { name: string; summary: string }) => void;
+		onCreateEncounter: (data: { name: string; summary: string }) => Promise<boolean> | boolean;
 	}
 
 	let {
@@ -27,19 +27,23 @@
 		onCreateEncounter
 	}: Props = $props();
 
+	const uid = $props.id();
+
 	let newEncounterName = $state('');
 	let newEncounterSummary = $state('');
 
-	function submitNewEncounter(e: SubmitEvent) {
+	async function submitNewEncounter(e: SubmitEvent) {
 		e.preventDefault();
 		const clean = newEncounterName.trim();
 		if (!clean) return;
-		onCreateEncounter({
+		const ok = await onCreateEncounter({
 			name: clean,
 			summary: newEncounterSummary.trim()
 		});
-		newEncounterName = '';
-		newEncounterSummary = '';
+		if (ok) {
+			newEncounterName = '';
+			newEncounterSummary = '';
+		}
 	}
 </script>
 
@@ -119,9 +123,9 @@
 			</h3>
 			<Field.FieldGroup class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 				<Field.Field>
-					<Field.FieldLabel for="camp-enc-name">Encounter Title</Field.FieldLabel>
+					<Field.FieldLabel for={`${uid}-camp-enc-name`}>Encounter Title</Field.FieldLabel>
 					<Input
-						id="camp-enc-name"
+						id={`${uid}-camp-enc-name`}
 						type="text"
 						placeholder="e.g. Siege of the Sun Gate"
 						required
@@ -129,9 +133,9 @@
 					/>
 				</Field.Field>
 				<Field.Field>
-					<Field.FieldLabel for="camp-enc-summary">Summary</Field.FieldLabel>
+					<Field.FieldLabel for={`${uid}-camp-enc-summary`}>Summary</Field.FieldLabel>
 					<Input
-						id="camp-enc-summary"
+						id={`${uid}-camp-enc-summary`}
 						type="text"
 						placeholder="Optional tactical notes..."
 						bind:value={newEncounterSummary}

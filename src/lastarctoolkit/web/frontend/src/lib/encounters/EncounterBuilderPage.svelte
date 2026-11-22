@@ -49,7 +49,7 @@
 		updateEncounterStateApi,
 		type PartyCharacterCombatInput
 	} from './calculator.js';
-	import { PAGE_SIZE } from '#lib/constants.js';
+	import { MAX_MONSTER_COUNT, PAGE_SIZE } from '#lib/constants.js';
 	import type {
 		BookSource,
 		BuilderMonsterEntry,
@@ -120,6 +120,26 @@
 
 	let difficulty = $state.raw<EncounterDifficulty>(createEmptyDifficulty(4, [1, 1, 1, 1]));
 	let calcController: AbortController | null = null;
+	let abortController: AbortController | null = null;
+	let loadEncounterController: AbortController | null = null;
+	let workspaceController: AbortController | null = null;
+	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+	let loadEncounterRevision = 0;
+	let stateRevision = 0;
+
+	function getActiveUserId(): string | null {
+		return authState.user?.id ?? null;
+	}
+
+	function isSameAccount(expectedUserId: string | null): boolean {
+		return getActiveUserId() === expectedUserId;
+	}
+
+	function invalidatePendingEncounterLoads() {
+		loadEncounterRevision += 1;
+		loadEncounterController?.abort();
+		loadEncounterController = null;
+	}
 
 	let activeCampaign = $derived(
 		campaigns.find((c) => c.campaign_id === selectedCampaignId) ?? null
@@ -174,6 +194,7 @@
 			0,
 			Math.min(stateData.active_turn_index, Math.max(0, nextCombatants.length - 1))
 		);
+		stateRevision += 1;
 		stateData = {
 			...stateData,
 			combatants: nextCombatants,
@@ -187,10 +208,11 @@
 			difficulty = createEmptyDifficulty(playerCount, playerLevels);
 			return;
 		}
+		const expectedUserId = getActiveUserId();
 		const controller = new AbortController();
 		calcController = controller;
 		try {
-			difficulty = await calculateEncounterApi(
+			const result = await calculateEncounterApi(
 				{
 					player_count: playerCount,
 					player_levels: playerLevels,
@@ -198,13 +220,21 @@
 				},
 				controller.signal
 			);
+			if (
+				controller.signal.aborted ||
+				calcController !== controller ||
+				!isSameAccount(expectedUserId)
+			) {
+				return;
+			}
+			difficulty = result;
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
+			if (calcController !== controller || !isSameAccount(expectedUserId)) return;
+			errorMessage =
+				err instanceof Error ? err.message : 'Failed to calculate encounter difficulty.';
 		}
 	}
-
-	let abortController: AbortController | null = null;
-	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 	function syncUrl() {
 		if (typeof window === 'undefined') return;
@@ -227,6 +257,7 @@
 
 	async function loadBestiary() {
 		abortController?.abort();
+		const expectedUserId = getActiveUserId();
 		const controller = new AbortController();
 		abortController = controller;
 		loadingBestiary = true;
@@ -248,6 +279,13 @@
 				},
 				controller.signal
 			);
+			if (
+				controller.signal.aborted ||
+				abortController !== controller ||
+				!isSameAccount(expectedUserId)
+			) {
+				return;
+			}
 			monsters = res.results;
 			const nextCache = { ...monsterCache };
 			for (const m of res.results) {
@@ -256,9 +294,10 @@
 			monsterCache = nextCache;
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
+			if (abortController !== controller || !isSameAccount(expectedUserId)) return;
 			errorMessage = err instanceof Error ? err.message : 'Failed to load bestiary.';
 		} finally {
-			if (abortController === controller) {
+			if (abortController === controller && isSameAccount(expectedUserId)) {
 				loadingBestiary = false;
 			}
 		}
@@ -273,10 +312,21 @@
 	}
 
 	async function refreshSavedEncounters() {
-		savedEncounters = await fetchEncounters(selectedCampaignId);
+		const expectedUserId = getActiveUserId();
+		const signal = workspaceController?.signal;
+		try {
+			const list = await fetchEncounters(selectedCampaignId, signal);
+			if (signal?.aborted || !isSameAccount(expectedUserId)) return;
+			savedEncounters = list;
+		} catch (err) {
+			if (err instanceof DOMException && err.name === 'AbortError') return;
+		}
 	}
 
-	function applyEncounterRecord(record: EncounterRecord) {
+	function applyEncounterRecord(
+		record: EncounterRecord,
+		options: { preserveLocalState?: boolean } = {}
+	) {
 		encounterId = record.id;
 		encounterName = record.name;
 		encounterSummary = record.summary ?? '';
@@ -301,7 +351,7 @@
 			}
 			nextRoster.push({
 				monster_id: item.monster_id,
-				count: item.count,
+				count: Math.min(MAX_MONSTER_COUNT, Math.max(1, item.count)),
 				custom_name: item.custom_name ?? null,
 				notes: item.notes ?? null,
 				monster: item.monster ?? nextCache[item.monster_id]
@@ -315,22 +365,25 @@
 			void refreshDifficulty();
 		}
 
-		if (record.state) {
-			const incomingCombatants = [...(record.state.combatants ?? [])];
-			const hasCharacters = incomingCombatants.some((c) => c.type === 'character');
-			const resolvedCombatants = hasCharacters
-				? incomingCombatants
-				: syncCombatantsWithPartyAndRoster(incomingCombatants, nextRoster, getPartyCharacters(), {
-						rollInitiative: false,
-						preserveExisting: true
-					});
-			stateData = {
-				...record.state,
-				combatants: resolvedCombatants,
-				log: [...(record.state.log ?? [])]
-			};
-		} else {
-			syncTrackerCombatants({ preserveExisting: true });
+		if (!options.preserveLocalState) {
+			if (record.state) {
+				const incomingCombatants = [...(record.state.combatants ?? [])];
+				const hasCharacters = incomingCombatants.some((c) => c.type === 'character');
+				const resolvedCombatants = hasCharacters
+					? incomingCombatants
+					: syncCombatantsWithPartyAndRoster(incomingCombatants, nextRoster, getPartyCharacters(), {
+							rollInitiative: false,
+							preserveExisting: true
+						});
+				stateRevision += 1;
+				stateData = {
+					...record.state,
+					combatants: resolvedCombatants,
+					log: [...(record.state.log ?? [])]
+				};
+			} else {
+				syncTrackerCombatants({ preserveExisting: true });
+			}
 		}
 		syncUrl();
 	}
@@ -404,7 +457,8 @@
 		monsterCache = { ...monsterCache, [monster.id]: monster };
 		const existingIdx = roster.findIndex((r) => r.monster_id === monster.id);
 		if (existingIdx >= 0) {
-			roster[existingIdx].count += 1;
+			if (roster[existingIdx].count >= MAX_MONSTER_COUNT) return;
+			roster[existingIdx].count = Math.min(MAX_MONSTER_COUNT, roster[existingIdx].count + 1);
 		} else {
 			roster.push({
 				monster_id: monster.id,
@@ -419,11 +473,12 @@
 	}
 
 	function handleUpdateMonsterCount(monsterId: number, nextCount: number) {
-		if (nextCount <= 0) {
+		const normalizedCount = Math.min(MAX_MONSTER_COUNT, Math.trunc(nextCount));
+		if (normalizedCount <= 0) {
 			roster = roster.filter((r) => r.monster_id !== monsterId);
 		} else {
 			const item = roster.find((r) => r.monster_id === monsterId);
-			if (item) item.count = nextCount;
+			if (item) item.count = normalizedCount;
 		}
 		syncTrackerCombatants({ preserveExisting: true });
 		void refreshDifficulty();
@@ -442,6 +497,10 @@
 			authState.openSheet('sign-in');
 			return null;
 		}
+		invalidatePendingEncounterLoads();
+		const expectedUserId = getActiveUserId();
+		const signal = workspaceController?.signal;
+		const startStateRevision = stateRevision;
 		savingEncounter = true;
 		errorMessage = null;
 		statusMessage = null;
@@ -449,49 +508,112 @@
 		try {
 			const monsterPayload = roster.map((r) => ({
 				monster_id: r.monster_id,
-				count: r.count,
+				count: Math.min(MAX_MONSTER_COUNT, Math.max(1, r.count)),
 				custom_name: r.custom_name?.trim() || null,
 				notes: r.notes?.trim() || null
 			}));
 
-			let saved: EncounterRecord;
 			if (encounterId) {
-				saved = await updateEncounterApi(encounterId, {
-					name: encounterName.trim() || 'Untitled Encounter',
-					summary: encounterSummary,
-					player_count: playerCount,
-					player_levels: playerLevels,
-					monsters: monsterPayload,
-					state: stateData
+				const targetId = encounterId;
+				const saved = await updateEncounterApi(
+					targetId,
+					{
+						name: encounterName.trim() || 'Untitled Encounter',
+						summary: encounterSummary,
+						player_count: playerCount,
+						player_levels: playerLevels,
+						monsters: monsterPayload,
+						state: stateData
+					},
+					signal
+				);
+				if (signal?.aborted || !isSameAccount(expectedUserId)) return null;
+				applyEncounterRecord(saved, {
+					preserveLocalState: stateRevision !== startStateRevision
 				});
+				await refreshSavedEncounters();
+				if (signal?.aborted || !isSameAccount(expectedUserId)) return null;
+				statusMessage = 'Encounter saved.';
+				return saved;
 			} else {
-				saved = await createEncounterApi({
-					name: encounterName.trim() || 'Untitled Encounter',
-					summary: encounterSummary,
-					player_count: playerCount,
-					player_levels: playerLevels,
-					campaign_id: selectedCampaignId,
-					monsters: monsterPayload
-				});
+				const localStateSnapshot: EncounterStateData = {
+					...stateData,
+					combatants: stateData.combatants.map((c) => ({
+						...c,
+						conditions: [...c.conditions]
+					})),
+					log: [...stateData.log]
+				};
+				const created = await createEncounterApi(
+					{
+						name: encounterName.trim() || 'Untitled Encounter',
+						summary: encounterSummary,
+						player_count: playerCount,
+						player_levels: playerLevels,
+						campaign_id: selectedCampaignId,
+						monsters: monsterPayload
+					},
+					signal
+				);
+				if (signal?.aborted || !isSameAccount(expectedUserId)) return null;
+
+				// Retain created encounter ID immediately so retries update the same encounter
+				encounterId = created.id;
+				syncUrl();
+
+				try {
+					const persistedState = await updateEncounterStateApi(
+						created.id,
+						localStateSnapshot,
+						signal
+					);
+					if (signal?.aborted || !isSameAccount(expectedUserId)) return null;
+					const mergedRecord: EncounterRecord = {
+						...created,
+						state: persistedState
+					};
+					applyEncounterRecord(mergedRecord, {
+						preserveLocalState: stateRevision !== startStateRevision
+					});
+					await refreshSavedEncounters();
+					if (signal?.aborted || !isSameAccount(expectedUserId)) return null;
+					statusMessage = 'Encounter saved.';
+					return mergedRecord;
+				} catch (stateErr) {
+					if (stateErr instanceof DOMException && stateErr.name === 'AbortError') return null;
+					if (!isSameAccount(expectedUserId)) return null;
+					applyEncounterRecord(created, { preserveLocalState: true });
+					if (stateRevision === startStateRevision) {
+						stateData = localStateSnapshot;
+					}
+					await refreshSavedEncounters();
+					errorMessage =
+						stateErr instanceof Error
+							? stateErr.message
+							: 'Encounter created, but failed to save combat state.';
+					return null;
+				}
 			}
-			applyEncounterRecord(saved);
-			await refreshSavedEncounters();
-			statusMessage = 'Encounter saved.';
-			return saved;
 		} catch (err) {
+			if (err instanceof DOMException && err.name === 'AbortError') return null;
+			if (!isSameAccount(expectedUserId)) return null;
 			errorMessage = err instanceof Error ? err.message : 'Failed to save encounter.';
 			return null;
 		} finally {
-			savingEncounter = false;
+			if (isSameAccount(expectedUserId)) {
+				savingEncounter = false;
+			}
 		}
 	}
 
 	function handleNewEncounter() {
+		invalidatePendingEncounterLoads();
 		encounterId = null;
 		encounterName = 'New Tactical Encounter';
 		encounterSummary = '';
 		roster = [];
 		difficulty = createEmptyDifficulty(playerCount, playerLevels);
+		stateRevision += 1;
 		stateData = {
 			status: 'building',
 			round_number: 1,
@@ -507,24 +629,52 @@
 
 	async function handleDeleteEncounter() {
 		if (!encounterId) return;
+		invalidatePendingEncounterLoads();
+		const targetId = encounterId;
+		const expectedUserId = getActiveUserId();
+		const signal = workspaceController?.signal;
 		try {
-			await deleteEncounterApi(encounterId);
-			handleNewEncounter();
+			await deleteEncounterApi(targetId, signal);
+			if (signal?.aborted || !isSameAccount(expectedUserId)) return;
+			if (encounterId === targetId) {
+				handleNewEncounter();
+			}
 			await refreshSavedEncounters();
+			if (signal?.aborted || !isSameAccount(expectedUserId)) return;
 			statusMessage = 'Encounter deleted.';
 		} catch (err) {
+			if (err instanceof DOMException && err.name === 'AbortError') return;
+			if (!isSameAccount(expectedUserId)) return;
 			errorMessage = err instanceof Error ? err.message : 'Failed to delete encounter.';
 		}
 	}
 
 	async function handleLoadEncounter(id: string) {
+		invalidatePendingEncounterLoads();
+		const rev = loadEncounterRevision;
+		const expectedUserId = getActiveUserId();
+		const controller = new AbortController();
+		loadEncounterController = controller;
 		errorMessage = null;
 		statusMessage = null;
 		try {
-			const record = await fetchEncounterById(id);
+			const record = await fetchEncounterById(id, controller.signal);
+			if (
+				controller.signal.aborted ||
+				rev !== loadEncounterRevision ||
+				!isSameAccount(expectedUserId)
+			) {
+				return;
+			}
 			applyEncounterRecord(record);
 		} catch (err) {
+			if (err instanceof DOMException && err.name === 'AbortError') return;
+			if (rev !== loadEncounterRevision || !isSameAccount(expectedUserId)) return;
 			errorMessage = err instanceof Error ? err.message : 'Failed to load encounter.';
+		} finally {
+			if (loadEncounterController === controller) {
+				loadEncounterController = null;
+			}
 		}
 	}
 
@@ -532,6 +682,7 @@
 		const combatants = buildCombatantsFromRoster(roster, getPartyCharacters(), {
 			rollInitiative: rollInit
 		});
+		stateRevision += 1;
 		stateData = {
 			...stateData,
 			status: 'active',
@@ -542,15 +693,24 @@
 	}
 
 	async function handleLaunchTracker() {
+		const expectedUserId = getActiveUserId();
+		const signal = workspaceController?.signal;
 		if (stateData.combatants.length === 0 || stateData.status === 'building') {
 			const saved = await handleSaveEncounter();
+			if (signal?.aborted || !isSameAccount(expectedUserId)) return;
 			if (saved && saved.id) {
 				try {
-					const startedState = await startEncounterStateApi(saved.id, {
-						include_campaign_characters: true,
-						roll_initiative: true
-					});
+					const startedState = await startEncounterStateApi(
+						saved.id,
+						{
+							include_campaign_characters: true,
+							roll_initiative: true
+						},
+						signal
+					);
+					if (signal?.aborted || !isSameAccount(expectedUserId)) return;
 					const hasChars = startedState.combatants.some((c) => c.type === 'character');
+					stateRevision += 1;
 					stateData = hasChars
 						? startedState
 						: {
@@ -562,28 +722,44 @@
 									{ rollInitiative: true, preserveExisting: false }
 								)
 							};
-				} catch {
+				} catch (err) {
+					if (err instanceof DOMException && err.name === 'AbortError') return;
+					if (!isSameAccount(expectedUserId)) return;
 					populateLocalTracker(true);
 				}
 			} else {
 				populateLocalTracker(true);
 			}
 		}
+		if (!isSameAccount(expectedUserId)) return;
 		activeTab = 'tracker';
 		syncUrl();
 	}
 
 	async function persistStateIfSaved() {
 		if (!encounterId) return;
+		const targetEncounterId = encounterId;
+		const startStateRevision = stateRevision;
+		const expectedUserId = getActiveUserId();
+		const signal = workspaceController?.signal;
 		savingState = true;
 		try {
-			const updated = await updateEncounterStateApi(encounterId, stateData);
-			stateData = updated;
+			const updated = await updateEncounterStateApi(targetEncounterId, stateData, signal);
+			if (signal?.aborted || !isSameAccount(expectedUserId) || encounterId !== targetEncounterId) {
+				return;
+			}
+			if (stateRevision === startStateRevision) {
+				stateData = updated;
+			}
 			statusMessage = 'Combat state saved.';
 		} catch (err) {
+			if (err instanceof DOMException && err.name === 'AbortError') return;
+			if (!isSameAccount(expectedUserId) || encounterId !== targetEncounterId) return;
 			errorMessage = err instanceof Error ? err.message : 'Failed to save combat state.';
 		} finally {
-			savingState = false;
+			if (isSameAccount(expectedUserId)) {
+				savingState = false;
+			}
 		}
 	}
 
@@ -591,6 +767,7 @@
 		instanceId: string,
 		updater: (c: CombatantInstance) => CombatantInstance
 	) {
+		stateRevision += 1;
 		stateData = {
 			...stateData,
 			combatants: stateData.combatants.map((c) => (c.instance_id === instanceId ? updater(c) : c))
@@ -598,8 +775,15 @@
 	}
 
 	function handleRemoveCombatant(instanceId: string) {
+		const activeId = stateData.combatants[stateData.active_turn_index]?.instance_id;
 		const next = stateData.combatants.filter((c) => c.instance_id !== instanceId);
-		const clampedTurn = Math.max(0, Math.min(stateData.active_turn_index, next.length - 1));
+		const preservedIdx =
+			activeId && activeId !== instanceId ? next.findIndex((c) => c.instance_id === activeId) : -1;
+		const clampedTurn =
+			preservedIdx >= 0
+				? preservedIdx
+				: Math.max(0, Math.min(stateData.active_turn_index, Math.max(0, next.length - 1)));
+		stateRevision += 1;
 		stateData = {
 			...stateData,
 			combatants: next,
@@ -638,6 +822,7 @@
 					sorted.findIndex((c) => c.instance_id === activeId)
 				)
 			: stateData.active_turn_index;
+		stateRevision += 1;
 		stateData = {
 			...stateData,
 			status: 'active',
@@ -648,6 +833,12 @@
 
 	async function initFromUrl() {
 		if (typeof window === 'undefined') return;
+		const expectedUserId = getActiveUserId();
+		if (!expectedUserId) return;
+		workspaceController?.abort();
+		const controller = new AbortController();
+		workspaceController = controller;
+
 		const params = new URLSearchParams(window.location.search);
 		const urlEncounterId = params.get('id');
 		const urlCampaignId = params.get('campaign_id');
@@ -657,49 +848,68 @@
 			activeTab = 'tracker';
 		}
 
-		const [loadedBooks, loadedCampaigns, loadedUserCharacters] = await Promise.all([
-			fetchBooks(),
-			fetchCampaigns(true),
-			fetchUserCharacters()
-		]);
-		books = loadedBooks;
-		campaigns = loadedCampaigns;
-		userCharacters = loadedUserCharacters;
-
-		if (urlCampaignId) {
-			selectedCampaignId = urlCampaignId;
-			const camp = loadedCampaigns.find((c) => c.campaign_id === urlCampaignId);
-			if (camp) {
-				const activeChars = camp.characters
-					.filter((cc) => cc.active && cc.character)
-					.map((cc) => cc.character!);
-				if (activeChars.length > 0) {
-					playerCount = activeChars.length;
-					playerLevels = activeChars.map((c) => c.level);
-					partyLevel = activeChars[0].level;
-					customLevelsMode = activeChars.some((c) => c.level !== activeChars[0].level);
-				}
+		try {
+			const [loadedBooks, loadedCampaigns, loadedUserCharacters] = await Promise.all([
+				fetchBooks(controller.signal),
+				fetchCampaigns(true, controller.signal),
+				fetchUserCharacters(controller.signal)
+			]);
+			if (
+				controller.signal.aborted ||
+				workspaceController !== controller ||
+				!isSameAccount(expectedUserId)
+			) {
+				return;
 			}
-		} else if (!urlEncounterId && loadedUserCharacters.length > 0) {
-			playerCount = Math.max(playerCount, loadedUserCharacters.length);
-			playerLevels = Array.from(
-				{ length: playerCount },
-				(_, idx) => loadedUserCharacters[idx]?.level ?? partyLevel
-			);
-			partyLevel = playerLevels[0] ?? 1;
-			customLevelsMode = playerLevels.some((l) => l !== playerLevels[0]);
-		}
+			books = loadedBooks;
+			campaigns = loadedCampaigns;
+			userCharacters = loadedUserCharacters;
 
-		if (!urlEncounterId) {
-			syncTrackerCombatants({ preserveExisting: false });
-			void refreshDifficulty();
-		}
+			if (urlCampaignId) {
+				selectedCampaignId = urlCampaignId;
+				const camp = loadedCampaigns.find((c) => c.campaign_id === urlCampaignId);
+				if (camp) {
+					const activeChars = camp.characters
+						.filter((cc) => cc.active && cc.character)
+						.map((cc) => cc.character!);
+					if (activeChars.length > 0) {
+						playerCount = activeChars.length;
+						playerLevels = activeChars.map((c) => c.level);
+						partyLevel = activeChars[0].level;
+						customLevelsMode = activeChars.some((c) => c.level !== activeChars[0].level);
+					}
+				}
+			} else if (!urlEncounterId && loadedUserCharacters.length > 0) {
+				playerCount = Math.max(playerCount, loadedUserCharacters.length);
+				playerLevels = Array.from(
+					{ length: playerCount },
+					(_, idx) => loadedUserCharacters[idx]?.level ?? partyLevel
+				);
+				partyLevel = playerLevels[0] ?? 1;
+				customLevelsMode = playerLevels.some((l) => l !== playerLevels[0]);
+			}
 
-		await Promise.all([
-			loadBestiary(),
-			refreshSavedEncounters(),
-			urlEncounterId ? handleLoadEncounter(urlEncounterId) : Promise.resolve()
-		]);
+			if (!urlEncounterId) {
+				syncTrackerCombatants({ preserveExisting: false });
+				void refreshDifficulty();
+			}
+
+			await Promise.all([
+				loadBestiary(),
+				refreshSavedEncounters(),
+				urlEncounterId ? handleLoadEncounter(urlEncounterId) : Promise.resolve()
+			]);
+		} catch (err) {
+			if (err instanceof DOMException && err.name === 'AbortError') return;
+			if (
+				controller.signal.aborted ||
+				workspaceController !== controller ||
+				!isSameAccount(expectedUserId)
+			) {
+				return;
+			}
+			errorMessage = err instanceof Error ? err.message : 'Failed to initialize encounter builder.';
+		}
 	}
 
 	afterNavigate(() => {
@@ -714,6 +924,9 @@
 	let lastAuthUserId: string | null = null;
 
 	function resetWorkspaceState() {
+		invalidatePendingEncounterLoads();
+		workspaceController?.abort();
+		workspaceController = null;
 		abortController?.abort();
 		abortController = null;
 		calcController?.abort();
@@ -739,6 +952,7 @@
 		userCharacters = [];
 		savedEncounters = [];
 		difficulty = createEmptyDifficulty(4, [1, 1, 1, 1]);
+		stateRevision += 1;
 		stateData = {
 			status: 'building',
 			round_number: 1,
@@ -749,6 +963,8 @@
 			),
 			log: []
 		};
+		savingEncounter = false;
+		savingState = false;
 		errorMessage = null;
 		statusMessage = null;
 		mobileRosterOpen = false;
@@ -1038,13 +1254,16 @@
 					{savingState}
 					onPrevTurn={() => {
 						const next = advanceTurn(stateData, -1);
+						stateRevision += 1;
 						stateData = { ...stateData, ...next };
 					}}
 					onNextTurn={() => {
 						const next = advanceTurn(stateData, 1);
+						stateRevision += 1;
 						stateData = { ...stateData, ...next };
 					}}
 					onRollAllInitiatives={() => {
+						stateRevision += 1;
 						stateData = {
 							...stateData,
 							combatants: rollAllInitiatives(stateData.combatants),
@@ -1054,11 +1273,28 @@
 					onRebuildFromRoster={(rollInit) => {
 						populateLocalTracker(rollInit);
 						if (encounterId) {
-							void startEncounterStateApi(encounterId, {
-								include_campaign_characters: true,
-								roll_initiative: rollInit
-							})
+							const targetEncounterId = encounterId;
+							const expectedUserId = getActiveUserId();
+							const startRev = stateRevision;
+							const signal = workspaceController?.signal;
+							void startEncounterStateApi(
+								targetEncounterId,
+								{
+									include_campaign_characters: true,
+									roll_initiative: rollInit
+								},
+								signal
+							)
 								.then((res) => {
+									if (
+										signal?.aborted ||
+										!isSameAccount(expectedUserId) ||
+										encounterId !== targetEncounterId ||
+										stateRevision !== startRev
+									) {
+										return;
+									}
+									stateRevision += 1;
 									stateData = {
 										...res,
 										combatants: syncCombatantsWithPartyAndRoster(
@@ -1070,6 +1306,8 @@
 									};
 								})
 								.catch((err) => {
+									if (err instanceof DOMException && err.name === 'AbortError') return;
+									if (!isSameAccount(expectedUserId) || encounterId !== targetEncounterId) return;
 									errorMessage =
 										err instanceof Error ? err.message : 'Failed to reset encounter state.';
 								});
@@ -1079,6 +1317,7 @@
 					onRemoveCombatant={handleRemoveCombatant}
 					onAddCustomCombatant={handleAddCustomCombatant}
 					onSortByInitiative={() => {
+						stateRevision += 1;
 						stateData = {
 							...stateData,
 							combatants: sortCombatantsByInitiative(stateData.combatants)

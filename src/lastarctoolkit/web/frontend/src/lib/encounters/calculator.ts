@@ -4,6 +4,7 @@ import {
 	DIE_PATTERN,
 	INT_PATTERN,
 	MAX_INIT_DIE,
+	MAX_MONSTER_COUNT,
 	MIN_INIT_DIE,
 	PAGE_SIZE,
 	VALID_INIT_DICE
@@ -18,7 +19,7 @@ import type {
 	EncounterStateData
 } from './types.js';
 
-export { DEFAULT_INIT_DIE, MAX_INIT_DIE, MIN_INIT_DIE, VALID_INIT_DICE };
+export { DEFAULT_INIT_DIE, MAX_INIT_DIE, MAX_MONSTER_COUNT, MIN_INIT_DIE, VALID_INIT_DICE };
 
 export function parseStatInt(
 	raw: string | number | null | undefined,
@@ -201,16 +202,23 @@ export function sortCombatantsByInitiative(
 	combatants: CombatantInstance[],
 	options: { coinFlip?: boolean } = {}
 ): CombatantInstance[] {
-	return [...combatants].sort((a, b) => {
-		const initDiff = (a.initiative ?? DEFAULT_INIT_DIE) - (b.initiative ?? DEFAULT_INIT_DIE);
+	const decorated = combatants.map((item) => ({
+		item,
+		tieKey: options.coinFlip ? Math.random() : 0
+	}));
+	decorated.sort((a, b) => {
+		const initDiff =
+			(a.item.initiative ?? DEFAULT_INIT_DIE) - (b.item.initiative ?? DEFAULT_INIT_DIE);
 		if (initDiff !== 0) return initDiff;
-		const agiDiff = (b.agi ?? 0) - (a.agi ?? 0);
+		const agiDiff = (b.item.agi ?? 0) - (a.item.agi ?? 0);
 		if (agiDiff !== 0) return agiDiff;
 		if (options.coinFlip) {
-			return Math.random() < 0.5 ? -1 : 1;
+			const coinDiff = a.tieKey - b.tieKey;
+			if (coinDiff !== 0) return coinDiff;
 		}
-		return a.name.localeCompare(b.name);
+		return a.item.name.localeCompare(b.item.name);
 	});
+	return decorated.map((entry) => entry.item);
 }
 
 export function syncCombatantsWithPartyAndRoster(
@@ -245,7 +253,8 @@ export function syncCombatantsWithPartyAndRoster(
 	});
 
 	const customCombatants = existingCombatants.filter(
-		(c) => c.type === 'custom' && !freshIds.has(c.instance_id)
+		(c) =>
+			(c.instance_id.startsWith('custom-') || c.type === 'custom') && !freshIds.has(c.instance_id)
 	);
 
 	return sortCombatantsByInitiative([...merged, ...customCombatants]);
@@ -424,7 +433,7 @@ export function applyCombatantDelta(
 
 export function resolveStatInput(currentValue: number, maxValue: number, rawInput: string): number {
 	const cleaned = rawInput.trim().replace(/\s+/g, '');
-	if (!cleaned || !/^(?:[+-]?\d+)+$/.test(cleaned)) {
+	if (!cleaned || !/^[+-]?\d+(?:[+-]\d+)*$/.test(cleaned)) {
 		return currentValue;
 	}
 
@@ -477,6 +486,9 @@ export async function calculateEncounterApi(
 	},
 	signal?: AbortSignal
 ): Promise<EncounterDifficulty> {
+	if (params.monsters.length === 0) {
+		return createEmptyDifficulty(params.player_count, params.player_levels);
+	}
 	const res = await authFetch('/v1/api/encounters/calculate', {
 		method: 'POST',
 		signal,
@@ -491,16 +503,22 @@ export async function calculateEncounterApi(
 			}))
 		})
 	});
+	const payload = await res.json().catch(() => ({}));
 	if (!res.ok) {
-		return createEmptyDifficulty(params.player_count, params.player_levels);
+		throw new Error(
+			payload?.detail ? String(payload.detail) : 'Failed to calculate encounter difficulty.'
+		);
 	}
-	return (await res.json()) as EncounterDifficulty;
+	return payload as EncounterDifficulty;
 }
 
-export async function fetchBooks(): Promise<BookSource[]> {
-	const res = await authFetch('/v1/api/books');
-	if (!res.ok) return [];
-	const data = (await res.json()) as { count: number; results: BookSource[] };
+export async function fetchBooks(signal?: AbortSignal): Promise<BookSource[]> {
+	const res = await authFetch('/v1/api/books', { signal });
+	const payload = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to load source books.');
+	}
+	const data = payload as { count?: number; results?: BookSource[] };
 	return data.results ?? [];
 }
 
@@ -543,18 +561,24 @@ export async function fetchBuilderMonsters(
 	return (await res.json()) as { count: number; results: BuilderMonsterEntry[] };
 }
 
-export async function fetchEncounters(campaignId?: string | null): Promise<EncounterRecord[]> {
+export async function fetchEncounters(
+	campaignId?: string | null,
+	signal?: AbortSignal
+): Promise<EncounterRecord[]> {
 	const search = new URLSearchParams();
 	if (campaignId) search.set('campaign_id', campaignId);
 	const qs = search.toString();
-	const res = await authFetch(qs ? `/v1/api/encounters?${qs}` : '/v1/api/encounters');
+	const res = await authFetch(qs ? `/v1/api/encounters?${qs}` : '/v1/api/encounters', { signal });
 	if (!res.ok) return [];
 	const data = (await res.json()) as { count: number; results: EncounterRecord[] };
 	return data.results ?? [];
 }
 
-export async function fetchEncounterById(encounterId: string): Promise<EncounterRecord> {
-	const res = await authFetch(`/v1/api/encounters/${encounterId}`);
+export async function fetchEncounterById(
+	encounterId: string,
+	signal?: AbortSignal
+): Promise<EncounterRecord> {
+	const res = await authFetch(`/v1/api/encounters/${encounterId}`, { signal });
 	const payload = await res.json().catch(() => ({}));
 	if (!res.ok) {
 		throw new Error(payload?.detail ? String(payload.detail) : 'Encounter not found.');
@@ -562,21 +586,25 @@ export async function fetchEncounterById(encounterId: string): Promise<Encounter
 	return payload as EncounterRecord;
 }
 
-export async function createEncounterApi(data: {
-	name: string;
-	summary?: string;
-	player_count: number;
-	player_levels: number[];
-	campaign_id?: string | null;
-	monsters: {
-		monster_id: number;
-		count: number;
-		custom_name?: string | null;
-		notes?: string | null;
-	}[];
-}): Promise<EncounterRecord> {
+export async function createEncounterApi(
+	data: {
+		name: string;
+		summary?: string;
+		player_count: number;
+		player_levels: number[];
+		campaign_id?: string | null;
+		monsters: {
+			monster_id: number;
+			count: number;
+			custom_name?: string | null;
+			notes?: string | null;
+		}[];
+	},
+	signal?: AbortSignal
+): Promise<EncounterRecord> {
 	const res = await authFetch('/v1/api/encounters', {
 		method: 'POST',
+		signal,
 		body: JSON.stringify(data)
 	});
 	const payload = await res.json().catch(() => ({}));
@@ -600,10 +628,12 @@ export async function updateEncounterApi(
 			notes?: string | null;
 		}[];
 		state?: Partial<EncounterStateData>;
-	}
+	},
+	signal?: AbortSignal
 ): Promise<EncounterRecord> {
 	const res = await authFetch(`/v1/api/encounters/${encounterId}`, {
 		method: 'PUT',
+		signal,
 		body: JSON.stringify(data)
 	});
 	const payload = await res.json().catch(() => ({}));
@@ -613,9 +643,10 @@ export async function updateEncounterApi(
 	return payload as EncounterRecord;
 }
 
-export async function deleteEncounterApi(encounterId: string): Promise<void> {
+export async function deleteEncounterApi(encounterId: string, signal?: AbortSignal): Promise<void> {
 	const res = await authFetch(`/v1/api/encounters/${encounterId}`, {
-		method: 'DELETE'
+		method: 'DELETE',
+		signal
 	});
 	if (!res.ok) {
 		const payload = await res.json().catch(() => ({}));
@@ -629,10 +660,12 @@ export async function startEncounterStateApi(
 		include_campaign_characters?: boolean;
 		roll_initiative?: boolean;
 		group_initiative?: boolean;
-	} = {}
+	} = {},
+	signal?: AbortSignal
 ): Promise<EncounterStateData> {
 	const res = await authFetch(`/v1/api/encounters/${encounterId}/state/start`, {
 		method: 'POST',
+		signal,
 		body: JSON.stringify({
 			include_campaign_characters: options.include_campaign_characters ?? true,
 			roll_initiative: options.roll_initiative ?? false,
@@ -648,10 +681,12 @@ export async function startEncounterStateApi(
 
 export async function updateEncounterStateApi(
 	encounterId: string,
-	state: Partial<EncounterStateData>
+	state: Partial<EncounterStateData>,
+	signal?: AbortSignal
 ): Promise<EncounterStateData> {
 	const res = await authFetch(`/v1/api/encounters/${encounterId}/state`, {
 		method: 'PUT',
+		signal,
 		body: JSON.stringify(state)
 	});
 	const payload = await res.json().catch(() => ({}));

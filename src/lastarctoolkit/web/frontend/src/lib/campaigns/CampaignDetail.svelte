@@ -38,9 +38,9 @@
 			max_hp: number;
 			max_mp: number;
 			init_bonus: string;
-		}) => void;
+		}) => Promise<boolean> | boolean;
 		onDetachEncounter: (encounterId: string) => void;
-		onCreateEncounter: (data: { name: string; summary: string }) => void;
+		onCreateEncounter: (data: { name: string; summary: string }) => Promise<boolean> | boolean;
 		onToggleBookSource: (bookId: string, enabled: boolean) => void;
 		onSaveSettings: (data: { name: string; description: string; public: boolean }) => void;
 		onDeleteCampaign: () => void;

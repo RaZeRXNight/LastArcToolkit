@@ -68,7 +68,7 @@
 			</Empty.Root>
 		{:else}
 			<ScrollArea.Root orientation="vertical" class="max-h-136 pe-2">
-				<div class="flex flex-col gap-2.5 p-0.5">
+				<div role="listbox" aria-label="Campaigns" class="flex flex-col gap-2.5 p-0.5">
 					{#each campaigns as camp (camp.campaign_id)}
 						{@const isSelected = camp.campaign_id === selectedCampaignId}
 						<Card.Root
@@ -80,7 +80,7 @@
 								}
 							}}
 							tabindex={0}
-							role="button"
+							role="option"
 							aria-selected={isSelected}
 							class={cn(
 								'cursor-pointer py-3 transition-all hover:border-primary/50',

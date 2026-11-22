@@ -6,7 +6,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from lastarctoolkit.database.models.book_models import Monster
@@ -57,6 +57,21 @@ router = APIRouter(prefix="/v1/api/encounters", tags=["encounters"])
 encounters_router = router
 
 
+class EncounterCalculateMonsterEntry(BaseModel):
+    """Monster entry in ``POST /v1/api/encounters/calculate``."""
+
+    model_config = ConfigDict(extra="allow")
+
+    monster_id: int | None = None
+    id: int | None = None
+    count: int = 1
+    name: str | None = None
+    cr: str | int | float | None = None
+    xp: str | int | None = None
+    level: str | int | float | None = None
+    header: dict[str, Any] | None = None
+
+
 class EncounterCalculateRequest(BaseModel):
     """Payload for ``POST /v1/api/encounters/calculate``."""
 
@@ -67,7 +82,7 @@ class EncounterCalculateRequest(BaseModel):
     party_level: int | None = Field(
         default=None, ge=1, le=MAX_CHARACTER_LEVEL
     )
-    monsters: list[dict[str, Any]] = Field(
+    monsters: list[EncounterCalculateMonsterEntry] = Field(
         default_factory=list, max_length=MAX_ROSTER_ENTRIES
     )
 
@@ -293,28 +308,57 @@ def calculate_encounter_endpoint(
     else:
         levels = [1] * resolved_count
 
-    monsters_with_counts: list[tuple[Monster | dict[str, Any], int]] = []
-    for entry in payload.monsters[:MAX_ROSTER_ENTRIES]:
-        if not isinstance(entry, dict):
-            continue
-        qty = min(MAX_MONSTER_COUNT, int(entry.get("count", 1) or 0))
-        if qty <= 0:
+    aggregated_db_monsters: dict[int, tuple[Monster | dict[str, Any], int]] = {}
+    inline_monsters: list[tuple[dict[str, Any], int]] = []
+
+    for item in payload.monsters[:MAX_ROSTER_ENTRIES]:
+        entry = item.model_dump(exclude_unset=True)
+        raw_qty = int(entry.get("count", 1) or 0)
+        if raw_qty <= 0:
             continue
         raw_monster_id = entry.get("monster_id", entry.get("id"))
-        if (
-            raw_monster_id is not None
-            and "cr" not in entry
-            and "header" not in entry
-        ):
-            monster = get_monster_by_id(session, int(raw_monster_id))
-            if monster is None:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Monster with id {raw_monster_id} not found.",
+        has_inline_stats = (
+            entry.get("cr") is not None or entry.get("header") is not None
+        )
+        if raw_monster_id is not None and not has_inline_stats:
+            monster_id = int(raw_monster_id)
+            if monster_id in aggregated_db_monsters:
+                prev_monster, prev_count = aggregated_db_monsters[monster_id]
+                aggregated_db_monsters[monster_id] = (
+                    prev_monster,
+                    min(MAX_MONSTER_COUNT, prev_count + raw_qty),
                 )
-            monsters_with_counts.append((monster, qty))
+            else:
+                monster = get_monster_by_id(session, monster_id)
+                if monster is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Monster with id {monster_id} not found.",
+                    )
+                aggregated_db_monsters[monster_id] = (
+                    monster,
+                    min(MAX_MONSTER_COUNT, raw_qty),
+                )
+        elif raw_monster_id is not None:
+            monster_id = int(raw_monster_id)
+            if monster_id in aggregated_db_monsters:
+                prev_monster, prev_count = aggregated_db_monsters[monster_id]
+                aggregated_db_monsters[monster_id] = (
+                    prev_monster,
+                    min(MAX_MONSTER_COUNT, prev_count + raw_qty),
+                )
+            else:
+                aggregated_db_monsters[monster_id] = (
+                    entry,
+                    min(MAX_MONSTER_COUNT, raw_qty),
+                )
         else:
-            monsters_with_counts.append((entry, qty))
+            inline_monsters.append((entry, min(MAX_MONSTER_COUNT, raw_qty)))
+
+    monsters_with_counts: list[tuple[Monster | dict[str, Any], int]] = [
+        *aggregated_db_monsters.values(),
+        *inline_monsters,
+    ]
 
     return calculate_encounter_difficulty(
         monsters_with_counts,

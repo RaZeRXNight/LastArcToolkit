@@ -5,6 +5,7 @@ import {
 	applyCombatantDelta,
 	buildCombatantsFromRoster,
 	buildPartyCharacters,
+	calculateEncounterApi,
 	createEmptyDifficulty,
 	formatInitDie,
 	parseInitDie,
@@ -111,14 +112,51 @@ describe('Encounter Tracker & Client Helpers', () => {
 		const sorted = sortCombatantsByInitiative(rerolled);
 		expect(sorted[0].name).toBe('Goblin Scout #1');
 
-		// Group initiative uses the largest monster die in the group
-		const groupRerolled = rollAllInitiatives(combatants, (sides) => sides, {
+		// Group initiative uses the largest monster die in the group (d6 vs d10 -> d10)
+		const mixedGroupCombatants = buildCombatantsFromRoster(
+			[
+				{
+					monster_id: 1,
+					count: 1,
+					monster: {
+						id: 1,
+						source_id: 'book-1',
+						name: 'Goblin Scout',
+						header: { cr: '1/2', hp: '12', mp: '4', init: 'd10' },
+						defence: { ref: '+4', fort: '+1', will: '+0', dr: '0' },
+						statistics: { attributes: { agi: '14' } }
+					}
+				},
+				{
+					monster_id: 2,
+					count: 1,
+					monster: {
+						id: 2,
+						source_id: 'book-1',
+						name: 'Owlbear',
+						header: { cr: '4', hp: '52', mp: '10', init: 'd6' },
+						defence: { ref: '+4', fort: '+8', will: '+3', dr: '0' },
+						statistics: { attributes: { agi: '12' } }
+					}
+				}
+			],
+			[{ id: 'char-1', name: 'Valen', level: 3, max_hp: 32, max_mp: 14, init_bonus: '1d6.' }],
+			{ rollInitiative: false }
+		);
+		const groupRoller = vi.fn((sides: number) => sides);
+		const groupRerolled = rollAllInitiatives(mixedGroupCombatants, groupRoller, {
 			groupInitiative: true
 		});
-		// Valen rolls max on d6 (6), Goblins roll max on d10 (10)
+		// Roller called once for monster group (d10) and once for character Valen (d6)
+		expect(groupRoller).toHaveBeenCalledTimes(2);
+		expect(groupRoller).toHaveBeenNthCalledWith(1, 10);
+		expect(groupRoller).toHaveBeenNthCalledWith(2, 6);
+		// Valen rolls max on d6 (6), both monsters receive the d10 roll result (10)
 		expect(groupRerolled[0].name).toBe('Valen');
 		expect(groupRerolled[0].initiative).toBe(6);
+		expect(groupRerolled[1].name).toBe('Goblin Scout');
 		expect(groupRerolled[1].initiative).toBe(10);
+		expect(groupRerolled[2].name).toBe('Owlbear');
 		expect(groupRerolled[2].initiative).toBe(10);
 
 		const damaged = applyCombatantDelta(combatants[1], { hpDelta: -15, mpDelta: -2 });
@@ -146,8 +184,75 @@ describe('Encounter Tracker & Client Helpers', () => {
 		expect(resolveStatInput(10, 30, '10 + 8 - 3')).toBe(15);
 		expect(resolveStatInput(24, 30, '+20')).toBe(30);
 		expect(resolveStatInput(5, 30, '-12')).toBe(0);
+		expect(resolveStatInput(24, 30, '10++5')).toBe(24);
 		expect(resolveStatInput(24, 30, 'invalid')).toBe(24);
 		expect(resolveStatInput(24, 30, '')).toBe(24);
+	});
+
+	it('retains form-added custom-prefixed combatants regardless of role while removing deleted roster entries', () => {
+		const existing = [
+			{
+				instance_id: 'custom-101',
+				type: 'monster' as const,
+				name: 'Summoned Imp',
+				initiative: 4,
+				init_die: 'd8',
+				init_modifier: 0,
+				agi: 10,
+				hp_current: 15,
+				hp_max: 15,
+				mp_current: 5,
+				mp_max: 5,
+				conditions: [],
+				notes: '',
+				is_defeated: false
+			},
+			{
+				instance_id: 'monster-99-1',
+				type: 'monster' as const,
+				ref_id: 99,
+				name: 'Removed Skeleton',
+				initiative: 6,
+				init_die: 'd8',
+				init_modifier: 0,
+				agi: 10,
+				hp_current: 20,
+				hp_max: 20,
+				mp_current: 0,
+				mp_max: 0,
+				conditions: [],
+				notes: '',
+				is_defeated: false
+			}
+		];
+		const synced = syncCombatantsWithPartyAndRoster(
+			existing,
+			[],
+			[{ id: 'p1', name: 'Player 1', level: 1 }],
+			{ preserveExisting: true }
+		);
+		expect(synced.map((c) => c.name)).toContain('Summoned Imp');
+		expect(synced.map((c) => c.name)).not.toContain('Removed Skeleton');
+	});
+
+	it('propagates calculateEncounterApi failures for populated rosters and returns empty difficulty for empty rosters', async () => {
+		const emptyDiff = await calculateEncounterApi({
+			player_count: 4,
+			player_levels: [2, 2, 2, 2],
+			monsters: []
+		});
+		expect(emptyDiff.total_monsters).toBe(0);
+
+		vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+			new Response(JSON.stringify({ detail: 'Calculation error' }), { status: 500 })
+		);
+		await expect(
+			calculateEncounterApi({
+				player_count: 4,
+				player_levels: [2, 2, 2, 2],
+				monsters: [{ monster_id: 1, count: 1 }]
+			})
+		).rejects.toThrow('Calculation error');
 	});
 
 	it('isolates campaign characters from unrelated user characters and caps standalone party size', () => {

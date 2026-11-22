@@ -35,6 +35,8 @@
 		onDeleteCampaign
 	}: Props = $props();
 
+	const uid = $props.id();
+
 	let editName = $derived(campaign.name);
 	let editDesc = $derived(campaign.description ?? '');
 	let editPublic = $derived(campaign.public);
@@ -65,7 +67,7 @@
 			<div class="flex flex-col gap-2">
 				{#each books as book (book.uuid)}
 					{@const sourceEntry = campaign.sources.find((s) => s.book_id === book.uuid)}
-					{@const isEnabled = sourceEntry ? sourceEntry.enabled : true}
+					{@const isEnabled = sourceEntry ? sourceEntry.enabled : false}
 					<div
 						class="flex items-center justify-between gap-2 rounded-xl border border-border bg-muted/20 p-3"
 					>
@@ -93,15 +95,15 @@
 			<h3 class="text-sm font-bold">Campaign Settings</h3>
 			<Field.FieldGroup class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 				<Field.Field>
-					<Field.FieldLabel for="edit-campaign-name">Campaign Name</Field.FieldLabel>
-					<Input id="edit-campaign-name" type="text" required bind:value={editName} />
+					<Field.FieldLabel for={`${uid}-edit-campaign-name`}>Campaign Name</Field.FieldLabel>
+					<Input id={`${uid}-edit-campaign-name`} type="text" required bind:value={editName} />
 				</Field.Field>
 
 				<Field.Field>
-					<Field.FieldLabel for="edit-campaign-public">Visibility</Field.FieldLabel>
+					<Field.FieldLabel for={`${uid}-edit-campaign-public`}>Visibility</Field.FieldLabel>
 					<div class="pt-1">
 						<Toggle
-							id="edit-campaign-public"
+							id={`${uid}-edit-campaign-public`}
 							variant="outline"
 							pressed={editPublic}
 							onPressedChange={(v) => (editPublic = v)}
@@ -113,8 +115,8 @@
 				</Field.Field>
 
 				<Field.Field class="sm:col-span-2">
-					<Field.FieldLabel for="edit-campaign-desc">Description</Field.FieldLabel>
-					<Textarea id="edit-campaign-desc" rows={3} bind:value={editDesc} />
+					<Field.FieldLabel for={`${uid}-edit-campaign-desc`}>Description</Field.FieldLabel>
+					<Textarea id={`${uid}-edit-campaign-desc`} rows={3} bind:value={editDesc} />
 				</Field.Field>
 			</Field.FieldGroup>
 

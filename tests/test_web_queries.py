@@ -33,6 +33,7 @@ from lastarctoolkit.database.query import (
     delete_encounter,
     detach_campaign_encounter,
     encounter_to_dict,
+    extract_agi_score,
     get_books,
     get_campaign_by_id,
     get_character_by_id,
@@ -319,8 +320,16 @@ def test_character_and_campaign_queries() -> None:
         ] == ["Lions War"]
         assert list_campaigns(session, user_id=outsider.id) == []
 
-        # Toggle sources (enable only book1)
-        set_campaign_sources(session, campaign, [book1.uuid])
+        # Toggle sources (enable only book1) and handle duplicate book entries in dict list
+        set_campaign_sources(
+            session,
+            campaign,
+            [
+                {"book_id": book1.uuid, "enabled": False},
+                {"book_id": book1.uuid, "enabled": True},
+                {"book_id": book2.uuid, "enabled": False},
+            ],
+        )
         session.commit()
         enabled_map = {
             cs.book_id: cs.enabled for cs in campaign.campaign_sources
@@ -415,6 +424,13 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
     assert parse_xp_value(None, "5") == 1000
     assert parse_xp_value(None, "25") == 5000
     assert parse_xp_value(None, "1/2") == 100
+    assert parse_xp_value(None, 0.5) == 100
+    assert parse_xp_value(None, "1/3") == 65
+    assert parse_xp_value(None, 1 / 3) == 65
+    assert parse_xp_value(None, "1/4") == 50
+    assert parse_xp_value(None, 0.25) == 50
+    assert parse_xp_value(None, "1/8") == 25
+    assert parse_xp_value(None, 0.125) == 25
     assert parse_stat_int("+5") == 5
     assert parse_stat_int("52 (8d8+16)") == 52
     assert parse_init_die("d6") == 6
@@ -422,6 +438,31 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
     assert parse_init_die("d10") == 10
     assert parse_init_die("d12") == 12
     assert parse_init_die("d20") == 12
+    assert extract_agi_score({"data": {"agi": 0, "attributes": {"agi": 14}}}) == 0
+    assert extract_agi_score({"data": {"attributes": {"agi": 14}}}) == 14
+
+    # Underlevel warning evaluates every positive-count roster entry, not deduplicated names
+    mixed_same_name_diff = calculate_encounter_difficulty(
+        [
+            ({"name": "Bandit", "header": {"cr": "1", "level": "1"}}, 1),
+            ({"name": "Bandit", "header": {"cr": "5", "level": "5"}}, 1),
+        ],
+        player_count=4,
+        player_levels=[6, 6, 6, 6],
+    )
+    assert mixed_same_name_diff["underleveled_enemies"] == ["Bandit"]
+    assert not any("significantly below" in w for w in mixed_same_name_diff["warnings"])
+
+    all_underleveled_diff = calculate_encounter_difficulty(
+        [
+            ({"name": "Bandit", "header": {"cr": "1", "level": "1"}}, 1),
+            ({"name": "Bandit", "header": {"cr": "1", "level": "2"}}, 1),
+        ],
+        player_count=4,
+        player_levels=[6, 6, 6, 6],
+    )
+    assert all_underleveled_diff["underleveled_enemies"] == ["Bandit"]
+    assert any("significantly below" in w for w in all_underleveled_diff["warnings"])
 
     with get_session() as session:
         gm = create_user_with_password(
@@ -607,15 +648,28 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
         assert all(1 <= c["initiative"] <= 12 for c in rolled)
         assert len(sort_combatants_by_initiative(rolled)) == len(rolled)
 
-        # Update combat state (advance round / turn)
+        # Update combat state (advance round / turn) and verify active_turn_index clamping
         update_encounter_state(
             session,
             encounter,
-            {"round_number": 2, "active_turn_index": 1, "status": "paused"},
+            {
+                "round_number": 2,
+                "active_turn_index": 99,
+                "status": "paused",
+                "log": [{"round": 2, "text": "Paused"}],
+            },
         )
         assert state.round_number == 2
-        assert state.active_turn_index == 1
+        assert state.active_turn_index == len(state.combatants) - 1
         assert state.status == "paused"
+        assert len(state.log) == 1
+
+        update_encounter_state(
+            session,
+            encounter,
+            {"active_turn_index": 1},
+        )
+        assert state.active_turn_index == 1
 
         # Update encounter roster and metadata
         update_encounter(
@@ -635,13 +689,14 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
         )
         assert list_encounters(session, campaign_id=campaign.campaign_id) == []
 
-        # Standalone encounter (no linked campaign) populates creator's characters + standalone party slots
+        # Standalone encounter (no linked campaign) populates creator's characters + standalone party slots and resets log
         standalone_state = initialize_encounter_state_from_roster(
             session,
             encounter,
             include_campaign_characters=True,
             roll_initiative=False,
         )
+        assert standalone_state.log == []
         standalone_char_names = [
             c["name"]
             for c in standalone_state.combatants

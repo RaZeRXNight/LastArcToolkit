@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import random
 import re
 from collections.abc import Iterable, Sequence
@@ -94,6 +95,32 @@ def parse_cr_value(cr: str | int | float | None) -> float:
         return float(match.group(0)) if match else 0.0
 
 
+_FRACTIONAL_CR_KEYS: tuple[tuple[float, str], ...] = (
+    (1.0 / 8.0, "1/8"),
+    (1.0 / 4.0, "1/4"),
+    (1.0 / 3.0, "1/3"),
+    (1.0 / 2.0, "1/2"),
+)
+
+
+def _normalize_cr_table_key(cr: str | int | float) -> str | None:
+    cr_key = str(cr).strip()
+    if cr_key in CR_XP_TABLE:
+        return cr_key
+    numeric_cr = parse_cr_value(cr)
+    if numeric_cr <= 0:
+        return None
+    for frac_val, frac_key in _FRACTIONAL_CR_KEYS:
+        if math.isclose(numeric_cr, frac_val, abs_tol=1e-2):
+            return frac_key
+    nearest_int = round(numeric_cr)
+    if nearest_int >= 1 and math.isclose(numeric_cr, nearest_int, abs_tol=1e-6):
+        int_key = str(int(nearest_int))
+        if int_key in CR_XP_TABLE:
+            return int_key
+    return None
+
+
 def parse_xp_value(
     xp: str | int | None,
     cr: str | float | None = None,
@@ -109,14 +136,11 @@ def parse_xp_value(
             return max(0, int(match.group(0)))
 
     if cr is not None:
-        cr_key = str(cr).strip()
-        if cr_key in CR_XP_TABLE:
-            return CR_XP_TABLE[cr_key]
+        table_key = _normalize_cr_table_key(cr)
+        if table_key is not None:
+            return CR_XP_TABLE[table_key]
         numeric_cr = parse_cr_value(cr)
         if numeric_cr > 0:
-            rounded_key = str(round(numeric_cr))
-            if rounded_key in CR_XP_TABLE:
-                return CR_XP_TABLE[rounded_key]
             return round(numeric_cr * XP_PER_CR)
     return 0
 
@@ -225,9 +249,9 @@ def extract_agi_score(entity: Any, default: int = 0) -> int:
                 return parse_stat_int(from_stats, default=default)
         extra_data = entity.get("data")
         if isinstance(extra_data, dict):
-            from_data = _lookup_agi_in_dict(extra_data) or _lookup_agi_in_dict(
-                extra_data.get("attributes")
-            )
+            from_data = _lookup_agi_in_dict(extra_data)
+            if from_data is None:
+                from_data = _lookup_agi_in_dict(extra_data.get("attributes"))
             if from_data is not None:
                 return parse_stat_int(from_data, default=default)
         return default
@@ -243,9 +267,9 @@ def extract_agi_score(entity: Any, default: int = 0) -> int:
 
     extra_data = getattr(entity, "data", None)
     if isinstance(extra_data, dict):
-        from_data = _lookup_agi_in_dict(extra_data) or _lookup_agi_in_dict(
-            extra_data.get("attributes")
-        )
+        from_data = _lookup_agi_in_dict(extra_data)
+        if from_data is None:
+            from_data = _lookup_agi_in_dict(extra_data.get("attributes"))
         if from_data is not None:
             return parse_stat_int(from_data, default=default)
 
@@ -426,7 +450,8 @@ def _extract_monster_fields(
     """Extract ``(name, cr_raw, xp_raw, level_raw)`` from an ORM Monster or dict."""
 
     if isinstance(monster_item, dict):
-        header = monster_item.get("header") or {}
+        raw_header = monster_item.get("header")
+        header = raw_header if isinstance(raw_header, dict) else {}
         m_name = str(monster_item.get("name", "Unknown"))
         m_cr_raw = monster_item.get("cr", header.get("cr"))
         m_xp_raw = monster_item.get("xp", header.get("xp"))
@@ -490,7 +515,8 @@ def calculate_encounter_difficulty(
     min_enemy_level: float | None = None
     overleveled_enemies: list[str] = []
     underleveled_enemies: list[str] = []
-    distinct_active_names: set[str] = set()
+    active_entry_count = 0
+    underleveled_entry_count = 0
 
     for monster_item, count in monsters_with_counts:
         qty = min(MAX_MONSTER_COUNT, max(0, int(count)))
@@ -507,7 +533,7 @@ def calculate_encounter_difficulty(
             else m_cr
         )
 
-        distinct_active_names.add(m_name)
+        active_entry_count += 1
         total_monsters += qty
         total_cr += m_cr * qty
         total_xp += m_xp * qty
@@ -521,6 +547,7 @@ def calculate_encounter_difficulty(
             if m_name not in overleveled_enemies:
                 overleveled_enemies.append(m_name)
         elif m_level < effective_apl - MIN_ENEMY_LEVEL_BELOW_APL:
+            underleveled_entry_count += 1
             if m_name not in underleveled_enemies:
                 underleveled_enemies.append(m_name)
 
@@ -564,7 +591,8 @@ def calculate_encounter_difficulty(
     if (
         underleveled_enemies
         and total_monsters > 0
-        and len(underleveled_enemies) == len(distinct_active_names)
+        and active_entry_count > 0
+        and underleveled_entry_count == active_entry_count
     ):
         warnings.append(
             "All enemies are significantly below the party's APL and may offer little challenge."
@@ -705,8 +733,10 @@ def build_combatant_instances(
             em_notes = getattr(em, "notes", None) or ""
 
         if isinstance(monster, dict):
-            header = monster.get("header") or {}
-            defence = monster.get("defence") or {}
+            raw_header = monster.get("header")
+            header = raw_header if isinstance(raw_header, dict) else {}
+            raw_defence = monster.get("defence")
+            defence = raw_defence if isinstance(raw_defence, dict) else {}
             monster_id = monster.get("id", monster.get("monster_id", "unknown"))
             monster_name = str(monster.get("name", "Unknown"))
             monster_cr = monster.get("cr", header.get("cr"))

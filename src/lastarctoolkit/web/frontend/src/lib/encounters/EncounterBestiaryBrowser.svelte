@@ -10,7 +10,12 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import * as ToggleGroup from '#lib/components/ui/toggle-group/index.js';
-	import { CATEGORY_MAP, DOT_FRAMES, LOADING_DOTS_INTERVAL_MS } from '#lib/constants.js';
+	import {
+		CATEGORY_MAP,
+		DOT_FRAMES,
+		LOADING_DOTS_INTERVAL_MS,
+		MAX_MONSTER_COUNT
+	} from '#lib/constants.js';
 	import { resolve } from '$app/paths';
 	import {
 		ArrowDown01Icon,
@@ -492,6 +497,7 @@
 											<Button
 												variant="secondary"
 												size="xs"
+												disabled={inRosterCount >= MAX_MONSTER_COUNT}
 												onclick={() => onAddMonster(m)}
 												aria-label={`Add ${m.name} to encounter`}
 											>
@@ -608,6 +614,7 @@
 												<Button
 													variant="secondary"
 													size="xs"
+													disabled={inRosterCount >= MAX_MONSTER_COUNT}
 													onclick={() => onAddMonster(m)}
 													aria-label={`Add ${m.name} to encounter`}
 												>

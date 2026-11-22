@@ -231,10 +231,12 @@ def sign_out(
 @router.get("/get-session")
 @router.get("/me")
 def get_current_session(
+    response: Response,
     auth_session: OptionalSessionDep,
 ) -> dict[str, Any]:
     """Return the active user and session, or ``null`` values when unauthenticated."""
 
+    response.headers["Cache-Control"] = "no-store"
     if auth_session is None or auth_session.user is None:
         return {"user": None, "session": None}
 

@@ -45,6 +45,7 @@ export const VALID_INIT_DICE = [4, 6, 8, 10, 12] as const;
 export const MIN_INIT_DIE = 4;
 export const MAX_INIT_DIE = 12;
 export const DEFAULT_INIT_DIE = 8;
+export const MAX_MONSTER_COUNT = 100;
 
 export const COMMON_CONDITIONS = [
 	'Bleeding',

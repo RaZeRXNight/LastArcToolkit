@@ -25,7 +25,7 @@
 			max_hp: number;
 			max_mp: number;
 			init_bonus: string;
-		}) => void;
+		}) => Promise<boolean> | boolean;
 	}
 
 	let {
@@ -39,6 +39,8 @@
 		onCreateAndAssignCharacter
 	}: Props = $props();
 
+	const uid = $props.id();
+
 	let selectedExistingCharId = $state('');
 	let newCharName = $state('');
 	let newCharLevel = $state('1');
@@ -46,18 +48,21 @@
 	let newCharMp = $state('10');
 	let newCharInit = $state('d8');
 
-	function submitNewCharacter(e: SubmitEvent) {
+	async function submitNewCharacter(e: SubmitEvent) {
 		e.preventDefault();
 		const cleanName = newCharName.trim();
 		if (!cleanName) return;
-		onCreateAndAssignCharacter({
+		const parsedMp = Number.parseInt(newCharMp, 10);
+		const ok = await onCreateAndAssignCharacter({
 			name: cleanName,
 			level: Math.max(1, Number.parseInt(newCharLevel, 10) || 1),
 			max_hp: Math.max(1, Number.parseInt(newCharHp, 10) || 24),
-			max_mp: Math.max(0, Number.parseInt(newCharMp, 10) || 10),
+			max_mp: Math.max(0, Number.isNaN(parsedMp) ? 10 : parsedMp),
 			init_bonus: newCharInit.trim() || 'd8'
 		});
-		newCharName = '';
+		if (ok) {
+			newCharName = '';
+		}
 	}
 </script>
 
@@ -129,14 +134,16 @@
 		{#if userCharacters.length > 0}
 			<div class="flex flex-col gap-2 sm:flex-row sm:items-end">
 				<Field.Field class="flex-1">
-					<Field.FieldLabel for="assign-existing-char">Assign Existing Character</Field.FieldLabel>
+					<Field.FieldLabel for={`${uid}-assign-existing-char`}>
+						Assign Existing Character
+					</Field.FieldLabel>
 					<Select.Root
 						type="single"
 						value={selectedExistingCharId}
 						onValueChange={(v) => (selectedExistingCharId = v ?? '')}
 					>
 						<Select.Trigger
-							id="assign-existing-char"
+							id={`${uid}-assign-existing-char`}
 							class="w-full"
 							aria-label="Select existing character"
 						>
@@ -177,9 +184,9 @@
 			</h3>
 			<Field.FieldGroup class="grid grid-cols-2 gap-3 sm:grid-cols-6">
 				<Field.Field class="col-span-2">
-					<Field.FieldLabel for="new-char-name">Name</Field.FieldLabel>
+					<Field.FieldLabel for={`${uid}-new-char-name`}>Name</Field.FieldLabel>
 					<Input
-						id="new-char-name"
+						id={`${uid}-new-char-name`}
 						type="text"
 						placeholder="Character name"
 						required
@@ -187,9 +194,9 @@
 					/>
 				</Field.Field>
 				<Field.Field>
-					<Field.FieldLabel for="new-char-level">Level</Field.FieldLabel>
+					<Field.FieldLabel for={`${uid}-new-char-level`}>Level</Field.FieldLabel>
 					<Input
-						id="new-char-level"
+						id={`${uid}-new-char-level`}
 						type="number"
 						min="1"
 						max="25"
@@ -198,17 +205,29 @@
 					/>
 				</Field.Field>
 				<Field.Field>
-					<Field.FieldLabel for="new-char-hp">Max HP</Field.FieldLabel>
-					<Input id="new-char-hp" type="number" min="1" class="font-mono" bind:value={newCharHp} />
-				</Field.Field>
-				<Field.Field>
-					<Field.FieldLabel for="new-char-mp">Max MP</Field.FieldLabel>
-					<Input id="new-char-mp" type="number" min="0" class="font-mono" bind:value={newCharMp} />
-				</Field.Field>
-				<Field.Field>
-					<Field.FieldLabel for="new-char-init">Init Die</Field.FieldLabel>
+					<Field.FieldLabel for={`${uid}-new-char-hp`}>Max HP</Field.FieldLabel>
 					<Input
-						id="new-char-init"
+						id={`${uid}-new-char-hp`}
+						type="number"
+						min="1"
+						class="font-mono"
+						bind:value={newCharHp}
+					/>
+				</Field.Field>
+				<Field.Field>
+					<Field.FieldLabel for={`${uid}-new-char-mp`}>Max MP</Field.FieldLabel>
+					<Input
+						id={`${uid}-new-char-mp`}
+						type="number"
+						min="0"
+						class="font-mono"
+						bind:value={newCharMp}
+					/>
+				</Field.Field>
+				<Field.Field>
+					<Field.FieldLabel for={`${uid}-new-char-init`}>Init Die</Field.FieldLabel>
+					<Input
+						id={`${uid}-new-char-init`}
 						type="text"
 						placeholder="d8"
 						class="font-mono"

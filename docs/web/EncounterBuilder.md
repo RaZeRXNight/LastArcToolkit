@@ -13,7 +13,8 @@
   - `base_apl = avg(player_levels)`; `effective_apl = base_apl + (player_count - 4)`.
   - `encounter_score = sum(monster_cr * count) / 3`.
   - Balanced when `encounter_score <= effective_apl + 3` and no enemy level exceeds `effective_apl + 5`.
-  - XP follows `CR * 200` (with fractional CRs `1/8 -> 25`, `1/4 -> 50`, `1/3 -> 65`, `1/2 -> 100`).
+  - A parseable explicit XP value in a monster statblock takes precedence over CR-based XP; the `CR * 200` formula and fractional-CR table (`1/8 -> 25`, `1/4 -> 50`, `1/3 -> 65`, `1/2 -> 100`) apply only when the calculator cannot parse an explicit XP value.
+  - Party resolution: difficulty calculation uses the encounter's stored `player_count` and `player_levels`, while starting the live combat tracker (`include_campaign_characters=True`) prioritizes active characters from linked campaigns before falling back to the encounter's explicit `player_count` and `player_levels` (seeding unlinked encounters with the creator's characters first).
 
 ### API
 

@@ -8,10 +8,12 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
+	import * as Select from '#lib/components/ui/select/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import {
 		CATEGORY_ICONS,
+		CATEGORY_MAP,
 		COMPENDIUM_CATEGORIES,
 		COMPENDIUM_DOMAINS,
 		DOMAIN_ICONS
@@ -27,7 +29,6 @@
 		DiceFaces05Icon,
 		Login01Icon,
 		MagicWand01Icon,
-		PlayIcon,
 		Search01Icon,
 		Shield01Icon,
 		SkullIcon,
@@ -39,6 +40,7 @@
 	import { onMount } from 'svelte';
 
 	let quickSearchQuery = $state('');
+	let quickSearchType = $state<ElementType>('monsters');
 	let builderPreviewStep = $state<'calling' | 'attributes' | 'magick' | 'equipage'>('calling');
 	let compendiumDomainTab = $state<'all' | 'character' | 'equipment' | 'bestiary'>('all');
 
@@ -215,9 +217,10 @@
 	function handleQuickSearchSubmit(e: SubmitEvent) {
 		e.preventDefault();
 		const trimmed = quickSearchQuery.trim();
+		const typeParam = encodeURIComponent(quickSearchType);
 		const target = trimmed
-			? resolve(`/compendium?type=monsters&query=${encodeURIComponent(trimmed)}`)
-			: resolve('/compendium');
+			? resolve(`/compendium?type=${typeParam}&query=${encodeURIComponent(trimmed)}`)
+			: resolve(`/compendium?type=${typeParam}`);
 		void goto(target);
 	}
 
@@ -310,15 +313,41 @@
 					onsubmit={handleQuickSearchSubmit}
 					role="search"
 					aria-label="Quick search compendium"
-					class="max-w-xl pt-1"
+					class="flex max-w-xl flex-col gap-2 pt-1 sm:flex-row sm:items-center"
 				>
-					<InputGroup.Root class="w-full bg-card/80 shadow-xs">
+					<Select.Root
+						type="single"
+						value={quickSearchType}
+						onValueChange={(val) => {
+							if (isElementType(val)) {
+								quickSearchType = val;
+							}
+						}}
+					>
+						<Select.Trigger
+							class="w-full shrink-0 bg-card/80 sm:w-44"
+							aria-label="Compendium search category"
+						>
+							<span class="truncate">{CATEGORY_MAP[quickSearchType].label}</span>
+						</Select.Trigger>
+						<Select.Content>
+							<Select.Group>
+								{#each COMPENDIUM_CATEGORIES as cat (cat.type)}
+									<Select.Item value={cat.type} label={cat.label}>
+										{cat.label}
+									</Select.Item>
+								{/each}
+							</Select.Group>
+						</Select.Content>
+					</Select.Root>
+
+					<InputGroup.Root class="w-full flex-1 bg-card/80 shadow-xs">
 						<InputGroup.Addon align="inline-start">
 							<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
 						</InputGroup.Addon>
 						<InputGroup.Input
 							type="search"
-							placeholder="Search monsters, classes, magick spells, technicks, or equipage..."
+							placeholder={`Search ${CATEGORY_MAP[quickSearchType].label.toLowerCase()}...`}
 							bind:value={quickSearchQuery}
 							aria-label="Search the Last Arc Compendium"
 						/>
@@ -332,8 +361,8 @@
 				</form>
 
 				<p class="text-xs text-muted-foreground">
-					Free to use in your browser. No account required to browse the compendium or build
-					standalone encounters.
+					Free to use in your browser. No account required to browse the compendium; sign in with a
+					free account to build encounters, run the combat tracker, and manage campaigns.
 				</p>
 			</div>
 
@@ -436,8 +465,8 @@
 						<div class="flex items-center gap-2">
 							<Button variant="outline" size="xs" href={resolve('/campaigns')}>Campaigns</Button>
 							<Button size="xs" href={resolve('/encounters')}>
-								<HugeiconsIcon icon={PlayIcon} strokeWidth={2} data-icon="inline-start" />
-								Launch Tracker
+								<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} data-icon="inline-start" />
+								Open Encounter Builder
 							</Button>
 						</div>
 					</Card.Footer>
@@ -561,7 +590,7 @@
 							>
 								<div class="flex items-center justify-between">
 									<span class="text-xs font-bold tracking-tight uppercase">Adversary Roster</span>
-									<Badge variant="secondary">3 Creatures</Badge>
+									<Badge variant="secondary">4 Creatures</Badge>
 								</div>
 								<Separator />
 								<div class="flex flex-col gap-2 text-xs">

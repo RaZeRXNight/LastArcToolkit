@@ -310,7 +310,16 @@ def initialize_encounter_state_from_roster(
     roll_initiative: bool = False,
     group_initiative: bool = False,
 ) -> EncounterState:
-    """Populate :class:`EncounterState` combatants from the encounter's monsters and campaign party."""
+    """Populate :class:`EncounterState` combatants from the encounter's monsters and campaign party.
+
+    Party precedence when *include_campaign_characters* is ``True``:
+    1. Active characters from any linked :class:`Campaign` take precedence as the tracker party.
+    2. When no linked campaign has active characters, the encounter's explicit ``player_count``
+       and ``player_levels`` are used (seeding unlinked encounters with up to ``player_count``
+       characters owned by ``creator_id`` before filling remaining slots with generic players).
+    Note: :func:`encounter_to_dict` computes difficulty from the encounter's stored
+    ``player_count`` and ``player_levels``.
+    """
 
     target = (
         encounter
@@ -373,6 +382,7 @@ def initialize_encounter_state_from_roster(
     state.status = "active"
     state.round_number = 1
     state.active_turn_index = 0
+    state.log = []
     session.flush()
     return state
 
@@ -392,11 +402,20 @@ def update_encounter_state(
     if "round_number" in data and data["round_number"] is not None:
         state.round_number = max(1, int(data["round_number"]))
 
+    if "combatants" in data and isinstance(data["combatants"], list):
+        state.combatants = list(data["combatants"])
+
     if "active_turn_index" in data and data["active_turn_index"] is not None:
         state.active_turn_index = max(0, int(data["active_turn_index"]))
 
-    if "combatants" in data and isinstance(data["combatants"], list):
-        state.combatants = list(data["combatants"])
+    combatant_count = len(state.combatants or [])
+    if combatant_count == 0:
+        state.active_turn_index = 0
+    else:
+        state.active_turn_index = min(
+            max(0, int(state.active_turn_index or 0)),
+            combatant_count - 1,
+        )
 
     if "log" in data and isinstance(data["log"], list):
         state.log = list(data["log"])

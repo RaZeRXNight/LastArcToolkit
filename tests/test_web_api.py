@@ -516,6 +516,7 @@ def test_auth_endpoints_signup_signin_session_and_signout() -> None:
     # Unauthenticated session returns null user and session
     anon_res = client.get("/v1/api/auth/get-session")
     assert anon_res.status_code == 200
+    assert anon_res.headers.get("cache-control") == "no-store"
     assert anon_res.json() == {"user": None, "session": None}
 
     # Sign up new user
@@ -529,9 +530,10 @@ def test_auth_endpoints_signup_signin_session_and_signout() -> None:
     )
     assert signup_res.status_code == 201
     signup_data = signup_res.json()
+    signup_token = signup_data["token"]
     assert signup_data["user"]["email"] == "ramza@ivalice.org"
     assert signup_data["user"]["name"] == "Ramza Beoulve"
-    assert signup_data["token"]
+    assert signup_token
     assert "better-auth.session_token" in signup_res.cookies
 
     # Duplicate sign-up returns 400
@@ -548,6 +550,7 @@ def test_auth_endpoints_signup_signin_session_and_signout() -> None:
     # Session is active via cookie or Bearer token, and does not leak raw token on get-session/me
     me_res = client.get("/v1/api/auth/me")
     assert me_res.status_code == 200
+    assert me_res.headers.get("cache-control") == "no-store"
     assert me_res.json()["user"]["email"] == "ramza@ivalice.org"
     assert "token" not in me_res.json()["session"]
 
@@ -559,6 +562,14 @@ def test_auth_endpoints_signup_signin_session_and_signout() -> None:
     after_out = client.get("/v1/api/auth/get-session")
     assert after_out.status_code == 200
     assert after_out.json() == {"user": None, "session": None}
+
+    revoked_bearer_client = TestClient(app)
+    after_out_bearer = revoked_bearer_client.get(
+        "/v1/api/auth/get-session",
+        headers={"Authorization": f"Bearer {signup_token}"},
+    )
+    assert after_out_bearer.status_code == 200
+    assert after_out_bearer.json() == {"user": None, "session": None}
 
     # Invalid password returns 401
     bad_login = client.post(
@@ -657,6 +668,22 @@ def test_characters_campaigns_and_encounters_endpoints_workflow() -> None:
     assert patch_char.status_code == 200
     assert patch_char.json()["level"] == 5
     assert patch_char.json()["max_hp"] == 50
+
+    # Nonexistent race_id or class_id returns 400
+    assert (
+        player_client.post(
+            "/v1/api/characters",
+            json={"name": "Bad Race", "race_id": 999999},
+        ).status_code
+        == 400
+    )
+    assert (
+        player_client.patch(
+            f"/v1/api/characters/{char_id}",
+            json={"class_id": 999999},
+        ).status_code
+        == 400
+    )
 
     # GM cannot edit Player's character directly
     assert (
@@ -766,6 +793,30 @@ def test_characters_campaigns_and_encounters_endpoints_workflow() -> None:
         json={"player_count": 100000},
     )
     assert bad_calc.status_code == 422
+
+    # String-valued header in calculate request is rejected with client validation error
+    bad_header_calc = anon_client.post(
+        "/v1/api/encounters/calculate",
+        json={
+            "player_count": 4,
+            "monsters": [{"name": "Broken", "header": "invalid-header"}],
+        },
+    )
+    assert bad_header_calc.status_code == 422
+
+    # Duplicate monster_id entries in calculate request aggregate and clamp to MAX_MONSTER_COUNT (100)
+    clamped_calc = anon_client.post(
+        "/v1/api/encounters/calculate",
+        json={
+            "player_count": 4,
+            "monsters": [
+                {"monster_id": owlbear["id"], "count": 60},
+                {"monster_id": owlbear["id"], "count": 60},
+            ],
+        },
+    )
+    assert clamped_calc.status_code == 200
+    assert clamped_calc.json()["total_monsters"] == 100
 
     # GM creates an Encounter linked to the Campaign
     enc_res = gm_client.post(
