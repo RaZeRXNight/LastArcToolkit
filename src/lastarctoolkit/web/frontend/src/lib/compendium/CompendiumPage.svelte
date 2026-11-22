@@ -5,9 +5,8 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { cn } from '#lib/utils.js';
-	import { afterNavigate, pushState, replaceState } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
 	import {
 		AlertCircleIcon,
 		ArrowLeft01Icon,
@@ -74,6 +73,7 @@
 
 	let abortController: AbortController | null = null;
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+	let syncingUrlCount = 0;
 
 	function syncUrlState(replace = true) {
 		if (typeof window === 'undefined') return;
@@ -103,11 +103,12 @@
 
 		const queryString = url.searchParams.toString();
 		const target = resolve(queryString ? `/compendium?${queryString}` : '/compendium');
-		if (replace) {
-			replaceState(target, page.state);
-		} else {
-			pushState(target, page.state);
-		}
+		if (target === `${window.location.pathname}${window.location.search}`) return;
+
+		syncingUrlCount += 1;
+		void goto(target, { replace, reset: false }).finally(() => {
+			syncingUrlCount -= 1;
+		});
 	}
 
 	async function loadEntries(preferredItemName?: string | null) {
@@ -301,6 +302,7 @@
 	}
 
 	afterNavigate(() => {
+		if (syncingUrlCount > 0) return;
 		applyUrlParams();
 	});
 
@@ -318,8 +320,6 @@
 		return () => mediaQuery.removeEventListener('change', handleMediaChange);
 	});
 </script>
-
-<svelte:window onpopstate={() => applyUrlParams()} />
 
 <svelte:head>
 	<title>{activeCategory.label} — Last Arc Toolkit Compendium</title>

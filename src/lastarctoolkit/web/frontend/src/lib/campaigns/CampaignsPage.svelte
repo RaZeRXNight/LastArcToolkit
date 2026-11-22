@@ -12,9 +12,8 @@
 	import { Toggle } from '#lib/components/ui/toggle/index.js';
 	import { fetchBooks } from '#lib/encounters/calculator.js';
 	import type { BookSource } from '#lib/encounters/types.js';
-	import { goto, replaceState } from '$app/navigation';
+	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
 	import {
 		AlertCircleIcon,
 		CheckmarkCircle02Icon,
@@ -102,7 +101,10 @@
 			if (campaign) url.searchParams.set('id', campaign.campaign_id);
 			else url.searchParams.delete('id');
 			const qs = url.searchParams.toString();
-			replaceState(resolve(qs ? `/campaigns?${qs}` : '/campaigns'), page.state);
+			const target = resolve(qs ? `/campaigns?${qs}` : '/campaigns');
+			if (target !== `${window.location.pathname}${window.location.search}`) {
+				void goto(target, { replace: true, reset: false });
+			}
 		}
 	}
 

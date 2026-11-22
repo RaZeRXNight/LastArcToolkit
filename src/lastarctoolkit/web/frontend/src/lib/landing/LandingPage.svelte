@@ -229,7 +229,7 @@
 		const urlType = page.url.searchParams.get('type');
 		if (isElementType(urlType)) {
 			const qs = page.url.searchParams.toString();
-			void goto(resolve(qs ? `/compendium?${qs}` : '/compendium'), { replaceState: true });
+			void goto(resolve(qs ? `/compendium?${qs}` : '/compendium'), { replace: true });
 		}
 	});
 </script>
@@ -246,14 +246,7 @@
 	<!-- 1. GHOULAPP-INSPIRED FULL-BLEED SPLIT HERO SECTION -->
 	<section class="relative overflow-hidden border-b border-border">
 		<!-- Atmospheric Codex Backdrop -->
-		<div
-			aria-hidden="true"
-			class="pointer-events-none absolute inset-0 opacity-75"
-			style="background:
-				radial-gradient(circle at 82% 28%, color-mix(in oklch, var(--primary) 22%, transparent) 0%, transparent 52%),
-				radial-gradient(circle at 68% 78%, color-mix(in oklch, var(--accent) 18%, transparent) 0%, transparent 48%),
-				linear-gradient(to bottom, color-mix(in oklch, var(--card) 55%, var(--background)) 0%, var(--background) 100%);"
-		></div>
+		<div aria-hidden="true" class="pointer-events-none absolute inset-0 opacity-75"></div>
 
 		<div
 			class="relative mx-auto grid w-full max-w-7xl grid-cols-1 items-center gap-10 px-4 py-12 sm:px-6 md:py-16 lg:grid-cols-12 lg:gap-12 lg:py-20"
@@ -1194,12 +1187,7 @@
 
 	<!-- 5. GHOULAPP-STYLE CLOSING CALL-TO-ACTION BANNER -->
 	<section class="relative overflow-hidden py-16 md:py-24">
-		<div
-			aria-hidden="true"
-			class="pointer-events-none absolute inset-0 opacity-65"
-			style="background:
-				radial-gradient(circle at 50% 50%, color-mix(in oklch, var(--primary) 18%, transparent) 0%, transparent 65%);"
-		></div>
+		<div aria-hidden="true" class="pointer-events-none absolute inset-0 opacity-65"></div>
 
 		<div
 			class="relative mx-auto flex w-full max-w-4xl flex-col items-center gap-6 px-4 text-center sm:px-6"

@@ -14,9 +14,8 @@
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
-	import { afterNavigate, replaceState } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
 	import {
 		AlertCircleIcon,
 		CheckmarkCircle02Icon,
@@ -220,7 +219,10 @@
 		else url.searchParams.delete('mode');
 
 		const qs = url.searchParams.toString();
-		replaceState(resolve(qs ? `/encounters?${qs}` : '/encounters'), page.state);
+		const target = resolve(qs ? `/encounters?${qs}` : '/encounters');
+		if (target !== `${window.location.pathname}${window.location.search}`) {
+			void goto(target, { replace: true, reset: false });
+		}
 	}
 
 	async function loadBestiary() {
