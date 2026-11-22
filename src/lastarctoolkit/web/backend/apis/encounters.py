@@ -16,6 +16,10 @@ from lastarctoolkit.database.query.campaign import (
     user_can_view_campaign,
 )
 from lastarctoolkit.database.query.encounter import (
+    MAX_CHARACTER_LEVEL,
+    MAX_MONSTER_COUNT,
+    MAX_PARTY_SIZE,
+    MAX_ROSTER_ENTRIES,
     calculate_encounter_difficulty,
     create_encounter,
     delete_encounter,
@@ -56,10 +60,16 @@ encounters_router = router
 class EncounterCalculateRequest(BaseModel):
     """Payload for ``POST /v1/api/encounters/calculate``."""
 
-    player_count: int = 4
-    player_levels: list[int] | None = None
-    party_level: int | None = None
-    monsters: list[dict[str, Any]] = Field(default_factory=list)
+    player_count: int = Field(default=4, ge=1, le=MAX_PARTY_SIZE)
+    player_levels: (
+        list[Annotated[int, Field(ge=1, le=MAX_CHARACTER_LEVEL)]] | None
+    ) = Field(default=None, max_length=MAX_PARTY_SIZE)
+    party_level: int | None = Field(
+        default=None, ge=1, le=MAX_CHARACTER_LEVEL
+    )
+    monsters: list[dict[str, Any]] = Field(
+        default_factory=list, max_length=MAX_ROSTER_ENTRIES
+    )
 
 
 class EncounterCreateRequest(BaseModel):
@@ -67,11 +77,17 @@ class EncounterCreateRequest(BaseModel):
 
     name: str = "Untitled Encounter"
     summary: str | None = ""
-    player_count: int = 4
-    player_levels: list[int] | None = None
-    party_level: int | None = None
+    player_count: int = Field(default=4, ge=1, le=MAX_PARTY_SIZE)
+    player_levels: (
+        list[Annotated[int, Field(ge=1, le=MAX_CHARACTER_LEVEL)]] | None
+    ) = Field(default=None, max_length=MAX_PARTY_SIZE)
+    party_level: int | None = Field(
+        default=None, ge=1, le=MAX_CHARACTER_LEVEL
+    )
     campaign_id: UUID | None = None
-    monsters: list[dict[str, Any]] = Field(default_factory=list)
+    monsters: list[dict[str, Any]] = Field(
+        default_factory=list, max_length=MAX_ROSTER_ENTRIES
+    )
 
 
 class EncounterUpdateRequest(BaseModel):
@@ -79,10 +95,16 @@ class EncounterUpdateRequest(BaseModel):
 
     name: str | None = None
     summary: str | None = None
-    player_count: int | None = None
-    player_levels: list[int] | None = None
-    party_level: int | None = None
-    monsters: list[dict[str, Any]] | None = None
+    player_count: int | None = Field(default=None, ge=1, le=MAX_PARTY_SIZE)
+    player_levels: (
+        list[Annotated[int, Field(ge=1, le=MAX_CHARACTER_LEVEL)]] | None
+    ) = Field(default=None, max_length=MAX_PARTY_SIZE)
+    party_level: int | None = Field(
+        default=None, ge=1, le=MAX_CHARACTER_LEVEL
+    )
+    monsters: list[dict[str, Any]] | None = Field(
+        default=None, max_length=MAX_ROSTER_ENTRIES
+    )
     state: dict[str, Any] | None = None
 
 
@@ -256,19 +278,26 @@ def calculate_encounter_endpoint(
 ) -> dict[str, Any]:
     """Calculate Last Arc encounter difficulty and XP budget without persisting."""
 
-    resolved_count = max(1, int(payload.player_count or 4))
+    resolved_count = min(
+        MAX_PARTY_SIZE, max(1, int(payload.player_count or 4))
+    )
     if payload.player_levels:
-        levels = [max(1, int(lv)) for lv in payload.player_levels]
+        levels = [
+            min(MAX_CHARACTER_LEVEL, max(1, int(lv)))
+            for lv in payload.player_levels[:MAX_PARTY_SIZE]
+        ]
     elif payload.party_level is not None:
-        levels = [max(1, int(payload.party_level))] * resolved_count
+        levels = [
+            min(MAX_CHARACTER_LEVEL, max(1, int(payload.party_level)))
+        ] * resolved_count
     else:
         levels = [1] * resolved_count
 
     monsters_with_counts: list[tuple[Monster | dict[str, Any], int]] = []
-    for entry in payload.monsters:
+    for entry in payload.monsters[:MAX_ROSTER_ENTRIES]:
         if not isinstance(entry, dict):
             continue
-        qty = int(entry.get("count", 1) or 0)
+        qty = min(MAX_MONSTER_COUNT, int(entry.get("count", 1) or 0))
         if qty <= 0:
             continue
         raw_monster_id = entry.get("monster_id", entry.get("id"))

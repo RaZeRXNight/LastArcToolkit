@@ -1,5 +1,3 @@
-import { TOKEN_STORAGE_KEY } from '#lib/constants.js';
-
 export interface AuthUser {
 	id: string;
 	name: string;
@@ -13,7 +11,7 @@ export interface AuthUser {
 export interface AuthSessionData {
 	id: string;
 	user_id: string;
-	token: string;
+	token?: string;
 	expires_at: string | null;
 	ip_address: string | null;
 	user_agent: string | null;
@@ -24,37 +22,11 @@ export interface AuthSessionData {
 export interface AuthPayload {
 	user: AuthUser;
 	session: AuthSessionData;
-	token: string;
-}
-
-function readStoredToken(): string | null {
-	if (typeof localStorage === 'undefined') return null;
-	try {
-		return localStorage.getItem(TOKEN_STORAGE_KEY);
-	} catch {
-		return null;
-	}
-}
-
-function writeStoredToken(token: string | null): void {
-	if (typeof localStorage === 'undefined') return;
-	try {
-		if (token) {
-			localStorage.setItem(TOKEN_STORAGE_KEY, token);
-		} else {
-			localStorage.removeItem(TOKEN_STORAGE_KEY);
-		}
-	} catch {
-		// Ignore storage quota / privacy mode errors
-	}
+	token?: string;
 }
 
 export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
 	const headers = new Headers(init.headers);
-	const token = authState.token ?? readStoredToken();
-	if (token && !headers.has('Authorization')) {
-		headers.set('Authorization', `Bearer ${token}`);
-	}
 	if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) {
 		headers.set('Content-Type', 'application/json');
 	}
@@ -68,7 +40,6 @@ export async function authFetch(input: string, init: RequestInit = {}): Promise<
 class AuthClient {
 	user = $state.raw<AuthUser | null>(null);
 	session = $state.raw<AuthSessionData | null>(null);
-	token = $state<string | null>(readStoredToken());
 	loading = $state<boolean>(false);
 	initialized = $state<boolean>(false);
 	error = $state<string | null>(null);
@@ -90,13 +61,10 @@ class AuthClient {
 	async refreshSession(): Promise<AuthUser | null> {
 		this.loading = true;
 		try {
-			this.token = readStoredToken();
 			const res = await authFetch('/v1/api/auth/get-session');
 			if (!res.ok) {
 				this.user = null;
 				this.session = null;
-				writeStoredToken(null);
-				this.token = null;
 				return null;
 			}
 			const data = (await res.json()) as {
@@ -105,13 +73,6 @@ class AuthClient {
 			};
 			this.user = data.user ?? null;
 			this.session = data.session ?? null;
-			if (data.session?.token) {
-				this.token = data.session.token;
-				writeStoredToken(data.session.token);
-			} else if (!data.user) {
-				this.token = null;
-				writeStoredToken(null);
-			}
 			return this.user;
 		} catch {
 			return null;
@@ -141,8 +102,6 @@ class AuthClient {
 			const authData = payload as AuthPayload;
 			this.user = authData.user;
 			this.session = authData.session;
-			this.token = authData.token;
-			writeStoredToken(authData.token);
 			this.sheetOpen = false;
 			return authData.user;
 		} finally {
@@ -171,8 +130,6 @@ class AuthClient {
 			const authData = payload as AuthPayload;
 			this.user = authData.user;
 			this.session = authData.session;
-			this.token = authData.token;
-			writeStoredToken(authData.token);
 			this.sheetOpen = false;
 			return authData.user;
 		} finally {
@@ -184,12 +141,21 @@ class AuthClient {
 		this.loading = true;
 		this.error = null;
 		try {
-			await authFetch('/v1/api/auth/sign-out', { method: 'POST' });
-		} finally {
+			const res = await authFetch('/v1/api/auth/sign-out', { method: 'POST' });
+			if (!res.ok) {
+				const payload = await res.json().catch(() => ({}));
+				const detail = payload?.detail ? String(payload.detail) : 'Unable to sign out.';
+				this.error = detail;
+				throw new Error(detail);
+			}
 			this.user = null;
 			this.session = null;
-			this.token = null;
-			writeStoredToken(null);
+		} catch (err) {
+			if (!this.error) {
+				this.error = err instanceof Error ? err.message : 'Unable to sign out.';
+			}
+			throw err;
+		} finally {
 			this.loading = false;
 		}
 	}

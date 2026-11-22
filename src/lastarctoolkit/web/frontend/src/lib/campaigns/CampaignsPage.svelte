@@ -134,7 +134,9 @@
 
 	function replaceUpdatedCampaign(updated: CampaignRecord) {
 		campaigns = campaigns.map((c) => (c.campaign_id === updated.campaign_id ? updated : c));
-		selectCampaign(updated, false);
+		if (selectedCampaignId === updated.campaign_id) {
+			selectCampaign(updated, false);
+		}
 	}
 
 	async function handleCreateCampaign(e: SubmitEvent) {
@@ -167,11 +169,12 @@
 
 	async function handleSaveSettings(data: { name: string; description: string; public: boolean }) {
 		if (!selectedCampaign) return;
+		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
 		errorMessage = null;
 		statusMessage = null;
 		try {
-			const updated = await updateCampaignApi(selectedCampaign.campaign_id, data);
+			const updated = await updateCampaignApi(targetCampaignId, data);
 			replaceUpdatedCampaign(updated);
 			statusMessage = 'Campaign settings updated.';
 		} catch (err) {
@@ -183,11 +186,11 @@
 
 	async function handleDeleteCampaign() {
 		if (!selectedCampaign) return;
+		const deletedId = selectedCampaign.campaign_id;
 		busy = true;
 		errorMessage = null;
 		statusMessage = null;
 		try {
-			const deletedId = selectedCampaign.campaign_id;
 			await deleteCampaignApi(deletedId);
 			const remaining = campaigns.filter((c) => c.campaign_id !== deletedId);
 			campaigns = remaining;
@@ -203,6 +206,8 @@
 
 	async function handleToggleBookSource(bookId: string, nextEnabled: boolean) {
 		if (!selectedCampaign) return;
+		const targetCampaignId = selectedCampaign.campaign_id;
+		const currentSources = selectedCampaign.sources;
 		busy = true;
 		errorMessage = null;
 		try {
@@ -210,7 +215,7 @@
 			for (const b of books) {
 				existingMap[b.uuid] = true;
 			}
-			for (const s of selectedCampaign.sources) {
+			for (const s of currentSources) {
 				existingMap[s.book_id] = s.enabled;
 			}
 			existingMap[bookId] = nextEnabled;
@@ -219,7 +224,7 @@
 				book_id: id,
 				enabled
 			}));
-			const updated = await updateCampaignSourcesApi(selectedCampaign.campaign_id, payload);
+			const updated = await updateCampaignSourcesApi(targetCampaignId, payload);
 			replaceUpdatedCampaign(updated);
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to update source books.';
@@ -240,16 +245,13 @@
 			authState.openSheet('sign-in');
 			return;
 		}
+		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
 		errorMessage = null;
 		try {
 			const createdChar = await createCharacterApi(data);
 			userCharacters = [...userCharacters, createdChar];
-			const updated = await upsertCampaignCharacterApi(
-				selectedCampaign.campaign_id,
-				createdChar.id,
-				true
-			);
+			const updated = await upsertCampaignCharacterApi(targetCampaignId, createdChar.id, true);
 			replaceUpdatedCampaign(updated);
 			statusMessage = `Added ${createdChar.name} to the campaign roster.`;
 		} catch (err) {
@@ -261,14 +263,11 @@
 
 	async function handleAssignExistingCharacter(characterId: string) {
 		if (!selectedCampaign || !characterId) return;
+		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
 		errorMessage = null;
 		try {
-			const updated = await upsertCampaignCharacterApi(
-				selectedCampaign.campaign_id,
-				characterId,
-				true
-			);
+			const updated = await upsertCampaignCharacterApi(targetCampaignId, characterId, true);
 			replaceUpdatedCampaign(updated);
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to assign character.';
@@ -279,14 +278,11 @@
 
 	async function handleToggleCharacterActive(characterId: string, active: boolean) {
 		if (!selectedCampaign) return;
+		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
 		errorMessage = null;
 		try {
-			const updated = await upsertCampaignCharacterApi(
-				selectedCampaign.campaign_id,
-				characterId,
-				active
-			);
+			const updated = await upsertCampaignCharacterApi(targetCampaignId, characterId, active);
 			replaceUpdatedCampaign(updated);
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to update character status.';
@@ -297,10 +293,11 @@
 
 	async function handleRemoveCampaignCharacter(characterId: string) {
 		if (!selectedCampaign) return;
+		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
 		errorMessage = null;
 		try {
-			const updated = await removeCampaignCharacterApi(selectedCampaign.campaign_id, characterId);
+			const updated = await removeCampaignCharacterApi(targetCampaignId, characterId);
 			replaceUpdatedCampaign(updated);
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to remove character.';
@@ -311,10 +308,11 @@
 
 	async function handleCreateCampaignEncounter(data: { name: string; summary: string }) {
 		if (!selectedCampaign) return;
+		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
 		errorMessage = null;
 		try {
-			const updated = await attachOrCreateCampaignEncounterApi(selectedCampaign.campaign_id, data);
+			const updated = await attachOrCreateCampaignEncounterApi(targetCampaignId, data);
 			replaceUpdatedCampaign(updated);
 			statusMessage = 'Created new campaign encounter.';
 		} catch (err) {
@@ -326,10 +324,11 @@
 
 	async function handleDetachEncounter(encounterId: string) {
 		if (!selectedCampaign) return;
+		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
 		errorMessage = null;
 		try {
-			const updated = await detachCampaignEncounterApi(selectedCampaign.campaign_id, encounterId);
+			const updated = await detachCampaignEncounterApi(targetCampaignId, encounterId);
 			replaceUpdatedCampaign(updated);
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to detach encounter.';
@@ -357,15 +356,23 @@
 		if (!currentUserId) {
 			lastAuthUserId = null;
 			campaigns = [];
+			books = [];
 			userCharacters = [];
 			selectedCampaignId = null;
 			mobileSheetOpen = false;
 			showCreateForm = false;
+			newCampaignName = '';
+			newCampaignDesc = '';
+			newCampaignPublic = true;
+			errorMessage = null;
+			statusMessage = null;
 			loading = false;
 			return;
 		}
 		if (currentUserId !== lastAuthUserId) {
 			lastAuthUserId = currentUserId;
+			errorMessage = null;
+			statusMessage = null;
 			const params = new URLSearchParams(window.location.search);
 			const initialId = params.get('id');
 			void loadAll(initialId);

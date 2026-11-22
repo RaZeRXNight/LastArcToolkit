@@ -325,13 +325,13 @@ def auth_session_to_dict(
     auth_session: AuthSession,
     *,
     include_user: bool = False,
+    include_token: bool = True,
 ) -> dict[str, Any]:
     """Serialize an :class:`AuthSession` model into a dictionary."""
 
     payload: dict[str, Any] = {
         "id": str(auth_session.id),
         "user_id": str(auth_session.user_id),
-        "token": auth_session.token,
         "expires_at": (
             auth_session.expires_at.isoformat()
             if auth_session.expires_at
@@ -350,6 +350,8 @@ def auth_session_to_dict(
             else None
         ),
     }
+    if include_token:
+        payload["token"] = auth_session.token
     if include_user and auth_session.user is not None:
         payload["user"] = user_to_dict(auth_session.user)
     return payload

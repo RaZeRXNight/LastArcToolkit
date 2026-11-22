@@ -43,6 +43,10 @@ CR_XP_TABLE: dict[str, int] = {
 
 # Last Arc Encounter Design Rule Constants
 STANDARD_PARTY_SIZE = 4
+MAX_PARTY_SIZE = 20
+MAX_CHARACTER_LEVEL = 25
+MAX_MONSTER_COUNT = 100
+MAX_ROSTER_ENTRIES = 100
 ENCOUNTER_CR_DIVISOR = 3.0
 MAX_BALANCED_APL_DELTA = 3.0
 MAX_ENEMY_LEVEL_ABOVE_APL = 5.0
@@ -457,9 +461,15 @@ def calculate_encounter_difficulty(
        below the APL to pose a challenge.
     """
 
-    resolved_count = max(1, int(player_count or STANDARD_PARTY_SIZE))
+    resolved_count = min(
+        MAX_PARTY_SIZE, max(1, int(player_count or STANDARD_PARTY_SIZE))
+    )
     if player_levels:
-        levels = [max(1, int(lv)) for lv in player_levels if lv is not None]
+        levels = [
+            min(MAX_CHARACTER_LEVEL, max(1, int(lv)))
+            for lv in list(player_levels)[:MAX_PARTY_SIZE]
+            if lv is not None
+        ]
     else:
         levels = []
     if not levels:
@@ -483,7 +493,7 @@ def calculate_encounter_difficulty(
     distinct_active_names: set[str] = set()
 
     for monster_item, count in monsters_with_counts:
-        qty = max(0, int(count))
+        qty = min(MAX_MONSTER_COUNT, max(0, int(count)))
         if qty <= 0:
             continue
         m_name, m_cr_raw, m_xp_raw, m_level_raw = _extract_monster_fields(
@@ -675,6 +685,7 @@ def build_combatant_instances(
             count = int(getattr(em, "count", 0) or 0)
         if monster is None or count <= 0:
             continue
+        count = min(MAX_MONSTER_COUNT, count)
         die_sides = extract_init_die(monster)
         resolved_monsters.append((em, monster, count, die_sides))
 
@@ -770,8 +781,12 @@ __all__ = [
     "DEFAULT_INIT_DIE",
     "ENCOUNTER_CR_DIVISOR",
     "MAX_BALANCED_APL_DELTA",
+    "MAX_CHARACTER_LEVEL",
     "MAX_ENEMY_LEVEL_ABOVE_APL",
     "MAX_INIT_DIE",
+    "MAX_MONSTER_COUNT",
+    "MAX_PARTY_SIZE",
+    "MAX_ROSTER_ENTRIES",
     "MIN_ENEMY_LEVEL_BELOW_APL",
     "MIN_INIT_DIE",
     "STANDARD_PARTY_SIZE",

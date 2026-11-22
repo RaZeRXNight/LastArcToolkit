@@ -88,6 +88,14 @@
 		<Separator />
 
 		{#if authState.isAuthenticated && authState.user}
+			{#if localError || authState.error}
+				<Alert.Root variant="destructive">
+					<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+					<Alert.Title>Authentication Error</Alert.Title>
+					<Alert.Description>{localError ?? authState.error}</Alert.Description>
+				</Alert.Root>
+			{/if}
+
 			<Card.Root>
 				<Card.Header>
 					<div class="flex items-center justify-between gap-2">
@@ -111,7 +119,7 @@
 						variant="destructive"
 						size="sm"
 						disabled={authState.loading}
-						onclick={() => void authState.signOut()}
+						onclick={() => void authState.signOut().catch(() => {})}
 					>
 						{#if authState.loading}
 							<Spinner data-icon="inline-start" />

@@ -545,10 +545,11 @@ def test_auth_endpoints_signup_signin_session_and_signout() -> None:
     assert dup_res.status_code == 400
     assert "already exists" in dup_res.json()["detail"]
 
-    # Session is active via cookie or Bearer token
+    # Session is active via cookie or Bearer token, and does not leak raw token on get-session/me
     me_res = client.get("/v1/api/auth/me")
     assert me_res.status_code == 200
     assert me_res.json()["user"]["email"] == "ramza@ivalice.org"
+    assert "token" not in me_res.json()["session"]
 
     # Sign out clears session
     out_res = client.post("/v1/api/auth/sign-out")
@@ -690,6 +691,15 @@ def test_characters_campaigns_and_encounters_endpoints_workflow() -> None:
         == 403
     )
 
+    # GM cannot attach Player's character without Player's authorization (IDOR protection)
+    assert (
+        gm_client.post(
+            f"/v1/api/campaigns/{campaign_id}/characters",
+            json={"character_id": char_id, "active": True},
+        ).status_code
+        == 403
+    )
+
     # Player adds their character to the public campaign
     join_res = player_client.post(
         f"/v1/api/campaigns/{campaign_id}/characters",
@@ -700,6 +710,21 @@ def test_characters_campaigns_and_encounters_endpoints_workflow() -> None:
     assert join_res.json()["characters"][0]["character_id"] == char_id
     assert join_res.json()["characters"][0]["user_id"] == player_user_id
     assert join_res.json()["characters"][0]["active"] is True
+
+    # Once Player has joined, GM can toggle active status on the existing campaign character
+    toggle_inactive_res = gm_client.post(
+        f"/v1/api/campaigns/{campaign_id}/characters",
+        json={"character_id": char_id, "active": False},
+    )
+    assert toggle_inactive_res.status_code == 200
+    assert toggle_inactive_res.json()["characters"][0]["active"] is False
+
+    toggle_active_res = gm_client.post(
+        f"/v1/api/campaigns/{campaign_id}/characters",
+        json={"character_id": char_id, "active": True},
+    )
+    assert toggle_active_res.status_code == 200
+    assert toggle_active_res.json()["characters"][0]["active"] is True
 
     # Query encounter monsters for campaign
     monsters_res = gm_client.get(
@@ -734,6 +759,13 @@ def test_characters_campaigns_and_encounters_endpoints_workflow() -> None:
     assert calc_data["effective_apl"] == 5.0
     assert calc_data["is_balanced"] is True
     assert calc_data["difficulty"] == "easy"
+
+    # Unbounded player_count is rejected by request validation
+    bad_calc = anon_client.post(
+        "/v1/api/encounters/calculate",
+        json={"player_count": 100000},
+    )
+    assert bad_calc.status_code == 422
 
     # GM creates an Encounter linked to the Campaign
     enc_res = gm_client.post(
@@ -861,6 +893,15 @@ def test_characters_campaigns_and_encounters_endpoints_workflow() -> None:
     )
     assert rem_char_res.status_code == 200
     assert rem_char_res.json()["characters"] == []
+
+    # After removal, GM cannot re-add Player's character without Player's consent
+    assert (
+        gm_client.post(
+            f"/v1/api/campaigns/{campaign_id}/characters",
+            json={"character_id": char_id, "active": True},
+        ).status_code
+        == 403
+    )
 
     del_enc = gm_client.delete(f"/v1/api/encounters/{encounter_id}")
     assert del_enc.status_code == 200

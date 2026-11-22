@@ -28,8 +28,12 @@ from lastarctoolkit.shared.encounter_logic import (
     DEFAULT_INIT_DIE,
     ENCOUNTER_CR_DIVISOR,
     MAX_BALANCED_APL_DELTA,
+    MAX_CHARACTER_LEVEL,
     MAX_ENEMY_LEVEL_ABOVE_APL,
     MAX_INIT_DIE,
+    MAX_MONSTER_COUNT,
+    MAX_PARTY_SIZE,
+    MAX_ROSTER_ENTRIES,
     MIN_ENEMY_LEVEL_BELOW_APL,
     MIN_INIT_DIE,
     STANDARD_PARTY_SIZE,
@@ -150,14 +154,14 @@ def set_encounter_monsters(
     )
 
     aggregated: dict[int, dict[str, Any]] = {}
-    for entry in monsters_data:
+    for entry in list(monsters_data)[:MAX_ROSTER_ENTRIES]:
         if not isinstance(entry, dict):
             continue
         raw_monster_id = entry.get("monster_id", entry.get("id"))
         if raw_monster_id is None:
             continue
         monster_id = int(raw_monster_id)
-        count = int(entry.get("count", 1))
+        count = min(MAX_MONSTER_COUNT, int(entry.get("count", 1)))
         if count <= 0:
             continue
 
@@ -166,7 +170,9 @@ def set_encounter_monsters(
             raise ValueError(f"Monster with id {monster_id} not found.")
 
         if monster_id in aggregated:
-            aggregated[monster_id]["count"] += count
+            aggregated[monster_id]["count"] = min(
+                MAX_MONSTER_COUNT, aggregated[monster_id]["count"] + count
+            )
         else:
             aggregated[monster_id] = {
                 "monster": monster,
@@ -245,18 +251,19 @@ def upsert_encounter_monster(
         else target.creator_id
     )
 
+    resolved_count = min(MAX_MONSTER_COUNT, int(count))
     if existing is None:
         existing = EncounterMonster(
             encounter=target,
             monster=monster,
             creator_id=resolved_creator_id,
-            count=int(count),
+            count=resolved_count,
             custom_name=custom_name,
             notes=notes,
         )
         session.add(existing)
     else:
-        existing.count = int(count)
+        existing.count = resolved_count
         if custom_name is not None:
             existing.custom_name = custom_name.strip() or None
         if notes is not None:
@@ -331,7 +338,9 @@ def initialize_encounter_state_from_roster(
                 active_characters.append(cc.character)
 
         if not active_characters:
-            player_count = max(1, int(target.player_count or 4))
+            player_count = min(
+                MAX_PARTY_SIZE, max(1, int(target.player_count or 4))
+            )
             if not target.campaign_links and target.creator_id is not None:
                 for user_char in get_user_characters(session, target.creator_id):
                     if len(active_characters) >= player_count:
@@ -348,7 +357,7 @@ def initialize_encounter_state_from_roster(
                     {
                         "id": f"player-{idx + 1}",
                         "name": f"Player {idx + 1}",
-                        "level": max(1, int(lvl)),
+                        "level": min(MAX_CHARACTER_LEVEL, max(1, int(lvl))),
                         "max_hp": 24,
                         "max_mp": 10,
                         "init_bonus": f"d{DEFAULT_INIT_DIE}",
@@ -407,13 +416,20 @@ def create_encounter(
 
     name = str(data.get("name", "")).strip() or "Untitled Encounter"
     summary = str(data.get("summary", "") or "").strip()
-    player_count = max(1, int(data.get("player_count", 4) or 4))
+    player_count = min(
+        MAX_PARTY_SIZE, max(1, int(data.get("player_count", 4) or 4))
+    )
 
     raw_levels = data.get("player_levels")
     if isinstance(raw_levels, list) and raw_levels:
-        player_levels = [max(1, int(lv)) for lv in raw_levels]
+        player_levels = [
+            min(MAX_CHARACTER_LEVEL, max(1, int(lv)))
+            for lv in raw_levels[:MAX_PARTY_SIZE]
+        ]
     else:
-        default_level = max(1, int(data.get("party_level", 1) or 1))
+        default_level = min(
+            MAX_CHARACTER_LEVEL, max(1, int(data.get("party_level", 1) or 1))
+        )
         player_levels = [default_level] * player_count
 
     creator_id: UUID | None = None
@@ -496,15 +512,18 @@ def update_encounter(
         )
 
     if "player_count" in data and data["player_count"] is not None:
-        target.player_count = max(1, int(data["player_count"]))
+        target.player_count = min(
+            MAX_PARTY_SIZE, max(1, int(data["player_count"]))
+        )
 
     if "player_levels" in data and isinstance(data["player_levels"], list):
         target.player_levels = [
-            max(1, int(lv)) for lv in data["player_levels"]
+            min(MAX_CHARACTER_LEVEL, max(1, int(lv)))
+            for lv in data["player_levels"][:MAX_PARTY_SIZE]
         ]
     elif "party_level" in data and data["party_level"] is not None:
-        lvl = max(1, int(data["party_level"]))
-        target.player_levels = [lvl] * target.player_count
+        lvl = min(MAX_CHARACTER_LEVEL, max(1, int(data["party_level"])))
+        target.player_levels = [lvl] * min(MAX_PARTY_SIZE, target.player_count)
 
     if "monsters" in data and isinstance(data["monsters"], list):
         set_encounter_monsters(
@@ -660,8 +679,12 @@ __all__ = [
     "DEFAULT_INIT_DIE",
     "ENCOUNTER_CR_DIVISOR",
     "MAX_BALANCED_APL_DELTA",
+    "MAX_CHARACTER_LEVEL",
     "MAX_ENEMY_LEVEL_ABOVE_APL",
     "MAX_INIT_DIE",
+    "MAX_MONSTER_COUNT",
+    "MAX_PARTY_SIZE",
+    "MAX_ROSTER_ENTRIES",
     "MIN_ENEMY_LEVEL_BELOW_APL",
     "MIN_INIT_DIE",
     "STANDARD_PARTY_SIZE",

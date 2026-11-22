@@ -713,22 +713,59 @@
 
 	let lastAuthUserId: string | null = null;
 
+	function resetWorkspaceState() {
+		abortController?.abort();
+		abortController = null;
+		calcController?.abort();
+		calcController = null;
+		if (debounceTimer) {
+			clearTimeout(debounceTimer);
+			debounceTimer = null;
+		}
+		activeTab = 'builder';
+		encounterId = null;
+		encounterName = 'New Tactical Encounter';
+		encounterSummary = '';
+		selectedCampaignId = null;
+		playerCount = 4;
+		partyLevel = 1;
+		playerLevels = [1, 1, 1, 1];
+		customLevelsMode = false;
+		roster = [];
+		monsters = [];
+		monsterCache = {};
+		books = [];
+		campaigns = [];
+		userCharacters = [];
+		savedEncounters = [];
+		difficulty = createEmptyDifficulty(4, [1, 1, 1, 1]);
+		stateData = {
+			status: 'building',
+			round_number: 1,
+			active_turn_index: 0,
+			combatants: buildCombatantsFromRoster(
+				[],
+				buildPartyCharacters({ playerCount: 4, playerLevels: [1, 1, 1, 1], partyLevel: 1 })
+			),
+			log: []
+		};
+		errorMessage = null;
+		statusMessage = null;
+		mobileRosterOpen = false;
+		loadingBestiary = false;
+	}
+
 	$effect(() => {
 		if (!authState.initialized) return;
 		const currentUserId = authState.user?.id ?? null;
 		if (!currentUserId) {
 			lastAuthUserId = null;
-			campaigns = [];
-			userCharacters = [];
-			savedEncounters = [];
-			encounterId = null;
-			selectedCampaignId = null;
-			mobileRosterOpen = false;
-			loadingBestiary = false;
+			resetWorkspaceState();
 			return;
 		}
 		if (currentUserId !== lastAuthUserId) {
 			lastAuthUserId = currentUserId;
+			resetWorkspaceState();
 			void initFromUrl();
 		}
 	});

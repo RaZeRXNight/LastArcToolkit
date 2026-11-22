@@ -240,7 +240,7 @@ def get_current_session(
 
     return {
         "user": user_to_dict(auth_session.user),
-        "session": auth_session_to_dict(auth_session),
+        "session": auth_session_to_dict(auth_session, include_token=False),
     }
 
 

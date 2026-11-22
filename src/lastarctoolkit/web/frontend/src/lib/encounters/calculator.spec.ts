@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { authState } from '#lib/auth/client.svelte.js';
 import {
 	advanceTurn,
 	applyCombatantDelta,
@@ -174,5 +175,52 @@ describe('Encounter Tracker & Client Helpers', () => {
 			]
 		});
 		expect(standaloneParty.map((c) => c.name)).toEqual(['Hero 1', 'Hero 2']);
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it('retains user and session state when sign-out request fails and clears on success', async () => {
+		authState.user = {
+			id: 'u-1',
+			name: 'Ramza',
+			email: 'ramza@ivalice.org',
+			email_verified: false,
+			image: null,
+			created_at: null,
+			updated_at: null
+		};
+		authState.session = {
+			id: 's-1',
+			user_id: 'u-1',
+			expires_at: null,
+			ip_address: null,
+			user_agent: null,
+			created_at: null,
+			updated_at: null
+		};
+
+		vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+			new Response(JSON.stringify({ detail: 'Server unavailable' }), { status: 503 })
+		);
+
+		await expect(authState.signOut()).rejects.toThrow('Server unavailable');
+		expect(authState.user?.id).toBe('u-1');
+		expect(authState.session?.id).toBe('s-1');
+		expect(authState.error).toBe('Server unavailable');
+
+		const fetchSpy = vi
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(new Response(JSON.stringify({ success: true }), { status: 200 }));
+
+		await authState.signOut();
+		expect(fetchSpy).toHaveBeenCalledWith(
+			'/v1/api/auth/sign-out',
+			expect.objectContaining({ method: 'POST', credentials: 'include' })
+		);
+		expect(authState.user).toBeNull();
+		expect(authState.session).toBeNull();
+		expect(authState.error).toBeNull();
 	});
 });

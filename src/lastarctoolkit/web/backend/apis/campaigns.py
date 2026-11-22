@@ -6,7 +6,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from lastarctoolkit.database.query.book import book_to_dict, get_books
 from lastarctoolkit.database.query.campaign import (
@@ -26,6 +26,9 @@ from lastarctoolkit.database.query.campaign import (
 )
 from lastarctoolkit.database.query.character import get_character_by_id
 from lastarctoolkit.database.query.encounter import (
+    MAX_CHARACTER_LEVEL,
+    MAX_PARTY_SIZE,
+    MAX_ROSTER_ENTRIES,
     create_encounter,
     get_encounter_by_id,
     user_can_edit_encounter,
@@ -76,9 +79,13 @@ class CampaignEncounterRequest(BaseModel):
     encounter_id: UUID | None = None
     name: str | None = None
     summary: str | None = None
-    player_count: int | None = None
-    player_levels: list[int] | None = None
-    monsters: list[dict[str, Any]] | None = None
+    player_count: int | None = Field(default=None, ge=1, le=MAX_PARTY_SIZE)
+    player_levels: (
+        list[Annotated[int, Field(ge=1, le=MAX_CHARACTER_LEVEL)]] | None
+    ) = Field(default=None, max_length=MAX_PARTY_SIZE)
+    monsters: list[dict[str, Any]] | None = Field(
+        default=None, max_length=MAX_ROSTER_ENTRIES
+    )
 
 
 @router.get("/books")
@@ -265,8 +272,12 @@ def upsert_campaign_character_endpoint(
 
     is_creator = user_can_edit_campaign(campaign, user.id)
     is_char_owner = character.user_id == user.id
-    if not is_creator and not (
-        is_char_owner and user_can_view_campaign(campaign, user.id)
+    is_existing_member = any(
+        cc.character_id == character.id for cc in campaign.campaign_characters
+    )
+    if not (
+        (is_char_owner and user_can_view_campaign(campaign, user.id))
+        or (is_creator and is_existing_member)
     ):
         raise HTTPException(
             status_code=403,
