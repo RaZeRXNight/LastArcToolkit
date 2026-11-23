@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine, create_engine, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import QueuePool, StaticPool
 
@@ -79,6 +79,24 @@ def configure_database(url: str = DEFAULT_DATABASE_URL, **engine_kwargs: Any) ->
     return engine
 
 
+def _apply_schema_upgrades(active_engine: Engine) -> None:
+    """Apply lightweight additive column upgrades for pre-existing tables."""
+
+    inspector = inspect(active_engine)
+    if inspector.has_table("encounter_states"):
+        existing_cols = {
+            col["name"] for col in inspector.get_columns("encounter_states")
+        }
+        if "revision" not in existing_cols:
+            with active_engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "ALTER TABLE encounter_states "
+                        "ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"
+                    )
+                )
+
+
 def init_db(target_engine: Engine | None = None, *, force: bool = False) -> Engine:
     """Create all declared database tables on *target_engine* (or the default engine)."""
 
@@ -86,6 +104,7 @@ def init_db(target_engine: Engine | None = None, *, force: bool = False) -> Engi
     engine_id = id(active_engine)
     if force or engine_id not in _initialized_engines:
         Base.metadata.create_all(active_engine)
+        _apply_schema_upgrades(active_engine)
         _initialized_engines.add(engine_id)
     return active_engine
 

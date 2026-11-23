@@ -1,22 +1,50 @@
-"""Character CRUD API endpoints for Last Arc Toolkit."""
+"""Character CRUD, Builder Options, and Sheet Calculation API endpoints."""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
 
+from lastarctoolkit.database.query.campaign import (
+    get_campaign_by_id,
+    upsert_campaign_character,
+    user_can_view_campaign,
+)
 from lastarctoolkit.database.query.character import (
     character_to_dict,
     create_character,
     delete_character,
+    get_character_builder_options,
     get_character_by_id,
     get_user_characters,
     update_character,
+    user_can_edit_character,
+    user_can_view_character,
 )
-from lastarctoolkit.web.backend.apis.auth import CurrentUserDep, DbSessionDep
+from lastarctoolkit.database.query.class_ import (
+    class_to_dict,
+    get_class_by_id,
+    get_class_by_name,
+)
+from lastarctoolkit.database.query.race import (
+    get_race_by_id,
+    get_race_by_name,
+    race_to_dict,
+)
+from lastarctoolkit.shared.character_logic import (
+    MAX_BUILDER_LEVEL,
+    MIN_CHARACTER_LEVEL,
+    calculate_character_sheet,
+    roll_attribute_pairs,
+)
+from lastarctoolkit.web.backend.apis.auth import (
+    CurrentUserDep,
+    DbSessionDep,
+    OptionalUserDep,
+)
 
 router = APIRouter(prefix="/v1/api/characters", tags=["characters"])
 characters_router = router
@@ -26,20 +54,22 @@ class CharacterCreateRequest(BaseModel):
     """Payload for ``POST /v1/api/characters``."""
 
     name: str
-    level: int = 1
+    level: int = Field(default=1, ge=MIN_CHARACTER_LEVEL, le=25)
     race_id: int | None = None
     class_id: int | None = None
     max_hp: int | None = None
     max_mp: int | None = None
     init_bonus: str | None = None
     data: dict[str, Any] | None = None
+    campaign_id: UUID | None = None
+    active: bool = True
 
 
 class CharacterUpdateRequest(BaseModel):
     """Payload for ``PATCH /v1/api/characters/{character_id}``."""
 
     name: str | None = None
-    level: int | None = None
+    level: int | None = Field(default=None, ge=MIN_CHARACTER_LEVEL, le=25)
     race_id: int | None = None
     class_id: int | None = None
     max_hp: int | None = None
@@ -48,17 +78,177 @@ class CharacterUpdateRequest(BaseModel):
     data: dict[str, Any] | None = None
 
 
+class CharacterCalculateRequest(BaseModel):
+    """Payload for ``POST /v1/api/characters/calculate``."""
+
+    model_config = ConfigDict(extra="allow")
+
+    level: int = Field(default=1, ge=MIN_CHARACTER_LEVEL, le=MAX_BUILDER_LEVEL)
+    race_id: int | None = None
+    race_name: str | None = None
+    class_id: int | None = None
+    class_name: str | None = None
+    attribute_method: str = "standard_array"
+    base_attributes: dict[str, int] | None = None
+    racial_attribute_choice: str | None = None
+    elven_heritage_defence: str | None = None
+    level_attribute_increases: dict[str, list[str]] | None = None
+    trained_skills: list[str] | None = None
+    focused_skills: list[str] | None = None
+    character_technicks: list[str] | None = None
+    class_bonus_technicks: list[str] | None = None
+    talents: list[str] | None = None
+    equipment: list[dict[str, Any]] | None = None
+    spells: list[str] | None = None
+    performances: list[str] | None = None
+    bio: dict[str, Any] | None = None
+    play_state: dict[str, Any] | None = None
+    misc_modifiers: dict[str, int] | None = None
+    data: dict[str, Any] | None = None
+
+
+class CharacterRollAttributesRequest(BaseModel):
+    """Payload for ``POST /v1/api/characters/roll-attributes``."""
+
+    base_rolls: list[Annotated[int, Field(ge=2, le=12)]] | None = Field(
+        default=None, max_length=3
+    )
+
+
+@router.get("/options")
+def get_character_options_endpoint(
+    user: OptionalUserDep,
+    session: DbSessionDep,
+    campaign_id: Annotated[
+        UUID | None,
+        Query(
+            description="Scope character builder options to a campaign's enabled Book sources."
+        ),
+    ] = None,
+    source_id: Annotated[
+        UUID | None,
+        Query(description="Filter character builder options by a specific Book UUID."),
+    ] = None,
+) -> dict[str, Any]:
+    """Return races, classes, skills, technicks, spells, performances, and equipage for the Character Builder."""
+
+    source_ids: list[UUID] | None = None
+
+    if campaign_id is not None:
+        campaign = get_campaign_by_id(session, campaign_id)
+        if campaign is None:
+            raise HTTPException(status_code=404, detail="Campaign not found.")
+        if not campaign.public and user is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Authentication required.",
+            )
+        if not user_can_view_campaign(
+            campaign, user.id if user is not None else None
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have permission to view this campaign.",
+            )
+        enabled_ids = [
+            cs.book_id for cs in campaign.campaign_sources if cs.enabled
+        ]
+        source_ids = enabled_ids
+
+    if source_id is not None:
+        if source_ids is not None:
+            source_ids = [sid for sid in source_ids if sid == source_id]
+        else:
+            source_ids = [source_id]
+
+    return get_character_builder_options(session, source_ids=source_ids)
+
+
+@router.post("/calculate")
+def calculate_character_endpoint(
+    payload: CharacterCalculateRequest,
+    session: DbSessionDep,
+) -> dict[str, Any]:
+    """Statelessly calculate Last Arc character sheet stats, modifiers, and rule warnings."""
+
+    raw = payload.model_dump(exclude_unset=True)
+    race_obj = None
+    if payload.race_id is not None:
+        race_obj = get_race_by_id(session, payload.race_id)
+        if race_obj is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Race with id {payload.race_id} not found.",
+            )
+    elif payload.race_name:
+        race_obj = get_race_by_name(session, payload.race_name)
+
+    class_obj = None
+    if payload.class_id is not None:
+        class_obj = get_class_by_id(session, payload.class_id)
+        if class_obj is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Class with id {payload.class_id} not found.",
+            )
+    elif payload.class_name:
+        class_obj = get_class_by_name(session, payload.class_name)
+
+    race_dict = race_to_dict(race_obj) if race_obj is not None else None
+    class_dict = class_to_dict(class_obj) if class_obj is not None else None
+
+    return calculate_character_sheet(
+        raw,
+        race_dict=race_dict,
+        class_dict=class_dict,
+    )
+
+
+@router.post("/roll-attributes")
+def roll_character_attributes_endpoint(
+    payload: CharacterRollAttributesRequest | None = None,
+) -> dict[str, Any]:
+    """Roll 6 attribute scores using the Last Arc 2d6 balanced pair method (`b+6` and `19-b`)."""
+
+    base_rolls = payload.base_rolls if payload is not None else None
+    return roll_attribute_pairs(base_rolls=base_rolls)
+
+
 @router.get("")
 def list_user_characters_endpoint(
     user: CurrentUserDep,
     session: DbSessionDep,
+    campaign_id: Annotated[
+        UUID | None,
+        Query(description="Filter characters belonging to a specific campaign."),
+    ] = None,
 ) -> dict[str, Any]:
-    """List characters owned by the authenticated user."""
+    """List characters owned by the authenticated user (or assigned to a viewable campaign)."""
 
-    characters = get_user_characters(session, user.id)
+    if campaign_id is not None:
+        campaign = get_campaign_by_id(session, campaign_id)
+        if campaign is None:
+            raise HTTPException(status_code=404, detail="Campaign not found.")
+        if not user_can_view_campaign(campaign, user.id):
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have permission to view this campaign's characters.",
+            )
+        characters = get_user_characters(
+            session, user.id, campaign_id=campaign_id
+        )
+    else:
+        characters = get_user_characters(session, user.id)
+
     return {
         "count": len(characters),
-        "results": [character_to_dict(c) for c in characters],
+        "results": [
+            {
+                **character_to_dict(c, viewer_user_id=user.id),
+                "can_edit": user_can_edit_character(c, user.id),
+            }
+            for c in characters
+        ],
     }
 
 
@@ -68,7 +258,18 @@ def create_character_endpoint(
     user: CurrentUserDep,
     session: DbSessionDep,
 ) -> dict[str, Any]:
-    """Create a character for the authenticated user."""
+    """Create a character for the authenticated user (optionally assigning it to a campaign)."""
+
+    target_campaign = None
+    if payload.campaign_id is not None:
+        target_campaign = get_campaign_by_id(session, payload.campaign_id)
+        if target_campaign is None:
+            raise HTTPException(status_code=404, detail="Campaign not found.")
+        if not user_can_view_campaign(target_campaign, user.id):
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have permission to add a character to this campaign.",
+            )
 
     try:
         character = create_character(
@@ -76,12 +277,23 @@ def create_character_endpoint(
             user,
             payload.model_dump(),
         )
+        if target_campaign is not None:
+            upsert_campaign_character(
+                session,
+                target_campaign,
+                character,
+                user_id=user.id,
+                active=payload.active,
+            )
         session.commit()
     except ValueError as exc:
         session.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return character_to_dict(character)
+    return {
+        **character_to_dict(character),
+        "can_edit": True,
+    }
 
 
 @router.get("/{character_id}")
@@ -90,17 +302,20 @@ def get_character_endpoint(
     user: CurrentUserDep,
     session: DbSessionDep,
 ) -> dict[str, Any]:
-    """Fetch a single character owned by the authenticated user."""
+    """Fetch a single character owned by the authenticated user or visible in a shared campaign."""
 
     character = get_character_by_id(session, character_id)
     if character is None:
         raise HTTPException(status_code=404, detail="Character not found.")
-    if character.user_id != user.id:
+    if not user_can_view_character(character, user.id):
         raise HTTPException(
             status_code=403,
             detail="You do not have permission to view this character.",
         )
-    return character_to_dict(character)
+    return {
+        **character_to_dict(character, viewer_user_id=user.id),
+        "can_edit": user_can_edit_character(character, user.id),
+    }
 
 
 @router.patch("/{character_id}")
@@ -115,7 +330,7 @@ def update_character_endpoint(
     character = get_character_by_id(session, character_id)
     if character is None:
         raise HTTPException(status_code=404, detail="Character not found.")
-    if character.user_id != user.id:
+    if not user_can_edit_character(character, user.id):
         raise HTTPException(
             status_code=403,
             detail="You do not have permission to edit this character.",
@@ -132,7 +347,10 @@ def update_character_endpoint(
         session.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return character_to_dict(updated)
+    return {
+        **character_to_dict(updated),
+        "can_edit": True,
+    }
 
 
 @router.delete("/{character_id}")
@@ -146,7 +364,7 @@ def delete_character_endpoint(
     character = get_character_by_id(session, character_id)
     if character is None:
         raise HTTPException(status_code=404, detail="Character not found.")
-    if character.user_id != user.id:
+    if not user_can_edit_character(character, user.id):
         raise HTTPException(
             status_code=403,
             detail="You do not have permission to delete this character.",
@@ -158,13 +376,18 @@ def delete_character_endpoint(
 
 
 __all__ = [
+    "CharacterCalculateRequest",
     "CharacterCreateRequest",
+    "CharacterRollAttributesRequest",
     "CharacterUpdateRequest",
+    "calculate_character_endpoint",
     "characters_router",
     "create_character_endpoint",
     "delete_character_endpoint",
     "get_character_endpoint",
+    "get_character_options_endpoint",
     "list_user_characters_endpoint",
+    "roll_character_attributes_endpoint",
     "router",
     "update_character_endpoint",
 ]

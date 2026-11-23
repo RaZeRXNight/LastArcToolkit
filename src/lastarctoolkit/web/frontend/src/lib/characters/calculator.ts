@@ -1,0 +1,1757 @@
+import type {
+	AttributeDetail,
+	AttributeKey,
+	AttributeMethod,
+	CharacterBioData,
+	CharacterBuildData,
+	CharacterEquipmentItem,
+	CharacterFullRecord,
+	ClassOption,
+	ClassRules,
+	ComputedCharacterSheet,
+	ComputedSkillEntry,
+	DefenceKey,
+	RaceOption,
+	RaceRules,
+	RolledAttributePair,
+	SkillOption
+} from './types.js';
+
+export const ATTRIBUTES: readonly AttributeKey[] = ['str', 'vit', 'agi', 'int', 'mnd', 'chr'];
+
+export const ATTRIBUTE_NAMES: Record<AttributeKey, string> = {
+	str: 'Strength',
+	vit: 'Vitality',
+	agi: 'Agility',
+	int: 'Intelligence',
+	mnd: 'Mind',
+	chr: 'Charisma'
+};
+
+export const ATTRIBUTE_ABBR: Record<AttributeKey, string> = {
+	str: 'STR',
+	vit: 'VIT',
+	agi: 'AGI',
+	int: 'INT',
+	mnd: 'MND',
+	chr: 'CHR'
+};
+
+export const ATTRIBUTE_SUMMARY: Record<AttributeKey, string> = {
+	str: 'Melee damage rolls, 1-Handed, 2-Handed, Unarmed & Athletics checks',
+	vit: 'Hit Points gained at each level & Fortitude Defence',
+	agi: 'Reflex Defence, Acrobatics, Disable, Light Weapon, Pilot, Ranged, Ride & Stealth',
+	int: 'Known languages, Trained skills at 1st level, Alchemy, Lore & Smithing',
+	mnd: 'Will Defence, Spell power, Medicine, Perception, Spellcraft & Survival',
+	chr: 'Bardic magnetism, Deception, Perform & Persuasion checks'
+};
+
+const ATTRIBUTE_ALIASES: Record<string, AttributeKey> = {
+	str: 'str',
+	strength: 'str',
+	vit: 'vit',
+	vitality: 'vit',
+	agi: 'agi',
+	agility: 'agi',
+	int: 'int',
+	intelligence: 'int',
+	mnd: 'mnd',
+	mind: 'mnd',
+	chr: 'chr',
+	cha: 'chr',
+	charisma: 'chr'
+};
+
+export const STANDARD_ARRAY: readonly number[] = [16, 14, 12, 10, 10, 8];
+export const POINT_BUY_BUDGET = 35;
+export const POINT_BUY_MIN_SCORE = 7;
+export const POINT_BUY_MAX_SCORE = 18;
+export const POINT_BUY_COSTS: Record<number, number> = {
+	7: 0,
+	8: 1,
+	9: 2,
+	10: 3,
+	11: 4,
+	12: 5,
+	13: 6,
+	14: 8,
+	15: 10,
+	16: 12,
+	17: 15,
+	18: 18
+};
+
+export const ATTRIBUTE_INCREASE_LEVELS: readonly number[] = [4, 8, 12, 16, 20];
+export const DEFAULT_ATTRIBUTE_CAP = 20;
+export const MIN_CHARACTER_LEVEL = 1;
+export const MAX_BUILDER_LEVEL = 20;
+
+export const LORE_SUBSKILLS: readonly string[] = [
+	'Lore (Arcane)',
+	'Lore (Mystic)',
+	'Lore (Occult)',
+	'Lore (Social)',
+	'Lore (Terrestrial)'
+];
+
+export const PERFORM_SUBSKILLS: readonly string[] = [
+	'Perform (Dance)',
+	'Perform (Instrument)',
+	'Perform (Oratory)'
+];
+
+export const KNOWN_WORLD_LANGUAGES: readonly string[] = [
+	'Common',
+	'Dwarven',
+	'Elven',
+	'Beastongue',
+	'Gnomish',
+	'Goblin',
+	'Sylvan',
+	'Orcish',
+	'Draconic',
+	'Celestial',
+	'Infernal',
+	'Primordial'
+];
+
+export const ETHOS_SUGGESTIONS: readonly string[] = [
+	'Honour & Duty',
+	'Compassion & Mercy',
+	'Freedom & Discovery',
+	'Knowledge & Mastery',
+	'Balance & Harmony',
+	'Ambition & Power',
+	'Loyalty to Kin',
+	'Survival at All Costs'
+];
+
+export const BREAK_GAUGE_LABELS: Record<number, { label: string; effect: string }> = {
+	0: { label: 'Normal (0)', effect: 'No Break Gauge penalties.' },
+	'-1': { label: 'Step -1', effect: '-1 penalty to all defences, attack rolls, and skill checks.' },
+	'-2': { label: 'Step -2', effect: '-2 penalty to all defences, attack rolls, and skill checks.' },
+	'-3': {
+		label: 'Step -3',
+		effect: '-5 penalty to all defences, attack rolls, and skill checks; half movement speed.'
+	},
+	'-4': {
+		label: 'Step -4',
+		effect:
+			'-10 penalty to all defences, attack rolls, and skill checks; may only take a single action.'
+	},
+	'-5': {
+		label: 'Broken (-5)',
+		effect: 'Helpless / unconscious until recovered above -5 on the Break Gauge.'
+	}
+};
+
+export const CANONICAL_SKILLS: readonly SkillOption[] = [
+	{
+		name: '1-Handed',
+		attribute: 'Str',
+		trained_only: false,
+		armour_check_penalty: true,
+		description: 'Attack with one-handed melee weapons.'
+	},
+	{
+		name: '2-Handed',
+		attribute: 'Str',
+		trained_only: false,
+		armour_check_penalty: true,
+		description: 'Attack with two-handed melee weapons.'
+	},
+	{
+		name: 'Acrobatics',
+		attribute: 'Agi',
+		trained_only: false,
+		armour_check_penalty: true,
+		description: 'Keep balance, tumble, juke past enemies, and reduce falling damage.'
+	},
+	{
+		name: 'Alchemy',
+		attribute: 'Int',
+		trained_only: true,
+		armour_check_penalty: true,
+		description: 'Brew potions, poisons, scrolls, mystic armour, and alchemical items.'
+	},
+	{
+		name: 'Athletics',
+		attribute: 'Str',
+		trained_only: false,
+		armour_check_penalty: true,
+		description: 'Climb, jump, swim, and perform feats of physical exertion.'
+	},
+	{
+		name: 'Deception',
+		attribute: 'Chr',
+		trained_only: false,
+		armour_check_penalty: false,
+		description: 'Bluff, disguise, feint in combat, and mislead others.'
+	},
+	{
+		name: 'Disable',
+		attribute: 'Agi',
+		trained_only: true,
+		armour_check_penalty: true,
+		description: 'Pick locks, disarm traps, and sabotage mechanical devices.'
+	},
+	{
+		name: 'Light Weapon',
+		attribute: 'Agi',
+		trained_only: false,
+		armour_check_penalty: true,
+		description: 'Attack with knives and light finesse weapons.'
+	},
+	{
+		name: 'Lore (Arcane)',
+		attribute: 'Int',
+		trained_only: true,
+		armour_check_penalty: false,
+		description: 'Knowledge of aeons, elementals, magick traditions, dragons, and constructs.'
+	},
+	{
+		name: 'Lore (Mystic)',
+		attribute: 'Int',
+		trained_only: true,
+		armour_check_penalty: false,
+		description: 'Knowledge of esoteric traditions, religious practices, celestials, and fae.'
+	},
+	{
+		name: 'Lore (Occult)',
+		attribute: 'Int',
+		trained_only: true,
+		armour_check_penalty: false,
+		description: 'Knowledge of eldritch secrets, paranormal events, infernals, and undead.'
+	},
+	{
+		name: 'Lore (Social)',
+		attribute: 'Int',
+		trained_only: true,
+		armour_check_penalty: false,
+		description: 'Knowledge of history, wars, nobility, laws, cultures, and traditions.'
+	},
+	{
+		name: 'Lore (Terrestrial)',
+		attribute: 'Int',
+		trained_only: true,
+		armour_check_penalty: false,
+		description: 'Knowledge of geography, botany, beasts, beastkin, and giants.'
+	},
+	{
+		name: 'Medicine',
+		attribute: 'Mnd',
+		trained_only: true,
+		armour_check_penalty: false,
+		description: 'Treat wounds, remove injuries, stabilize dying allies, and cure ailments.'
+	},
+	{
+		name: 'Perception',
+		attribute: 'Mnd',
+		trained_only: false,
+		armour_check_penalty: false,
+		description: 'Notice fine details, spot hidden creatures, and detect ambushes.'
+	},
+	{
+		name: 'Perform (Dance)',
+		attribute: 'Chr',
+		trained_only: true,
+		armour_check_penalty: true,
+		description: 'Execute bardic dances (secondary action, 6-square radius, line of sight).'
+	},
+	{
+		name: 'Perform (Instrument)',
+		attribute: 'Chr',
+		trained_only: true,
+		armour_check_penalty: true,
+		description:
+			'Play musical instruments for bardic performances (primary action, 6-square radius).'
+	},
+	{
+		name: 'Perform (Oratory)',
+		attribute: 'Chr',
+		trained_only: true,
+		armour_check_penalty: true,
+		description: 'Deliver inspiring speeches or verse (minor action, 4-square radius).'
+	},
+	{
+		name: 'Persuasion',
+		attribute: 'Chr',
+		trained_only: false,
+		armour_check_penalty: false,
+		description: 'Negotiate, improve attitudes, gather information, and intimidate.'
+	},
+	{
+		name: 'Pilot',
+		attribute: 'Agi',
+		trained_only: false,
+		armour_check_penalty: true,
+		description: 'Operate airships, naval vessels, and complex vehicles.'
+	},
+	{
+		name: 'Ranged',
+		attribute: 'Agi',
+		trained_only: false,
+		armour_check_penalty: true,
+		description: 'Attack with bows, crossbows, and thrown ranged weapons.'
+	},
+	{
+		name: 'Ride',
+		attribute: 'Agi',
+		trained_only: false,
+		armour_check_penalty: true,
+		description: 'Control mounts in travel and mounted combat.'
+	},
+	{
+		name: 'Smithing',
+		attribute: 'Int',
+		trained_only: true,
+		armour_check_penalty: true,
+		description: 'Forge and repair weapons, armour, shields, and mechanical gear.'
+	},
+	{
+		name: 'Spellcraft',
+		attribute: 'Mnd',
+		trained_only: true,
+		armour_check_penalty: true,
+		description: 'Cast magick spells, attack with staves, and identify magick.'
+	},
+	{
+		name: 'Stealth',
+		attribute: 'Agi',
+		trained_only: false,
+		armour_check_penalty: true,
+		description: 'Hide, move silently, pick pockets, and perform sleight of hand.'
+	},
+	{
+		name: 'Survival',
+		attribute: 'Mnd',
+		trained_only: false,
+		armour_check_penalty: false,
+		description: 'Track creatures, navigate the wilderness, and forage.'
+	},
+	{
+		name: 'Unarmed',
+		attribute: 'Str',
+		trained_only: false,
+		armour_check_penalty: true,
+		description: 'Make unarmed strikes, grapples, and natural attacks.'
+	}
+];
+
+export function normalizeAttributeKey(raw: string | null | undefined): AttributeKey | null {
+	if (!raw) return null;
+	return ATTRIBUTE_ALIASES[String(raw).trim().toLowerCase()] ?? null;
+}
+
+export function calculateAttributeModifier(score: number | null | undefined): number {
+	if (score == null || Number.isNaN(score)) return 0;
+	const clamped = Math.max(1, Math.trunc(score));
+	return Math.floor((clamped - 10) / 2);
+}
+
+export function formatSignedModifier(mod: number): string {
+	return mod >= 0 ? `+${mod}` : `${mod}`;
+}
+
+export function rollAttributePairs(baseRolls?: number[]): {
+	base_rolls: number[];
+	pairs: RolledAttributePair[];
+	scores: number[];
+} {
+	const resolved: number[] = [];
+	if (baseRolls) {
+		for (const r of baseRolls.slice(0, 3)) {
+			resolved.push(Math.min(12, Math.max(2, Math.trunc(r))));
+		}
+	}
+	while (resolved.length < 3) {
+		const d1 = Math.floor(Math.random() * 6) + 1;
+		const d2 = Math.floor(Math.random() * 6) + 1;
+		resolved.push(d1 + d2);
+	}
+	const pairs: RolledAttributePair[] = [];
+	const scores: number[] = [];
+	for (const b of resolved) {
+		const first = b + 6;
+		const second = 19 - b;
+		pairs.push({ base: b, first, second });
+		scores.push(first, second);
+	}
+	return { base_rolls: resolved, pairs, scores };
+}
+
+export function calculatePointBuyCost(baseAttributes: Partial<Record<AttributeKey, number>>): {
+	budget: number;
+	spent: number;
+	remaining: number;
+	costs: Record<AttributeKey, number>;
+	is_valid: boolean;
+} {
+	const costs: Record<AttributeKey, number> = {
+		str: 0,
+		vit: 0,
+		agi: 0,
+		int: 0,
+		mnd: 0,
+		chr: 0
+	};
+	let spent = 0;
+	let validRange = true;
+
+	for (const key of ATTRIBUTES) {
+		const rawVal = baseAttributes[key] ?? 10;
+		const score = Number.isFinite(rawVal) ? Math.trunc(rawVal) : 10;
+		if (score < POINT_BUY_MIN_SCORE || score > POINT_BUY_MAX_SCORE) {
+			validRange = false;
+			const clamped = Math.min(POINT_BUY_MAX_SCORE, Math.max(POINT_BUY_MIN_SCORE, score));
+			costs[key] = POINT_BUY_COSTS[clamped] ?? 0;
+		} else {
+			costs[key] = POINT_BUY_COSTS[score] ?? 0;
+		}
+		spent += costs[key];
+	}
+
+	return {
+		budget: POINT_BUY_BUDGET,
+		spent,
+		remaining: POINT_BUY_BUDGET - spent,
+		costs,
+		is_valid: validRange && spent <= POINT_BUY_BUDGET
+	};
+}
+
+export function validateStandardArray(
+	baseAttributes: Partial<Record<AttributeKey, number>>
+): boolean {
+	const vals = ATTRIBUTES.map((k) => Math.trunc(baseAttributes[k] ?? 0)).sort((a, b) => b - a);
+	return vals.length === STANDARD_ARRAY.length && vals.every((v, i) => v === STANDARD_ARRAY[i]);
+}
+
+export function parseRaceRules(race: RaceOption | null | undefined): RaceRules {
+	const defaultCaps: Record<AttributeKey, number> = {
+		str: DEFAULT_ATTRIBUTE_CAP,
+		vit: DEFAULT_ATTRIBUTE_CAP,
+		agi: DEFAULT_ATTRIBUTE_CAP,
+		int: DEFAULT_ATTRIBUTE_CAP,
+		mnd: DEFAULT_ATTRIBUTE_CAP,
+		chr: DEFAULT_ATTRIBUTE_CAP
+	};
+
+	if (!race) {
+		return {
+			name: null,
+			fixed_adjustments: { str: 0, vit: 0, agi: 0, int: 0, mnd: 0, chr: 0 },
+			flexible_adjustment: 0,
+			attribute_caps: defaultCaps,
+			size: 'Medium',
+			base_speed: 6,
+			defence_bonuses: { ref: 0, fort: 0, will: 0 },
+			has_elven_heritage: false,
+			bonus_trained_skills: 0,
+			bonus_character_technicks: 0,
+			racial_class_skills: [],
+			skill_bonuses: {},
+			known_languages: ['Common'],
+			special_senses: 'None',
+			traits: []
+		};
+	}
+
+	if (race.rules) {
+		return race.rules;
+	}
+
+	const meta = race.metadata ?? {};
+	const traits = race.traits ?? [];
+
+	const fixed_adjustments: Record<AttributeKey, number> = {
+		str: 0,
+		vit: 0,
+		agi: 0,
+		int: 0,
+		mnd: 0,
+		chr: 0
+	};
+	let flexible_adjustment = 0;
+	const adjText = String(meta.attribute_adjustments ?? '').trim();
+	const adjRegex =
+		/([+-]\s*\d+)\s*(Str|Strength|Vit|Vitality|Agi|Agility|Int|Intelligence|Mnd|Mind|Chr|Cha|Charisma)/gi;
+	for (const match of adjText.matchAll(adjRegex)) {
+		const delta = Number.parseInt(match[1].replace(/\s+/g, ''), 10);
+		const attrKey = normalizeAttributeKey(match[2]);
+		if (attrKey && Number.isFinite(delta)) {
+			fixed_adjustments[attrKey] = delta;
+		}
+	}
+	const hasFixed = Object.values(fixed_adjustments).some((v) => v !== 0);
+	if (
+		!hasFixed &&
+		(adjText.toLowerCase().includes('any') || adjText.toLowerCase().includes('one attribute'))
+	) {
+		const numMatch = adjText.match(/[-+]?\d+/);
+		flexible_adjustment = numMatch ? Number.parseInt(numMatch[0], 10) : 2;
+	}
+
+	const attribute_caps = { ...defaultCaps };
+	const capsText = String(meta.attribute_caps ?? '').trim();
+	const capRegex =
+		/(Str|Strength|Vit|Vitality|Agi|Agility|Int|Intelligence|Mnd|Mind|Chr|Cha|Charisma)\s*(\d+)/gi;
+	for (const match of capsText.matchAll(capRegex)) {
+		const attrKey = normalizeAttributeKey(match[1]);
+		const capVal = Number.parseInt(match[2], 10);
+		if (attrKey && Number.isFinite(capVal)) {
+			attribute_caps[attrKey] = capVal;
+		}
+	}
+
+	let size: 'Small' | 'Medium' =
+		String(meta.size ?? '')
+			.trim()
+			.toLowerCase() === 'small'
+			? 'Small'
+			: 'Medium';
+	for (const trait of traits) {
+		const tName = trait.name.trim().toLowerCase();
+		if (tName.includes('small size')) size = 'Small';
+		else if (tName.includes('medium size')) size = 'Medium';
+	}
+
+	const speedText = String(meta.speed ?? meta.movement ?? '').trim();
+	const speedMatch = speedText.match(/(\d+)\s*square/i);
+	const base_speed = speedMatch ? Number.parseInt(speedMatch[1], 10) : size === 'Small' ? 4 : 6;
+
+	const defence_bonuses: Record<DefenceKey, number> = { ref: 0, fort: 0, will: 0 };
+	let has_elven_heritage = false;
+	let bonus_trained_skills = 0;
+	let bonus_character_technicks = 0;
+	const racial_class_skills: string[] = [];
+	const skill_bonuses: Record<string, number> = {};
+	const known_languages: string[] = [];
+	let special_senses = String(meta.vision ?? 'None').trim();
+
+	for (const trait of traits) {
+		const tKey = trait.name.trim().toLowerCase();
+		const tDesc = trait.description.trim();
+		const tDescLower = tDesc.toLowerCase();
+
+		if (tKey === 'small size') {
+			defence_bonuses.ref += 1;
+			skill_bonuses['Stealth'] = (skill_bonuses['Stealth'] ?? 0) + 5;
+		} else if (tKey === 'hardy') {
+			defence_bonuses.ref += 1;
+			defence_bonuses.fort += 1;
+			defence_bonuses.will += 1;
+		} else if (tKey === 'great fortitude') {
+			defence_bonuses.fort += 2;
+		} else if (tKey === 'iron will') {
+			defence_bonuses.will += 2;
+		} else if (tKey === 'lightning reflexes') {
+			defence_bonuses.ref += 2;
+		} else if (tKey === 'thick hide') {
+			defence_bonuses.fort += 1;
+			defence_bonuses.ref += 1;
+		} else if (tKey === 'elven heritage') {
+			has_elven_heritage = true;
+		} else if (tKey === 'skilled') {
+			bonus_trained_skills += 1;
+		} else if (tKey === 'versatile') {
+			if (tDescLower.includes('technick')) bonus_character_technicks += 1;
+			else if (tDescLower.includes('skill')) bonus_trained_skills += 1;
+			else bonus_character_technicks += 1;
+		} else if (tKey === 'special senses' && tDesc) {
+			special_senses = tDesc;
+		} else if (tKey === 'known languages' || tKey === 'known language' || tKey === 'languages') {
+			const cleaned = tDesc.replace(/\.$/, '');
+			for (const p of cleaned.split(/,|\band\b/i)) {
+				const lang = p.trim();
+				if (lang && !known_languages.includes(lang)) {
+					known_languages.push(lang);
+				}
+			}
+		}
+
+		if (
+			tDescLower.includes('deception as a class skill') &&
+			!racial_class_skills.includes('Deception')
+		) {
+			racial_class_skills.push('Deception');
+		}
+		if (
+			tDescLower.includes('survival as a class skill') &&
+			!racial_class_skills.includes('Survival')
+		) {
+			racial_class_skills.push('Survival');
+		}
+		if (tDescLower.includes('pilot as a class skill') && !racial_class_skills.includes('Pilot')) {
+			racial_class_skills.push('Pilot');
+		}
+		if (
+			tDescLower.includes('stealth as a class skill') &&
+			!racial_class_skills.includes('Stealth')
+		) {
+			racial_class_skills.push('Stealth');
+		}
+		if (
+			tDescLower.includes('acrobatics as a class skill') &&
+			!racial_class_skills.includes('Acrobatics')
+		) {
+			racial_class_skills.push('Acrobatics');
+		}
+	}
+
+	if (known_languages.length === 0 && meta.languages) {
+		for (const p of meta.languages.replace(/\.$/, '').split(/,|\band\b/i)) {
+			const lang = p.trim();
+			if (lang && !known_languages.includes(lang)) known_languages.push(lang);
+		}
+	}
+	if (known_languages.length === 0) {
+		known_languages.push('Common');
+	}
+
+	return {
+		name: race.name,
+		fixed_adjustments,
+		flexible_adjustment,
+		attribute_caps,
+		size,
+		base_speed,
+		defence_bonuses,
+		has_elven_heritage,
+		bonus_trained_skills,
+		bonus_character_technicks,
+		racial_class_skills,
+		skill_bonuses,
+		known_languages,
+		special_senses,
+		traits
+	};
+}
+
+function parseBaseAndPerLevelStat(
+	text: string,
+	defaultBase: number,
+	defaultPerLevel: number
+): [number, number] {
+	if (!text) return [defaultBase, defaultPerLevel];
+	const plusMatches = [...text.matchAll(/(\d+)\s*\+/g)].map((m) => Number.parseInt(m[1], 10));
+	if (plusMatches.length >= 2) {
+		return [plusMatches[0], plusMatches[1]];
+	}
+	if (plusMatches.length === 1) {
+		const b = plusMatches[0];
+		if (b >= 30) return [b, 6];
+		if (b >= 24) return [b, 5];
+		if (b >= 18) return [b, 4];
+		if (b >= 12) return [b, 3];
+		if (b >= 6) return [b, 2];
+		return [b, defaultPerLevel];
+	}
+	return [defaultBase, defaultPerLevel];
+}
+
+export function expandClassSkillNames(rawSkills: string[]): string[] {
+	const expanded: string[] = [];
+	for (const raw of rawSkills) {
+		const sName = raw.trim();
+		if (!sName) continue;
+		const low = sName.toLowerCase();
+		if (low.startsWith('lore')) {
+			for (const sub of LORE_SUBSKILLS) {
+				if (!expanded.includes(sub)) expanded.push(sub);
+			}
+			if (!expanded.includes('Lore')) expanded.push('Lore');
+		} else if (low.startsWith('perform')) {
+			for (const sub of PERFORM_SUBSKILLS) {
+				if (!expanded.includes(sub)) expanded.push(sub);
+			}
+			if (!expanded.includes('Perform')) expanded.push('Perform');
+		} else if (!expanded.includes(sName)) {
+			expanded.push(sName);
+		}
+	}
+	return expanded;
+}
+
+export function parseClassRules(cls: ClassOption | null | undefined): ClassRules {
+	if (!cls) {
+		return {
+			name: null,
+			base_hp: 24,
+			hp_per_level: 5,
+			base_mp: 6,
+			mp_per_level: 2,
+			defence_bonuses: { ref: 0, fort: 0, will: 0 },
+			init_die: 8,
+			starting_gold: 750,
+			base_trained_skills: 4,
+			class_skills: [],
+			starting_technicks: [],
+			bonus_technicks: [],
+			talent_trees: [],
+			progression: []
+		};
+	}
+
+	if (cls.rules) {
+		return cls.rules;
+	}
+
+	const [base_hp, hp_per_level] = parseBaseAndPerLevelStat(cls.hit_points ?? '', 24, 5);
+	const [base_mp, mp_per_level] = parseBaseAndPerLevelStat(cls.mana_points ?? '', 6, 2);
+
+	const defence_bonuses: Record<DefenceKey, number> = { ref: 0, fort: 0, will: 0 };
+	const defText = cls.defence_bonuses ?? '';
+	for (const match of defText.matchAll(
+		/\+(\d+)\s*(?:bonus\s+to\s+(?:their\s+)?)?(Ref|Reflex|Fort|Fortitude|Will)/gi
+	)) {
+		const val = Number.parseInt(match[1], 10);
+		const kind = match[2].toLowerCase();
+		if (kind.startsWith('ref')) defence_bonuses.ref = val;
+		else if (kind.startsWith('fort')) defence_bonuses.fort = val;
+		else if (kind.startsWith('will')) defence_bonuses.will = val;
+	}
+
+	if (defence_bonuses.ref === 0 && defence_bonuses.fort === 0 && defence_bonuses.will === 0) {
+		const cKey = cls.name.trim().toLowerCase();
+		if (cKey === 'bard') Object.assign(defence_bonuses, { ref: 2, fort: 0, will: 1 });
+		else if (cKey === 'ranger') Object.assign(defence_bonuses, { ref: 1, fort: 2, will: 0 });
+		else if (cKey === 'rogue') Object.assign(defence_bonuses, { ref: 2, fort: 1, will: 0 });
+		else if (cKey === 'warrior') Object.assign(defence_bonuses, { ref: 0, fort: 2, will: 1 });
+		else if (cKey === 'initiate') Object.assign(defence_bonuses, { ref: 0, fort: 1, will: 2 });
+		else if (cKey === 'mage') Object.assign(defence_bonuses, { ref: 1, fort: 0, will: 2 });
+	}
+
+	const dieMatch = (cls.initiative ?? '').match(/d\s*(\d+)/i);
+	const init_die = dieMatch ? Number.parseInt(dieMatch[1], 10) : 8;
+
+	const goldMatch = (cls.starting_gold ?? '').match(/([\d,]+)\s*gold/i);
+	let starting_gold = 750;
+	if (goldMatch) {
+		starting_gold = Number.parseInt(goldMatch[1].replace(/,/g, ''), 10);
+	} else {
+		const cKey = cls.name.trim().toLowerCase();
+		if (cKey === 'warrior') starting_gold = 1000;
+		else if (cKey === 'initiate' || cKey === 'mage') starting_gold = 500;
+	}
+
+	const trainedMatch = (cls.class_skills?.trained ?? '').match(/(\d+)/);
+	let base_trained_skills = 6;
+	if (trainedMatch) {
+		base_trained_skills = Number.parseInt(trainedMatch[1], 10);
+	} else {
+		const cKey = cls.name.trim().toLowerCase();
+		if (cKey === 'rogue') base_trained_skills = 8;
+		else if (cKey === 'initiate' || cKey === 'mage') base_trained_skills = 4;
+	}
+
+	const class_skills = expandClassSkillNames(cls.class_skills?.skills ?? []);
+	const starting_technicks = (cls.starting_technicks ?? []).map((t) =>
+		t.replace(/\*+$/, '').trim()
+	);
+	const bonus_technicks = (cls.bonus_technicks ?? []).map((t) => t.replace(/\*+$/, '').trim());
+
+	return {
+		name: cls.name,
+		base_hp,
+		hp_per_level,
+		base_mp,
+		mp_per_level,
+		defence_bonuses,
+		init_die,
+		starting_gold,
+		base_trained_skills,
+		class_skills,
+		starting_technicks,
+		bonus_technicks,
+		talent_trees: cls.talent_trees ?? [],
+		progression: cls.progression ?? []
+	};
+}
+
+export function calculateHeroPoints(level: number, hasHeroic = false): number {
+	const clamped = Math.max(1, Math.trunc(level || 1));
+	const base = Math.min(4, 1 + Math.floor((clamped - 1) / 5));
+	return base + (hasHeroic ? 1 : 0);
+}
+
+export function stepDownInitDie(baseDie: number, steps: number): number {
+	const ordered = [12, 10, 8, 6, 4, 3];
+	let closestIdx = 0;
+	let minDiff = Infinity;
+	for (let i = 0; i < ordered.length; i++) {
+		const diff = Math.abs(ordered[i] - (baseDie || 8));
+		if (diff < minDiff) {
+			minDiff = diff;
+			closestIdx = i;
+		}
+	}
+	const nextIdx = Math.min(ordered.length - 1, closestIdx + Math.max(0, Math.trunc(steps)));
+	return ordered[nextIdx];
+}
+
+export function evaluatePrerequisites(
+	prerequisites: string[] | undefined,
+	context: {
+		level: number;
+		finalAttributes: Record<AttributeKey, number>;
+		trainedSkills: string[];
+		activeTechnicks: string[];
+		selectedTalents: string[];
+	}
+): { met: boolean; items: { text: string; met: boolean }[] } {
+	if (!prerequisites || prerequisites.length === 0) {
+		return { met: true, items: [] };
+	}
+
+	const trainedLower = new Set(context.trainedSkills.map((s) => s.trim().toLowerCase()));
+	const hasAnyPerform = [...trainedLower].some((s) => s.startsWith('perform'));
+	const hasAnyLore = [...trainedLower].some((s) => s.startsWith('lore'));
+	const techLower = new Set(
+		context.activeTechnicks.map((t) => t.replace(/\*+$/, '').trim().toLowerCase())
+	);
+	const talentLower = new Set(context.selectedTalents.map((t) => t.trim().toLowerCase()));
+
+	if (talentLower.has('lay on hands')) trainedLower.add('medicine');
+	if (talentLower.has('legerdemain')) trainedLower.add('deception');
+
+	const items: { text: string; met: boolean }[] = [];
+	let allMet = true;
+
+	for (const rawReq of prerequisites) {
+		const req = rawReq.trim();
+		if (!req) continue;
+		const reqLow = req.toLowerCase();
+		let met: boolean;
+
+		const lvlMatch = reqLow.match(/^character\s+level\s+(\d+)$/);
+		if (lvlMatch) {
+			met = context.level >= Number.parseInt(lvlMatch[1], 10);
+		} else {
+			const attrMatch = reqLow.match(
+				/^(str|strength|vit|vitality|agi|agility|int|intelligence|mnd|mind|chr|cha|charisma)\s+(\d+)$/
+			);
+			if (attrMatch) {
+				const attrKey = normalizeAttributeKey(attrMatch[1]);
+				const needed = Number.parseInt(attrMatch[2], 10);
+				met = attrKey ? (context.finalAttributes[attrKey] ?? 10) >= needed : false;
+			} else if (reqLow.startsWith('trained in ')) {
+				const target = reqLow.replace(/^trained in\s+/, '').trim();
+				if (target.includes('performance') || target.includes('perform')) {
+					met = hasAnyPerform;
+				} else if (target.includes('lore')) {
+					met = hasAnyLore;
+				} else {
+					met = trainedLower.has(target);
+				}
+			} else if (reqLow === 'toughness') {
+				met = techLower.has('toughness') || techLower.has('hp up') || techLower.has('threshold up');
+			} else {
+				met = techLower.has(reqLow) || talentLower.has(reqLow);
+			}
+		}
+
+		if (!met) allMet = false;
+		items.push({ text: req, met });
+	}
+
+	return { met: allMet, items };
+}
+
+export function parseBulkValue(rawBulk: string | number | null | undefined): number {
+	if (rawBulk == null) return 0;
+	if (typeof rawBulk === 'number') return Math.max(0, rawBulk);
+	const text = String(rawBulk).trim().toLowerCase();
+	if (!text || text === '-') return 0;
+	if (text.includes('1/10') || text.includes('light')) return 0.1;
+	const fracMatch = text.match(/(\d+)\s*\/\s*(\d+)/);
+	if (fracMatch) {
+		const num = Number.parseFloat(fracMatch[1]);
+		const den = Number.parseFloat(fracMatch[2]);
+		return den > 0 ? num / den : 0;
+	}
+	const numMatch = text.match(/(\d+(?:\.\d+)?)/);
+	return numMatch ? Number.parseFloat(numMatch[1]) : 0;
+}
+
+export function parseCostValue(rawCost: string | number | null | undefined): number {
+	if (rawCost == null) return 0;
+	if (typeof rawCost === 'number') return Math.max(0, Math.trunc(rawCost));
+	const cleaned = String(rawCost).replace(/,/g, '').trim();
+	const match = cleaned.match(/[-+]?\d+/);
+	return match ? Math.max(0, Number.parseInt(match[0], 10)) : 0;
+}
+
+export function calculateCharacterSheet(
+	buildData: Partial<CharacterBuildData>,
+	options?: {
+		race?: RaceOption | null;
+		cls?: ClassOption | null;
+		skillsCatalog?: SkillOption[];
+	}
+): ComputedCharacterSheet {
+	const level = Math.min(
+		MAX_BUILDER_LEVEL,
+		Math.max(MIN_CHARACTER_LEVEL, Math.trunc(buildData.level ?? 1))
+	);
+	const raceRules = parseRaceRules(options?.race);
+	const classRules = parseClassRules(options?.cls);
+	const skillsCatalog =
+		options?.skillsCatalog && options.skillsCatalog.length > 0
+			? options.skillsCatalog
+			: CANONICAL_SKILLS;
+
+	const method: AttributeMethod =
+		buildData.attribute_method === 'point_buy' || buildData.attribute_method === 'rolling'
+			? buildData.attribute_method
+			: 'standard_array';
+
+	const defaultStandard: Record<AttributeKey, number> = {
+		str: 16,
+		vit: 14,
+		agi: 12,
+		int: 10,
+		mnd: 10,
+		chr: 8
+	};
+	const baseScores: Record<AttributeKey, number> = {
+		str: Math.max(1, Math.trunc(buildData.base_attributes?.str ?? defaultStandard.str)),
+		vit: Math.max(1, Math.trunc(buildData.base_attributes?.vit ?? defaultStandard.vit)),
+		agi: Math.max(1, Math.trunc(buildData.base_attributes?.agi ?? defaultStandard.agi)),
+		int: Math.max(1, Math.trunc(buildData.base_attributes?.int ?? defaultStandard.int)),
+		mnd: Math.max(1, Math.trunc(buildData.base_attributes?.mnd ?? defaultStandard.mnd)),
+		chr: Math.max(1, Math.trunc(buildData.base_attributes?.chr ?? defaultStandard.chr))
+	};
+
+	const flexChoice: AttributeKey =
+		normalizeAttributeKey(buildData.racial_attribute_choice) ?? 'str';
+	const racialAdjustments: Record<AttributeKey, number> = {
+		str: 0,
+		vit: 0,
+		agi: 0,
+		int: 0,
+		mnd: 0,
+		chr: 0
+	};
+	for (const k of ATTRIBUTES) {
+		let adj = raceRules.fixed_adjustments[k] ?? 0;
+		if (raceRules.flexible_adjustment && k === flexChoice) {
+			adj += raceRules.flexible_adjustment;
+		}
+		racialAdjustments[k] = adj;
+	}
+
+	const reachedMilestones = ATTRIBUTE_INCREASE_LEVELS.filter((m) => level >= m);
+	const levelIncTotals: Record<AttributeKey, number> = {
+		str: 0,
+		vit: 0,
+		agi: 0,
+		int: 0,
+		mnd: 0,
+		chr: 0
+	};
+	const milestoneSelections: Record<string, AttributeKey[]> = {};
+	const warnings: string[] = [];
+
+	const rawIncreases = buildData.level_attribute_increases ?? {};
+	for (const m of reachedMilestones) {
+		const mKey = String(m);
+		const picks = rawIncreases[mKey] ?? [];
+		const cleanPicks: AttributeKey[] = [];
+		for (const p of picks) {
+			const norm = normalizeAttributeKey(p);
+			if (norm && !cleanPicks.includes(norm) && cleanPicks.length < 2) {
+				cleanPicks.push(norm);
+			}
+		}
+		milestoneSelections[mKey] = cleanPicks;
+		for (const attr of cleanPicks) {
+			levelIncTotals[attr] += 1;
+		}
+	}
+
+	const finalAttributes = {} as Record<AttributeKey, number>;
+	const attributeModifiers = {} as Record<AttributeKey, number>;
+	const attributesDetail = {} as Record<AttributeKey, AttributeDetail>;
+
+	for (const k of ATTRIBUTES) {
+		const cap = raceRules.attribute_caps[k] ?? DEFAULT_ATTRIBUTE_CAP;
+		const unclamped = baseScores[k] + racialAdjustments[k] + levelIncTotals[k];
+		const exceedsCap = unclamped > cap;
+		if (exceedsCap) {
+			warnings.push(`${ATTRIBUTE_NAMES[k]} score (${unclamped}) exceeds racial cap (${cap}).`);
+		}
+		const finalScore = Math.min(cap, Math.max(1, unclamped));
+		const mod = calculateAttributeModifier(finalScore);
+		finalAttributes[k] = finalScore;
+		attributeModifiers[k] = mod;
+		attributesDetail[k] = {
+			base: baseScores[k],
+			racial: racialAdjustments[k],
+			level_increase: levelIncTotals[k],
+			unclamped,
+			final: finalScore,
+			modifier: mod,
+			cap,
+			exceeds_cap: exceedsCap
+		};
+	}
+
+	const pointBuyInfo = calculatePointBuyCost(baseScores);
+	const standardArrayValid = validateStandardArray(baseScores);
+	if (method === 'point_buy' && !pointBuyInfo.is_valid) {
+		warnings.push(`Point Buy allocation spent ${pointBuyInfo.spent} / ${POINT_BUY_BUDGET} points.`);
+	} else if (method === 'standard_array' && !standardArrayValid) {
+		warnings.push('Base attributes do not match the Standard Array (16, 14, 12, 10, 10, 8).');
+	}
+
+	const expectedIncreases = reachedMilestones.length * 2;
+	const usedIncreases = Object.values(levelIncTotals).reduce((a, b) => a + b, 0);
+	if (usedIncreases < expectedIncreases) {
+		warnings.push(
+			`You have ${expectedIncreases - usedIncreases} unallocated level-up attribute increase(s).`
+		);
+	}
+
+	const startingTechnicks = [...classRules.starting_technicks];
+	const characterTechnicks = (buildData.character_technicks ?? []).map((t) =>
+		t.replace(/\*+$/, '').trim()
+	);
+	const classBonusTechnicks = (buildData.class_bonus_technicks ?? []).map((t) =>
+		t.replace(/\*+$/, '').trim()
+	);
+	const allTechnicks = [...startingTechnicks, ...characterTechnicks, ...classBonusTechnicks];
+	const allTechCounts: Record<string, number> = {};
+	for (const t of allTechnicks) {
+		const k = t.toLowerCase();
+		allTechCounts[k] = (allTechCounts[k] ?? 0) + 1;
+	}
+
+	const characterTechnickSlots = Math.floor((level + 1) / 2) + raceRules.bonus_character_technicks;
+	const classBonusTechnickSlots = Math.floor(level / 2);
+
+	const selectedTalents = (buildData.talents ?? []).map((t) => t.trim()).filter(Boolean);
+	const selectedTalentsLower = new Set(selectedTalents.map((t) => t.toLowerCase()));
+	const talentSlots = Math.floor((level + 1) / 2);
+
+	// Equipment & Armour
+	const inventoryItems: CharacterEquipmentItem[] = (buildData.equipment ?? []).map((item) => ({
+		...item,
+		name: item.name.trim(),
+		category: (item.category || 'General Equipment').trim(),
+		quantity: Math.max(1, Math.trunc(item.quantity || 1)),
+		cost_value: parseCostValue(item.cost ?? item.cost_value),
+		bulk_value: Math.round(parseBulkValue(item.bulk ?? item.bulk_value) * 100) / 100,
+		equipped: Boolean(item.equipped)
+	}));
+
+	let equippedArmour: CharacterEquipmentItem | null = null;
+	let equippedShield: CharacterEquipmentItem | null = null;
+	const equippedWeapons: CharacterEquipmentItem[] = [];
+
+	for (const item of inventoryItems) {
+		if (!item.equipped) continue;
+		const catLow = item.category.toLowerCase();
+		if (catLow.includes('armour') && !equippedArmour) {
+			equippedArmour = item;
+		} else if (catLow.includes('shield') && !equippedShield) {
+			equippedShield = item;
+		} else if (
+			['axes', 'bludgeons', 'knives', 'polearms', 'swords', 'bows', 'crossbows', 'staves'].includes(
+				catLow
+			)
+		) {
+			equippedWeapons.push(item);
+		}
+	}
+
+	let armourRefBonus = 0;
+	let armourDr = 0;
+	let armourMaxAgi: number | null = null;
+	let effectiveAcp = 0;
+
+	if (equippedArmour) {
+		const catLow = equippedArmour.category.toLowerCase();
+		armourRefBonus = parseCostValue(equippedArmour.reflex_bonus);
+		armourDr = parseCostValue(equippedArmour.damage_reduction);
+
+		const rawMaxAgi = equippedArmour.max_agility_bonus;
+		if (rawMaxAgi != null && String(rawMaxAgi).trim() !== '' && String(rawMaxAgi).trim() !== '-') {
+			const m = String(rawMaxAgi).match(/[-+]?\d+/);
+			if (m) armourMaxAgi = Number.parseInt(m[0], 10);
+		}
+
+		let parsedAcp = 0;
+		if (equippedArmour.armour_check_penalty != null) {
+			const m = String(equippedArmour.armour_check_penalty).match(/[-+]?\d+/);
+			if (m) parsedAcp = Math.abs(Number.parseInt(m[0], 10));
+		}
+
+		let proficient = true;
+		if (catLow.includes('light')) {
+			proficient = (allTechCounts['armour proficiency (light)'] ?? 0) > 0;
+		} else if (catLow.includes('heavy')) {
+			proficient = (allTechCounts['armour proficiency (heavy)'] ?? 0) > 0;
+		} else if (catLow.includes('mystic')) {
+			proficient = (allTechCounts['armour proficiency (mystic)'] ?? 0) > 0;
+		}
+
+		if (selectedTalentsLower.has('armour training') && proficient && armourMaxAgi != null) {
+			const hasSlowAndSteady = raceRules.traits.some(
+				(t) => t.name.trim().toLowerCase() === 'slow and steady'
+			);
+			if (catLow.includes('light') || (catLow.includes('heavy') && hasSlowAndSteady)) {
+				armourMaxAgi += 1;
+			}
+		}
+
+		if (
+			selectedTalentsLower.has('advanced armour training') &&
+			proficient &&
+			(catLow.includes('light') || catLow.includes('heavy'))
+		) {
+			armourRefBonus += 1;
+			armourDr += 2;
+		}
+
+		if (!proficient) {
+			effectiveAcp = parsedAcp;
+		}
+	}
+
+	const vitMod = attributeModifiers.vit;
+	const agiMod = attributeModifiers.agi;
+	const mndMod = attributeModifiers.mnd;
+	const intMod = attributeModifiers.int;
+	const strMod = attributeModifiers.str;
+
+	const hpUpCount = allTechCounts['hp up'] ?? 0;
+	const mpUpCount = allTechCounts['mp up'] ?? 0;
+	const defenceUpCount = allTechCounts['defence up'] ?? 0;
+	const thresholdUpCount = allTechCounts['threshold up'] ?? 0;
+	const improvedInitCount = allTechCounts['improved initiative'] ?? 0;
+	const heroicCount = allTechCounts['heroic'] ?? 0;
+	const extraSecondWindCount = allTechCounts['extra second wind'] ?? 0;
+
+	const misc = buildData.misc_modifiers ?? {
+		hp: 0,
+		mp: 0,
+		ref: 0,
+		fort: 0,
+		will: 0,
+		break_threshold: 0
+	};
+
+	const lv1Hp = Math.max(1, classRules.base_hp + vitMod);
+	const perLevelHp = Math.max(1, classRules.hp_per_level + vitMod);
+	const technickHpBonus = hpUpCount * (5 + level);
+	const computedMaxHp = lv1Hp + (level - 1) * perLevelHp + technickHpBonus + (misc.hp || 0);
+	const maxHp =
+		buildData.is_quick_create && buildData.custom_max_hp != null
+			? Math.max(1, Math.trunc(buildData.custom_max_hp))
+			: computedMaxHp;
+
+	const lv1Mp = Math.max(0, classRules.base_mp + mndMod);
+	const perLevelMp = Math.max(0, classRules.mp_per_level + mndMod);
+	const technickMpBonus = mpUpCount * (5 + level);
+	const computedMaxMp = Math.max(
+		0,
+		lv1Mp + (level - 1) * perLevelMp + technickMpBonus + (misc.mp || 0)
+	);
+	const maxMp =
+		buildData.is_quick_create && buildData.custom_max_mp != null
+			? Math.max(0, Math.trunc(buildData.custom_max_mp))
+			: computedMaxMp;
+
+	const elvenHeritageChoice: DefenceKey =
+		buildData.elven_heritage_defence === 'ref' || buildData.elven_heritage_defence === 'fort'
+			? buildData.elven_heritage_defence
+			: 'will';
+
+	const raceRef =
+		raceRules.defence_bonuses.ref +
+		(raceRules.has_elven_heritage && elvenHeritageChoice === 'ref' ? 2 : 0);
+	const raceFort =
+		raceRules.defence_bonuses.fort +
+		(raceRules.has_elven_heritage && elvenHeritageChoice === 'fort' ? 2 : 0);
+	const raceWill =
+		raceRules.defence_bonuses.will +
+		(raceRules.has_elven_heritage && elvenHeritageChoice === 'will' ? 2 : 0);
+
+	const classRef = classRules.defence_bonuses.ref;
+	const classFort = classRules.defence_bonuses.fort;
+	const classWill = classRules.defence_bonuses.will;
+
+	let brawlerRef = 0;
+	if (equippedWeapons.length === 0 && !equippedShield) {
+		if ((allTechCounts['brawler iii'] ?? 0) > 0) brawlerRef = 3;
+		else if ((allTechCounts['brawler ii'] ?? 0) > 0) brawlerRef = 2;
+		else if ((allTechCounts['brawler i'] ?? 0) > 0) brawlerRef = 1;
+	}
+
+	const effectiveAgiForRef = armourMaxAgi != null ? Math.min(agiMod, armourMaxAgi) : agiMod;
+
+	const reflexDefence =
+		10 +
+		level +
+		effectiveAgiForRef +
+		classRef +
+		raceRef +
+		armourRefBonus +
+		defenceUpCount +
+		brawlerRef +
+		(misc.ref || 0);
+	const fortitudeDefence =
+		10 + level + vitMod + classFort + raceFort + defenceUpCount + (misc.fort || 0);
+	const willDefence =
+		10 + level + mndMod + classWill + raceWill + defenceUpCount + (misc.will || 0);
+
+	const breakThreshold = fortitudeDefence + thresholdUpCount * 5 + (misc.break_threshold || 0);
+
+	const initDieSides = stepDownInitDie(classRules.init_die, improvedInitCount);
+	const initDie =
+		buildData.is_quick_create && buildData.custom_init_bonus?.trim()
+			? buildData.custom_init_bonus.trim()
+			: `d${initDieSides}`;
+	const heroPointsMax = calculateHeroPoints(level, heroicCount > 0);
+
+	const hasOrcResilient = raceRules.traits.some((t) => t.name.trim().toLowerCase() === 'resilient');
+	const secondWindHeal =
+		Math.max(1, Math.floor(maxHp / 4)) + (hasOrcResilient ? 5 + Math.floor(level / 2) : 0);
+	const secondWindUses = 1 + extraSecondWindCount;
+
+	// Skills
+	const skillTrainingCount = allTechCounts['skill training'] ?? 0;
+	const skillFocusCount = allTechCounts['skill focus'] ?? 0;
+
+	const trainedSkillSlots =
+		Math.max(1, classRules.base_trained_skills + intMod) +
+		raceRules.bonus_trained_skills +
+		skillTrainingCount;
+
+	const trainedSkills = (buildData.trained_skills ?? []).map((s) => s.trim()).filter(Boolean);
+	const trainedLower = new Set(trainedSkills.map((s) => s.toLowerCase()));
+	const focusedSkills = (buildData.focused_skills ?? []).map((s) => s.trim()).filter(Boolean);
+	const focusedLower = new Set(focusedSkills.map((s) => s.toLowerCase()));
+
+	const eligibleClassSkillsLower = new Set(
+		[...classRules.class_skills, ...raceRules.racial_class_skills].map((s) => s.toLowerCase())
+	);
+
+	const hasBardEducated = selectedTalentsLower.has('educated');
+	const hasAgileManoeuvres = (allTechCounts['agile manoeuvres'] ?? 0) > 0;
+	const halfLevel = Math.floor(level / 2);
+
+	const computedSkills: ComputedSkillEntry[] = skillsCatalog.map((sk) => {
+		const sName = sk.name;
+		const sLow = sName.toLowerCase();
+		let attrKey = normalizeAttributeKey(sk.attribute) ?? 'str';
+		if (sLow === 'unarmed' && hasAgileManoeuvres && agiMod > strMod) {
+			attrKey = 'agi';
+		}
+		const attrMod = attributeModifiers[attrKey];
+		const isClassSkill = eligibleClassSkillsLower.has(sLow);
+		const isTrained = trainedLower.has(sLow);
+		const isFocused = isTrained && focusedLower.has(sLow);
+		const trainedBonus = isTrained ? 5 : 0;
+		const focusBonus = isFocused ? 5 : 0;
+		const racialBonus = raceRules.skill_bonuses[sName] ?? 0;
+
+		let talentBonus = 0;
+		let canUse = !sk.trained_only || isTrained;
+		if (sLow.startsWith('lore') && hasBardEducated) {
+			canUse = true;
+			if (!isTrained) talentBonus = 5;
+			else if (!isFocused) talentBonus = 2;
+		}
+
+		const acpPenalty = sk.armour_check_penalty ? effectiveAcp : 0;
+		const totalMod =
+			halfLevel + attrMod + trainedBonus + focusBonus + racialBonus + talentBonus - acpPenalty;
+
+		if (isTrained && !isClassSkill && eligibleClassSkillsLower.size > 0) {
+			warnings.push(`Skill '${sName}' is trained but is not on your class skill list.`);
+		}
+
+		return {
+			name: sName,
+			attribute: ATTRIBUTE_ABBR[attrKey],
+			class_skill: isClassSkill,
+			trained: isTrained,
+			focused: isFocused,
+			trained_only: sk.trained_only,
+			can_use: canUse,
+			armour_check_penalty: sk.armour_check_penalty,
+			acp_applied: acpPenalty ? -acpPenalty : 0,
+			modifier: totalMod,
+			breakdown: {
+				half_level: halfLevel,
+				attribute_mod: attrMod,
+				trained_bonus: trainedBonus,
+				focus_bonus: focusBonus,
+				racial_bonus: racialBonus,
+				talent_bonus: talentBonus,
+				acp_penalty: acpPenalty ? -acpPenalty : 0
+			},
+			description: sk.description
+		};
+	});
+
+	if (trainedSkills.length > trainedSkillSlots) {
+		warnings.push(
+			`Selected ${trainedSkills.length} trained skills, exceeding limit of ${trainedSkillSlots}.`
+		);
+	}
+	if (focusedSkills.length > skillFocusCount) {
+		warnings.push(
+			`Selected ${focusedSkills.length} Skill Focus skill(s), but Skill Focus technick is taken ${skillFocusCount} time(s).`
+		);
+	}
+	if (characterTechnicks.length > characterTechnickSlots) {
+		warnings.push(
+			`Selected ${characterTechnicks.length} character technick(s), exceeding limit of ${characterTechnickSlots}.`
+		);
+	}
+	if (classBonusTechnicks.length > classBonusTechnickSlots) {
+		warnings.push(
+			`Selected ${classBonusTechnicks.length} class bonus technick(s), exceeding limit of ${classBonusTechnickSlots}.`
+		);
+	}
+	if (selectedTalents.length > talentSlots) {
+		warnings.push(
+			`Selected ${selectedTalents.length} talent(s), exceeding limit of ${talentSlots}.`
+		);
+	}
+
+	const arcaneStudyCount = allTechCounts['arcane study'] ?? 0;
+	const bardicStudyCount = allTechCounts['bardic study'] ?? 0;
+	const maxSpellsKnown = arcaneStudyCount * Math.max(1, 1 + intMod);
+	const maxPerformancesKnown = bardicStudyCount * Math.max(1, 1 + intMod);
+
+	const startingGold =
+		buildData.starting_gold_override != null
+			? Math.max(0, Math.trunc(buildData.starting_gold_override))
+			: classRules.starting_gold;
+	const goldSpent = inventoryItems.reduce((acc, item) => acc + item.cost_value * item.quantity, 0);
+	const goldRemaining = startingGold - goldSpent;
+	if (level === 1 && goldRemaining < 0) {
+		warnings.push(`Equipment cost (${goldSpent} gp) exceeds starting gold (${startingGold} gp).`);
+	}
+	if (level === 1 && !buildData.allow_uncommon_gear) {
+		const nonCommon = inventoryItems
+			.filter((i) => i.availability && i.availability.trim().toLowerCase() !== 'common')
+			.map((i) => i.name);
+		if (nonCommon.length > 0) {
+			warnings.push(`Level 1 characters are restricted to Common gear (${nonCommon.join(', ')}).`);
+		}
+	}
+
+	const bulkTotal =
+		Math.round(
+			inventoryItems.reduce((acc, item) => acc + item.bulk_value * item.quantity, 0) * 100
+		) / 100;
+	const bulkLimit = Math.max(1, 5 + strMod);
+
+	const linguistCount = allTechCounts['linguist'] ?? 0;
+	const bonusLanguageSlots = Math.max(0, intMod) + linguistCount * Math.max(1, 1 + intMod);
+	const allLanguages = [...raceRules.known_languages];
+	for (const lang of buildData.bonus_languages ?? []) {
+		const clean = lang.trim();
+		if (clean && !allLanguages.includes(clean)) {
+			allLanguages.push(clean);
+		}
+	}
+
+	const rawBio: Partial<CharacterBioData> = buildData.bio ?? {};
+	const bio: CharacterBioData = {
+		ethos: (rawBio.ethos ?? '').trim(),
+		gender: (rawBio.gender ?? '').trim(),
+		age: (rawBio.age ?? '').trim(),
+		height: (rawBio.height ?? '').trim(),
+		weight: (rawBio.weight ?? '').trim(),
+		eye_colour: (rawBio.eye_colour ?? '').trim(),
+		skin_colour: (rawBio.skin_colour ?? '').trim(),
+		hair_colour: (rawBio.hair_colour ?? '').trim(),
+		deity: (rawBio.deity ?? '').trim(),
+		background: (rawBio.background ?? '').trim(),
+		notes: (rawBio.notes ?? '').trim(),
+		languages: allLanguages,
+		bonus_language_slots: bonusLanguageSlots
+	};
+
+	const rawPlay = buildData.play_state ?? {};
+	const hpCurrent =
+		rawPlay.hp_current != null
+			? Math.min(maxHp, Math.max(0, Math.trunc(rawPlay.hp_current)))
+			: maxHp;
+	const mpCurrent =
+		rawPlay.mp_current != null
+			? Math.min(maxMp, Math.max(0, Math.trunc(rawPlay.mp_current)))
+			: maxMp;
+	const breakGauge =
+		rawPlay.break_gauge != null ? Math.min(0, Math.max(-5, Math.trunc(rawPlay.break_gauge))) : 0;
+	const heroPointsCurrent =
+		rawPlay.hero_points_current != null
+			? Math.min(heroPointsMax, Math.max(0, Math.trunc(rawPlay.hero_points_current)))
+			: heroPointsMax;
+	const goldCurrent =
+		rawPlay.gold_current != null
+			? Math.max(0, Math.trunc(rawPlay.gold_current))
+			: Math.max(0, goldRemaining);
+	const secondWindUsed =
+		rawPlay.second_wind_used != null
+			? Math.min(secondWindUses, Math.max(0, Math.trunc(rawPlay.second_wind_used)))
+			: 0;
+
+	return {
+		level,
+		race_name: raceRules.name,
+		class_name: classRules.name,
+		attribute_method: method,
+		racial_attribute_choice: flexChoice,
+		elven_heritage_defence: elvenHeritageChoice,
+		attributes: finalAttributes,
+		attribute_modifiers: attributeModifiers,
+		attributes_detail: attributesDetail,
+		attribute_generation: {
+			method,
+			point_buy: pointBuyInfo,
+			standard_array_valid: standardArrayValid,
+			milestones_reached: reachedMilestones,
+			milestone_selections: milestoneSelections,
+			level_increases_allowed: expectedIncreases,
+			level_increases_used: usedIncreases
+		},
+		stats: {
+			max_hp: maxHp,
+			hp_current: hpCurrent,
+			lv1_hp: lv1Hp,
+			per_level_hp: perLevelHp,
+			technick_hp_bonus: technickHpBonus,
+			max_mp: maxMp,
+			mp_current: mpCurrent,
+			lv1_mp: lv1Mp,
+			per_level_mp: perLevelMp,
+			technick_mp_bonus: technickMpBonus,
+			defences: {
+				ref: reflexDefence,
+				fort: fortitudeDefence,
+				will: willDefence,
+				breakdown: {
+					base: 10,
+					level,
+					agi_mod: effectiveAgiForRef,
+					vit_mod: vitMod,
+					mnd_mod: mndMod,
+					class: { ref: classRef, fort: classFort, will: classWill },
+					race: { ref: raceRef, fort: raceFort, will: raceWill },
+					armour_ref: armourRefBonus,
+					technick: {
+						ref: defenceUpCount + brawlerRef,
+						fort: defenceUpCount,
+						will: defenceUpCount
+					},
+					misc: {
+						ref: misc.ref || 0,
+						fort: misc.fort || 0,
+						will: misc.will || 0
+					}
+				}
+			},
+			break_threshold: breakThreshold,
+			break_gauge: breakGauge,
+			damage_reduction: armourDr,
+			init_die: initDie,
+			init_die_sides: initDieSides,
+			speed: raceRules.base_speed,
+			size: raceRules.size,
+			special_senses: raceRules.special_senses,
+			hero_points_max: heroPointsMax,
+			hero_points_current: heroPointsCurrent,
+			second_wind_heal: secondWindHeal,
+			second_wind_uses: secondWindUses,
+			second_wind_used: secondWindUsed
+		},
+		skills: {
+			slots_total: trainedSkillSlots,
+			slots_used: trainedSkills.length,
+			slots_remaining: trainedSkillSlots - trainedSkills.length,
+			focus_slots_total: skillFocusCount,
+			focus_slots_used: focusedSkills.length,
+			trained_skills: trainedSkills,
+			focused_skills: focusedSkills,
+			list: computedSkills
+		},
+		technicks: {
+			starting: startingTechnicks,
+			character_slots_total: characterTechnickSlots,
+			character_selected: characterTechnicks,
+			class_bonus_slots_total: classBonusTechnickSlots,
+			class_bonus_selected: classBonusTechnicks,
+			all: allTechnicks
+		},
+		talents: {
+			slots_total: talentSlots,
+			selected: selectedTalents
+		},
+		spellbook: {
+			arcane_study_count: arcaneStudyCount,
+			max_spells_known: maxSpellsKnown,
+			spells: buildData.spells ?? [],
+			bardic_study_count: bardicStudyCount,
+			max_performances_known: maxPerformancesKnown,
+			performances: buildData.performances ?? []
+		},
+		equipment: {
+			starting_gold: startingGold,
+			gold_spent: goldSpent,
+			gold_remaining: goldRemaining,
+			gold_current: goldCurrent,
+			bulk_total: bulkTotal,
+			bulk_limit: bulkLimit,
+			items: inventoryItems,
+			equipped_armour: equippedArmour,
+			equipped_shield: equippedShield,
+			equipped_weapons: equippedWeapons,
+			effective_acp: effectiveAcp
+		},
+		bio,
+		play_state: {
+			hp_current: hpCurrent,
+			mp_current: mpCurrent,
+			break_gauge: breakGauge,
+			hero_points_current: heroPointsCurrent,
+			second_wind_used: secondWindUsed,
+			gold_current: goldCurrent
+		},
+		warnings
+	};
+}
+
+export function createDefaultBuildData(options?: {
+	races?: RaceOption[];
+	classes?: ClassOption[];
+}): CharacterBuildData {
+	const firstRace = options?.races?.[0] ?? null;
+	const firstClass = options?.classes?.[0] ?? null;
+	return {
+		name: '',
+		level: 1,
+		race_id: firstRace?.id ?? null,
+		race_name: firstRace?.name ?? null,
+		class_id: firstClass?.id ?? null,
+		class_name: firstClass?.name ?? null,
+		attribute_method: 'standard_array',
+		base_attributes: {
+			str: 16,
+			vit: 14,
+			agi: 12,
+			int: 10,
+			mnd: 10,
+			chr: 8
+		},
+		rolled_pairs: [
+			{ base: 10, first: 16, second: 9 },
+			{ base: 8, first: 14, second: 11 },
+			{ base: 6, first: 12, second: 13 }
+		],
+		rolled_pool: [16, 14, 13, 12, 11, 9],
+		racial_attribute_choice: 'str',
+		elven_heritage_defence: 'will',
+		level_attribute_increases: {},
+		trained_skills: [],
+		focused_skills: [],
+		character_technicks: [],
+		class_bonus_technicks: [],
+		talents: [],
+		equipment: [],
+		starting_gold_override: null,
+		allow_uncommon_gear: false,
+		spells: [],
+		performances: [],
+		bonus_languages: [],
+		bio: {
+			ethos: '',
+			gender: '',
+			age: '',
+			height: '',
+			weight: '',
+			eye_colour: '',
+			skin_colour: '',
+			hair_colour: '',
+			deity: '',
+			background: '',
+			notes: '',
+			languages: ['Common']
+		},
+		misc_modifiers: {
+			hp: 0,
+			mp: 0,
+			ref: 0,
+			fort: 0,
+			will: 0,
+			break_threshold: 0
+		}
+	};
+}
+
+const BUILDER_DATA_KEYS = [
+	'attribute_method',
+	'base_attributes',
+	'racial_attribute_choice',
+	'elven_heritage_defence',
+	'level_attribute_increases',
+	'trained_skills',
+	'focused_skills',
+	'character_technicks',
+	'class_bonus_technicks',
+	'talents',
+	'equipment',
+	'inventory',
+	'spells',
+	'performances',
+	'misc_modifiers'
+] as const;
+
+export function hasBuilderPayload(raw: Record<string, unknown> | null | undefined): boolean {
+	if (!raw) return false;
+	return BUILDER_DATA_KEYS.some((key) => key in raw);
+}
+
+export function extractBuildDataFromRecord(
+	record: CharacterFullRecord,
+	options?: {
+		races?: RaceOption[];
+		classes?: ClassOption[];
+	}
+): CharacterBuildData {
+	const defaults = createDefaultBuildData(options);
+	const raw = (record.data ?? {}) as Record<string, unknown>;
+	const isQuickCreate = !hasBuilderPayload(raw);
+
+	const rawBaseAttrs = (raw.base_attributes ?? raw.attributes ?? {}) as Record<string, number>;
+	const baseAttributes: Record<AttributeKey, number> = {
+		str: Number(rawBaseAttrs.str ?? defaults.base_attributes.str),
+		vit: Number(rawBaseAttrs.vit ?? defaults.base_attributes.vit),
+		agi: Number(rawBaseAttrs.agi ?? defaults.base_attributes.agi),
+		int: Number(rawBaseAttrs.int ?? defaults.base_attributes.int),
+		mnd: Number(rawBaseAttrs.mnd ?? defaults.base_attributes.mnd),
+		chr: Number(rawBaseAttrs.chr ?? defaults.base_attributes.chr)
+	};
+
+	const rawBio = (raw.bio ?? {}) as Partial<CharacterBioData>;
+	const rawMisc = (raw.misc_modifiers ?? {}) as Partial<CharacterBuildData['misc_modifiers']>;
+	const rawPlay = (raw.play_state ?? {}) as Partial<CharacterBuildData['play_state']>;
+
+	return {
+		...defaults,
+		name: record.name,
+		level: record.level || 1,
+		race_id: record.race_id,
+		race_name: record.race_name,
+		class_id: record.class_id,
+		class_name: record.class_name,
+		attribute_method:
+			raw.attribute_method === 'point_buy' || raw.attribute_method === 'rolling'
+				? raw.attribute_method
+				: 'standard_array',
+		base_attributes: baseAttributes,
+		rolled_pairs: Array.isArray(raw.rolled_pairs)
+			? (raw.rolled_pairs as RolledAttributePair[])
+			: defaults.rolled_pairs,
+		rolled_pool: Array.isArray(raw.rolled_pool)
+			? (raw.rolled_pool as number[])
+			: defaults.rolled_pool,
+		racial_attribute_choice: normalizeAttributeKey(raw.racial_attribute_choice as string) ?? 'str',
+		elven_heritage_defence:
+			raw.elven_heritage_defence === 'ref' || raw.elven_heritage_defence === 'fort'
+				? raw.elven_heritage_defence
+				: 'will',
+		level_attribute_increases:
+			typeof raw.level_attribute_increases === 'object' && raw.level_attribute_increases
+				? (raw.level_attribute_increases as Record<string, AttributeKey[]>)
+				: {},
+		trained_skills: Array.isArray(raw.trained_skills) ? (raw.trained_skills as string[]) : [],
+		focused_skills: Array.isArray(raw.focused_skills) ? (raw.focused_skills as string[]) : [],
+		character_technicks: Array.isArray(raw.character_technicks)
+			? (raw.character_technicks as string[])
+			: [],
+		class_bonus_technicks: Array.isArray(raw.class_bonus_technicks)
+			? (raw.class_bonus_technicks as string[])
+			: [],
+		talents: Array.isArray(raw.talents) ? (raw.talents as string[]) : [],
+		equipment: Array.isArray(raw.equipment) ? (raw.equipment as CharacterEquipmentItem[]) : [],
+		starting_gold_override:
+			typeof raw.starting_gold_override === 'number' ? raw.starting_gold_override : null,
+		allow_uncommon_gear: Boolean(raw.allow_uncommon_gear),
+		spells: Array.isArray(raw.spells) ? (raw.spells as string[]) : [],
+		performances: Array.isArray(raw.performances) ? (raw.performances as string[]) : [],
+		bonus_languages: Array.isArray(raw.bonus_languages) ? (raw.bonus_languages as string[]) : [],
+		bio: {
+			ethos: String(rawBio.ethos ?? raw.ethos ?? ''),
+			gender: String(rawBio.gender ?? raw.gender ?? ''),
+			age: String(rawBio.age ?? raw.age ?? ''),
+			height: String(rawBio.height ?? raw.height ?? ''),
+			weight: String(rawBio.weight ?? raw.weight ?? ''),
+			eye_colour: String(rawBio.eye_colour ?? raw.eye_colour ?? ''),
+			skin_colour: String(rawBio.skin_colour ?? raw.skin_colour ?? ''),
+			hair_colour: String(rawBio.hair_colour ?? raw.hair_colour ?? ''),
+			deity: String(rawBio.deity ?? raw.deity ?? ''),
+			background: String(rawBio.background ?? raw.background ?? ''),
+			notes: String(rawBio.notes ?? raw.notes ?? ''),
+			languages: Array.isArray(rawBio.languages) ? (rawBio.languages as string[]) : ['Common']
+		},
+		misc_modifiers: {
+			hp: Number(rawMisc.hp ?? 0),
+			mp: Number(rawMisc.mp ?? 0),
+			ref: Number(rawMisc.ref ?? 0),
+			fort: Number(rawMisc.fort ?? 0),
+			will: Number(rawMisc.will ?? 0),
+			break_threshold: Number(rawMisc.break_threshold ?? 0)
+		},
+		play_state: rawPlay,
+		is_quick_create: isQuickCreate,
+		custom_max_hp: record.max_hp,
+		custom_max_mp: record.max_mp,
+		custom_init_bonus: record.init_bonus
+	};
+}
+
+export function serializeBuildDataToPayload(
+	build: CharacterBuildData,
+	sheet: ComputedCharacterSheet
+) {
+	return {
+		name: build.name.trim() || 'Unnamed Adventurer',
+		level: sheet.level,
+		race_id: build.race_id,
+		class_id: build.class_id,
+		max_hp: sheet.stats.max_hp,
+		max_mp: sheet.stats.max_mp,
+		init_bonus: sheet.stats.init_die,
+		data: {
+			attribute_method: build.attribute_method,
+			base_attributes: build.base_attributes,
+			attributes: sheet.attributes,
+			rolled_pairs: build.rolled_pairs,
+			rolled_pool: build.rolled_pool,
+			racial_attribute_choice: build.racial_attribute_choice,
+			elven_heritage_defence: build.elven_heritage_defence,
+			level_attribute_increases: build.level_attribute_increases,
+			trained_skills: build.trained_skills,
+			focused_skills: build.focused_skills,
+			character_technicks: build.character_technicks,
+			class_bonus_technicks: build.class_bonus_technicks,
+			talents: build.talents,
+			equipment: sheet.equipment.items,
+			starting_gold_override: build.starting_gold_override,
+			allow_uncommon_gear: build.allow_uncommon_gear,
+			spells: build.spells,
+			performances: build.performances,
+			bonus_languages: build.bonus_languages,
+			bio: sheet.bio,
+			misc_modifiers: build.misc_modifiers,
+			play_state: sheet.play_state
+		}
+	};
+}

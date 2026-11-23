@@ -50,18 +50,36 @@
 
 ## Campaigns & Characters
 
+### Characters, Character Builder & Character Sheet Pages
+
+- **Characters Page (`/characters`)**: Hero directory with search, campaign/class filtering, quick creation, campaign assignment, and direct navigation to the Character Builder and Character Sheet.
+- **Character Builder Page (`/characters/builder`)**: Guided 10-step Last Arc character creator and editor supporting Standard Array, 35-Point Buy, and 2d6 Balanced Pair rolling, playable races, base classes, levels 1–20 progression, derived defences/Break Threshold, skills, technicks, talent trees, starting equipment/gold, spells/performances, and biographical details.
+- **Character Sheet Page (`/characters/sheet`)**: Interactive living character sheet with real-time HP/MP, Second Wind, 6-step Break Gauge track, Hero Points, Gold, equipped item toggles, weapon attack summaries, skill modifiers, talents, technicks, and spellbook.
+
+### Characters Files
+
+- `src/lastarctoolkit/web/frontend/src/routes/characters/+page.svelte`
+- `src/lastarctoolkit/web/frontend/src/routes/characters/builder/+page.svelte`
+- `src/lastarctoolkit/web/frontend/src/routes/characters/sheet/+page.svelte`
+- `src/lastarctoolkit/web/frontend/src/lib/characters/CharactersPage.svelte`
+- `src/lastarctoolkit/web/frontend/src/lib/characters/builder/CharacterBuilderPage.svelte`
+- `src/lastarctoolkit/web/frontend/src/lib/characters/sheet/CharacterSheetPage.svelte`
+- `src/lastarctoolkit/web/frontend/src/lib/characters/calculator.ts`
+- `src/lastarctoolkit/web/frontend/src/lib/characters/types.ts`
+
 ### Campaigns Page
 
-- Campaign dashboard (`/campaigns`) for creating/editing campaigns, toggling allowed source books, managing party characters, and launching campaign encounters.
+- Campaign dashboard (`/campaigns`) for creating/editing campaigns, toggling allowed source books, managing party characters (with direct links to view Character Sheets and build characters for the campaign), and launching campaign encounters.
 
 ### Campaigns Files
 
 - `src/lastarctoolkit/web/frontend/src/routes/campaigns/+page.svelte`
 - `src/lastarctoolkit/web/frontend/src/lib/campaigns/CampaignsPage.svelte`
+- `src/lastarctoolkit/web/frontend/src/lib/campaigns/detail/CampaignCharactersTab.svelte`
 - `src/lastarctoolkit/web/frontend/src/lib/campaigns/types.ts`
 - `src/lastarctoolkit/web/frontend/src/lib/auth/client.svelte.ts`
 
-### Campaigns Endpoints
+### Campaigns & Characters Endpoints
 
 - `GET /v1/api/books`
 - `GET /v1/api/campaigns`
@@ -74,7 +92,11 @@
 - `DELETE /v1/api/campaigns/{campaign_id}/characters/{character_id}`
 - `POST /v1/api/campaigns/{campaign_id}/encounters`
 - `DELETE /v1/api/campaigns/{campaign_id}/encounters/{encounter_id}`
+- `GET /v1/api/characters/options`
+- `POST /v1/api/characters/calculate`
+- `POST /v1/api/characters/roll-attributes`
 - `GET /v1/api/characters`
 - `POST /v1/api/characters`
+- `GET /v1/api/characters/{character_id}`
 - `PATCH /v1/api/characters/{character_id}`
 - `DELETE /v1/api/characters/{character_id}`

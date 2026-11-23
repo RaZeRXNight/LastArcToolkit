@@ -2,16 +2,70 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from lastarctoolkit.database.models.web_models import Character, User
-from lastarctoolkit.database.query.class_ import get_class_by_id
-from lastarctoolkit.database.query.race import get_race_by_id
+from lastarctoolkit.database.models.book_models import (
+    BaseClass,
+    Equipage,
+    Magick,
+    Performance,
+    Race,
+    Skill,
+    Technick,
+)
+from lastarctoolkit.database.models.web_models import (
+    CampaignCharacter,
+    Character,
+    User,
+)
+from lastarctoolkit.database.query.class_ import (
+    class_to_dict,
+    get_class_by_id,
+    get_class_by_name,
+)
+from lastarctoolkit.database.query.equipage import equipage_to_dict
+from lastarctoolkit.database.query.magick import magick_to_dict
+from lastarctoolkit.database.query.performance import performance_to_dict
+from lastarctoolkit.database.query.race import (
+    get_race_by_id,
+    get_race_by_name,
+    race_to_dict,
+)
+from lastarctoolkit.database.query.skill import skill_to_dict
+from lastarctoolkit.database.query.technick import technick_to_dict
+from lastarctoolkit.shared.character_logic import (
+    build_canonical_skills_catalog,
+    calculate_character_sheet,
+    parse_class_rules,
+    parse_cost_value,
+    parse_race_rules,
+)
 from lastarctoolkit.shared.encounter_logic import resolve_uuid as _resolve_uuid
+
+_BUILDER_DATA_KEYS = frozenset(
+    {
+        "attribute_method",
+        "base_attributes",
+        "racial_attribute_choice",
+        "elven_heritage_defence",
+        "level_attribute_increases",
+        "trained_skills",
+        "focused_skills",
+        "character_technicks",
+        "class_bonus_technicks",
+        "talents",
+        "equipment",
+        "inventory",
+        "spells",
+        "performances",
+        "misc_modifiers",
+    }
+)
 
 
 def _validate_race_id(session: Session, race_id: Any) -> int | None:
@@ -45,19 +99,103 @@ def get_character_by_id(
     return session.get(Character, resolved_id)
 
 
+def user_can_edit_character(
+    character: Character,
+    user_id: UUID | str | None,
+) -> bool:
+    """Return ``True`` when *user_id* owns *character*."""
+
+    if user_id is None:
+        return False
+    try:
+        resolved_user_id = _resolve_uuid(user_id)
+    except ValueError:
+        return False
+    return character.user_id == resolved_user_id
+
+
+def user_can_view_character(
+    character: Character,
+    user_id: UUID | str | None,
+) -> bool:
+    """Return ``True`` when *user_id* owns *character* or can view any campaign containing it."""
+
+    if user_can_edit_character(character, user_id):
+        return True
+    if user_id is None:
+        return False
+    try:
+        resolved_user_id = _resolve_uuid(user_id)
+    except ValueError:
+        return False
+
+    for link in character.campaign_links:
+        camp = link.campaign
+        if camp is None:
+            continue
+        if camp.public or camp.creator_id == resolved_user_id:
+            return True
+        if any(
+            cc.user_id == resolved_user_id for cc in camp.campaign_characters
+        ):
+            return True
+    return False
+
+
 def get_user_characters(
     session: Session,
     user_id: UUID | str,
+    *,
+    campaign_id: UUID | str | None = None,
 ) -> list[Character]:
-    """Return all :class:`Character` records belonging to *user_id*."""
+    """Return all :class:`Character` records belonging to *user_id* (or in *campaign_id*)."""
 
     resolved_user_id = _resolve_uuid(user_id)
+    if campaign_id is not None:
+        resolved_camp_id = _resolve_uuid(campaign_id)
+        stmt = (
+            select(Character)
+            .join(
+                CampaignCharacter,
+                CampaignCharacter.character_id == Character.id,
+            )
+            .where(CampaignCharacter.campaign_id == resolved_camp_id)
+            .order_by(Character.name.asc(), Character.created_at.asc())
+        )
+        return list(session.scalars(stmt).all())
+
     stmt = (
         select(Character)
         .where(Character.user_id == resolved_user_id)
         .order_by(Character.name.asc(), Character.created_at.asc())
     )
     return list(session.scalars(stmt).all())
+
+
+def _has_builder_payload(extra_data: dict[str, Any]) -> bool:
+    return any(k in extra_data for k in _BUILDER_DATA_KEYS)
+
+
+def _compute_sheet_for_character(
+    session: Session,
+    *,
+    level: int,
+    race_id: int | None,
+    class_id: int | None,
+    extra_data: dict[str, Any],
+) -> dict[str, Any]:
+    race_obj = get_race_by_id(session, race_id) if race_id is not None else None
+    class_obj = (
+        get_class_by_id(session, class_id) if class_id is not None else None
+    )
+    race_dict = race_to_dict(race_obj) if race_obj is not None else None
+    class_dict = class_to_dict(class_obj) if class_obj is not None else None
+
+    return calculate_character_sheet(
+        {"level": level, **extra_data},
+        race_dict=race_dict,
+        class_dict=class_dict,
+    )
 
 
 def create_character(
@@ -75,12 +213,48 @@ def create_character(
     raw_level = data.get("level", 1)
     level = max(1, int(raw_level)) if raw_level is not None else 1
 
+    raw_extra = data.get("data")
+    extra_data = dict(raw_extra) if isinstance(raw_extra, dict) else {}
+
     race_id = _validate_race_id(session, data.get("race_id"))
+    if race_id is None and extra_data.get("race_name"):
+        matched_race = get_race_by_name(session, str(extra_data["race_name"]))
+        if matched_race is not None:
+            race_id = matched_race.id
+
     class_id = _validate_class_id(session, data.get("class_id"))
+    if class_id is None and extra_data.get("class_name"):
+        matched_class = get_class_by_name(
+            session, str(extra_data["class_name"])
+        )
+        if matched_class is not None:
+            class_id = matched_class.id
+
     max_hp = data.get("max_hp")
     max_mp = data.get("max_mp")
     init_bonus = data.get("init_bonus")
-    extra_data = data.get("data")
+
+    if _has_builder_payload(extra_data) or (
+        (race_id is not None or class_id is not None)
+        and (max_hp is None or max_mp is None or init_bonus is None)
+    ):
+        computed = _compute_sheet_for_character(
+            session,
+            level=level,
+            race_id=race_id,
+            class_id=class_id,
+            extra_data=extra_data,
+        )
+        if max_hp is None:
+            max_hp = computed["stats"]["max_hp"]
+        if max_mp is None:
+            max_mp = computed["stats"]["max_mp"]
+        if init_bonus is None or not str(init_bonus).strip():
+            init_bonus = computed["stats"]["init_die"]
+        if _has_builder_payload(extra_data) and (
+            "attributes" not in extra_data or "base_attributes" in extra_data
+        ):
+            extra_data["attributes"] = dict(computed["attributes"])
 
     character = Character(
         user_id=user_id,
@@ -95,7 +269,7 @@ def create_character(
             if init_bonus is not None and str(init_bonus).strip()
             else None
         ),
-        data=dict(extra_data) if isinstance(extra_data, dict) else {},
+        data=extra_data,
     )
     session.add(character)
     session.flush()
@@ -132,27 +306,52 @@ def update_character(
     if "class_id" in data:
         target.class_id = _validate_class_id(session, data["class_id"])
 
-    if "max_hp" in data:
+    if "data" in data:
+        raw_extra = data["data"]
+        target.data = dict(raw_extra) if isinstance(raw_extra, dict) else {}
+
+    extra_data = dict(target.data or {})
+    is_builder_update = _has_builder_payload(extra_data) and any(
+        k in data for k in ("data", "level", "race_id", "class_id")
+    )
+
+    if is_builder_update:
+        computed = _compute_sheet_for_character(
+            session,
+            level=target.level,
+            race_id=target.race_id,
+            class_id=target.class_id,
+            extra_data=extra_data,
+        )
+        if data.get("max_hp") is None:
+            target.max_hp = computed["stats"]["max_hp"]
+        if data.get("max_mp") is None:
+            target.max_mp = computed["stats"]["max_mp"]
+        if data.get("init_bonus") is None:
+            target.init_bonus = computed["stats"]["init_die"]
+        if "attributes" not in extra_data or "base_attributes" in extra_data:
+            extra_data["attributes"] = dict(computed["attributes"])
+            target.data = extra_data
+
+    if "max_hp" in data and (not is_builder_update or data["max_hp"] is not None):
         target.max_hp = (
             int(data["max_hp"]) if data["max_hp"] is not None else None
         )
 
-    if "max_mp" in data:
+    if "max_mp" in data and (not is_builder_update or data["max_mp"] is not None):
         target.max_mp = (
             int(data["max_mp"]) if data["max_mp"] is not None else None
         )
 
-    if "init_bonus" in data:
+    if "init_bonus" in data and (
+        not is_builder_update or data["init_bonus"] is not None
+    ):
         raw_init = data["init_bonus"]
         target.init_bonus = (
             str(raw_init).strip()
             if raw_init is not None and str(raw_init).strip()
             else None
         )
-
-    if "data" in data:
-        raw_extra = data["data"]
-        target.data = dict(raw_extra) if isinstance(raw_extra, dict) else {}
 
     session.flush()
     return target
@@ -177,8 +376,95 @@ def delete_character(
     return True
 
 
-def character_to_dict(character: Character) -> dict[str, Any]:
+def _viewer_can_see_campaign(
+    camp: Any,
+    resolved_viewer_id: UUID | None,
+) -> bool:
+    if camp is None:
+        return False
+    if camp.public:
+        return True
+    if resolved_viewer_id is None:
+        return False
+    if camp.creator_id == resolved_viewer_id:
+        return True
+    return any(
+        cc.user_id == resolved_viewer_id for cc in camp.campaign_characters
+    )
+
+
+def character_to_dict(
+    character: Character,
+    *,
+    viewer_user_id: UUID | str | None = None,
+) -> dict[str, Any]:
     """Serialize a :class:`Character` model into a dictionary."""
+
+    race_dict = (
+        race_to_dict(character.race) if character.race is not None else None
+    )
+    class_dict = (
+        class_to_dict(character.base_class)
+        if character.base_class is not None
+        else None
+    )
+    raw_data = dict(character.data) if character.data else {}
+    computed = calculate_character_sheet(
+        {"level": character.level, **raw_data},
+        race_dict=race_dict,
+        class_dict=class_dict,
+    )
+
+    if not _has_builder_payload(raw_data):
+        play_map = (
+            raw_data.get("play_state")
+            if isinstance(raw_data.get("play_state"), dict)
+            else {}
+        )
+        if character.max_hp is not None:
+            computed["stats"]["max_hp"] = character.max_hp
+            computed["stats"]["second_wind_heal"] = max(1, character.max_hp // 4)
+            raw_hp_curr = play_map.get("hp_current", raw_data.get("hp_current"))
+            hp_curr = (
+                min(character.max_hp, max(0, int(raw_hp_curr)))
+                if raw_hp_curr is not None
+                else character.max_hp
+            )
+            computed["stats"]["hp_current"] = hp_curr
+            computed["play_state"]["hp_current"] = hp_curr
+        if character.max_mp is not None:
+            computed["stats"]["max_mp"] = character.max_mp
+            raw_mp_curr = play_map.get("mp_current", raw_data.get("mp_current"))
+            mp_curr = (
+                min(character.max_mp, max(0, int(raw_mp_curr)))
+                if raw_mp_curr is not None
+                else character.max_mp
+            )
+            computed["stats"]["mp_current"] = mp_curr
+            computed["play_state"]["mp_current"] = mp_curr
+        if character.init_bonus:
+            computed["stats"]["init_die"] = character.init_bonus
+
+    resolved_viewer_id: UUID | None = None
+    if viewer_user_id is not None:
+        try:
+            resolved_viewer_id = _resolve_uuid(viewer_user_id)
+        except ValueError:
+            resolved_viewer_id = None
+
+    is_owner = (
+        resolved_viewer_id is None or character.user_id == resolved_viewer_id
+    )
+    campaigns = [
+        {
+            "campaign_id": str(link.campaign_id),
+            "name": link.campaign.name if link.campaign is not None else None,
+            "active": bool(link.active),
+        }
+        for link in character.campaign_links
+        if is_owner
+        or _viewer_can_see_campaign(link.campaign, resolved_viewer_id)
+    ]
 
     return {
         "id": str(character.id),
@@ -193,10 +479,24 @@ def character_to_dict(character: Character) -> dict[str, Any]:
             if character.base_class is not None
             else None
         ),
-        "max_hp": character.max_hp,
-        "max_mp": character.max_mp,
-        "init_bonus": character.init_bonus,
-        "data": dict(character.data) if character.data else {},
+        "max_hp": (
+            character.max_hp
+            if character.max_hp is not None
+            else computed["stats"]["max_hp"]
+        ),
+        "max_mp": (
+            character.max_mp
+            if character.max_mp is not None
+            else computed["stats"]["max_mp"]
+        ),
+        "init_bonus": (
+            character.init_bonus
+            if character.init_bonus is not None
+            else computed["stats"]["init_die"]
+        ),
+        "data": raw_data,
+        "computed": computed,
+        "campaigns": campaigns,
         "created_at": (
             character.created_at.isoformat() if character.created_at else None
         ),
@@ -206,11 +506,161 @@ def character_to_dict(character: Character) -> dict[str, Any]:
     }
 
 
+def get_character_builder_options(
+    session: Session,
+    *,
+    source_ids: Sequence[UUID] | None = None,
+) -> dict[str, Any]:
+    """Return the full catalog of races, classes, skills, technicks, spells, performances, and equipage."""
+
+    if source_ids is not None and len(source_ids) == 0:
+        return {
+            "races": [],
+            "classes": [],
+            "skills": build_canonical_skills_catalog([]),
+            "technicks": [],
+            "magick": [],
+            "performances": [],
+            "equipage": [],
+        }
+
+    def _scope(stmt: Any, model: Any) -> Any:
+        if source_ids is not None:
+            return stmt.where(model.source_id.in_(source_ids))
+        return stmt
+
+    race_rows = list(
+        session.scalars(_scope(select(Race), Race).order_by(Race.id.asc())).all()
+    )
+    class_rows = list(
+        session.scalars(
+            _scope(select(BaseClass), BaseClass).order_by(BaseClass.id.asc())
+        ).all()
+    )
+    skill_rows = list(
+        session.scalars(
+            _scope(select(Skill), Skill).order_by(Skill.name.asc())
+        ).all()
+    )
+    technick_rows = list(
+        session.scalars(
+            _scope(select(Technick), Technick).order_by(Technick.name.asc())
+        ).all()
+    )
+    magick_rows = list(
+        session.scalars(
+            _scope(select(Magick), Magick).order_by(Magick.name.asc())
+        ).all()
+    )
+    performance_rows = list(
+        session.scalars(
+            _scope(select(Performance), Performance).order_by(
+                Performance.name.asc()
+            )
+        ).all()
+    )
+    equipage_rows = list(
+        session.scalars(
+            _scope(select(Equipage), Equipage).order_by(
+                Equipage.category.asc(), Equipage.name.asc()
+            )
+        ).all()
+    )
+
+    races_payload: list[dict[str, Any]] = []
+    for r in race_rows:
+        r_dict = race_to_dict(r)
+        races_payload.append(
+            {
+                "id": r.id,
+                "source_id": str(r.source_id),
+                **r_dict,
+                "rules": parse_race_rules(r_dict),
+            }
+        )
+
+    classes_payload: list[dict[str, Any]] = []
+    for c in class_rows:
+        c_dict = class_to_dict(c)
+        classes_payload.append(
+            {
+                "id": c.id,
+                "source_id": str(c.source_id),
+                **c_dict,
+                "rules": parse_class_rules(c_dict),
+            }
+        )
+
+    db_skills_dicts = [
+        {"id": sk.id, "source_id": str(sk.source_id), **skill_to_dict(sk)}
+        for sk in skill_rows
+        if sk.attribute and str(sk.attribute).strip()
+    ]
+    skills_payload = build_canonical_skills_catalog(db_skills_dicts)
+
+    technicks_payload = [
+        {
+            "id": t.id,
+            "source_id": str(t.source_id),
+            **technick_to_dict(t),
+        }
+        for t in technick_rows
+        if not t.name.endswith("*")
+        and t.description
+        and str(t.description).strip()
+    ]
+
+    magick_payload = [
+        {
+            "id": m.id,
+            "source_id": str(m.source_id),
+            **magick_to_dict(m),
+        }
+        for m in magick_rows
+        if m.school_id is not None
+        or (m.description and str(m.description).strip())
+    ]
+
+    performances_payload = [
+        {
+            "id": p.id,
+            "source_id": str(p.source_id),
+            **performance_to_dict(p),
+        }
+        for p in performance_rows
+    ]
+
+    equipage_payload: list[dict[str, Any]] = []
+    for e in equipage_rows:
+        e_dict = equipage_to_dict(e)
+        equipage_payload.append(
+            {
+                "id": e.id,
+                "source_id": str(e.source_id),
+                "cost_value": parse_cost_value(e.cost),
+                **e_dict,
+            }
+        )
+
+    return {
+        "races": races_payload,
+        "classes": classes_payload,
+        "skills": skills_payload,
+        "technicks": technicks_payload,
+        "magick": magick_payload,
+        "performances": performances_payload,
+        "equipage": equipage_payload,
+    }
+
+
 __all__ = [
     "character_to_dict",
     "create_character",
     "delete_character",
+    "get_character_builder_options",
     "get_character_by_id",
     "get_user_characters",
     "update_character",
+    "user_can_edit_character",
+    "user_can_view_character",
 ]

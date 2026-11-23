@@ -23,7 +23,8 @@
 		Sun03Icon,
 		Sword01Icon,
 		UserCircleIcon,
-		UserGroupIcon
+		UserGroupIcon,
+		UserIcon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onMount } from 'svelte';
@@ -302,6 +303,18 @@
 						{/if}
 
 						<a
+							href={resolve('/characters')}
+							onclick={closeNavMenus}
+							class={cn(
+								'flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors hover:bg-muted',
+								page.url.pathname.startsWith('/characters') && 'bg-muted/60 font-bold'
+							)}
+						>
+							<HugeiconsIcon icon={UserIcon} strokeWidth={2} class="size-4" />
+							<span>Characters</span>
+						</a>
+
+						<a
 							href={resolve('/encounters')}
 							onclick={closeNavMenus}
 							class={cn(
@@ -538,6 +551,21 @@
 								</NavigationMenu.List>
 							</NavigationMenu.Sub>
 						</NavigationMenu.Content>
+					</NavigationMenu.Item>
+
+					<NavigationMenu.Item value="characters">
+						<NavigationMenu.Link
+							href={resolve('/characters')}
+							active={page.url.pathname.startsWith('/characters')}
+							onclick={closeNavMenus}
+							class={cn(
+								'flex items-center gap-1.5 px-3 py-2 text-sm font-medium',
+								page.url.pathname.startsWith('/characters') && 'bg-muted/60 font-bold'
+							)}
+						>
+							<HugeiconsIcon icon={UserIcon} strokeWidth={2} class="size-4" />
+							<span>Characters</span>
+						</NavigationMenu.Link>
 					</NavigationMenu.Item>
 
 					<NavigationMenu.Item value="encounters">

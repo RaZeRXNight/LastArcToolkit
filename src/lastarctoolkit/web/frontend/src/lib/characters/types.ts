@@ -1,0 +1,551 @@
+import { authFetch } from '#lib/auth/client.svelte.js';
+import type {
+	ClassLevelPerk,
+	ClassTalentTree,
+	DCEffect,
+	NamedDescription,
+	SkillAction
+} from '#lib/compendium/types.js';
+
+export type AttributeKey = 'str' | 'vit' | 'agi' | 'int' | 'mnd' | 'chr';
+export type AttributeMethod = 'standard_array' | 'point_buy' | 'rolling';
+export type DefenceKey = 'ref' | 'fort' | 'will';
+
+export interface RaceRules {
+	name: string | null;
+	fixed_adjustments: Record<AttributeKey, number>;
+	flexible_adjustment: number;
+	attribute_caps: Record<AttributeKey, number>;
+	size: 'Small' | 'Medium';
+	base_speed: number;
+	defence_bonuses: Record<DefenceKey, number>;
+	has_elven_heritage: boolean;
+	bonus_trained_skills: number;
+	bonus_character_technicks: number;
+	racial_class_skills: string[];
+	skill_bonuses: Record<string, number>;
+	known_languages: string[];
+	special_senses: string;
+	traits: NamedDescription[];
+}
+
+export interface RaceOption {
+	id: number;
+	source_id: string;
+	name: string;
+	metadata?: Record<string, string>;
+	traits?: NamedDescription[];
+	technicks?: string[];
+	rules?: RaceRules;
+}
+
+export interface ClassRules {
+	name: string | null;
+	base_hp: number;
+	hp_per_level: number;
+	base_mp: number;
+	mp_per_level: number;
+	defence_bonuses: Record<DefenceKey, number>;
+	init_die: number;
+	starting_gold: number;
+	base_trained_skills: number;
+	class_skills: string[];
+	starting_technicks: string[];
+	bonus_technicks: string[];
+	talent_trees: ClassTalentTree[];
+	progression: ClassLevelPerk[];
+}
+
+export interface ClassOption {
+	id: number;
+	source_id: string;
+	name: string;
+	description?: string;
+	progression?: ClassLevelPerk[];
+	class_skills?: {
+		trained?: string;
+		skills?: string[];
+	};
+	hit_points?: string;
+	mana_points?: string;
+	defence_bonuses?: string;
+	initiative?: string;
+	starting_technicks?: string[];
+	bonus_technicks?: string[];
+	talent_trees?: ClassTalentTree[];
+	starting_gold?: string;
+	rules?: ClassRules;
+}
+
+export interface SkillOption {
+	name: string;
+	attribute: string;
+	trained_only: boolean;
+	armour_check_penalty: boolean;
+	description: string;
+	actions?: SkillAction[];
+}
+
+export interface TechnickOption {
+	id: number;
+	source_id: string;
+	name: string;
+	description?: string;
+	prerequisites?: string[];
+	special?: string;
+}
+
+export interface MagickOption {
+	id: number;
+	source_id: string;
+	name: string;
+	school?: string;
+	mp_cost?: number;
+	description?: string;
+	time?: string;
+	target?: string;
+	check?: string;
+	dc_effects?: DCEffect[];
+	special?: string;
+}
+
+export interface PerformanceOption {
+	id: number;
+	source_id: string;
+	name: string;
+	description?: string;
+	check?: string;
+	dc_effects?: DCEffect[];
+	special?: string;
+}
+
+export interface EquipageOption {
+	id: number;
+	source_id: string;
+	name: string;
+	category: string;
+	cost?: string;
+	cost_value: number;
+	availability?: string;
+	description?: string;
+	crafting?: string | null;
+	cursed_item?: string | null;
+	bulk?: string | null;
+	magicks?: string[];
+	damage?: string;
+	damage_type?: string;
+	attack_bonus?: string;
+	size?: string;
+	reflex_bonus?: string;
+	max_agility_bonus?: string;
+	armour_check_penalty?: string;
+	damage_reduction?: string;
+	slot?: string;
+	effect?: string;
+	[key: string]: unknown;
+}
+
+export interface CharacterBuilderOptions {
+	races: RaceOption[];
+	classes: ClassOption[];
+	skills: SkillOption[];
+	technicks: TechnickOption[];
+	magick: MagickOption[];
+	performances: PerformanceOption[];
+	equipage: EquipageOption[];
+}
+
+export interface CharacterEquipmentItem {
+	id?: number;
+	name: string;
+	category: string;
+	cost?: string;
+	cost_value: number;
+	availability?: string;
+	bulk?: string | null;
+	bulk_value: number;
+	quantity: number;
+	equipped: boolean;
+	description?: string;
+	damage?: string;
+	damage_type?: string;
+	attack_bonus?: string;
+	size?: string;
+	reflex_bonus?: string;
+	max_agility_bonus?: string;
+	armour_check_penalty?: string;
+	damage_reduction?: string;
+	slot?: string;
+	effect?: string;
+}
+
+export interface CharacterBioData {
+	ethos: string;
+	gender: string;
+	age: string;
+	height: string;
+	weight: string;
+	eye_colour: string;
+	skin_colour: string;
+	hair_colour: string;
+	deity: string;
+	background: string;
+	notes: string;
+	languages: string[];
+	bonus_language_slots?: number;
+}
+
+export interface CharacterPlayState {
+	hp_current: number;
+	mp_current: number;
+	break_gauge: number;
+	hero_points_current: number;
+	second_wind_used: number;
+	gold_current: number;
+}
+
+export interface RolledAttributePair {
+	base: number;
+	first: number;
+	second: number;
+}
+
+export interface CharacterBuildData {
+	name: string;
+	level: number;
+	race_id: number | null;
+	race_name: string | null;
+	class_id: number | null;
+	class_name: string | null;
+	attribute_method: AttributeMethod;
+	base_attributes: Record<AttributeKey, number>;
+	rolled_pairs: RolledAttributePair[];
+	rolled_pool: number[];
+	racial_attribute_choice: AttributeKey;
+	elven_heritage_defence: DefenceKey;
+	level_attribute_increases: Record<string, AttributeKey[]>;
+	trained_skills: string[];
+	focused_skills: string[];
+	character_technicks: string[];
+	class_bonus_technicks: string[];
+	talents: string[];
+	equipment: CharacterEquipmentItem[];
+	starting_gold_override: number | null;
+	allow_uncommon_gear: boolean;
+	spells: string[];
+	performances: string[];
+	bonus_languages: string[];
+	bio: CharacterBioData;
+	misc_modifiers: {
+		hp: number;
+		mp: number;
+		ref: number;
+		fort: number;
+		will: number;
+		break_threshold: number;
+	};
+	play_state?: Partial<CharacterPlayState>;
+	is_quick_create?: boolean;
+	custom_max_hp?: number | null;
+	custom_max_mp?: number | null;
+	custom_init_bonus?: string | null;
+}
+
+export interface AttributeDetail {
+	base: number;
+	racial: number;
+	level_increase: number;
+	unclamped: number;
+	final: number;
+	modifier: number;
+	cap: number;
+	exceeds_cap: boolean;
+}
+
+export interface ComputedSkillEntry {
+	name: string;
+	attribute: string;
+	class_skill: boolean;
+	trained: boolean;
+	focused: boolean;
+	trained_only: boolean;
+	can_use: boolean;
+	armour_check_penalty: boolean;
+	acp_applied: number;
+	modifier: number;
+	breakdown: {
+		half_level: number;
+		attribute_mod: number;
+		trained_bonus: number;
+		focus_bonus: number;
+		racial_bonus: number;
+		talent_bonus: number;
+		acp_penalty: number;
+	};
+	description: string;
+}
+
+export interface ComputedCharacterSheet {
+	level: number;
+	race_name: string | null;
+	class_name: string | null;
+	attribute_method: AttributeMethod;
+	racial_attribute_choice: AttributeKey;
+	elven_heritage_defence: DefenceKey;
+	attributes: Record<AttributeKey, number>;
+	attribute_modifiers: Record<AttributeKey, number>;
+	attributes_detail: Record<AttributeKey, AttributeDetail>;
+	attribute_generation: {
+		method: AttributeMethod;
+		point_buy: {
+			budget: number;
+			spent: number;
+			remaining: number;
+			costs: Record<AttributeKey, number>;
+			is_valid: boolean;
+		};
+		standard_array_valid: boolean;
+		milestones_reached: number[];
+		milestone_selections: Record<string, AttributeKey[]>;
+		level_increases_allowed: number;
+		level_increases_used: number;
+	};
+	stats: {
+		max_hp: number;
+		hp_current: number;
+		lv1_hp: number;
+		per_level_hp: number;
+		technick_hp_bonus: number;
+		max_mp: number;
+		mp_current: number;
+		lv1_mp: number;
+		per_level_mp: number;
+		technick_mp_bonus: number;
+		defences: {
+			ref: number;
+			fort: number;
+			will: number;
+			breakdown: {
+				base: number;
+				level: number;
+				agi_mod: number;
+				vit_mod: number;
+				mnd_mod: number;
+				class: Record<DefenceKey, number>;
+				race: Record<DefenceKey, number>;
+				armour_ref: number;
+				technick: Record<DefenceKey, number>;
+				misc: Record<DefenceKey, number>;
+			};
+		};
+		break_threshold: number;
+		break_gauge: number;
+		damage_reduction: number;
+		init_die: string;
+		init_die_sides: number;
+		speed: number;
+		size: 'Small' | 'Medium';
+		special_senses: string;
+		hero_points_max: number;
+		hero_points_current: number;
+		second_wind_heal: number;
+		second_wind_uses: number;
+		second_wind_used: number;
+	};
+	skills: {
+		slots_total: number;
+		slots_used: number;
+		slots_remaining: number;
+		focus_slots_total: number;
+		focus_slots_used: number;
+		trained_skills: string[];
+		focused_skills: string[];
+		list: ComputedSkillEntry[];
+	};
+	technicks: {
+		starting: string[];
+		character_slots_total: number;
+		character_selected: string[];
+		class_bonus_slots_total: number;
+		class_bonus_selected: string[];
+		all: string[];
+	};
+	talents: {
+		slots_total: number;
+		selected: string[];
+	};
+	spellbook: {
+		arcane_study_count: number;
+		max_spells_known: number;
+		spells: string[];
+		bardic_study_count: number;
+		max_performances_known: number;
+		performances: string[];
+	};
+	equipment: {
+		starting_gold: number;
+		gold_spent: number;
+		gold_remaining: number;
+		gold_current: number;
+		bulk_total: number;
+		bulk_limit: number;
+		items: CharacterEquipmentItem[];
+		equipped_armour: CharacterEquipmentItem | null;
+		equipped_shield: CharacterEquipmentItem | null;
+		equipped_weapons: CharacterEquipmentItem[];
+		effective_acp: number;
+	};
+	bio: CharacterBioData;
+	play_state: CharacterPlayState;
+	warnings: string[];
+}
+
+export interface CharacterCampaignSummary {
+	campaign_id: string;
+	name: string | null;
+	active: boolean;
+}
+
+export interface CharacterFullRecord {
+	id: string;
+	user_id: string;
+	name: string;
+	level: number;
+	race_id: number | null;
+	race_name: string | null;
+	class_id: number | null;
+	class_name: string | null;
+	max_hp: number | null;
+	max_mp: number | null;
+	init_bonus: string | null;
+	data: Record<string, unknown>;
+	computed?: ComputedCharacterSheet;
+	campaigns?: CharacterCampaignSummary[];
+	can_edit?: boolean;
+	created_at: string | null;
+	updated_at: string | null;
+}
+
+export async function fetchCharacterOptions(
+	params?: { campaign_id?: string | null; source_id?: string | null },
+	signal?: AbortSignal
+): Promise<CharacterBuilderOptions> {
+	const search = new URLSearchParams();
+	if (params?.campaign_id) search.set('campaign_id', params.campaign_id);
+	if (params?.source_id) search.set('source_id', params.source_id);
+	const qs = search.toString();
+	const url = qs ? `/v1/api/characters/options?${qs}` : '/v1/api/characters/options';
+	const res = await authFetch(url, { signal });
+	const payload = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		throw new Error(
+			payload?.detail ? String(payload.detail) : 'Failed to load character builder options.'
+		);
+	}
+	return payload as CharacterBuilderOptions;
+}
+
+export async function rollAttributesApi(baseRolls?: number[]): Promise<{
+	base_rolls: number[];
+	pairs: RolledAttributePair[];
+	scores: number[];
+}> {
+	const res = await authFetch('/v1/api/characters/roll-attributes', {
+		method: 'POST',
+		body: JSON.stringify(baseRolls ? { base_rolls: baseRolls } : {})
+	});
+	const payload = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to roll attributes.');
+	}
+	return payload as {
+		base_rolls: number[];
+		pairs: RolledAttributePair[];
+		scores: number[];
+	};
+}
+
+export async function fetchCharacters(
+	campaignId?: string | null,
+	signal?: AbortSignal
+): Promise<CharacterFullRecord[]> {
+	const url = campaignId
+		? `/v1/api/characters?campaign_id=${encodeURIComponent(campaignId)}`
+		: '/v1/api/characters';
+	const res = await authFetch(url, { signal });
+	const payload = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to load characters.');
+	}
+	const data = payload as { count?: number; results?: CharacterFullRecord[] };
+	return data.results ?? [];
+}
+
+export async function fetchCharacterById(
+	characterId: string,
+	signal?: AbortSignal
+): Promise<CharacterFullRecord> {
+	const res = await authFetch(`/v1/api/characters/${encodeURIComponent(characterId)}`, { signal });
+	const payload = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		throw new Error(payload?.detail ? String(payload.detail) : 'Character not found.');
+	}
+	return payload as CharacterFullRecord;
+}
+
+export async function createCharacterFullApi(payload: {
+	name: string;
+	level: number;
+	race_id?: number | null;
+	class_id?: number | null;
+	max_hp?: number | null;
+	max_mp?: number | null;
+	init_bonus?: string | null;
+	campaign_id?: string | null;
+	active?: boolean;
+	data?: Record<string, unknown>;
+}): Promise<CharacterFullRecord> {
+	const res = await authFetch('/v1/api/characters', {
+		method: 'POST',
+		body: JSON.stringify(payload)
+	});
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		throw new Error(data?.detail ? String(data.detail) : 'Failed to create character.');
+	}
+	return data as CharacterFullRecord;
+}
+
+export async function updateCharacterFullApi(
+	characterId: string,
+	payload: {
+		name?: string;
+		level?: number;
+		race_id?: number | null;
+		class_id?: number | null;
+		max_hp?: number | null;
+		max_mp?: number | null;
+		init_bonus?: string | null;
+		data?: Record<string, unknown>;
+	}
+): Promise<CharacterFullRecord> {
+	const res = await authFetch(`/v1/api/characters/${encodeURIComponent(characterId)}`, {
+		method: 'PATCH',
+		body: JSON.stringify(payload)
+	});
+	const data = await res.json().catch(() => ({}));
+	if (!res.ok) {
+		throw new Error(data?.detail ? String(data.detail) : 'Failed to update character.');
+	}
+	return data as CharacterFullRecord;
+}
+
+export async function deleteCharacterFullApi(characterId: string): Promise<void> {
+	const res = await authFetch(`/v1/api/characters/${encodeURIComponent(characterId)}`, {
+		method: 'DELETE'
+	});
+	if (!res.ok) {
+		const data = await res.json().catch(() => ({}));
+		throw new Error(data?.detail ? String(data.detail) : 'Failed to delete character.');
+	}
+}

@@ -1,0 +1,1813 @@
+"""Shared Last Arc character creation, progression, and sheet calculation rules."""
+
+from __future__ import annotations
+
+import math
+import random
+import re
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
+
+ATTRIBUTES: tuple[str, ...] = ("str", "vit", "agi", "int", "mnd", "chr")
+
+ATTRIBUTE_NAMES: dict[str, str] = {
+    "str": "Strength",
+    "vit": "Vitality",
+    "agi": "Agility",
+    "int": "Intelligence",
+    "mnd": "Mind",
+    "chr": "Charisma",
+}
+
+ATTRIBUTE_ALIASES: dict[str, str] = {
+    "str": "str",
+    "strength": "str",
+    "vit": "vit",
+    "vitality": "vit",
+    "agi": "agi",
+    "agility": "agi",
+    "int": "int",
+    "intelligence": "int",
+    "mnd": "mnd",
+    "mind": "mnd",
+    "chr": "chr",
+    "cha": "chr",
+    "charisma": "chr",
+}
+
+STANDARD_ARRAY: tuple[int, ...] = (16, 14, 12, 10, 10, 8)
+POINT_BUY_BUDGET: int = 35
+POINT_BUY_MIN_SCORE: int = 7
+POINT_BUY_MAX_SCORE: int = 18
+POINT_BUY_COSTS: dict[int, int] = {
+    7: 0,
+    8: 1,
+    9: 2,
+    10: 3,
+    11: 4,
+    12: 5,
+    13: 6,
+    14: 8,
+    15: 10,
+    16: 12,
+    17: 15,
+    18: 18,
+}
+
+ATTRIBUTE_INCREASE_LEVELS: tuple[int, ...] = (4, 8, 12, 16, 20)
+DEFAULT_ATTRIBUTE_CAP: int = 20
+MIN_CHARACTER_LEVEL: int = 1
+MAX_BUILDER_LEVEL: int = 20
+
+INIT_DIE_STEPS: tuple[int, ...] = (3, 4, 6, 8, 10, 12)
+
+LORE_SUBSKILLS: tuple[str, ...] = (
+    "Lore (Arcane)",
+    "Lore (Mystic)",
+    "Lore (Occult)",
+    "Lore (Social)",
+    "Lore (Terrestrial)",
+)
+
+PERFORM_SUBSKILLS: tuple[str, ...] = (
+    "Perform (Dance)",
+    "Perform (Instrument)",
+    "Perform (Oratory)",
+)
+
+CANONICAL_SKILLS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "1-Handed",
+        "attribute": "Str",
+        "trained_only": False,
+        "armour_check_penalty": True,
+        "description": "Attack with one-handed melee weapons.",
+    },
+    {
+        "name": "2-Handed",
+        "attribute": "Str",
+        "trained_only": False,
+        "armour_check_penalty": True,
+        "description": "Attack with two-handed melee weapons.",
+    },
+    {
+        "name": "Acrobatics",
+        "attribute": "Agi",
+        "trained_only": False,
+        "armour_check_penalty": True,
+        "description": "Keep balance, tumble, juke past enemies, and reduce falling damage.",
+    },
+    {
+        "name": "Alchemy",
+        "attribute": "Int",
+        "trained_only": True,
+        "armour_check_penalty": True,
+        "description": "Brew potions, poisons, scrolls, mystic armour, and alchemical items.",
+    },
+    {
+        "name": "Athletics",
+        "attribute": "Str",
+        "trained_only": False,
+        "armour_check_penalty": True,
+        "description": "Climb, jump, swim, and perform feats of physical exertion.",
+    },
+    {
+        "name": "Deception",
+        "attribute": "Chr",
+        "trained_only": False,
+        "armour_check_penalty": False,
+        "description": "Bluff, disguise, feint in combat, and mislead others.",
+    },
+    {
+        "name": "Disable",
+        "attribute": "Agi",
+        "trained_only": True,
+        "armour_check_penalty": True,
+        "description": "Pick locks, disarm traps, and sabotage mechanical devices.",
+    },
+    {
+        "name": "Light Weapon",
+        "attribute": "Agi",
+        "trained_only": False,
+        "armour_check_penalty": True,
+        "description": "Attack with knives and light finesse weapons.",
+    },
+    {
+        "name": "Lore (Arcane)",
+        "attribute": "Int",
+        "trained_only": True,
+        "armour_check_penalty": False,
+        "description": "Knowledge of aeons, elementals, magick traditions, dragons, and constructs.",
+    },
+    {
+        "name": "Lore (Mystic)",
+        "attribute": "Int",
+        "trained_only": True,
+        "armour_check_penalty": False,
+        "description": "Knowledge of esoteric traditions, religious practices, celestials, and fae.",
+    },
+    {
+        "name": "Lore (Occult)",
+        "attribute": "Int",
+        "trained_only": True,
+        "armour_check_penalty": False,
+        "description": "Knowledge of eldritch secrets, paranormal events, infernals, and undead.",
+    },
+    {
+        "name": "Lore (Social)",
+        "attribute": "Int",
+        "trained_only": True,
+        "armour_check_penalty": False,
+        "description": "Knowledge of history, wars, nobility, laws, cultures, and traditions.",
+    },
+    {
+        "name": "Lore (Terrestrial)",
+        "attribute": "Int",
+        "trained_only": True,
+        "armour_check_penalty": False,
+        "description": "Knowledge of geography, botany, beasts, beastkin, and giants.",
+    },
+    {
+        "name": "Medicine",
+        "attribute": "Mnd",
+        "trained_only": True,
+        "armour_check_penalty": False,
+        "description": "Treat wounds, remove injuries, stabilize dying allies, and cure ailments.",
+    },
+    {
+        "name": "Perception",
+        "attribute": "Mnd",
+        "trained_only": False,
+        "armour_check_penalty": False,
+        "description": "Notice fine details, spot hidden creatures, and detect ambushes.",
+    },
+    {
+        "name": "Perform (Dance)",
+        "attribute": "Chr",
+        "trained_only": True,
+        "armour_check_penalty": True,
+        "description": "Execute bardic dances (secondary action, 6-square radius, line of sight).",
+    },
+    {
+        "name": "Perform (Instrument)",
+        "attribute": "Chr",
+        "trained_only": True,
+        "armour_check_penalty": True,
+        "description": "Play musical instruments for bardic performances (primary action, 6-square radius).",
+    },
+    {
+        "name": "Perform (Oratory)",
+        "attribute": "Chr",
+        "trained_only": True,
+        "armour_check_penalty": True,
+        "description": "Deliver inspiring speeches or verse (minor action, 4-square radius).",
+    },
+    {
+        "name": "Persuasion",
+        "attribute": "Chr",
+        "trained_only": False,
+        "armour_check_penalty": False,
+        "description": "Negotiate, improve attitudes, gather information, and intimidate.",
+    },
+    {
+        "name": "Pilot",
+        "attribute": "Agi",
+        "trained_only": False,
+        "armour_check_penalty": True,
+        "description": "Operate airships, naval vessels, and complex vehicles.",
+    },
+    {
+        "name": "Ranged",
+        "attribute": "Agi",
+        "trained_only": False,
+        "armour_check_penalty": True,
+        "description": "Attack with bows, crossbows, and thrown ranged weapons.",
+    },
+    {
+        "name": "Ride",
+        "attribute": "Agi",
+        "trained_only": False,
+        "armour_check_penalty": True,
+        "description": "Control mounts in travel and mounted combat.",
+    },
+    {
+        "name": "Smithing",
+        "attribute": "Int",
+        "trained_only": True,
+        "armour_check_penalty": True,
+        "description": "Forge and repair weapons, armour, shields, and mechanical gear.",
+    },
+    {
+        "name": "Spellcraft",
+        "attribute": "Mnd",
+        "trained_only": True,
+        "armour_check_penalty": True,
+        "description": "Cast magick spells, attack with staves, and identify magick.",
+    },
+    {
+        "name": "Stealth",
+        "attribute": "Agi",
+        "trained_only": False,
+        "armour_check_penalty": True,
+        "description": "Hide, move silently, pick pockets, and perform sleight of hand.",
+    },
+    {
+        "name": "Survival",
+        "attribute": "Mnd",
+        "trained_only": False,
+        "armour_check_penalty": False,
+        "description": "Track creatures, navigate the wilderness, and forage.",
+    },
+    {
+        "name": "Unarmed",
+        "attribute": "Str",
+        "trained_only": False,
+        "armour_check_penalty": True,
+        "description": "Make unarmed strikes, grapples, and natural attacks.",
+    },
+)
+
+_ADJ_PAIR_RE = re.compile(
+    r"([+-]\s*\d+)\s*(Str|Strength|Vit|Vitality|Agi|Agility|Int|Intelligence|Mnd|Mind|Chr|Cha|Charisma)",
+    re.IGNORECASE,
+)
+_CAP_PAIR_RE = re.compile(
+    r"(Str|Strength|Vit|Vitality|Agi|Agility|Int|Intelligence|Mnd|Mind|Chr|Cha|Charisma)\s*(\d+)",
+    re.IGNORECASE,
+)
+_SPEED_RE = re.compile(r"(\d+)\s*square", re.IGNORECASE)
+_DIE_RE = re.compile(r"d\s*(\d+)", re.IGNORECASE)
+_GOLD_RE = re.compile(r"([\d,]+)\s*gold", re.IGNORECASE)
+_INT_RE = re.compile(r"[-+]?\d+")
+
+
+def normalize_attribute_key(raw: str | None) -> str | None:
+    """Return canonical 3-letter lowercase attribute key (`str`, `vit`, `agi`, `int`, `mnd`, `chr`)."""
+
+    if not raw:
+        return None
+    cleaned = str(raw).strip().casefold()
+    return ATTRIBUTE_ALIASES.get(cleaned)
+
+
+def calculate_attribute_modifier(score: int | float | None) -> int:
+    """Calculate a Last Arc attribute modifier from an attribute score (always rounding down).
+
+    Matches the rulebook table:
+    - 1 -> -5
+    - 2..3 -> -4
+    - 8..9 -> -1
+    - 10..11 -> 0
+    - 12..13 -> +1
+    - 16..17 -> +3
+    - 20..21 -> +5
+    """
+
+    if score is None:
+        return 0
+    val = max(1, int(score))
+    return (val - 10) // 2
+
+
+def roll_attribute_pairs(
+    *,
+    base_rolls: Sequence[int] | None = None,
+    rng: Any = None,
+) -> dict[str, Any]:
+    """Generate 6 attribute scores using the Last Arc 2d6 balanced pair method.
+
+    Roll 2d6 three times to generate 3 base numbers. For each base number `b`:
+    - First score = `b + 6`
+    - Second score = `19 - b`
+    """
+
+    roller = getattr(rng, "randint", random.randint)
+    resolved_rolls: list[int] = []
+
+    if base_rolls:
+        for r in list(base_rolls)[:3]:
+            resolved_rolls.append(min(12, max(2, int(r))))
+    while len(resolved_rolls) < 3:
+        d1 = int(roller(1, 6))
+        d2 = int(roller(1, 6))
+        resolved_rolls.append(d1 + d2)
+
+    pairs: list[dict[str, int]] = []
+    scores: list[int] = []
+    for b in resolved_rolls:
+        first = b + 6
+        second = 19 - b
+        pairs.append({"base": b, "first": first, "second": second})
+        scores.extend((first, second))
+
+    return {
+        "base_rolls": resolved_rolls,
+        "pairs": pairs,
+        "scores": scores,
+    }
+
+
+def calculate_point_buy_cost(
+    base_attributes: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Calculate total points spent and remaining under the 35-point buy rule (scores 7..18)."""
+
+    attrs = base_attributes or {}
+    per_attr_cost: dict[str, int] = {}
+    total_spent = 0
+    valid_range = True
+
+    for key in ATTRIBUTES:
+        raw_val = attrs.get(key, 10)
+        try:
+            score = int(raw_val)
+        except (TypeError, ValueError):
+            score = 10
+
+        if score < POINT_BUY_MIN_SCORE or score > POINT_BUY_MAX_SCORE:
+            valid_range = False
+            clamped = min(POINT_BUY_MAX_SCORE, max(POINT_BUY_MIN_SCORE, score))
+            cost = POINT_BUY_COSTS[clamped]
+        else:
+            cost = POINT_BUY_COSTS[score]
+
+        per_attr_cost[key] = cost
+        total_spent += cost
+
+    remaining = POINT_BUY_BUDGET - total_spent
+    return {
+        "budget": POINT_BUY_BUDGET,
+        "spent": total_spent,
+        "remaining": remaining,
+        "costs": per_attr_cost,
+        "is_valid": valid_range and total_spent <= POINT_BUY_BUDGET,
+    }
+
+
+def validate_standard_array(
+    base_attributes: Mapping[str, Any] | None,
+) -> bool:
+    """Return True if *base_attributes* is a permutation of `(16, 14, 12, 10, 10, 8)`."""
+
+    if not base_attributes:
+        return False
+    values: list[int] = []
+    for key in ATTRIBUTES:
+        try:
+            values.append(int(base_attributes.get(key, 0)))
+        except (TypeError, ValueError):
+            return False
+    return sorted(values, reverse=True) == list(STANDARD_ARRAY)
+
+
+def parse_race_rules(race_dict: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Extract structured mechanical modifiers and traits from a serialized Race dict."""
+
+    default_caps = {k: DEFAULT_ATTRIBUTE_CAP for k in ATTRIBUTES}
+    if not race_dict:
+        return {
+            "name": None,
+            "fixed_adjustments": {k: 0 for k in ATTRIBUTES},
+            "flexible_adjustment": 0,
+            "attribute_caps": default_caps,
+            "size": "Medium",
+            "base_speed": 6,
+            "defence_bonuses": {"ref": 0, "fort": 0, "will": 0},
+            "has_elven_heritage": False,
+            "bonus_trained_skills": 0,
+            "bonus_character_technicks": 0,
+            "racial_class_skills": [],
+            "skill_bonuses": {},
+            "known_languages": ["Common"],
+            "special_senses": "None",
+            "traits": [],
+        }
+
+    metadata = race_dict.get("metadata")
+    meta_dict = metadata if isinstance(metadata, Mapping) else {}
+    raw_traits = race_dict.get("traits")
+    traits_list = (
+        [t for t in raw_traits if isinstance(t, Mapping)]
+        if isinstance(raw_traits, Iterable)
+        else []
+    )
+
+    # 1. Attribute adjustments
+    fixed_adj = {k: 0 for k in ATTRIBUTES}
+    flexible_adj = 0
+    adj_text = str(meta_dict.get("attribute_adjustments") or "").strip()
+    for match in _ADJ_PAIR_RE.finditer(adj_text):
+        delta = int(match.group(1).replace(" ", ""))
+        attr_key = normalize_attribute_key(match.group(2))
+        if attr_key:
+            fixed_adj[attr_key] = delta
+
+    if not any(fixed_adj.values()) and (
+        "any" in adj_text.casefold() or "one attribute" in adj_text.casefold()
+    ):
+        num_match = _INT_RE.search(adj_text)
+        flexible_adj = int(num_match.group(0)) if num_match else 2
+
+    # 2. Attribute caps
+    caps = dict(default_caps)
+    caps_text = str(meta_dict.get("attribute_caps") or "").strip()
+    for match in _CAP_PAIR_RE.finditer(caps_text):
+        attr_key = normalize_attribute_key(match.group(1))
+        cap_val = int(match.group(2))
+        if attr_key:
+            caps[attr_key] = cap_val
+
+    # 3. Size & Speed
+    size = "Medium"
+    if str(meta_dict.get("size") or "").strip().casefold() == "small":
+        size = "Small"
+    for trait in traits_list:
+        t_name = str(trait.get("name") or "").strip().casefold()
+        if "small size" in t_name:
+            size = "Small"
+        elif "medium size" in t_name:
+            size = "Medium"
+
+    speed_text = str(
+        meta_dict.get("speed") or meta_dict.get("movement") or ""
+    ).strip()
+    speed_match = _SPEED_RE.search(speed_text)
+    if speed_match:
+        base_speed = int(speed_match.group(1))
+    else:
+        base_speed = 4 if size == "Small" else 6
+
+    # 4. Trait-based bonuses
+    defence_bonuses = {"ref": 0, "fort": 0, "will": 0}
+    has_elven_heritage = False
+    bonus_trained_skills = 0
+    bonus_character_technicks = 0
+    racial_class_skills: list[str] = []
+    skill_bonuses: dict[str, int] = {}
+    known_languages: list[str] = []
+    special_senses = str(meta_dict.get("vision") or "None").strip()
+
+    for trait in traits_list:
+        t_name = str(trait.get("name") or "").strip()
+        t_key = t_name.casefold()
+        t_desc = str(trait.get("description") or "").strip()
+        t_desc_lower = t_desc.casefold()
+
+        if t_key == "small size":
+            defence_bonuses["ref"] += 1
+            skill_bonuses["Stealth"] = skill_bonuses.get("Stealth", 0) + 5
+        elif t_key == "hardy":
+            defence_bonuses["ref"] += 1
+            defence_bonuses["fort"] += 1
+            defence_bonuses["will"] += 1
+        elif t_key == "great fortitude":
+            defence_bonuses["fort"] += 2
+        elif t_key == "iron will":
+            defence_bonuses["will"] += 2
+        elif t_key == "lightning reflexes":
+            defence_bonuses["ref"] += 2
+        elif t_key == "thick hide":
+            defence_bonuses["fort"] += 1
+            defence_bonuses["ref"] += 1
+        elif t_key == "elven heritage":
+            has_elven_heritage = True
+        elif t_key == "skilled":
+            bonus_trained_skills += 1
+        elif t_key == "versatile":
+            if "technick" in t_desc_lower:
+                bonus_character_technicks += 1
+            elif "skill" in t_desc_lower:
+                bonus_trained_skills += 1
+            else:
+                bonus_character_technicks += 1
+        elif t_key == "special senses":
+            if t_desc:
+                special_senses = t_desc
+        elif t_key in {"known languages", "known language", "languages"}:
+            cleaned_lang = t_desc.rstrip(".")
+            parts = re.split(r",|\band\b", cleaned_lang)
+            for p in parts:
+                lang = p.strip()
+                if lang and lang not in known_languages:
+                    known_languages.append(lang)
+
+        # Check for "always treat <Skill> as a class skill"
+        if "deception as a class skill" in t_desc_lower and "Deception" not in racial_class_skills:
+            racial_class_skills.append("Deception")
+        if "survival as a class skill" in t_desc_lower and "Survival" not in racial_class_skills:
+            racial_class_skills.append("Survival")
+        if "pilot as a class skill" in t_desc_lower and "Pilot" not in racial_class_skills:
+            racial_class_skills.append("Pilot")
+        if "stealth as a class skill" in t_desc_lower and "Stealth" not in racial_class_skills:
+            racial_class_skills.append("Stealth")
+        if "acrobatics as a class skill" in t_desc_lower and "Acrobatics" not in racial_class_skills:
+            racial_class_skills.append("Acrobatics")
+
+    if not known_languages:
+        meta_langs = str(meta_dict.get("languages") or "").strip().rstrip(".")
+        if meta_langs:
+            for p in re.split(r",|\band\b", meta_langs):
+                lang = p.strip()
+                if lang and lang not in known_languages:
+                    known_languages.append(lang)
+    if not known_languages:
+        known_languages = ["Common"]
+
+    return {
+        "name": race_dict.get("name"),
+        "fixed_adjustments": fixed_adj,
+        "flexible_adjustment": flexible_adj,
+        "attribute_caps": caps,
+        "size": size,
+        "base_speed": base_speed,
+        "defence_bonuses": defence_bonuses,
+        "has_elven_heritage": has_elven_heritage,
+        "bonus_trained_skills": bonus_trained_skills,
+        "bonus_character_technicks": bonus_character_technicks,
+        "racial_class_skills": racial_class_skills,
+        "skill_bonuses": skill_bonuses,
+        "known_languages": known_languages,
+        "special_senses": special_senses,
+        "traits": [
+            {
+                "name": str(t.get("name") or ""),
+                "description": str(t.get("description") or ""),
+            }
+            for t in traits_list
+        ],
+    }
+
+
+def _parse_base_and_per_level_stat(
+    text: str,
+    *,
+    default_base: int,
+    default_per_level: int,
+) -> tuple[int, int]:
+    """Parse `(base_at_lv1, gain_per_level)` from class hit_points or mana_points prose."""
+
+    if not text:
+        return default_base, default_per_level
+
+    plus_matches = re.findall(r"(\d+)\s*\+", text)
+    if len(plus_matches) >= 2:
+        return int(plus_matches[0]), int(plus_matches[1])
+    if len(plus_matches) == 1:
+        base_val = int(plus_matches[0])
+        # Infer standard Last Arc per-level scaling when fixture only states 1st-level formula
+        if base_val >= 30:
+            return base_val, 6
+        if base_val >= 24:
+            return base_val, 5
+        if base_val >= 18:
+            return base_val, 4
+        if base_val >= 12:
+            return base_val, 3
+        if base_val >= 6:
+            return base_val, 2
+        return base_val, default_per_level
+
+    nums = [int(n) for n in re.findall(r"\b(\d+)\b", text) if int(n) > 1]
+    if len(nums) >= 2:
+        return nums[0], nums[1]
+    if len(nums) == 1:
+        return nums[0], default_per_level
+    return default_base, default_per_level
+
+
+def _parse_class_defence_bonuses(text: str, class_name: str = "") -> dict[str, int]:
+    """Parse `{'ref': int, 'fort': int, 'will': int}` from class defence_bonuses prose."""
+
+    bonuses = {"ref": 0, "fort": 0, "will": 0}
+    if text:
+        for match in re.finditer(
+            r"\+(\d+)\s*(?:bonus\s+to\s+(?:their\s+)?)?(Ref|Reflex|Fort|Fortitude|Will)",
+            text,
+            re.IGNORECASE,
+        ):
+            val = int(match.group(1))
+            kind = match.group(2).casefold()
+            if kind.startswith("ref"):
+                bonuses["ref"] = val
+            elif kind.startswith("fort"):
+                bonuses["fort"] = val
+            elif kind.startswith("will"):
+                bonuses["will"] = val
+
+    if any(bonuses.values()):
+        return bonuses
+
+    # Fallback by canonical Last Arc base class name if fixture omitted defence_bonuses text
+    c_key = class_name.strip().casefold()
+    if c_key == "bard":
+        return {"ref": 2, "fort": 0, "will": 1}
+    if c_key == "ranger":
+        return {"ref": 1, "fort": 2, "will": 0}
+    if c_key == "rogue":
+        return {"ref": 2, "fort": 1, "will": 0}
+    if c_key == "warrior":
+        return {"ref": 0, "fort": 2, "will": 1}
+    if c_key == "initiate":
+        return {"ref": 0, "fort": 1, "will": 2}
+    if c_key == "mage":
+        return {"ref": 1, "fort": 0, "will": 2}
+    return bonuses
+
+
+def expand_class_skill_names(raw_skills: Iterable[str]) -> list[str]:
+    """Expand `'Lore (taken individually)'` and `'Perform (taken individually)'` into canonical skill names."""
+
+    expanded: list[str] = []
+    for raw in raw_skills:
+        s_name = str(raw).strip()
+        if not s_name:
+            continue
+        low = s_name.casefold()
+        if low.startswith("lore"):
+            for sub in LORE_SUBSKILLS:
+                if sub not in expanded:
+                    expanded.append(sub)
+            if "Lore" not in expanded:
+                expanded.append("Lore")
+        elif low.startswith("perform"):
+            for sub in PERFORM_SUBSKILLS:
+                if sub not in expanded:
+                    expanded.append(sub)
+            if "Perform" not in expanded:
+                expanded.append("Perform")
+        else:
+            if s_name not in expanded:
+                expanded.append(s_name)
+    return expanded
+
+
+def parse_class_rules(class_dict: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Extract structured numeric and list rules from a serialized BaseClass dict."""
+
+    if not class_dict:
+        return {
+            "name": None,
+            "base_hp": 24,
+            "hp_per_level": 5,
+            "base_mp": 6,
+            "mp_per_level": 2,
+            "defence_bonuses": {"ref": 0, "fort": 0, "will": 0},
+            "init_die": 8,
+            "starting_gold": 750,
+            "base_trained_skills": 4,
+            "class_skills": [],
+            "starting_technicks": [],
+            "bonus_technicks": [],
+            "talent_trees": [],
+            "progression": [],
+        }
+
+    class_name = str(class_dict.get("name") or "")
+    hp_text = str(class_dict.get("hit_points") or "")
+    mp_text = str(class_dict.get("mana_points") or "")
+    def_text = str(class_dict.get("defence_bonuses") or "")
+    init_text = str(class_dict.get("initiative") or "")
+    gold_text = str(class_dict.get("starting_gold") or "")
+
+    base_hp, hp_per_level = _parse_base_and_per_level_stat(
+        hp_text, default_base=24, default_per_level=5
+    )
+    base_mp, mp_per_level = _parse_base_and_per_level_stat(
+        mp_text, default_base=6, default_per_level=2
+    )
+    defence_bonuses = _parse_class_defence_bonuses(def_text, class_name=class_name)
+
+    die_match = _DIE_RE.search(init_text)
+    init_die = int(die_match.group(1)) if die_match else 8
+
+    gold_match = _GOLD_RE.search(gold_text)
+    if gold_match:
+        starting_gold = int(gold_match.group(1).replace(",", ""))
+    else:
+        c_low = class_name.strip().casefold()
+        if c_low == "warrior":
+            starting_gold = 1000
+        elif c_low in {"initiate", "mage"}:
+            starting_gold = 500
+        else:
+            starting_gold = 750
+
+    raw_class_skills = class_dict.get("class_skills")
+    cs_dict = raw_class_skills if isinstance(raw_class_skills, Mapping) else {}
+    trained_text = str(cs_dict.get("trained") or "")
+    trained_match = re.search(r"(\d+)", trained_text)
+    if trained_match:
+        base_trained_skills = int(trained_match.group(1))
+    else:
+        c_low = class_name.strip().casefold()
+        if c_low == "rogue":
+            base_trained_skills = 8
+        elif c_low in {"initiate", "mage"}:
+            base_trained_skills = 4
+        else:
+            base_trained_skills = 6
+
+    raw_skill_list = cs_dict.get("skills")
+    skill_names = (
+        [str(s) for s in raw_skill_list if str(s).strip()]
+        if isinstance(raw_skill_list, Iterable)
+        else []
+    )
+    expanded_skills = expand_class_skill_names(skill_names)
+
+    raw_starting_techs = class_dict.get("starting_technicks") or []
+    starting_technicks = [
+        str(t).rstrip("*").strip()
+        for t in raw_starting_techs
+        if str(t).strip()
+    ]
+
+    raw_bonus_techs = class_dict.get("bonus_technicks") or []
+    bonus_technicks = [
+        str(t).rstrip("*").strip()
+        for t in raw_bonus_techs
+        if str(t).strip()
+    ]
+
+    return {
+        "name": class_name,
+        "base_hp": base_hp,
+        "hp_per_level": hp_per_level,
+        "base_mp": base_mp,
+        "mp_per_level": mp_per_level,
+        "defence_bonuses": defence_bonuses,
+        "init_die": init_die,
+        "starting_gold": starting_gold,
+        "base_trained_skills": base_trained_skills,
+        "class_skills": expanded_skills,
+        "starting_technicks": starting_technicks,
+        "bonus_technicks": bonus_technicks,
+        "talent_trees": list(class_dict.get("talent_trees") or []),
+        "progression": list(class_dict.get("progression") or []),
+    }
+
+
+def calculate_hero_points(level: int, *, has_heroic: bool = False) -> int:
+    """Calculate daily Hero Points for *level* (1 at Lv 1, +1 at Lv 6/11/16, max 4 + Heroic)."""
+
+    clamped_level = max(1, int(level or 1))
+    base = min(4, 1 + (clamped_level - 1) // 5)
+    return base + (1 if has_heroic else 0)
+
+
+def step_down_init_die(base_die: int, steps: int) -> int:
+    """Decrease an initiative die by *steps* along `(12 -> 10 -> 8 -> 6 -> 4 -> 3)`."""
+
+    ordered = [12, 10, 8, 6, 4, 3]
+    closest = min(ordered, key=lambda d: abs(d - int(base_die or 8)))
+    idx = ordered.index(closest)
+    next_idx = min(len(ordered) - 1, idx + max(0, int(steps)))
+    return ordered[next_idx]
+
+
+def evaluate_prerequisites(
+    prerequisites: Sequence[str] | None,
+    *,
+    level: int,
+    final_attributes: Mapping[str, int],
+    trained_skills: Iterable[str],
+    active_technicks: Iterable[str],
+    selected_talents: Iterable[str],
+) -> dict[str, Any]:
+    """Evaluate a list of Technick or Talent prerequisite strings against character state."""
+
+    if not prerequisites:
+        return {"met": True, "items": []}
+
+    trained_lower = {str(s).strip().casefold() for s in trained_skills}
+    has_any_perform = any(s.startswith("perform") for s in trained_lower)
+    has_any_lore = any(s.startswith("lore") for s in trained_lower)
+    tech_lower = {
+        str(t).rstrip("*").strip().casefold() for t in active_technicks
+    }
+    # Normalize base technick prefixes like "Armour Proficiency (light)"
+    talent_lower = {str(t).strip().casefold() for t in selected_talents}
+    # Lay on Hands grants "treated as trained in Medicine for the sake of prerequisites"
+    if "lay on hands" in talent_lower:
+        trained_lower.add("medicine")
+    # Legerdemain grants "treated as trained in Deception for the sake of prerequisites"
+    if "legerdemain" in talent_lower:
+        trained_lower.add("deception")
+
+    items: list[dict[str, Any]] = []
+    all_met = True
+
+    for raw_req in prerequisites:
+        req = str(raw_req).strip()
+        if not req:
+            continue
+        req_low = req.casefold()
+        met = False
+
+        # 1. Character Level N
+        lvl_match = re.match(r"character\s+level\s+(\d+)", req_low)
+        if lvl_match:
+            met = int(level) >= int(lvl_match.group(1))
+        else:
+            # 2. Attribute N (e.g. "Strength 13", "Int 15", "Vit 13")
+            attr_match = re.match(
+                r"(str|strength|vit|vitality|agi|agility|int|intelligence|mnd|mind|chr|cha|charisma)\s+(\d+)",
+                req_low,
+            )
+            if attr_match:
+                attr_key = normalize_attribute_key(attr_match.group(1))
+                needed = int(attr_match.group(2))
+                met = (
+                    int(final_attributes.get(attr_key, 10)) >= needed
+                    if attr_key
+                    else False
+                )
+            elif req_low.startswith("trained in "):
+                skill_target = req_low.removeprefix("trained in ").strip()
+                if "performance" in skill_target or "perform" in skill_target:
+                    met = has_any_perform
+                elif "lore" in skill_target:
+                    met = has_any_lore
+                else:
+                    met = skill_target in trained_lower
+            elif req_low == "toughness":
+                # Rulebook alias for HP Up / Threshold Up in Barbarian Grit
+                met = (
+                    "toughness" in tech_lower
+                    or "hp up" in tech_lower
+                    or "threshold up" in tech_lower
+                )
+            else:
+                met = req_low in tech_lower or req_low in talent_lower
+
+        if not met:
+            all_met = False
+        items.append({"text": req, "met": met})
+
+    return {"met": all_met, "items": items}
+
+
+def parse_bulk_value(raw_bulk: str | float | int | None) -> float:
+    """Parse an Equipage bulk string (e.g. `'Takes up 1 bulk'`, `'Light bulk (1/10)'`, `'2'`) into float bulk."""
+
+    if raw_bulk is None:
+        return 0.0
+    if isinstance(raw_bulk, (int, float)):
+        return max(0.0, float(raw_bulk))
+    text = str(raw_bulk).strip().casefold()
+    if not text or text == "-":
+        return 0.0
+    if "1/10" in text or "light" in text:
+        return 0.1
+    frac_match = re.search(r"(\d+)\s*/\s*(\d+)", text)
+    if frac_match:
+        num = float(frac_match.group(1))
+        den = float(frac_match.group(2))
+        return num / den if den > 0 else 0.0
+    num_match = re.search(r"(\d+(?:\.\d+)?)", text)
+    return float(num_match.group(1)) if num_match else 0.0
+
+
+def parse_cost_value(raw_cost: str | float | int | None) -> int:
+    """Parse an Equipage cost string (e.g. `'3,700'`, `'50 gp'`) into integer gold pieces."""
+
+    if raw_cost is None:
+        return 0
+    if isinstance(raw_cost, (int, float)):
+        return max(0, int(raw_cost))
+    cleaned = str(raw_cost).replace(",", "").strip()
+    match = _INT_RE.search(cleaned)
+    return max(0, int(match.group(0))) if match else 0
+
+
+def build_canonical_skills_catalog(
+    db_skills: Sequence[Mapping[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Build the clean player-facing skill catalog (27 skills including 5 Lore & 3 Perform sub-skills)."""
+
+    db_by_name: dict[str, Mapping[str, Any]] = {}
+    if db_skills:
+        for sk in db_skills:
+            s_name = str(sk.get("name") or "").strip()
+            if s_name and sk.get("attribute"):
+                db_by_name[s_name.casefold()] = sk
+
+    catalog: list[dict[str, Any]] = []
+    for entry in CANONICAL_SKILLS:
+        name = entry["name"]
+        low = name.casefold()
+        base_lookup_key = (
+            "lore"
+            if low.startswith("lore (")
+            else ("perform" if low.startswith("perform (") else low)
+        )
+        matched_db = db_by_name.get(low) or db_by_name.get(base_lookup_key)
+        catalog.append(
+            {
+                "name": name,
+                "attribute": str(
+                    (matched_db.get("attribute") if matched_db else None)
+                    or entry["attribute"]
+                ),
+                "trained_only": bool(
+                    matched_db.get("trained_only")
+                    if matched_db and "trained_only" in matched_db
+                    else entry["trained_only"]
+                ),
+                "armour_check_penalty": bool(
+                    matched_db.get("armour_check_penalty")
+                    if matched_db and "armour_check_penalty" in matched_db
+                    else entry["armour_check_penalty"]
+                ),
+                "description": str(
+                    entry["description"]
+                    if low.startswith(("lore (", "perform ("))
+                    else (
+                        (matched_db.get("description") if matched_db else None)
+                        or entry["description"]
+                    )
+                ),
+                "actions": list(
+                    (matched_db.get("actions") if matched_db else None) or []
+                ),
+            }
+        )
+    return catalog
+
+
+def calculate_character_sheet(
+    build_data: Mapping[str, Any] | None,
+    *,
+    race_dict: Mapping[str, Any] | None = None,
+    class_dict: Mapping[str, Any] | None = None,
+    skills_catalog: Sequence[Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Compute all Last Arc character statistics, modifiers, slots, and rule validations."""
+
+    raw = dict(build_data or {})
+    nested_data = raw.get("data")
+    data_obj = dict(nested_data) if isinstance(nested_data, Mapping) else {}
+
+    def _pick(key: str, default: Any = None) -> Any:
+        if key in raw and raw[key] is not None:
+            return raw[key]
+        if key in data_obj and data_obj[key] is not None:
+            return data_obj[key]
+        return default
+
+    raw_level = _pick("level", 1)
+    try:
+        level = min(MAX_BUILDER_LEVEL, max(MIN_CHARACTER_LEVEL, int(raw_level)))
+    except (TypeError, ValueError):
+        level = 1
+
+    race_rules = parse_race_rules(race_dict)
+    class_rules = parse_class_rules(class_dict)
+    canonical_skills = build_canonical_skills_catalog(skills_catalog)
+
+    # 1. Attribute generation & base scores
+    generation_method = str(_pick("attribute_method", "standard_array")).strip().casefold()
+    if generation_method not in {"standard_array", "point_buy", "rolling"}:
+        generation_method = "standard_array"
+
+    raw_base_attrs = _pick("base_attributes") or _pick("attributes") or {}
+    base_attrs_map = raw_base_attrs if isinstance(raw_base_attrs, Mapping) else {}
+
+    default_standard = {
+        "str": 16,
+        "vit": 14,
+        "agi": 12,
+        "int": 10,
+        "mnd": 10,
+        "chr": 8,
+    }
+    base_scores: dict[str, int] = {}
+    for attr_key in ATTRIBUTES:
+        val = base_attrs_map.get(attr_key)
+        if val is None:
+            val = base_attrs_map.get(attr_key.upper())
+        try:
+            base_scores[attr_key] = max(1, int(val)) if val is not None else default_standard[attr_key]
+        except (TypeError, ValueError):
+            base_scores[attr_key] = default_standard[attr_key]
+
+    # Racial adjustments (fixed + flexible "+2 to any one attribute")
+    flexible_attr_choice = normalize_attribute_key(_pick("racial_attribute_choice", "str")) or "str"
+    racial_adjustments: dict[str, int] = {}
+    for attr_key in ATTRIBUTES:
+        adj = int(race_rules["fixed_adjustments"].get(attr_key, 0))
+        if race_rules["flexible_adjustment"] and attr_key == flexible_attr_choice:
+            adj += int(race_rules["flexible_adjustment"])
+        racial_adjustments[attr_key] = adj
+
+    # Level-up attribute increases at levels 4, 8, 12, 16, 20 (+1 to two distinct attributes per milestone)
+    reached_milestones = [m for m in ATTRIBUTE_INCREASE_LEVELS if level >= m]
+    raw_level_increases = _pick("level_attribute_increases", {})
+    level_inc_totals = {k: 0 for k in ATTRIBUTES}
+    milestone_selections: dict[str, list[str]] = {}
+    warnings: list[str] = []
+
+    if isinstance(raw_level_increases, Mapping):
+        for m in reached_milestones:
+            m_key = str(m)
+            picks = raw_level_increases.get(m_key) or raw_level_increases.get(m) or []
+            clean_picks: list[str] = []
+            if isinstance(picks, Iterable) and not isinstance(picks, (str, bytes)):
+                for p in picks:
+                    norm = normalize_attribute_key(str(p))
+                    if norm and norm not in clean_picks and len(clean_picks) < 2:
+                        clean_picks.append(norm)
+            milestone_selections[m_key] = clean_picks
+            for chosen_attr in clean_picks:
+                level_inc_totals[chosen_attr] += 1
+
+    # Final attributes & modifiers
+    final_attributes: dict[str, int] = {}
+    attribute_modifiers: dict[str, int] = {}
+    attributes_detail: dict[str, dict[str, int | bool]] = {}
+
+    for attr_key in ATTRIBUTES:
+        cap = int(race_rules["attribute_caps"].get(attr_key, DEFAULT_ATTRIBUTE_CAP))
+        unclamped = (
+            base_scores[attr_key]
+            + racial_adjustments[attr_key]
+            + level_inc_totals[attr_key]
+        )
+        exceeds_cap = unclamped > cap
+        if exceeds_cap:
+            warnings.append(
+                f"{ATTRIBUTE_NAMES[attr_key]} score ({unclamped}) exceeds racial cap ({cap})."
+            )
+        final_score = min(cap, max(1, unclamped))
+        mod = calculate_attribute_modifier(final_score)
+        final_attributes[attr_key] = final_score
+        attribute_modifiers[attr_key] = mod
+        attributes_detail[attr_key] = {
+            "base": base_scores[attr_key],
+            "racial": racial_adjustments[attr_key],
+            "level_increase": level_inc_totals[attr_key],
+            "unclamped": unclamped,
+            "final": final_score,
+            "modifier": mod,
+            "cap": cap,
+            "exceeds_cap": exceeds_cap,
+        }
+
+    point_buy_info = calculate_point_buy_cost(base_scores)
+    standard_array_ok = validate_standard_array(base_scores)
+    if generation_method == "point_buy" and not point_buy_info["is_valid"]:
+        warnings.append(
+            f"Point Buy allocation spent {point_buy_info['spent']} / {POINT_BUY_BUDGET} points."
+        )
+    elif generation_method == "standard_array" and not standard_array_ok:
+        warnings.append(
+            "Base attributes do not match the Standard Array (16, 14, 12, 10, 10, 8)."
+        )
+
+    expected_inc_count = len(reached_milestones) * 2
+    used_inc_count = sum(level_inc_totals.values())
+    if used_inc_count < expected_inc_count:
+        warnings.append(
+            f"You have {expected_inc_count - used_inc_count} unallocated level-up attribute increase(s)."
+        )
+
+    # 2. Technicks & Talents selections
+    raw_char_techs = _pick("character_technicks") or _pick("selected_technicks") or []
+    character_technicks = [
+        str(t).rstrip("*").strip()
+        for t in (raw_char_techs if isinstance(raw_char_techs, Iterable) and not isinstance(raw_char_techs, (str, bytes)) else [])
+        if str(t).strip()
+    ]
+    raw_bonus_techs = _pick("class_bonus_technicks") or []
+    class_bonus_technicks = [
+        str(t).rstrip("*").strip()
+        for t in (raw_bonus_techs if isinstance(raw_bonus_techs, Iterable) and not isinstance(raw_bonus_techs, (str, bytes)) else [])
+        if str(t).strip()
+    ]
+    starting_technicks = list(class_rules["starting_technicks"])
+    all_technicks = [*starting_technicks, *character_technicks, *class_bonus_technicks]
+    all_tech_counts: dict[str, int] = {}
+    for t_name in all_technicks:
+        t_key = t_name.casefold()
+        all_tech_counts[t_key] = all_tech_counts.get(t_key, 0) + 1
+
+    character_technick_slots = ((level + 1) // 2) + int(
+        race_rules["bonus_character_technicks"]
+    )
+    class_bonus_technick_slots = level // 2
+
+    raw_talents = _pick("talents") or _pick("selected_talents") or []
+    selected_talents = [
+        str(t).strip()
+        for t in (raw_talents if isinstance(raw_talents, Iterable) and not isinstance(raw_talents, (str, bytes)) else [])
+        if str(t).strip()
+    ]
+    selected_talents_lower = {t.casefold() for t in selected_talents}
+    talent_slots = (level + 1) // 2
+
+    # 3. Equipment & Armour calculations
+    raw_inventory = _pick("equipment") or _pick("inventory") or []
+    inventory_items: list[dict[str, Any]] = []
+    if isinstance(raw_inventory, Iterable) and not isinstance(raw_inventory, (str, bytes)):
+        for item in raw_inventory:
+            if isinstance(item, Mapping) and str(item.get("name") or "").strip():
+                qty = max(1, int(item.get("quantity", 1) or 1))
+                cost_each = parse_cost_value(item.get("cost"))
+                bulk_each = parse_bulk_value(item.get("bulk"))
+                inventory_items.append(
+                    {
+                        **dict(item),
+                        "name": str(item["name"]).strip(),
+                        "category": str(item.get("category") or "General Equipment").strip(),
+                        "quantity": qty,
+                        "cost_value": cost_each,
+                        "bulk_value": round(bulk_each, 2),
+                        "equipped": bool(item.get("equipped", False)),
+                    }
+                )
+
+    equipped_armour: dict[str, Any] | None = None
+    equipped_shield: dict[str, Any] | None = None
+    equipped_weapons: list[dict[str, Any]] = []
+
+    for item in inventory_items:
+        if not item.get("equipped"):
+            continue
+        cat_low = item["category"].casefold()
+        if "armour" in cat_low and equipped_armour is None:
+            equipped_armour = item
+        elif "shield" in cat_low and equipped_shield is None:
+            equipped_shield = item
+        elif cat_low in {
+            "axes",
+            "bludgeons",
+            "knives",
+            "polearms",
+            "swords",
+            "bows",
+            "crossbows",
+            "staves",
+        }:
+            equipped_weapons.append(item)
+
+    # Check Armour Proficiency & Armour Check Penalty
+    armour_ref_bonus = 0
+    armour_dr = 0
+    armour_max_agi: int | None = None
+    effective_acp = 0
+    is_proficient_in_equipped_armour = True
+
+    if equipped_armour is not None:
+        cat_low = equipped_armour["category"].casefold()
+        armour_ref_bonus = parse_cost_value(equipped_armour.get("reflex_bonus"))
+        armour_dr = parse_cost_value(equipped_armour.get("damage_reduction"))
+
+        raw_max_agi = equipped_armour.get("max_agility_bonus")
+        if raw_max_agi is not None and str(raw_max_agi).strip() not in {"", "-"}:
+            m_agi = _INT_RE.search(str(raw_max_agi))
+            if m_agi:
+                armour_max_agi = int(m_agi.group(0))
+
+        raw_acp = equipped_armour.get("armour_check_penalty")
+        parsed_acp = 0
+        if raw_acp is not None:
+            m_acp = _INT_RE.search(str(raw_acp))
+            if m_acp:
+                parsed_acp = abs(int(m_acp.group(0)))
+
+        if "light" in cat_low:
+            is_proficient_in_equipped_armour = (
+                "armour proficiency (light)" in all_tech_counts
+            )
+        elif "heavy" in cat_low:
+            is_proficient_in_equipped_armour = (
+                "armour proficiency (heavy)" in all_tech_counts
+            )
+        elif "mystic" in cat_low:
+            is_proficient_in_equipped_armour = (
+                "armour proficiency (mystic)" in all_tech_counts
+            )
+
+        # Armour Training talent increases max Agi bonus of light armour (or light & heavy with Slow and Steady) by +1
+        if (
+            "armour training" in selected_talents_lower
+            and is_proficient_in_equipped_armour
+            and armour_max_agi is not None
+        ):
+            has_slow_and_steady = any(
+                str(t.get("name") or "").strip().casefold() == "slow and steady"
+                for t in race_rules["traits"]
+            )
+            if "light" in cat_low or ("heavy" in cat_low and has_slow_and_steady):
+                armour_max_agi += 1
+
+        # Advanced Armour Training grants +1 Ref and +2 DR when wearing light or heavy armour
+        if (
+            "advanced armour training" in selected_talents_lower
+            and is_proficient_in_equipped_armour
+            and ("light" in cat_low or "heavy" in cat_low)
+        ):
+            armour_ref_bonus += 1
+            armour_dr += 2
+
+        # Armour Proficiency waives armour check penalty
+        if not is_proficient_in_equipped_armour:
+            effective_acp = parsed_acp
+
+    # 4. Step 5 Derived Statistics (HP, MP, Defences, Break Threshold, Speed, Hero Points, Init)
+    vit_mod = attribute_modifiers["vit"]
+    agi_mod = attribute_modifiers["agi"]
+    mnd_mod = attribute_modifiers["mnd"]
+    int_mod = attribute_modifiers["int"]
+    str_mod = attribute_modifiers["str"]
+
+    hp_up_count = all_tech_counts.get("hp up", 0)
+    mp_up_count = all_tech_counts.get("mp up", 0)
+    defence_up_count = all_tech_counts.get("defence up", 0)
+    threshold_up_count = all_tech_counts.get("threshold up", 0)
+    improved_init_count = all_tech_counts.get("improved initiative", 0)
+    heroic_count = all_tech_counts.get("heroic", 0)
+    extra_second_wind_count = all_tech_counts.get("extra second wind", 0)
+
+    raw_misc = _pick("misc_modifiers") or {}
+    misc_map = raw_misc if isinstance(raw_misc, Mapping) else {}
+    misc_hp = int(misc_map.get("hp", 0) or 0)
+    misc_mp = int(misc_map.get("mp", 0) or 0)
+    misc_ref = int(misc_map.get("ref", 0) or 0)
+    misc_fort = int(misc_map.get("fort", 0) or 0)
+    misc_will = int(misc_map.get("will", 0) or 0)
+    misc_threshold = int(misc_map.get("break_threshold", 0) or 0)
+
+    lv1_hp = max(1, int(class_rules["base_hp"]) + vit_mod)
+    per_lvl_hp = max(1, int(class_rules["hp_per_level"]) + vit_mod)
+    technick_hp = hp_up_count * (5 + level)
+    computed_max_hp = lv1_hp + (level - 1) * per_lvl_hp + technick_hp + misc_hp
+
+    lv1_mp = max(0, int(class_rules["base_mp"]) + mnd_mod)
+    per_lvl_mp = max(0, int(class_rules["mp_per_level"]) + mnd_mod)
+    technick_mp = mp_up_count * (5 + level)
+    computed_max_mp = max(
+        0, lv1_mp + (level - 1) * per_lvl_mp + technick_mp + misc_mp
+    )
+
+    # Half-Elven Elven Heritage (+2 to chosen defence)
+    elven_heritage_choice = str(_pick("elven_heritage_defence", "will")).strip().casefold()
+    if elven_heritage_choice not in {"ref", "fort", "will"}:
+        elven_heritage_choice = "will"
+
+    race_ref = int(race_rules["defence_bonuses"]["ref"]) + (
+        2 if race_rules["has_elven_heritage"] and elven_heritage_choice == "ref" else 0
+    )
+    race_fort = int(race_rules["defence_bonuses"]["fort"]) + (
+        2 if race_rules["has_elven_heritage"] and elven_heritage_choice == "fort" else 0
+    )
+    race_will = int(race_rules["defence_bonuses"]["will"]) + (
+        2 if race_rules["has_elven_heritage"] and elven_heritage_choice == "will" else 0
+    )
+
+    class_ref = int(class_rules["defence_bonuses"]["ref"])
+    class_fort = int(class_rules["defence_bonuses"]["fort"])
+    class_will = int(class_rules["defence_bonuses"]["will"])
+
+    brawler_ref = 0
+    if not equipped_weapons and not equipped_shield:
+        if "brawler iii" in all_tech_counts:
+            brawler_ref = 3
+        elif "brawler ii" in all_tech_counts:
+            brawler_ref = 2
+        elif "brawler i" in all_tech_counts:
+            brawler_ref = 1
+
+    effective_agi_for_ref = (
+        min(agi_mod, armour_max_agi) if armour_max_agi is not None else agi_mod
+    )
+
+    reflex_defence = (
+        10
+        + level
+        + effective_agi_for_ref
+        + class_ref
+        + race_ref
+        + armour_ref_bonus
+        + defence_up_count
+        + brawler_ref
+        + misc_ref
+    )
+    fortitude_defence = (
+        10
+        + level
+        + vit_mod
+        + class_fort
+        + race_fort
+        + defence_up_count
+        + misc_fort
+    )
+    will_defence = (
+        10
+        + level
+        + mnd_mod
+        + class_will
+        + race_will
+        + defence_up_count
+        + misc_will
+    )
+
+    break_threshold = (
+        fortitude_defence + (threshold_up_count * 5) + misc_threshold
+    )
+
+    init_die_sides = step_down_init_die(
+        int(class_rules["init_die"]), improved_init_count
+    )
+    init_die_str = f"d{init_die_sides}"
+    hero_points_max = calculate_hero_points(level, has_heroic=heroic_count > 0)
+
+    has_orc_resilient = any(
+        str(t.get("name") or "").strip().casefold() == "resilient"
+        for t in race_rules["traits"]
+    )
+    second_wind_heal = max(1, computed_max_hp // 4) + (
+        (5 + (level // 2)) if has_orc_resilient else 0
+    )
+    second_wind_uses = 1 + extra_second_wind_count
+
+    # 5. Step 6 Skills Calculation
+    skill_training_count = all_tech_counts.get("skill training", 0)
+    skill_focus_count = all_tech_counts.get("skill focus", 0)
+
+    trained_skill_slots = (
+        max(1, int(class_rules["base_trained_skills"]) + int_mod)
+        + int(race_rules["bonus_trained_skills"])
+        + skill_training_count
+    )
+
+    raw_trained_skills = _pick("trained_skills") or []
+    trained_skills_list = [
+        str(s).strip()
+        for s in (
+            raw_trained_skills
+            if isinstance(raw_trained_skills, Iterable)
+            and not isinstance(raw_trained_skills, (str, bytes))
+            else []
+        )
+        if str(s).strip()
+    ]
+    trained_skills_lower = {s.casefold() for s in trained_skills_list}
+
+    raw_focused_skills = _pick("focused_skills") or []
+    focused_skills_list = [
+        str(s).strip()
+        for s in (
+            raw_focused_skills
+            if isinstance(raw_focused_skills, Iterable)
+            and not isinstance(raw_focused_skills, (str, bytes))
+            else []
+        )
+        if str(s).strip()
+    ]
+    focused_skills_lower = {s.casefold() for s in focused_skills_list}
+
+    eligible_class_skills_lower = {
+        s.casefold()
+        for s in [*class_rules["class_skills"], *race_rules["racial_class_skills"]]
+    }
+
+    has_bard_educated = "educated" in selected_talents_lower
+    has_agile_manoeuvres = "agile manoeuvres" in all_tech_counts
+    half_level = level // 2
+
+    computed_skills: list[dict[str, Any]] = []
+    for sk in canonical_skills:
+        s_name = sk["name"]
+        s_low = s_name.casefold()
+        raw_attr = str(sk.get("attribute") or "Str")
+        attr_key = normalize_attribute_key(raw_attr) or "str"
+
+        # Agile Manoeuvres lets Unarmed use Agi in place of Str
+        if s_low == "unarmed" and has_agile_manoeuvres and agi_mod > str_mod:
+            attr_key = "agi"
+
+        attr_mod = attribute_modifiers[attr_key]
+        is_class_skill = s_low in eligible_class_skills_lower
+        is_trained = s_low in trained_skills_lower
+        is_focused = is_trained and (s_low in focused_skills_lower)
+        trained_bonus = 5 if is_trained else 0
+        focus_bonus = 5 if is_focused else 0
+        racial_bonus = int(race_rules["skill_bonuses"].get(s_name, 0))
+
+        talent_bonus = 0
+        can_use_untrained = not bool(sk["trained_only"]) or is_trained
+        if s_low.startswith("lore") and has_bard_educated:
+            can_use_untrained = True
+            if not is_trained:
+                talent_bonus = 5
+            elif not is_focused:
+                talent_bonus = 2
+
+        acp_penalty = effective_acp if sk["armour_check_penalty"] else 0
+        total_mod = (
+            half_level
+            + attr_mod
+            + trained_bonus
+            + focus_bonus
+            + racial_bonus
+            + talent_bonus
+            - acp_penalty
+        )
+
+        if is_trained and not is_class_skill and eligible_class_skills_lower:
+            warnings.append(
+                f"Skill '{s_name}' is trained but is not on your class skill list."
+            )
+
+        computed_skills.append(
+            {
+                "name": s_name,
+                "attribute": attr_key.upper(),
+                "class_skill": is_class_skill,
+                "trained": is_trained,
+                "focused": is_focused,
+                "trained_only": bool(sk["trained_only"]),
+                "can_use": can_use_untrained,
+                "armour_check_penalty": bool(sk["armour_check_penalty"]),
+                "acp_applied": -acp_penalty if acp_penalty else 0,
+                "modifier": total_mod,
+                "breakdown": {
+                    "half_level": half_level,
+                    "attribute_mod": attr_mod,
+                    "trained_bonus": trained_bonus,
+                    "focus_bonus": focus_bonus,
+                    "racial_bonus": racial_bonus,
+                    "talent_bonus": talent_bonus,
+                    "acp_penalty": -acp_penalty if acp_penalty else 0,
+                },
+                "description": sk.get("description", ""),
+            }
+        )
+
+    if len(trained_skills_list) > trained_skill_slots:
+        warnings.append(
+            f"Selected {len(trained_skills_list)} trained skills, exceeding limit of {trained_skill_slots}."
+        )
+    if len(focused_skills_list) > skill_focus_count:
+        warnings.append(
+            f"Selected {len(focused_skills_list)} Skill Focus skills, but Skill Focus technick is taken {skill_focus_count} time(s)."
+        )
+    if len(character_technicks) > character_technick_slots:
+        warnings.append(
+            f"Selected {len(character_technicks)} character technick(s), exceeding limit of {character_technick_slots}."
+        )
+    if len(class_bonus_technicks) > class_bonus_technick_slots:
+        warnings.append(
+            f"Selected {len(class_bonus_technicks)} class bonus technick(s), exceeding limit of {class_bonus_technick_slots}."
+        )
+    if len(selected_talents) > talent_slots:
+        warnings.append(
+            f"Selected {len(selected_talents)} talent(s), exceeding limit of {talent_slots}."
+        )
+
+    # 6. Spellbook & Performance capacity (Arcane Study & Bardic Study)
+    arcane_study_count = all_tech_counts.get("arcane study", 0)
+    bardic_study_count = all_tech_counts.get("bardic study", 0)
+    max_spells_known = arcane_study_count * max(1, 1 + int_mod)
+    max_performances_known = bardic_study_count * max(1, 1 + int_mod)
+
+    raw_spells = _pick("spells") or _pick("known_spells") or []
+    known_spells = [
+        str(s).strip()
+        for s in (
+            raw_spells
+            if isinstance(raw_spells, Iterable)
+            and not isinstance(raw_spells, (str, bytes))
+            else []
+        )
+        if str(s).strip()
+    ]
+    raw_perfs = _pick("performances") or _pick("known_performances") or []
+    known_performances = [
+        str(p).strip()
+        for p in (
+            raw_perfs
+            if isinstance(raw_perfs, Iterable)
+            and not isinstance(raw_perfs, (str, bytes))
+            else []
+        )
+        if str(p).strip()
+    ]
+
+    # 7. Equipment Gold & Bulk
+    starting_gold = int(
+        _pick("starting_gold_override") or class_rules["starting_gold"]
+    )
+    gold_spent = sum(
+        item["cost_value"] * item["quantity"] for item in inventory_items
+    )
+    gold_remaining = starting_gold - gold_spent
+    if level == 1 and gold_remaining < 0:
+        warnings.append(
+            f"Equipment cost ({gold_spent} gp) exceeds starting gold ({starting_gold} gp)."
+        )
+    if level == 1:
+        non_common = [
+            item["name"]
+            for item in inventory_items
+            if item.get("availability")
+            and str(item["availability"]).strip().casefold() != "common"
+        ]
+        if non_common:
+            warnings.append(
+                f"Level 1 characters are restricted to Common gear ({', '.join(non_common)})."
+            )
+
+    bulk_total = round(
+        sum(item["bulk_value"] * item["quantity"] for item in inventory_items),
+        2,
+    )
+    bulk_limit = max(1, 5 + str_mod)
+
+    # 8. Languages & Bio
+    linguist_count = all_tech_counts.get("linguist", 0)
+    bonus_language_slots = max(0, int_mod) + (
+        linguist_count * max(1, 1 + int_mod)
+    )
+    raw_extra_langs = _pick("bonus_languages") or _pick("languages") or []
+    extra_langs = [
+        str(l).strip()
+        for l in (
+            raw_extra_langs
+            if isinstance(raw_extra_langs, Iterable)
+            and not isinstance(raw_extra_langs, (str, bytes))
+            else []
+        )
+        if str(l).strip()
+    ]
+    all_languages: list[str] = list(race_rules["known_languages"])
+    for lang in extra_langs:
+        if lang not in all_languages:
+            all_languages.append(lang)
+
+    raw_bio = _pick("bio") or {}
+    bio_map = raw_bio if isinstance(raw_bio, Mapping) else {}
+    bio = {
+        "ethos": str(_pick("ethos") or bio_map.get("ethos") or "").strip(),
+        "gender": str(_pick("gender") or bio_map.get("gender") or "").strip(),
+        "age": str(_pick("age") or bio_map.get("age") or "").strip(),
+        "height": str(_pick("height") or bio_map.get("height") or "").strip(),
+        "weight": str(_pick("weight") or bio_map.get("weight") or "").strip(),
+        "eye_colour": str(
+            _pick("eye_colour") or bio_map.get("eye_colour") or ""
+        ).strip(),
+        "skin_colour": str(
+            _pick("skin_colour") or bio_map.get("skin_colour") or ""
+        ).strip(),
+        "hair_colour": str(
+            _pick("hair_colour") or bio_map.get("hair_colour") or ""
+        ).strip(),
+        "deity": str(_pick("deity") or bio_map.get("deity") or "").strip(),
+        "background": str(
+            _pick("background") or bio_map.get("background") or ""
+        ).strip(),
+        "notes": str(_pick("notes") or bio_map.get("notes") or "").strip(),
+        "languages": all_languages,
+        "bonus_language_slots": bonus_language_slots,
+    }
+
+    # 9. Live Play Tracker State
+    raw_play = _pick("play_state") or {}
+    play_map = raw_play if isinstance(raw_play, Mapping) else {}
+
+    raw_hp_curr = play_map.get("hp_current", _pick("hp_current"))
+    hp_current = (
+        min(computed_max_hp, max(0, int(raw_hp_curr)))
+        if raw_hp_curr is not None
+        else computed_max_hp
+    )
+    raw_mp_curr = play_map.get("mp_current", _pick("mp_current"))
+    mp_current = (
+        min(computed_max_mp, max(0, int(raw_mp_curr)))
+        if raw_mp_curr is not None
+        else computed_max_mp
+    )
+    raw_break_step = play_map.get("break_gauge", _pick("break_gauge", 0))
+    break_gauge = min(0, max(-5, int(raw_break_step or 0)))
+    raw_hp_pips = play_map.get("hero_points_current", _pick("hero_points_current"))
+    hero_points_current = (
+        min(hero_points_max, max(0, int(raw_hp_pips)))
+        if raw_hp_pips is not None
+        else hero_points_max
+    )
+    raw_gold_curr = play_map.get("gold_current", _pick("gold_current"))
+    gold_current = (
+        max(0, int(raw_gold_curr))
+        if raw_gold_curr is not None
+        else max(0, gold_remaining)
+    )
+    raw_sw_used = play_map.get("second_wind_used", _pick("second_wind_used", 0))
+    second_wind_used = min(second_wind_uses, max(0, int(raw_sw_used or 0)))
+
+    return {
+        "level": level,
+        "race_name": race_rules["name"],
+        "class_name": class_rules["name"],
+        "attribute_method": generation_method,
+        "racial_attribute_choice": flexible_attr_choice,
+        "elven_heritage_defence": elven_heritage_choice,
+        "attributes": final_attributes,
+        "attribute_modifiers": attribute_modifiers,
+        "attributes_detail": attributes_detail,
+        "attribute_generation": {
+            "method": generation_method,
+            "point_buy": point_buy_info,
+            "standard_array_valid": standard_array_ok,
+            "milestones_reached": reached_milestones,
+            "milestone_selections": milestone_selections,
+            "level_increases_allowed": expected_inc_count,
+            "level_increases_used": used_inc_count,
+        },
+        "stats": {
+            "max_hp": computed_max_hp,
+            "hp_current": hp_current,
+            "lv1_hp": lv1_hp,
+            "per_level_hp": per_lvl_hp,
+            "technick_hp_bonus": technick_hp,
+            "max_mp": computed_max_mp,
+            "mp_current": mp_current,
+            "lv1_mp": lv1_mp,
+            "per_level_mp": per_lvl_mp,
+            "technick_mp_bonus": technick_mp,
+            "defences": {
+                "ref": reflex_defence,
+                "fort": fortitude_defence,
+                "will": will_defence,
+                "breakdown": {
+                    "base": 10,
+                    "level": level,
+                    "agi_mod": effective_agi_for_ref,
+                    "vit_mod": vit_mod,
+                    "mnd_mod": mnd_mod,
+                    "class": {
+                        "ref": class_ref,
+                        "fort": class_fort,
+                        "will": class_will,
+                    },
+                    "race": {
+                        "ref": race_ref,
+                        "fort": race_fort,
+                        "will": race_will,
+                    },
+                    "armour_ref": armour_ref_bonus,
+                    "technick": {
+                        "ref": defence_up_count + brawler_ref,
+                        "fort": defence_up_count,
+                        "will": defence_up_count,
+                    },
+                    "misc": {
+                        "ref": misc_ref,
+                        "fort": misc_fort,
+                        "will": misc_will,
+                    },
+                },
+            },
+            "break_threshold": break_threshold,
+            "break_gauge": break_gauge,
+            "damage_reduction": armour_dr,
+            "init_die": init_die_str,
+            "init_die_sides": init_die_sides,
+            "speed": int(race_rules["base_speed"]),
+            "size": race_rules["size"],
+            "special_senses": race_rules["special_senses"],
+            "hero_points_max": hero_points_max,
+            "hero_points_current": hero_points_current,
+            "second_wind_heal": second_wind_heal,
+            "second_wind_uses": second_wind_uses,
+            "second_wind_used": second_wind_used,
+        },
+        "skills": {
+            "slots_total": trained_skill_slots,
+            "slots_used": len(trained_skills_list),
+            "slots_remaining": trained_skill_slots - len(trained_skills_list),
+            "focus_slots_total": skill_focus_count,
+            "focus_slots_used": len(focused_skills_list),
+            "trained_skills": trained_skills_list,
+            "focused_skills": focused_skills_list,
+            "list": computed_skills,
+        },
+        "technicks": {
+            "starting": starting_technicks,
+            "character_slots_total": character_technick_slots,
+            "character_selected": character_technicks,
+            "class_bonus_slots_total": class_bonus_technick_slots,
+            "class_bonus_selected": class_bonus_technicks,
+            "all": all_technicks,
+        },
+        "talents": {
+            "slots_total": talent_slots,
+            "selected": selected_talents,
+        },
+        "spellbook": {
+            "arcane_study_count": arcane_study_count,
+            "max_spells_known": max_spells_known,
+            "spells": known_spells,
+            "bardic_study_count": bardic_study_count,
+            "max_performances_known": max_performances_known,
+            "performances": known_performances,
+        },
+        "equipment": {
+            "starting_gold": starting_gold,
+            "gold_spent": gold_spent,
+            "gold_remaining": gold_remaining,
+            "gold_current": gold_current,
+            "bulk_total": bulk_total,
+            "bulk_limit": bulk_limit,
+            "items": inventory_items,
+            "equipped_armour": equipped_armour,
+            "equipped_shield": equipped_shield,
+            "equipped_weapons": equipped_weapons,
+            "effective_acp": effective_acp,
+        },
+        "bio": bio,
+        "play_state": {
+            "hp_current": hp_current,
+            "mp_current": mp_current,
+            "break_gauge": break_gauge,
+            "hero_points_current": hero_points_current,
+            "second_wind_used": second_wind_used,
+            "gold_current": gold_current,
+        },
+        "warnings": warnings,
+    }
+
+
+__all__ = [
+    "ATTRIBUTES",
+    "ATTRIBUTE_ALIASES",
+    "ATTRIBUTE_INCREASE_LEVELS",
+    "ATTRIBUTE_NAMES",
+    "CANONICAL_SKILLS",
+    "DEFAULT_ATTRIBUTE_CAP",
+    "INIT_DIE_STEPS",
+    "LORE_SUBSKILLS",
+    "MAX_BUILDER_LEVEL",
+    "MIN_CHARACTER_LEVEL",
+    "PERFORM_SUBSKILLS",
+    "POINT_BUY_BUDGET",
+    "POINT_BUY_COSTS",
+    "POINT_BUY_MAX_SCORE",
+    "POINT_BUY_MIN_SCORE",
+    "STANDARD_ARRAY",
+    "build_canonical_skills_catalog",
+    "calculate_attribute_modifier",
+    "calculate_character_sheet",
+    "calculate_hero_points",
+    "calculate_point_buy_cost",
+    "evaluate_prerequisites",
+    "expand_class_skill_names",
+    "normalize_attribute_key",
+    "parse_bulk_value",
+    "parse_class_rules",
+    "parse_cost_value",
+    "parse_race_rules",
+    "roll_attribute_pairs",
+    "step_down_init_die",
+    "validate_standard_array",
+]
