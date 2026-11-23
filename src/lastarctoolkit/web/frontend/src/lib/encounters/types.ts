@@ -93,6 +93,7 @@ export interface EncounterStateData {
 	status: 'building' | 'active' | 'paused' | 'completed';
 	round_number: number;
 	active_turn_index: number;
+	revision?: number;
 	combatants: CombatantInstance[];
 	log: CombatLogEntry[];
 	created_at?: string | null;

@@ -293,6 +293,7 @@ def get_or_create_encounter_state(
             status="building",
             round_number=1,
             active_turn_index=0,
+            revision=0,
             combatants=[],
             log=[],
         )
@@ -302,6 +303,26 @@ def get_or_create_encounter_state(
     return target.state
 
 
+class EncounterStateConflictError(ValueError):
+    """Raised when an encounter state write uses a stale revision."""
+
+
+def _apply_state_revision(
+    state: EncounterState,
+    revision: int | None,
+) -> None:
+    current_revision = int(state.revision or 0)
+    if revision is not None:
+        requested_revision = int(revision)
+        if requested_revision <= current_revision:
+            raise EncounterStateConflictError(
+                f"Stale encounter state revision {requested_revision} (current: {current_revision})."
+            )
+        state.revision = requested_revision
+    else:
+        state.revision = current_revision + 1
+
+
 def initialize_encounter_state_from_roster(
     session: Session,
     encounter: Encounter | UUID | str,
@@ -309,6 +330,7 @@ def initialize_encounter_state_from_roster(
     include_campaign_characters: bool = True,
     roll_initiative: bool = False,
     group_initiative: bool = False,
+    revision: int | None = None,
 ) -> EncounterState:
     """Populate :class:`EncounterState` combatants from the encounter's monsters and campaign party.
 
@@ -330,6 +352,7 @@ def initialize_encounter_state_from_roster(
         raise ValueError("Encounter not found.")
 
     state = get_or_create_encounter_state(session, target)
+    _apply_state_revision(state, revision)
     active_characters: list[Any] = []
 
     if include_campaign_characters:
@@ -391,10 +414,16 @@ def update_encounter_state(
     session: Session,
     encounter: Encounter | UUID | str,
     data: dict[str, Any],
+    *,
+    revision: int | None = None,
 ) -> EncounterState:
     """Update fields on an :class:`EncounterState` record."""
 
     state = get_or_create_encounter_state(session, encounter)
+    effective_revision = (
+        revision if revision is not None else data.get("revision")
+    )
+    _apply_state_revision(state, effective_revision)
 
     if "status" in data and data["status"] is not None:
         state.status = str(data["status"]).strip()
@@ -617,6 +646,7 @@ def encounter_state_to_dict(state: EncounterState) -> dict[str, Any]:
         "status": state.status,
         "round_number": state.round_number,
         "active_turn_index": state.active_turn_index,
+        "revision": int(state.revision or 0),
         "combatants": list(state.combatants or []),
         "log": list(state.log or []),
         "created_at": (
@@ -683,6 +713,7 @@ def encounter_to_dict(
                 "status": "building",
                 "round_number": 1,
                 "active_turn_index": 0,
+                "revision": 0,
                 "combatants": [],
                 "log": [],
                 "created_at": None,
@@ -697,6 +728,7 @@ __all__ = [
     "CR_XP_TABLE",
     "DEFAULT_INIT_DIE",
     "ENCOUNTER_CR_DIVISOR",
+    "EncounterStateConflictError",
     "MAX_BALANCED_APL_DELTA",
     "MAX_CHARACTER_LEVEL",
     "MAX_ENEMY_LEVEL_ABOVE_APL",

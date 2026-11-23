@@ -883,19 +883,43 @@ def test_characters_campaigns_and_encounters_endpoints_workflow() -> None:
         "Skeleton Knight #2",
     }
 
-    # Update combat tracker state (advance round & turn)
+    # Update combat tracker state (advance round & turn) with explicit revision
     update_state_res = gm_client.put(
         f"/v1/api/encounters/{encounter_id}/state",
         json={
             "round_number": 2,
             "active_turn_index": 1,
             "status": "paused",
+            "revision": 5,
         },
     )
     assert update_state_res.status_code == 200
     assert update_state_res.json()["round_number"] == 2
     assert update_state_res.json()["active_turn_index"] == 1
     assert update_state_res.json()["status"] == "paused"
+    assert update_state_res.json()["revision"] == 5
+
+    # Stale POST /state/start or PUT /state with older/equal revision is rejected with 409
+    stale_start_res = gm_client.post(
+        f"/v1/api/encounters/{encounter_id}/state/start",
+        json={
+            "include_campaign_characters": True,
+            "roll_initiative": False,
+            "revision": 4,
+        },
+    )
+    assert stale_start_res.status_code == 409
+    stale_put_res = gm_client.put(
+        f"/v1/api/encounters/{encounter_id}/state",
+        json={"round_number": 1, "status": "active", "revision": 5},
+    )
+    assert stale_put_res.status_code == 409
+    # Verify persisted state was not overwritten by stale requests
+    state_check = gm_client.get(f"/v1/api/encounters/{encounter_id}/state")
+    assert state_check.status_code == 200
+    assert state_check.json()["round_number"] == 2
+    assert state_check.json()["status"] == "paused"
+    assert state_check.json()["revision"] == 5
 
     # Update encounter roster & summary
     put_enc = gm_client.put(

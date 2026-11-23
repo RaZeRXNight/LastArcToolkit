@@ -58,6 +58,7 @@ from .class_ import (
     get_classes,
 )
 from .encounter import (
+    EncounterStateConflictError,
     calculate_encounter_difficulty,
     create_encounter,
     delete_encounter,
@@ -152,6 +153,7 @@ from .technick import (
 __all__ = [
     "DEFAULT_SESSION_TTL_DAYS",
     "DEFAULT_VERIFICATION_TTL_HOURS",
+    "EncounterStateConflictError",
     "attach_campaign_encounter",
     "auth_session_to_dict",
     "authenticate_user",

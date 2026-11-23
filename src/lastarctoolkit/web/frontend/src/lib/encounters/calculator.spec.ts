@@ -13,7 +13,9 @@ import {
 	resolveStatInput,
 	rollAllInitiatives,
 	sortCombatantsByInitiative,
-	syncCombatantsWithPartyAndRoster
+	startEncounterStateApi,
+	syncCombatantsWithPartyAndRoster,
+	updateEncounterStateApi
 } from './calculator.js';
 
 describe('Encounter Tracker & Client Helpers', () => {
@@ -327,5 +329,75 @@ describe('Encounter Tracker & Client Helpers', () => {
 		expect(authState.user).toBeNull();
 		expect(authState.session).toBeNull();
 		expect(authState.error).toBeNull();
+	});
+
+	it('serializes startEncounterStateApi and updateEncounterStateApi writes per encounter and forwards revision', async () => {
+		const callOrder: string[] = [];
+		let resolveStart!: (res: Response) => void;
+		const startDeferred = new Promise<Response>((resolve) => {
+			resolveStart = resolve;
+		});
+
+		const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+			const url = String(input);
+			const body = init?.body ? JSON.parse(String(init.body)) : {};
+			if (url.endsWith('/state/start')) {
+				callOrder.push(`start:rev=${body.revision}`);
+				return startDeferred;
+			}
+			callOrder.push(`put:rev=${body.revision}`);
+			return Promise.resolve(
+				new Response(
+					JSON.stringify({
+						encounter_id: 'enc-1',
+						status: 'active',
+						round_number: 2,
+						active_turn_index: 1,
+						revision: body.revision,
+						combatants: [],
+						log: []
+					}),
+					{ status: 200 }
+				)
+			);
+		});
+
+		const startPromise = startEncounterStateApi('enc-1', {
+			include_campaign_characters: true,
+			roll_initiative: true,
+			revision: 3
+		});
+		const putPromise = updateEncounterStateApi('enc-1', {
+			status: 'active',
+			round_number: 2,
+			active_turn_index: 1,
+			revision: 4
+		});
+
+		// Only the first request should have started while startDeferred is still pending
+		await Promise.resolve();
+		expect(callOrder).toEqual(['start:rev=3']);
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+		resolveStart(
+			new Response(
+				JSON.stringify({
+					encounter_id: 'enc-1',
+					status: 'active',
+					round_number: 1,
+					active_turn_index: 0,
+					revision: 3,
+					combatants: [],
+					log: []
+				}),
+				{ status: 200 }
+			)
+		);
+
+		const [startRes, putRes] = await Promise.all([startPromise, putPromise]);
+		expect(callOrder).toEqual(['start:rev=3', 'put:rev=4']);
+		expect(startRes.revision).toBe(3);
+		expect(putRes.revision).toBe(4);
+		expect(putRes.round_number).toBe(2);
 	});
 });

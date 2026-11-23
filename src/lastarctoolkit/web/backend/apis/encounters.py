@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -20,6 +21,7 @@ from lastarctoolkit.database.query.encounter import (
     MAX_MONSTER_COUNT,
     MAX_PARTY_SIZE,
     MAX_ROSTER_ENTRIES,
+    EncounterStateConflictError,
     calculate_encounter_difficulty,
     create_encounter,
     delete_encounter,
@@ -129,6 +131,7 @@ class EncounterStateStartRequest(BaseModel):
     include_campaign_characters: bool = True
     roll_initiative: bool = False
     group_initiative: bool = False
+    revision: int | None = Field(default=None, ge=1)
 
 
 class EncounterStateUpdateRequest(BaseModel):
@@ -139,6 +142,25 @@ class EncounterStateUpdateRequest(BaseModel):
     active_turn_index: int | None = None
     combatants: list[dict[str, Any]] | None = None
     log: list[dict[str, Any]] | None = None
+    revision: int | None = Field(default=None, ge=1)
+
+
+_ENCOUNTER_STATE_LOCKS_GUARD = threading.Lock()
+_ENCOUNTER_STATE_LOCKS: dict[UUID, threading.RLock] = {}
+
+
+def _get_encounter_state_lock(encounter_id: UUID) -> threading.RLock:
+    with _ENCOUNTER_STATE_LOCKS_GUARD:
+        lock = _ENCOUNTER_STATE_LOCKS.get(encounter_id)
+        if lock is None:
+            lock = threading.RLock()
+            _ENCOUNTER_STATE_LOCKS[encounter_id] = lock
+        return lock
+
+
+def _remove_encounter_state_lock(encounter_id: UUID) -> None:
+    with _ENCOUNTER_STATE_LOCKS_GUARD:
+        _ENCOUNTER_STATE_LOCKS.pop(encounter_id, None)
 
 
 def _can_modify_encounter(encounter: Any, user: Any) -> bool:
@@ -460,28 +482,32 @@ def update_encounter_endpoint(
 ) -> dict[str, Any]:
     """Update an encounter's metadata, party configuration, monster roster, or state."""
 
-    encounter = get_encounter_by_id(session, encounter_id)
-    if encounter is None:
-        raise HTTPException(status_code=404, detail="Encounter not found.")
-    if not _can_modify_encounter(encounter, user):
-        raise HTTPException(
-            status_code=403,
-            detail="You do not have permission to edit this encounter.",
-        )
+    with _get_encounter_state_lock(encounter_id):
+        encounter = get_encounter_by_id(session, encounter_id)
+        if encounter is None:
+            raise HTTPException(status_code=404, detail="Encounter not found.")
+        if not _can_modify_encounter(encounter, user):
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have permission to edit this encounter.",
+            )
 
-    try:
-        updated = update_encounter(
-            session,
-            encounter,
-            payload.model_dump(exclude_unset=True),
-            actor_id=user.id,
-        )
-        session.commit()
-    except ValueError as exc:
-        session.rollback()
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        try:
+            updated = update_encounter(
+                session,
+                encounter,
+                payload.model_dump(exclude_unset=True),
+                actor_id=user.id,
+            )
+            session.commit()
+        except EncounterStateConflictError as exc:
+            session.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            session.rollback()
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return encounter_to_dict(updated)
+        return encounter_to_dict(updated)
 
 
 @router.delete("/{encounter_id}")
@@ -492,17 +518,19 @@ def delete_encounter_endpoint(
 ) -> dict[str, Any]:
     """Delete an encounter."""
 
-    encounter = get_encounter_by_id(session, encounter_id)
-    if encounter is None:
-        raise HTTPException(status_code=404, detail="Encounter not found.")
-    if not _can_modify_encounter(encounter, user):
-        raise HTTPException(
-            status_code=403,
-            detail="You do not have permission to delete this encounter.",
-        )
+    with _get_encounter_state_lock(encounter_id):
+        encounter = get_encounter_by_id(session, encounter_id)
+        if encounter is None:
+            raise HTTPException(status_code=404, detail="Encounter not found.")
+        if not _can_modify_encounter(encounter, user):
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have permission to delete this encounter.",
+            )
 
-    delete_encounter(session, encounter)
-    session.commit()
+        delete_encounter(session, encounter)
+        session.commit()
+    _remove_encounter_state_lock(encounter_id)
     return {"deleted": True, "id": str(encounter_id)}
 
 
@@ -531,6 +559,7 @@ def get_encounter_state_endpoint(
         "status": "building",
         "round_number": 1,
         "active_turn_index": 0,
+        "revision": 0,
         "combatants": [],
         "log": [],
         "created_at": None,
@@ -547,25 +576,31 @@ def start_encounter_state_endpoint(
 ) -> dict[str, Any]:
     """Initialize combatant instances from the encounter roster and start the tracker."""
 
-    encounter = get_encounter_by_id(session, encounter_id)
-    if encounter is None:
-        raise HTTPException(status_code=404, detail="Encounter not found.")
-    if not _can_modify_encounter(encounter, user):
-        raise HTTPException(
-            status_code=403,
-            detail="You do not have permission to modify this encounter's state.",
-        )
+    with _get_encounter_state_lock(encounter_id):
+        encounter = get_encounter_by_id(session, encounter_id)
+        if encounter is None:
+            raise HTTPException(status_code=404, detail="Encounter not found.")
+        if not _can_modify_encounter(encounter, user):
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have permission to modify this encounter's state.",
+            )
 
-    opts = payload or EncounterStateStartRequest()
-    state = initialize_encounter_state_from_roster(
-        session,
-        encounter,
-        include_campaign_characters=opts.include_campaign_characters,
-        roll_initiative=opts.roll_initiative,
-        group_initiative=opts.group_initiative,
-    )
-    session.commit()
-    return encounter_state_to_dict(state)
+        opts = payload or EncounterStateStartRequest()
+        try:
+            state = initialize_encounter_state_from_roster(
+                session,
+                encounter,
+                include_campaign_characters=opts.include_campaign_characters,
+                roll_initiative=opts.roll_initiative,
+                group_initiative=opts.group_initiative,
+                revision=opts.revision,
+            )
+            session.commit()
+        except EncounterStateConflictError as exc:
+            session.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return encounter_state_to_dict(state)
 
 
 @router.put("/{encounter_id}/state")
@@ -577,22 +612,28 @@ def update_encounter_state_endpoint(
 ) -> dict[str, Any]:
     """Update the live combat tracker state for an encounter."""
 
-    encounter = get_encounter_by_id(session, encounter_id)
-    if encounter is None:
-        raise HTTPException(status_code=404, detail="Encounter not found.")
-    if not _can_modify_encounter(encounter, user):
-        raise HTTPException(
-            status_code=403,
-            detail="You do not have permission to modify this encounter's state.",
-        )
+    with _get_encounter_state_lock(encounter_id):
+        encounter = get_encounter_by_id(session, encounter_id)
+        if encounter is None:
+            raise HTTPException(status_code=404, detail="Encounter not found.")
+        if not _can_modify_encounter(encounter, user):
+            raise HTTPException(
+                status_code=403,
+                detail="You do not have permission to modify this encounter's state.",
+            )
 
-    state = update_encounter_state(
-        session,
-        encounter,
-        payload.model_dump(exclude_unset=True),
-    )
-    session.commit()
-    return encounter_state_to_dict(state)
+        try:
+            state = update_encounter_state(
+                session,
+                encounter,
+                payload.model_dump(exclude_unset=True),
+                revision=payload.revision,
+            )
+            session.commit()
+        except EncounterStateConflictError as exc:
+            session.rollback()
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return encounter_state_to_dict(state)
 
 
 __all__ = [

@@ -614,6 +614,22 @@ export async function createEncounterApi(
 	return payload as EncounterRecord;
 }
 
+const encounterStateWriteQueues = new Map<string, Promise<unknown>>();
+
+function enqueueEncounterStateWrite<T>(encounterId: string, task: () => Promise<T>): Promise<T> {
+	const prev = encounterStateWriteQueues.get(encounterId);
+	const next = prev ? prev.then(task) : task();
+	const tracked = next
+		.catch(() => undefined)
+		.finally(() => {
+			if (encounterStateWriteQueues.get(encounterId) === tracked) {
+				encounterStateWriteQueues.delete(encounterId);
+			}
+		});
+	encounterStateWriteQueues.set(encounterId, tracked);
+	return next;
+}
+
 export async function updateEncounterApi(
 	encounterId: string,
 	data: {
@@ -631,16 +647,19 @@ export async function updateEncounterApi(
 	},
 	signal?: AbortSignal
 ): Promise<EncounterRecord> {
-	const res = await authFetch(`/v1/api/encounters/${encounterId}`, {
-		method: 'PUT',
-		signal,
-		body: JSON.stringify(data)
-	});
-	const payload = await res.json().catch(() => ({}));
-	if (!res.ok) {
-		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to save encounter.');
-	}
-	return payload as EncounterRecord;
+	const run = async () => {
+		const res = await authFetch(`/v1/api/encounters/${encounterId}`, {
+			method: 'PUT',
+			signal,
+			body: JSON.stringify(data)
+		});
+		const payload = await res.json().catch(() => ({}));
+		if (!res.ok) {
+			throw new Error(payload?.detail ? String(payload.detail) : 'Failed to save encounter.');
+		}
+		return payload as EncounterRecord;
+	};
+	return data.state ? enqueueEncounterStateWrite(encounterId, run) : run();
 }
 
 export async function deleteEncounterApi(encounterId: string, signal?: AbortSignal): Promise<void> {
@@ -660,23 +679,32 @@ export async function startEncounterStateApi(
 		include_campaign_characters?: boolean;
 		roll_initiative?: boolean;
 		group_initiative?: boolean;
+		revision?: number;
 	} = {},
 	signal?: AbortSignal
 ): Promise<EncounterStateData> {
-	const res = await authFetch(`/v1/api/encounters/${encounterId}/state/start`, {
-		method: 'POST',
-		signal,
-		body: JSON.stringify({
+	return enqueueEncounterStateWrite(encounterId, async () => {
+		const bodyPayload: Record<string, unknown> = {
 			include_campaign_characters: options.include_campaign_characters ?? true,
 			roll_initiative: options.roll_initiative ?? false,
 			group_initiative: options.group_initiative ?? false
-		})
+		};
+		if (options.revision !== undefined) {
+			bodyPayload.revision = options.revision;
+		}
+		const res = await authFetch(`/v1/api/encounters/${encounterId}/state/start`, {
+			method: 'POST',
+			signal,
+			body: JSON.stringify(bodyPayload)
+		});
+		const payload = await res.json().catch(() => ({}));
+		if (!res.ok) {
+			throw new Error(
+				payload?.detail ? String(payload.detail) : 'Failed to start encounter state.'
+			);
+		}
+		return payload as EncounterStateData;
 	});
-	const payload = await res.json().catch(() => ({}));
-	if (!res.ok) {
-		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to start encounter state.');
-	}
-	return payload as EncounterStateData;
 }
 
 export async function updateEncounterStateApi(
@@ -684,14 +712,16 @@ export async function updateEncounterStateApi(
 	state: Partial<EncounterStateData>,
 	signal?: AbortSignal
 ): Promise<EncounterStateData> {
-	const res = await authFetch(`/v1/api/encounters/${encounterId}/state`, {
-		method: 'PUT',
-		signal,
-		body: JSON.stringify(state)
+	return enqueueEncounterStateWrite(encounterId, async () => {
+		const res = await authFetch(`/v1/api/encounters/${encounterId}/state`, {
+			method: 'PUT',
+			signal,
+			body: JSON.stringify(state)
+		});
+		const payload = await res.json().catch(() => ({}));
+		if (!res.ok) {
+			throw new Error(payload?.detail ? String(payload.detail) : 'Failed to update combat state.');
+		}
+		return payload as EncounterStateData;
 	});
-	const payload = await res.json().catch(() => ({}));
-	if (!res.ok) {
-		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to update combat state.');
-	}
-	return payload as EncounterStateData;
 }

@@ -92,6 +92,9 @@ class EncounterState(Base):
     active_turn_index: Mapped[int] = mapped_column(
         Integer, default=0, nullable=False
     )
+    revision: Mapped[int] = mapped_column(
+        Integer, default=0, nullable=False
+    )
     combatants: Mapped[list[dict[str, Any]]] = mapped_column(
         JSON, default=list
     )
