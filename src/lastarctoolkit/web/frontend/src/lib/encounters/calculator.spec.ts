@@ -1,0 +1,403 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { authState } from '#lib/auth/client.svelte.js';
+import {
+	advanceTurn,
+	applyCombatantDelta,
+	buildCombatantsFromRoster,
+	buildPartyCharacters,
+	calculateEncounterApi,
+	createEmptyDifficulty,
+	formatInitDie,
+	parseInitDie,
+	parseStatInt,
+	resolveStatInput,
+	rollAllInitiatives,
+	sortCombatantsByInitiative,
+	startEncounterStateApi,
+	syncCombatantsWithPartyAndRoster,
+	updateEncounterStateApi
+} from './calculator.js';
+
+describe('Encounter Tracker & Client Helpers', () => {
+	it('builds party characters for standalone parties and user characters', () => {
+		const standalone = buildPartyCharacters({
+			playerCount: 4,
+			playerLevels: [2, 3, 4, 5],
+			partyLevel: 2
+		});
+		expect(standalone).toHaveLength(4);
+		expect(standalone.map((c) => c.name)).toEqual(['Player 1', 'Player 2', 'Player 3', 'Player 4']);
+		expect(standalone.map((c) => c.level)).toEqual([2, 3, 4, 5]);
+		expect(standalone[0].init_bonus).toBe('d8');
+
+		const withUserChars = buildPartyCharacters({
+			playerCount: 3,
+			playerLevels: [4, 4, 4],
+			partyLevel: 4,
+			userCharacters: [
+				{ id: 'u-1', name: 'Ramza', level: 4, max_hp: 40, max_mp: 15, init_bonus: 'd6' }
+			]
+		});
+		expect(withUserChars).toHaveLength(3);
+		expect(withUserChars[0].name).toBe('Ramza');
+		expect(withUserChars[1].name).toBe('Player 2');
+		expect(withUserChars[2].name).toBe('Player 3');
+
+		const synced = syncCombatantsWithPartyAndRoster([], [], withUserChars);
+		expect(synced).toHaveLength(3);
+		expect(synced.some((c) => c.name === 'Ramza' && c.type === 'character')).toBe(true);
+	});
+
+	it('extracts integer values from stat strings and parses Last Arc initiative dice', () => {
+		expect(parseStatInt('+5', 0)).toBe(5);
+		expect(parseStatInt('-2', 0)).toBe(-2);
+		expect(parseStatInt('52 HP', 10)).toBe(52);
+		expect(parseStatInt(undefined, 12)).toBe(12);
+
+		expect(parseInitDie('d6')).toBe(6);
+		expect(parseInitDie('1d8.')).toBe(8);
+		expect(parseInitDie('d10')).toBe(10);
+		expect(parseInitDie('d12')).toBe(12);
+		expect(parseInitDie('Bards have an initiative of 1d6.')).toBe(6);
+		expect(parseInitDie('d20')).toBe(12);
+		expect(formatInitDie('1d10')).toBe('d10');
+	});
+
+	it('creates baseline empty difficulty state for a party', () => {
+		const empty = createEmptyDifficulty(5, [3, 3, 3, 3, 3]);
+		expect(empty.player_count).toBe(5);
+		expect(empty.average_party_level).toBe(3);
+		expect(empty.party_size_adjustment).toBe(1);
+		expect(empty.effective_apl).toBe(4);
+		expect(empty.total_monsters).toBe(0);
+		expect(empty.difficulty).toBe('trivial');
+	});
+
+	it('builds numbered combatant instances with lowest-is-fastest initiative and Agi tie-breaking', () => {
+		const combatants = buildCombatantsFromRoster(
+			[
+				{
+					monster_id: 1,
+					count: 2,
+					monster: {
+						id: 1,
+						source_id: 'book-1',
+						name: 'Goblin Scout',
+						header: { cr: '1/2', hp: '12', mp: '4', init: 'd10' },
+						defence: { ref: '+4', fort: '+1', will: '+0', dr: '0' },
+						statistics: { attributes: { agi: '14' } }
+					}
+				}
+			],
+			[{ id: 'char-1', name: 'Valen', level: 3, max_hp: 32, max_mp: 14, init_bonus: '1d6.' }],
+			{ rollInitiative: false }
+		);
+
+		expect(combatants).toHaveLength(3);
+		// Valen has d6 (midpoint 3), Goblins have d10 (midpoint 5) -> lowest goes first
+		expect(combatants[0].name).toBe('Valen');
+		expect(combatants[0].init_die).toBe('d6');
+		expect(combatants[0].initiative).toBe(3);
+		expect(combatants[1].name).toBe('Goblin Scout #1');
+		expect(combatants[1].init_die).toBe('d10');
+		expect(combatants[1].initiative).toBe(5);
+		expect(combatants[1].agi).toBe(14);
+		expect(combatants[2].name).toBe('Goblin Scout #2');
+
+		// When all roll 4 on their dice, higher Agi (Goblin Agi 14 vs Valen Agi 0) acts first
+		const rerolled = rollAllInitiatives(combatants, () => 4);
+		expect(rerolled.every((c) => c.initiative === 4)).toBe(true);
+		expect(rerolled[0].name).toBe('Goblin Scout #1');
+		expect(rerolled[1].name).toBe('Goblin Scout #2');
+		expect(rerolled[2].name).toBe('Valen');
+
+		const sorted = sortCombatantsByInitiative(rerolled);
+		expect(sorted[0].name).toBe('Goblin Scout #1');
+
+		// Group initiative uses the largest monster die in the group (d6 vs d10 -> d10)
+		const mixedGroupCombatants = buildCombatantsFromRoster(
+			[
+				{
+					monster_id: 1,
+					count: 1,
+					monster: {
+						id: 1,
+						source_id: 'book-1',
+						name: 'Goblin Scout',
+						header: { cr: '1/2', hp: '12', mp: '4', init: 'd10' },
+						defence: { ref: '+4', fort: '+1', will: '+0', dr: '0' },
+						statistics: { attributes: { agi: '14' } }
+					}
+				},
+				{
+					monster_id: 2,
+					count: 1,
+					monster: {
+						id: 2,
+						source_id: 'book-1',
+						name: 'Owlbear',
+						header: { cr: '4', hp: '52', mp: '10', init: 'd6' },
+						defence: { ref: '+4', fort: '+8', will: '+3', dr: '0' },
+						statistics: { attributes: { agi: '12' } }
+					}
+				}
+			],
+			[{ id: 'char-1', name: 'Valen', level: 3, max_hp: 32, max_mp: 14, init_bonus: '1d6.' }],
+			{ rollInitiative: false }
+		);
+		const groupRoller = vi.fn((sides: number) => sides);
+		const groupRerolled = rollAllInitiatives(mixedGroupCombatants, groupRoller, {
+			groupInitiative: true
+		});
+		// Roller called once for monster group (d10) and once for character Valen (d6)
+		expect(groupRoller).toHaveBeenCalledTimes(2);
+		expect(groupRoller).toHaveBeenNthCalledWith(1, 10);
+		expect(groupRoller).toHaveBeenNthCalledWith(2, 6);
+		// Valen rolls max on d6 (6), both monsters receive the d10 roll result (10)
+		expect(groupRerolled[0].name).toBe('Valen');
+		expect(groupRerolled[0].initiative).toBe(6);
+		expect(groupRerolled[1].name).toBe('Goblin Scout');
+		expect(groupRerolled[1].initiative).toBe(10);
+		expect(groupRerolled[2].name).toBe('Owlbear');
+		expect(groupRerolled[2].initiative).toBe(10);
+
+		const damaged = applyCombatantDelta(combatants[1], { hpDelta: -15, mpDelta: -2 });
+		expect(damaged.hp_current).toBe(0);
+		expect(damaged.mp_current).toBe(2);
+		expect(damaged.is_defeated).toBe(true);
+
+		const state = {
+			status: 'active' as const,
+			round_number: 1,
+			active_turn_index: 2,
+			combatants,
+			log: []
+		};
+		const next = advanceTurn(state, 1);
+		expect(next.round_number).toBe(2);
+		expect(next.active_turn_index).toBe(0);
+	});
+
+	it('resolves direct numbers, relative deltas, and arithmetic expressions for HP/MP inputs', () => {
+		expect(resolveStatInput(24, 30, '18')).toBe(18);
+		expect(resolveStatInput(24, 30, '-5')).toBe(19);
+		expect(resolveStatInput(24, 30, '+4')).toBe(28);
+		expect(resolveStatInput(24, 30, '24-7')).toBe(17);
+		expect(resolveStatInput(10, 30, '10 + 8 - 3')).toBe(15);
+		expect(resolveStatInput(24, 30, '+20')).toBe(30);
+		expect(resolveStatInput(5, 30, '-12')).toBe(0);
+		expect(resolveStatInput(24, 30, '10++5')).toBe(24);
+		expect(resolveStatInput(24, 30, 'invalid')).toBe(24);
+		expect(resolveStatInput(24, 30, '')).toBe(24);
+	});
+
+	it('retains form-added custom-prefixed combatants regardless of role while removing deleted roster entries', () => {
+		const existing = [
+			{
+				instance_id: 'custom-101',
+				type: 'monster' as const,
+				name: 'Summoned Imp',
+				initiative: 4,
+				init_die: 'd8',
+				init_modifier: 0,
+				agi: 10,
+				hp_current: 15,
+				hp_max: 15,
+				mp_current: 5,
+				mp_max: 5,
+				conditions: [],
+				notes: '',
+				is_defeated: false
+			},
+			{
+				instance_id: 'monster-99-1',
+				type: 'monster' as const,
+				ref_id: 99,
+				name: 'Removed Skeleton',
+				initiative: 6,
+				init_die: 'd8',
+				init_modifier: 0,
+				agi: 10,
+				hp_current: 20,
+				hp_max: 20,
+				mp_current: 0,
+				mp_max: 0,
+				conditions: [],
+				notes: '',
+				is_defeated: false
+			}
+		];
+		const synced = syncCombatantsWithPartyAndRoster(
+			existing,
+			[],
+			[{ id: 'p1', name: 'Player 1', level: 1 }],
+			{ preserveExisting: true }
+		);
+		expect(synced.map((c) => c.name)).toContain('Summoned Imp');
+		expect(synced.map((c) => c.name)).not.toContain('Removed Skeleton');
+	});
+
+	it('propagates calculateEncounterApi failures for populated rosters and returns empty difficulty for empty rosters', async () => {
+		const emptyDiff = await calculateEncounterApi({
+			player_count: 4,
+			player_levels: [2, 2, 2, 2],
+			monsters: []
+		});
+		expect(emptyDiff.total_monsters).toBe(0);
+
+		vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+			new Response(JSON.stringify({ detail: 'Calculation error' }), { status: 500 })
+		);
+		await expect(
+			calculateEncounterApi({
+				player_count: 4,
+				player_levels: [2, 2, 2, 2],
+				monsters: [{ monster_id: 1, count: 1 }]
+			})
+		).rejects.toThrow('Calculation error');
+	});
+
+	it('isolates campaign characters from unrelated user characters and caps standalone party size', () => {
+		const campaignParty = buildPartyCharacters({
+			playerCount: 2,
+			playerLevels: [3, 3],
+			campaignCharacters: [
+				{ id: 'c1', name: 'Agrias', level: 3 },
+				{ id: 'c2', name: 'Ramza', level: 3 }
+			],
+			userCharacters: [
+				{ id: 'u1', name: 'Unrelated Hero 1', level: 5 },
+				{ id: 'u2', name: 'Unrelated Hero 2', level: 5 }
+			]
+		});
+		expect(campaignParty.map((c) => c.name)).toEqual(['Agrias', 'Ramza']);
+
+		const standaloneParty = buildPartyCharacters({
+			playerCount: 2,
+			playerLevels: [4, 4],
+			userCharacters: [
+				{ id: 'u1', name: 'Hero 1', level: 4 },
+				{ id: 'u2', name: 'Hero 2', level: 4 },
+				{ id: 'u3', name: 'Hero 3', level: 4 }
+			]
+		});
+		expect(standaloneParty.map((c) => c.name)).toEqual(['Hero 1', 'Hero 2']);
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it('retains user and session state when sign-out request fails and clears on success', async () => {
+		authState.user = {
+			id: 'u-1',
+			name: 'Ramza',
+			email: 'ramza@ivalice.org',
+			email_verified: false,
+			image: null,
+			created_at: null,
+			updated_at: null
+		};
+		authState.session = {
+			id: 's-1',
+			user_id: 'u-1',
+			expires_at: null,
+			ip_address: null,
+			user_agent: null,
+			created_at: null,
+			updated_at: null
+		};
+
+		vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+			new Response(JSON.stringify({ detail: 'Server unavailable' }), { status: 503 })
+		);
+
+		await expect(authState.signOut()).rejects.toThrow('Server unavailable');
+		expect(authState.user?.id).toBe('u-1');
+		expect(authState.session?.id).toBe('s-1');
+		expect(authState.error).toBe('Server unavailable');
+
+		const fetchSpy = vi
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(new Response(JSON.stringify({ success: true }), { status: 200 }));
+
+		await authState.signOut();
+		expect(fetchSpy).toHaveBeenCalledWith(
+			'/v1/api/auth/sign-out',
+			expect.objectContaining({ method: 'POST', credentials: 'include' })
+		);
+		expect(authState.user).toBeNull();
+		expect(authState.session).toBeNull();
+		expect(authState.error).toBeNull();
+	});
+
+	it('serializes startEncounterStateApi and updateEncounterStateApi writes per encounter and forwards revision', async () => {
+		const callOrder: string[] = [];
+		let resolveStart!: (res: Response) => void;
+		const startDeferred = new Promise<Response>((resolve) => {
+			resolveStart = resolve;
+		});
+
+		const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+			const url = String(input);
+			const body = init?.body ? JSON.parse(String(init.body)) : {};
+			if (url.endsWith('/state/start')) {
+				callOrder.push(`start:rev=${body.revision}`);
+				return startDeferred;
+			}
+			callOrder.push(`put:rev=${body.revision}`);
+			return Promise.resolve(
+				new Response(
+					JSON.stringify({
+						encounter_id: 'enc-1',
+						status: 'active',
+						round_number: 2,
+						active_turn_index: 1,
+						revision: body.revision,
+						combatants: [],
+						log: []
+					}),
+					{ status: 200 }
+				)
+			);
+		});
+
+		const startPromise = startEncounterStateApi('enc-1', {
+			include_campaign_characters: true,
+			roll_initiative: true,
+			revision: 3
+		});
+		const putPromise = updateEncounterStateApi('enc-1', {
+			status: 'active',
+			round_number: 2,
+			active_turn_index: 1,
+			revision: 4
+		});
+
+		// Only the first request should have started while startDeferred is still pending
+		await Promise.resolve();
+		expect(callOrder).toEqual(['start:rev=3']);
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+		resolveStart(
+			new Response(
+				JSON.stringify({
+					encounter_id: 'enc-1',
+					status: 'active',
+					round_number: 1,
+					active_turn_index: 0,
+					revision: 3,
+					combatants: [],
+					log: []
+				}),
+				{ status: 200 }
+			)
+		);
+
+		const [startRes, putRes] = await Promise.all([startPromise, putPromise]);
+		expect(callOrder).toEqual(['start:rev=3', 'put:rev=4']);
+		expect(startRes.revision).toBe(3);
+		expect(putRes.revision).toBe(4);
+		expect(putRes.round_number).toBe(2);
+	});
+});

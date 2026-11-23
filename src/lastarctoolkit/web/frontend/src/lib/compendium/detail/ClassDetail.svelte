@@ -2,15 +2,14 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import type { ClassEntry, ElementType } from '../types.js';
+	import type { ClassEntry } from '../types.js';
 	import { entityLink, statPill } from './DetailPrimitives.svelte';
 
 	interface Props {
 		cls: ClassEntry;
-		onNavigate?: (targetType: ElementType, name: string) => void;
 	}
 
-	let { cls, onNavigate }: Props = $props();
+	let { cls }: Props = $props();
 </script>
 
 {#if cls.description}
@@ -34,13 +33,13 @@
 </section>
 
 {#if cls.class_skills?.skills && cls.class_skills.skills.length > 0}
-	<section class="flex flex-col gap-2">
+	<section class="flex flex-col gap-1.5">
 		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
 			Class Skills
 		</h3>
-		<div class="flex flex-wrap gap-1.5">
+		<div class="flex flex-wrap gap-x-3 gap-y-1">
 			{#each cls.class_skills.skills as skillName (skillName)}
-				{@render entityLink('skills', skillName, onNavigate)}
+				{@render entityLink('skills', skillName)}
 			{/each}
 		</div>
 	</section>
@@ -49,25 +48,25 @@
 {#if (cls.starting_technicks && cls.starting_technicks.length > 0) || (cls.bonus_technicks && cls.bonus_technicks.length > 0)}
 	<section class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 		{#if cls.starting_technicks && cls.starting_technicks.length > 0}
-			<div class="flex flex-col gap-2">
+			<div class="flex flex-col gap-1.5">
 				<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
 					Starting Technicks
 				</h3>
-				<div class="flex flex-wrap gap-1.5">
+				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each cls.starting_technicks as tech (tech)}
-						{@render entityLink('technicks', tech, onNavigate)}
+						{@render entityLink('technicks', tech)}
 					{/each}
 				</div>
 			</div>
 		{/if}
 		{#if cls.bonus_technicks && cls.bonus_technicks.length > 0}
-			<div class="flex flex-col gap-2">
+			<div class="flex flex-col gap-1.5">
 				<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
 					Bonus Technicks
 				</h3>
-				<div class="flex flex-wrap gap-1.5">
+				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each cls.bonus_technicks as tech (tech)}
-						{@render entityLink('technicks', tech, onNavigate)}
+						{@render entityLink('technicks', tech)}
 					{/each}
 				</div>
 			</div>

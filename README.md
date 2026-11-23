@@ -6,6 +6,7 @@ This program was developed for the Last Arc Analogue Tactics TTRPG.
 
 - Extract Details from Last Arc PDF (Demo for now).
 - CLI Interface to interact with features in said PDFs.
+- View a compendium of Entities in the TTRPG.
 - Web User Interface.
 
 ## Installation
@@ -34,5 +35,4 @@ A Web User Interface that allows users to be able to do the following:
 
 - Create and Manage a Character.
 - Build Encounters and Run them.
-- View a compendium of Entities in the TTRPG.
 - Query the DB for book elements.

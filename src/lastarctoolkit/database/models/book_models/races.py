@@ -17,10 +17,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .base import Base
+from ..base import Base
 from .books import Book
 
 if TYPE_CHECKING:
+    from ..web_models.characters import Character
     from .technicks import Technick
 
 
@@ -62,6 +63,7 @@ class Race(Base):
     technicks: Mapped[list[Technick]] = relationship(
         secondary=racial_technicks, back_populates="races"
     )
+    characters: Mapped[list[Character]] = relationship(back_populates="race")
 
     def __init__(self, **kwargs: Any) -> None:
         if "metadata" in kwargs and "race_metadata" not in kwargs:

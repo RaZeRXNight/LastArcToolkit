@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from lastarctoolkit.database.models import Book, Technick
+from lastarctoolkit.database.models.book_models import Book, Technick
 from lastarctoolkit.database.query.book import get_or_create_book
 from lastarctoolkit.shared.database_query import apply_query_options
 

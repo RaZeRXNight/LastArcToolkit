@@ -5,9 +5,8 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { cn } from '#lib/utils.js';
-	import { afterNavigate, pushState, replaceState } from '$app/navigation';
+	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
 	import {
 		AlertCircleIcon,
 		ArrowLeft01Icon,
@@ -21,17 +20,14 @@
 	import CompendiumDetail from './CompendiumDetail.svelte';
 	import CompendiumTable from './CompendiumTable.svelte';
 	import CompendiumToolbar from './CompendiumToolbar.svelte';
+	import { CATEGORY_MAP, COMPENDIUM_CATEGORIES, PAGE_SIZE } from '#lib/constants.js';
 	import {
-		CATEGORY_MAP,
-		COMPENDIUM_CATEGORIES,
 		fetchCompendium,
 		getEntryKey,
 		isElementType,
 		type CompendiumEntry,
 		type ElementType
 	} from './types.js';
-
-	const PAGE_SIZE = 20;
 
 	let activeType = $state<ElementType>('monsters');
 	let searchQuery = $state('');
@@ -77,9 +73,28 @@
 
 	let abortController: AbortController | null = null;
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+	let syncingUrlCount = 0;
+	let isMounted = true;
+	let queryRevision = 0;
+	let pendingPreferredItem: string | null = null;
+	let pendingSyncTargets: Record<string, number> = {};
+	let needsUrlReapply = false;
+
+	function invalidatePendingQuery(clearPreferred = true) {
+		queryRevision += 1;
+		if (clearPreferred) {
+			pendingPreferredItem = null;
+		}
+		abortController?.abort();
+		abortController = null;
+		if (debounceTimer) {
+			clearTimeout(debounceTimer);
+			debounceTimer = null;
+		}
+	}
 
 	function syncUrlState(replace = true) {
-		if (typeof window === 'undefined') return;
+		if (!isMounted || typeof window === 'undefined') return;
 		const url = new URL(window.location.href);
 		url.searchParams.set('type', activeType);
 
@@ -105,21 +120,52 @@
 		else url.searchParams.delete('item');
 
 		const queryString = url.searchParams.toString();
-		const target =
-			page.route.id === '/'
-				? resolve(queryString ? `/?${queryString}` : '/')
-				: resolve(queryString ? `/compendium?${queryString}` : '/compendium');
-		if (replace) {
-			replaceState(target, page.state);
-		} else {
-			pushState(target, page.state);
-		}
+		const target = resolve(queryString ? `/compendium?${queryString}` : '/compendium');
+		if (target === `${window.location.pathname}${window.location.search}`) return;
+
+		syncingUrlCount += 1;
+		pendingSyncTargets[target] = (pendingSyncTargets[target] ?? 0) + 1;
+		void goto(target, { replace, reset: false })
+			.catch((err) => {
+				if (!isMounted) return;
+				const currentLocation = `${window.location.pathname}${window.location.search}`;
+				const wasSuperseded =
+					syncingUrlCount > 1 ||
+					needsUrlReapply ||
+					currentLocation !== target ||
+					(err instanceof DOMException && err.name === 'AbortError');
+				if (!wasSuperseded) {
+					errorMessage =
+						err instanceof Error ? err.message : 'Unable to synchronize URL navigation.';
+				}
+			})
+			.finally(() => {
+				if (pendingSyncTargets[target] && pendingSyncTargets[target] > 1) {
+					pendingSyncTargets[target] -= 1;
+				} else {
+					delete pendingSyncTargets[target];
+				}
+				syncingUrlCount -= 1;
+				if (syncingUrlCount === 0 && isMounted && typeof window !== 'undefined') {
+					const currentLocation = `${window.location.pathname}${window.location.search}`;
+					if (needsUrlReapply || currentLocation !== target) {
+						needsUrlReapply = false;
+						applyUrlParams();
+					}
+				}
+			});
 	}
 
 	async function loadEntries(preferredItemName?: string | null) {
+		if (preferredItemName !== undefined) {
+			pendingPreferredItem = preferredItemName;
+		}
+		const targetPreferredItem = pendingPreferredItem;
+
 		abortController?.abort();
 		const controller = new AbortController();
 		abortController = controller;
+		const startRevision = queryRevision;
 
 		loading = true;
 
@@ -137,32 +183,55 @@
 				controller.signal
 			);
 
+			if (controller.signal.aborted || startRevision !== queryRevision || !isMounted) return;
+
 			errorMessage = null;
 			entries = response.results;
 
-			if (preferredItemName) {
-				const match = response.results.find(
-					(r) => r.name.toLowerCase() === preferredItemName.toLowerCase()
+			if (targetPreferredItem) {
+				let match = response.results.find(
+					(r) => r.name.toLowerCase() === targetPreferredItem.toLowerCase()
 				);
-				if (match) {
-					selectedKey = getEntryKey(activeType, match);
+				if (!match && !searchQuery.trim()) {
+					const fallbackResponse = await fetchCompendium(
+						{
+							type: activeType,
+							query: targetPreferredItem,
+							filters,
+							sort_by: sortBy,
+							sort_order: sortOrder,
+							limit: PAGE_SIZE,
+							offset: 0
+						},
+						controller.signal
+					);
+					if (controller.signal.aborted || startRevision !== queryRevision || !isMounted) return;
+					match = fallbackResponse.results.find(
+						(r) => r.name.toLowerCase() === targetPreferredItem.toLowerCase()
+					);
+					if (match) {
+						searchQuery = targetPreferredItem;
+						entries = fallbackResponse.results;
+					}
+				}
+				selectedKey = match ? getEntryKey(activeType, match) : null;
+				if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+					mobileSheetOpen = Boolean(match);
 				}
 			} else if (selectedKey) {
 				const stillPresent = response.results.some(
 					(r) => getEntryKey(activeType, r) === selectedKey
 				);
-				if (!stillPresent && response.results.length > 0) {
-					selectedKey = getEntryKey(activeType, response.results[0]);
-				} else if (response.results.length === 0) {
+				if (!stillPresent) {
 					selectedKey = null;
 				}
-			} else if (response.results.length > 0) {
-				selectedKey = getEntryKey(activeType, response.results[0]);
 			}
 
+			pendingPreferredItem = null;
 			syncUrlState(true);
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
+			if (startRevision !== queryRevision || !isMounted) return;
 			errorMessage = err instanceof Error ? err.message : 'Unable to load compendium entries.';
 		} finally {
 			if (abortController === controller) {
@@ -173,15 +242,16 @@
 	}
 
 	function scheduleLoad() {
-		if (debounceTimer) clearTimeout(debounceTimer);
+		invalidatePendingQuery(true);
 		debounceTimer = setTimeout(() => {
+			debounceTimer = null;
 			offset = 0;
-			void loadEntries();
+			void loadEntries(null);
 		}, 220);
 	}
 
 	function selectCategory(nextType: ElementType, targetItemName?: string) {
-		if (debounceTimer) clearTimeout(debounceTimer);
+		invalidatePendingQuery(true);
 		if (activeType !== nextType) {
 			entries = [];
 			selectedKey = null;
@@ -208,38 +278,36 @@
 		syncUrlState(true);
 	}
 
-	function handleNavigateEntity(targetType: ElementType, name: string) {
-		mobileSheetOpen = false;
-		selectCategory(targetType, name);
-	}
-
 	function updateFilter(key: string, value: string, immediate = false) {
 		filters[key] = value;
 		if (immediate) {
-			if (debounceTimer) clearTimeout(debounceTimer);
+			invalidatePendingQuery(true);
 			offset = 0;
-			void loadEntries();
+			void loadEntries(null);
 		} else {
 			scheduleLoad();
 		}
 	}
 
 	function clearSearch() {
+		invalidatePendingQuery(true);
 		searchQuery = '';
 		offset = 0;
-		void loadEntries();
+		void loadEntries(null);
 	}
 
 	function clearAllFilters() {
+		invalidatePendingQuery(true);
 		searchQuery = '';
 		filters = {};
 		offset = 0;
-		void loadEntries();
+		void loadEntries(null);
 	}
 
 	function toggleSortColumn(field: string) {
 		const supported = activeCategory.sortFields.some((s) => s.value === field);
 		if (!supported) return;
+		invalidatePendingQuery(true);
 		if (sortBy === field) {
 			sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
 		} else {
@@ -247,20 +315,20 @@
 			sortOrder = 'asc';
 		}
 		offset = 0;
-		void loadEntries();
+		void loadEntries(null);
 	}
 
 	function applyUrlParams() {
 		if (typeof window === 'undefined') return;
+		invalidatePendingQuery(true);
 		const params = new URLSearchParams(window.location.search);
 		const urlType = params.get('type');
-		if (isElementType(urlType)) {
-			if (activeType !== urlType) {
-				entries = [];
-				selectedKey = null;
-			}
-			activeType = urlType;
+		const nextType: ElementType = isElementType(urlType) ? urlType : 'monsters';
+		if (activeType !== nextType) {
+			entries = [];
+			selectedKey = null;
 		}
+		activeType = nextType;
 		searchQuery = params.get('query') ?? '';
 		offset = 0;
 
@@ -286,14 +354,28 @@
 		filtersOpen = Object.keys(nextFilters).length > 0;
 
 		const initialItem = params.get('item');
+		if (!initialItem) {
+			selectedKey = null;
+			mobileSheetOpen = false;
+		}
 		void loadEntries(initialItem);
 	}
 
 	afterNavigate(() => {
+		if (typeof window === 'undefined') return;
+		const currentLocation = `${window.location.pathname}${window.location.search}`;
+		if (syncingUrlCount > 0) {
+			if (!pendingSyncTargets[currentLocation]) {
+				needsUrlReapply = true;
+			}
+			return;
+		}
+		needsUrlReapply = false;
 		applyUrlParams();
 	});
 
 	onMount(() => {
+		isMounted = true;
 		const mediaQuery = window.matchMedia('(max-width: 767px)');
 		if (!userSelectedViewMode) {
 			viewMode = mediaQuery.matches ? 'cards' : 'table';
@@ -304,11 +386,13 @@
 			}
 		};
 		mediaQuery.addEventListener('change', handleMediaChange);
-		return () => mediaQuery.removeEventListener('change', handleMediaChange);
+		return () => {
+			isMounted = false;
+			invalidatePendingQuery(true);
+			mediaQuery.removeEventListener('change', handleMediaChange);
+		};
 	});
 </script>
-
-<svelte:window onpopstate={() => applyUrlParams()} />
 
 <svelte:head>
 	<title>{activeCategory.label} — Last Arc Toolkit Compendium</title>
@@ -336,14 +420,16 @@
 			scheduleLoad();
 		}}
 		onSortByChange={(val) => {
+			invalidatePendingQuery(true);
 			sortBy = val;
 			offset = 0;
-			void loadEntries();
+			void loadEntries(null);
 		}}
 		onToggleSortOrder={() => {
+			invalidatePendingQuery(true);
 			sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
 			offset = 0;
-			void loadEntries();
+			void loadEntries(null);
 		}}
 		onUpdateFilter={updateFilter}
 		onClearSearch={clearSearch}
@@ -427,8 +513,9 @@
 							size="sm"
 							disabled={offset === 0 || loading}
 							onclick={() => {
+								invalidatePendingQuery(true);
 								offset = Math.max(0, offset - PAGE_SIZE);
-								void loadEntries();
+								void loadEntries(null);
 							}}
 						>
 							<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} data-icon="inline-start" />
@@ -439,8 +526,9 @@
 							size="sm"
 							disabled={entries.length < PAGE_SIZE || loading}
 							onclick={() => {
+								invalidatePendingQuery(true);
 								offset += PAGE_SIZE;
-								void loadEntries();
+								void loadEntries(null);
 							}}
 						>
 							Next
@@ -458,11 +546,6 @@
 					<CompendiumDetail
 						type={activeType}
 						entry={selectedEntry}
-						onNavigate={handleNavigateEntity}
-						onFilter={(key, value) => {
-							filtersOpen = true;
-							updateFilter(key, value, true);
-						}}
 						onClose={() => {
 							selectedKey = null;
 							syncUrlState(true);
@@ -488,12 +571,6 @@
 				type={activeType}
 				entry={selectedEntry}
 				class="h-[calc(100dvh-3rem)] max-h-none"
-				onNavigate={handleNavigateEntity}
-				onFilter={(key, value) => {
-					mobileSheetOpen = false;
-					filtersOpen = true;
-					updateFilter(key, value, true);
-				}}
 			/>
 		{/if}
 	</Sheet.Content>

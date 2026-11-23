@@ -9,7 +9,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from lastarctoolkit.database.models import (
+from lastarctoolkit.database.models.book_models import (
     Ability,
     Behavior,
     Book,

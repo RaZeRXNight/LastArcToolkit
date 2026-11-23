@@ -11,7 +11,8 @@ from sqlalchemy import Engine, create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import QueuePool, StaticPool
 
-from lastarctoolkit.database.models import Base, Book
+from lastarctoolkit.database.models.base import Base
+from lastarctoolkit.database.models.book_models import Book
 from lastarctoolkit.shared.settings import settings
 
 DEFAULT_DATABASE_URL = settings.lastarc_database_url

@@ -9,9 +9,10 @@ from uuid import UUID, uuid4
 from sqlalchemy import DateTime, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .base import Base
+from ..base import Base
 
 if TYPE_CHECKING:
+    from ..web_models.campaigns import Campaign, CampaignSource
     from .classes import BaseClass
     from .equipage import Equipage
     from .magick import HighArcana, Magick, MagickSchool
@@ -58,3 +59,9 @@ class Book(Base):
         back_populates="source"
     )
     equipage: Mapped[list[Equipage]] = relationship(back_populates="source")
+    campaign_sources: Mapped[list[CampaignSource]] = relationship(
+        back_populates="book", cascade="all, delete-orphan"
+    )
+    campaigns: Mapped[list[Campaign]] = relationship(
+        secondary="campaign_sources", viewonly=True
+    )

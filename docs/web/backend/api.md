@@ -1,0 +1,51 @@
+# Backend API
+
+FastAPI application (`src/lastarctoolkit/web/backend/app.py`) mounting REST routers under `/v1/api` and serving the static Svelte SPA from `src/lastarctoolkit/web/frontend/dist/`.
+
+## Routers
+
+### Compendium (`src/lastarctoolkit/web/backend/apis/compendium.py`)
+
+- `GET /v1/api/query/schema` — Pagination bounds, supported `ElementType` keys, allowed filters, and sort fields.
+- `GET /v1/api/query` — Query parsed compendium entities (`monsters`, `races`, `classes`, `equipage`, `skills`, `technicks`, `magick`, `magick_schools`, `high_arcana`, `performances`).
+
+### Auth (`src/lastarctoolkit/web/backend/apis/auth.py`)
+
+- `POST /v1/api/auth/sign-up/email` — Create user, credential account, and session.
+- `POST /v1/api/auth/sign-in/email` — Authenticate user and issue session token/cookie.
+- `POST /v1/api/auth/sign-out` — Revoke active session.
+- `GET /v1/api/auth/get-session` (`/v1/api/auth/me`) — Resolve current user and session.
+
+### Campaigns (`src/lastarctoolkit/web/backend/apis/campaigns.py`)
+
+- `GET /v1/api/books` — List imported source books (`uuid`, `name`, `created_at`, `last_updated`).
+- `GET /v1/api/campaigns` — List owned, member, and public campaigns.
+- `POST /v1/api/campaigns` — Create campaign.
+- `GET /v1/api/campaigns/{campaign_id}` — Get campaign with sources, characters, and encounters.
+- `PATCH /v1/api/campaigns/{campaign_id}` — Update campaign details.
+- `DELETE /v1/api/campaigns/{campaign_id}` — Delete campaign.
+- `PUT /v1/api/campaigns/{campaign_id}/sources` — Update enabled source books.
+- `POST /v1/api/campaigns/{campaign_id}/characters` — Upsert campaign character and `active` flag.
+- `DELETE /v1/api/campaigns/{campaign_id}/characters/{character_id}` — Remove character from campaign.
+- `POST /v1/api/campaigns/{campaign_id}/encounters` — Create or attach encounter to campaign.
+- `DELETE /v1/api/campaigns/{campaign_id}/encounters/{encounter_id}` — Detach encounter from campaign.
+
+### Characters (`src/lastarctoolkit/web/backend/apis/characters.py`)
+
+- `GET /v1/api/characters` — List current user's characters.
+- `POST /v1/api/characters` — Create character.
+- `GET /v1/api/characters/{character_id}` — Get character.
+- `PATCH /v1/api/characters/{character_id}` — Update character.
+- `DELETE /v1/api/characters/{character_id}` — Delete character.
+
+### Encounters (`src/lastarctoolkit/web/backend/apis/encounters.py`)
+
+- `GET /v1/api/encounters/monsters` — Query monsters with `id` and `source_id` for encounter building.
+- `POST /v1/api/encounters/calculate` — Compute Last Arc encounter difficulty and XP budget.
+- `GET /v1/api/encounters` — List encounters.
+- `POST /v1/api/encounters` — Create encounter with monster roster and state.
+- `GET /v1/api/encounters/{encounter_id}` — Get encounter, monsters, difficulty, and state.
+- `PUT /v1/api/encounters/{encounter_id}` — Update encounter, roster, or state.
+- `DELETE /v1/api/encounters/{encounter_id}` — Delete encounter.
+- `POST /v1/api/encounters/{encounter_id}/state/start` — Initialize combat tracker state from roster.
+- `PUT /v1/api/encounters/{encounter_id}/state` — Update combat tracker state.

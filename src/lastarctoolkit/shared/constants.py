@@ -5,7 +5,7 @@ from __future__ import annotations
 from enum import Enum
 
 DEFAULT_QUERY_LIMIT: int = 10
-MAX_QUERY_LIMIT: int = 20
+MAX_QUERY_LIMIT: int = 15
 MIN_QUERY_LIMIT: int = 1
 DEFAULT_QUERY_OFFSET: int = 0
 
@@ -18,8 +18,7 @@ RESERVED_QUERY_PARAMS: frozenset[str] = frozenset(
 )
 INT_FILTER_KEYS: frozenset[str] = frozenset({"mp_cost"})
 BOOL_FILTER_KEYS: frozenset[str] = frozenset(
-    {"trained_only", "armour_check_penalty"}
-)
+    {"trained_only", "armour_check_penalty"})
 UUID_FILTER_KEYS: frozenset[str] = frozenset({"source_id"})
 
 

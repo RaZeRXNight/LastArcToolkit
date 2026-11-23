@@ -14,7 +14,13 @@ from fastapi.staticfiles import StaticFiles
 
 from lastarctoolkit.database import init_db
 from lastarctoolkit.shared.settings import settings
-from lastarctoolkit.web.backend.apis import compendium_router
+from lastarctoolkit.web.backend.apis import (
+    auth_router,
+    campaigns_router,
+    characters_router,
+    compendium_router,
+    encounters_router,
+)
 
 DEFAULT_FRONTEND_DIST_DIR = Path(
     __file__).resolve().parent.parent / "frontend" / "dist"
@@ -62,11 +68,15 @@ def create_app(
             "http://0.0.0.0:5173",
         ],
         allow_credentials=True,
-        allow_methods=["GET", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["*"],
     )
 
     fastapi_app.include_router(compendium_router)
+    fastapi_app.include_router(auth_router)
+    fastapi_app.include_router(campaigns_router)
+    fastapi_app.include_router(characters_router)
+    fastapi_app.include_router(encounters_router)
 
     assets_dir = dist_dir / "assets"
     if assets_dir.is_dir():

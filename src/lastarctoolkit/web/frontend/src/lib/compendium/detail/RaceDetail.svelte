@@ -1,14 +1,13 @@
 <script lang="ts">
 	import * as Card from '#lib/components/ui/card/index.js';
-	import type { ElementType, RaceEntry } from '../types.js';
+	import type { RaceEntry } from '../types.js';
 	import { entityLink, formatKeyLabel, statPill } from './DetailPrimitives.svelte';
 
 	interface Props {
 		race: RaceEntry;
-		onNavigate?: (targetType: ElementType, name: string) => void;
 	}
 
-	let { race, onNavigate }: Props = $props();
+	let { race }: Props = $props();
 </script>
 
 {#if race.metadata && Object.keys(race.metadata).length > 0}
@@ -47,13 +46,13 @@
 {/if}
 
 {#if race.technicks && race.technicks.length > 0}
-	<section class="flex flex-col gap-2">
+	<section class="flex flex-col gap-1.5">
 		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
 			Racial Technicks
 		</h3>
-		<div class="flex flex-wrap gap-1.5">
+		<div class="flex flex-wrap gap-x-3 gap-y-1">
 			{#each race.technicks as techName (techName)}
-				{@render entityLink('technicks', techName, onNavigate)}
+				{@render entityLink('technicks', techName)}
 			{/each}
 		</div>
 	</section>

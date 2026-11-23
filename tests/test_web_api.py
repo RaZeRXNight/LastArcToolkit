@@ -204,7 +204,7 @@ def test_query_schema_endpoint_lists_all_elements() -> None:
     payload = response.json()
     assert payload.get("pagination") == {
         "default_limit": 10,
-        "max_limit": 20,
+        "max_limit": 15,
         "min_limit": 1,
         "default_offset": 0,
     }
@@ -335,16 +335,16 @@ def test_query_endpoint_validation_errors() -> None:
     assert "Invalid UUID for 'source_id'" in bad_uuid.json()["detail"]
 
     exceed_limit = client.get(
-        "/v1/api/query", params={"type": "monsters", "limit": "21"}
+        "/v1/api/query", params={"type": "monsters", "limit": "16"}
     )
     assert exceed_limit.status_code == 400
-    assert "limit must be between 1 and 20" in exceed_limit.json()["detail"]
+    assert "limit must be between 1 and 15" in exceed_limit.json()["detail"]
 
     zero_limit = client.get(
         "/v1/api/query", params={"type": "monsters", "limit": "0"}
     )
     assert zero_limit.status_code == 400
-    assert "limit must be between 1 and 20" in zero_limit.json()["detail"]
+    assert "limit must be between 1 and 15" in zero_limit.json()["detail"]
 
 
 def test_spa_serving_and_fallback(tmp_path: Path) -> None:
@@ -505,3 +505,488 @@ def test_web_cli_defaults_use_settings_host_and_port() -> None:
         assert run.__kwdefaults__["port"] == 8765
     finally:
         configure_web_cli_defaults(settings)
+
+
+def test_auth_endpoints_signup_signin_session_and_signout() -> None:
+    """Auth endpoints handle email sign-up, sign-in, session inspection, and sign-out."""
+
+    _seed_sample_db()
+    client = TestClient(app)
+
+    # Unauthenticated session returns null user and session
+    anon_res = client.get("/v1/api/auth/get-session")
+    assert anon_res.status_code == 200
+    assert anon_res.headers.get("cache-control") == "no-store"
+    assert anon_res.json() == {"user": None, "session": None}
+
+    # Sign up new user
+    signup_res = client.post(
+        "/v1/api/auth/sign-up/email",
+        json={
+            "email": "Ramza@Ivalice.org",
+            "password": "heretic-password",
+            "name": "Ramza Beoulve",
+        },
+    )
+    assert signup_res.status_code == 201
+    signup_data = signup_res.json()
+    signup_token = signup_data["token"]
+    assert signup_data["user"]["email"] == "ramza@ivalice.org"
+    assert signup_data["user"]["name"] == "Ramza Beoulve"
+    assert signup_token
+    assert "better-auth.session_token" in signup_res.cookies
+
+    # Duplicate sign-up returns 400
+    dup_res = client.post(
+        "/v1/api/auth/sign-up/email",
+        json={
+            "email": "ramza@ivalice.org",
+            "password": "heretic-password",
+        },
+    )
+    assert dup_res.status_code == 400
+    assert "already exists" in dup_res.json()["detail"]
+
+    # Session is active via cookie or Bearer token, and does not leak raw token on get-session/me
+    me_res = client.get("/v1/api/auth/me")
+    assert me_res.status_code == 200
+    assert me_res.headers.get("cache-control") == "no-store"
+    assert me_res.json()["user"]["email"] == "ramza@ivalice.org"
+    assert "token" not in me_res.json()["session"]
+
+    # Sign out clears session
+    out_res = client.post("/v1/api/auth/sign-out")
+    assert out_res.status_code == 200
+    assert out_res.json() == {"success": True}
+
+    after_out = client.get("/v1/api/auth/get-session")
+    assert after_out.status_code == 200
+    assert after_out.json() == {"user": None, "session": None}
+
+    revoked_bearer_client = TestClient(app)
+    after_out_bearer = revoked_bearer_client.get(
+        "/v1/api/auth/get-session",
+        headers={"Authorization": f"Bearer {signup_token}"},
+    )
+    assert after_out_bearer.status_code == 200
+    assert after_out_bearer.json() == {"user": None, "session": None}
+
+    # Invalid password returns 401
+    bad_login = client.post(
+        "/v1/api/auth/sign-in/email",
+        json={"email": "ramza@ivalice.org", "password": "wrong-password"},
+    )
+    assert bad_login.status_code == 401
+
+    # Valid sign-in issues new token
+    signin_res = client.post(
+        "/v1/api/auth/sign-in/email",
+        json={"email": "ramza@ivalice.org", "password": "heretic-password"},
+    )
+    assert signin_res.status_code == 200
+    token = signin_res.json()["token"]
+
+    # Bearer token works on a fresh client without cookies
+    bearer_client = TestClient(app)
+    bearer_me = bearer_client.get(
+        "/v1/api/auth/get-session",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert bearer_me.status_code == 200
+    assert bearer_me.json()["user"]["name"] == "Ramza Beoulve"
+
+
+def test_characters_campaigns_and_encounters_endpoints_workflow() -> None:
+    """Characters, Campaigns, Books, and Encounters endpoints support full CRUD, permissions, and tracker state."""
+
+    book = _seed_sample_db()
+    gm_client = TestClient(app)
+    player_client = TestClient(app)
+    anon_client = TestClient(app)
+
+    # Books endpoint
+    books_res = anon_client.get("/v1/api/books")
+    assert books_res.status_code == 200
+    assert books_res.json()["count"] == 1
+    assert books_res.json()["results"][0]["uuid"] == str(book.uuid)
+    assert books_res.json()["results"][0]["name"] == "demo.pdf"
+
+    # Register GM and Player
+    gm_signup = gm_client.post(
+        "/v1/api/auth/sign-up/email",
+        json={
+            "email": "gm@ivalice.org",
+            "password": "gm-password-123",
+            "name": "GM Orlandeau",
+        },
+    )
+    assert gm_signup.status_code == 201
+    gm_user_id = gm_signup.json()["user"]["id"]
+
+    player_signup = player_client.post(
+        "/v1/api/auth/sign-up/email",
+        json={
+            "email": "agrias@ivalice.org",
+            "password": "player-password-123",
+            "name": "Agrias",
+        },
+    )
+    assert player_signup.status_code == 201
+    player_user_id = player_signup.json()["user"]["id"]
+
+    # Unauthenticated access to characters, campaigns, and encounters rejected
+    assert anon_client.get("/v1/api/characters").status_code == 401
+    assert anon_client.get("/v1/api/campaigns").status_code == 401
+    assert anon_client.get("/v1/api/encounters").status_code == 401
+    assert (
+        anon_client.post(
+            "/v1/api/encounters", json={"name": "Anon Encounter"}
+        ).status_code
+        == 401
+    )
+
+    # Player creates a Character
+    char_res = player_client.post(
+        "/v1/api/characters",
+        json={
+            "name": "Agrias Oaks",
+            "level": 4,
+            "max_hp": 44,
+            "max_mp": 16,
+            "init_bonus": "+3",
+        },
+    )
+    assert char_res.status_code == 201
+    char_id = char_res.json()["id"]
+    assert char_res.json()["level"] == 4
+
+    # Player updates Character
+    patch_char = player_client.patch(
+        f"/v1/api/characters/{char_id}",
+        json={"level": 5, "max_hp": 50},
+    )
+    assert patch_char.status_code == 200
+    assert patch_char.json()["level"] == 5
+    assert patch_char.json()["max_hp"] == 50
+
+    # Nonexistent race_id or class_id returns 400
+    assert (
+        player_client.post(
+            "/v1/api/characters",
+            json={"name": "Bad Race", "race_id": 999999},
+        ).status_code
+        == 400
+    )
+    assert (
+        player_client.patch(
+            f"/v1/api/characters/{char_id}",
+            json={"class_id": 999999},
+        ).status_code
+        == 400
+    )
+
+    # GM cannot edit Player's character directly
+    assert (
+        gm_client.patch(
+            f"/v1/api/characters/{char_id}", json={"level": 1}
+        ).status_code
+        == 403
+    )
+
+    # GM creates a Campaign (defaults to enabling existing books)
+    camp_res = gm_client.post(
+        "/v1/api/campaigns",
+        json={
+            "name": "War of the Lions",
+            "description": "Tactical campaign across Ivalice.",
+            "public": True,
+        },
+    )
+    assert camp_res.status_code == 201
+    camp_data = camp_res.json()
+    campaign_id = camp_data["campaign_id"]
+    assert camp_data["creator_id"] == gm_user_id
+    assert len(camp_data["sources"]) == 1
+    assert camp_data["sources"][0]["book_id"] == str(book.uuid)
+    assert camp_data["sources"][0]["enabled"] is True
+
+    # Player cannot edit GM's campaign details
+    assert (
+        player_client.patch(
+            f"/v1/api/campaigns/{campaign_id}", json={"name": "Hijacked"}
+        ).status_code
+        == 403
+    )
+
+    # GM cannot attach Player's character without Player's authorization (IDOR protection)
+    assert (
+        gm_client.post(
+            f"/v1/api/campaigns/{campaign_id}/characters",
+            json={"character_id": char_id, "active": True},
+        ).status_code
+        == 403
+    )
+
+    # Player adds their character to the public campaign
+    join_res = player_client.post(
+        f"/v1/api/campaigns/{campaign_id}/characters",
+        json={"character_id": char_id, "active": True},
+    )
+    assert join_res.status_code == 200
+    assert len(join_res.json()["characters"]) == 1
+    assert join_res.json()["characters"][0]["character_id"] == char_id
+    assert join_res.json()["characters"][0]["user_id"] == player_user_id
+    assert join_res.json()["characters"][0]["active"] is True
+
+    # Once Player has joined, GM can toggle active status on the existing campaign character
+    toggle_inactive_res = gm_client.post(
+        f"/v1/api/campaigns/{campaign_id}/characters",
+        json={"character_id": char_id, "active": False},
+    )
+    assert toggle_inactive_res.status_code == 200
+    assert toggle_inactive_res.json()["characters"][0]["active"] is False
+
+    toggle_active_res = gm_client.post(
+        f"/v1/api/campaigns/{campaign_id}/characters",
+        json={"character_id": char_id, "active": True},
+    )
+    assert toggle_active_res.status_code == 200
+    assert toggle_active_res.json()["characters"][0]["active"] is True
+
+    # Query encounter monsters for campaign
+    monsters_res = gm_client.get(
+        "/v1/api/encounters/monsters",
+        params={"campaign_id": campaign_id, "cr": "4"},
+    )
+    assert monsters_res.status_code == 200
+    monsters_list = monsters_res.json()["results"]
+    assert len(monsters_list) == 2
+    owlbear = next(m for m in monsters_list if m["name"] == "Owlbear")
+    skeleton = next(m for m in monsters_list if m["name"] == "Skeleton Knight")
+    assert "id" in owlbear
+    assert owlbear["source_id"] == str(book.uuid)
+
+    # Stateless encounter difficulty calculation
+    calc_res = anon_client.post(
+        "/v1/api/encounters/calculate",
+        json={
+            "player_count": 4,
+            "player_levels": [5, 5, 5, 5],
+            "monsters": [
+                {"monster_id": owlbear["id"], "count": 2},
+                {"monster_id": skeleton["id"], "count": 1},
+            ],
+        },
+    )
+    assert calc_res.status_code == 200
+    calc_data = calc_res.json()
+    assert calc_data["total_monsters"] == 3
+    assert calc_data["total_cr"] == 12.0
+    assert calc_data["encounter_score"] == 4.0
+    assert calc_data["effective_apl"] == 5.0
+    assert calc_data["is_balanced"] is True
+    assert calc_data["difficulty"] == "easy"
+
+    # Unbounded player_count is rejected by request validation
+    bad_calc = anon_client.post(
+        "/v1/api/encounters/calculate",
+        json={"player_count": 100000},
+    )
+    assert bad_calc.status_code == 422
+
+    # String-valued header in calculate request is rejected with client validation error
+    bad_header_calc = anon_client.post(
+        "/v1/api/encounters/calculate",
+        json={
+            "player_count": 4,
+            "monsters": [{"name": "Broken", "header": "invalid-header"}],
+        },
+    )
+    assert bad_header_calc.status_code == 422
+
+    # Duplicate monster_id entries in calculate request aggregate and clamp to MAX_MONSTER_COUNT (100)
+    clamped_calc = anon_client.post(
+        "/v1/api/encounters/calculate",
+        json={
+            "player_count": 4,
+            "monsters": [
+                {"monster_id": owlbear["id"], "count": 60},
+                {"monster_id": owlbear["id"], "count": 60},
+            ],
+        },
+    )
+    assert clamped_calc.status_code == 200
+    assert clamped_calc.json()["total_monsters"] == 100
+
+    # GM creates an Encounter linked to the Campaign
+    enc_res = gm_client.post(
+        "/v1/api/encounters",
+        json={
+            "name": "Dorter Trade City Ambush",
+            "summary": "Skeletons and Owlbear in the alley.",
+            "player_count": 4,
+            "player_levels": [5, 5, 5, 5],
+            "campaign_id": campaign_id,
+            "monsters": [
+                {"monster_id": owlbear["id"], "count": 1},
+                {"monster_id": skeleton["id"], "count": 2},
+            ],
+        },
+    )
+    assert enc_res.status_code == 201
+    enc_data = enc_res.json()
+    encounter_id = enc_data["id"]
+    assert enc_data["campaign_ids"] == [campaign_id]
+    assert enc_data["difficulty"]["total_monsters"] == 3
+    assert enc_data["state"]["status"] == "building"
+
+    # Unauthenticated encounter access is rejected (401); non-creator cannot modify encounter (403)
+    assert anon_client.get(f"/v1/api/encounters/{encounter_id}").status_code == 401
+    assert anon_client.get(f"/v1/api/encounters/{encounter_id}/state").status_code == 401
+    assert player_client.get(f"/v1/api/encounters/{encounter_id}").status_code == 200
+    assert (
+        player_client.put(
+            f"/v1/api/encounters/{encounter_id}", json={"name": "Hijacked"}
+        ).status_code
+        == 403
+    )
+
+    # Player cannot attach GM's encounter to Player's own campaign
+    player_camp = player_client.post(
+        "/v1/api/campaigns",
+        json={"name": "Player Campaign", "public": False},
+    ).json()
+    assert (
+        player_client.post(
+            f"/v1/api/campaigns/{player_camp['campaign_id']}/encounters",
+            json={"encounter_id": encounter_id},
+        ).status_code
+        == 403
+    )
+    player_client.delete(f"/v1/api/campaigns/{player_camp['campaign_id']}")
+
+    # Start combat tracker state (expands 1 Owlbear + 2 Skeleton Knights + 1 active Campaign Character)
+    start_res = gm_client.post(
+        f"/v1/api/encounters/{encounter_id}/state/start",
+        json={"include_campaign_characters": True, "roll_initiative": False},
+    )
+    assert start_res.status_code == 200
+    state_data = start_res.json()
+    assert state_data["status"] == "active"
+    assert state_data["round_number"] == 1
+    assert len(state_data["combatants"]) == 4
+    combatant_names = {c["name"] for c in state_data["combatants"]}
+    assert combatant_names == {
+        "Agrias Oaks",
+        "Owlbear",
+        "Skeleton Knight #1",
+        "Skeleton Knight #2",
+    }
+
+    # Update combat tracker state (advance round & turn) with explicit revision
+    update_state_res = gm_client.put(
+        f"/v1/api/encounters/{encounter_id}/state",
+        json={
+            "round_number": 2,
+            "active_turn_index": 1,
+            "status": "paused",
+            "revision": 5,
+        },
+    )
+    assert update_state_res.status_code == 200
+    assert update_state_res.json()["round_number"] == 2
+    assert update_state_res.json()["active_turn_index"] == 1
+    assert update_state_res.json()["status"] == "paused"
+    assert update_state_res.json()["revision"] == 5
+
+    # Stale POST /state/start or PUT /state with older/equal revision is rejected with 409
+    stale_start_res = gm_client.post(
+        f"/v1/api/encounters/{encounter_id}/state/start",
+        json={
+            "include_campaign_characters": True,
+            "roll_initiative": False,
+            "revision": 4,
+        },
+    )
+    assert stale_start_res.status_code == 409
+    stale_put_res = gm_client.put(
+        f"/v1/api/encounters/{encounter_id}/state",
+        json={"round_number": 1, "status": "active", "revision": 5},
+    )
+    assert stale_put_res.status_code == 409
+    # Verify persisted state was not overwritten by stale requests
+    state_check = gm_client.get(f"/v1/api/encounters/{encounter_id}/state")
+    assert state_check.status_code == 200
+    assert state_check.json()["round_number"] == 2
+    assert state_check.json()["status"] == "paused"
+    assert state_check.json()["revision"] == 5
+
+    # Update encounter roster & summary
+    put_enc = gm_client.put(
+        f"/v1/api/encounters/{encounter_id}",
+        json={
+            "name": "Dorter Rooftops",
+            "summary": "Updated summary.",
+            "monsters": [{"monster_id": owlbear["id"], "count": 2}],
+        },
+    )
+    assert put_enc.status_code == 200
+    assert put_enc.json()["name"] == "Dorter Rooftops"
+    assert put_enc.json()["difficulty"]["total_monsters"] == 2
+
+    # Campaign detail reflects the updated encounter state & monster count
+    camp_detail = gm_client.get(f"/v1/api/campaigns/{campaign_id}")
+    assert camp_detail.status_code == 200
+    assert len(camp_detail.json()["encounters"]) == 1
+    assert camp_detail.json()["encounters"][0]["status"] == "paused"
+    assert camp_detail.json()["encounters"][0]["total_monsters"] == 2
+
+    # Toggle campaign source off -> monster query for campaign returns empty
+    disable_src = gm_client.put(
+        f"/v1/api/campaigns/{campaign_id}/sources",
+        json={"sources": [{"book_id": str(book.uuid), "enabled": False}]},
+    )
+    assert disable_src.status_code == 200
+    assert disable_src.json()["sources"][0]["enabled"] is False
+
+    empty_monsters = gm_client.get(
+        "/v1/api/encounters/monsters",
+        params={"campaign_id": campaign_id},
+    )
+    assert empty_monsters.status_code == 200
+    assert empty_monsters.json()["count"] == 0
+
+    # Detach encounter, remove character, delete encounter, delete campaign, delete character
+    detach_res = gm_client.delete(
+        f"/v1/api/campaigns/{campaign_id}/encounters/{encounter_id}"
+    )
+    assert detach_res.status_code == 200
+    assert detach_res.json()["encounters"] == []
+
+    rem_char_res = player_client.delete(
+        f"/v1/api/campaigns/{campaign_id}/characters/{char_id}"
+    )
+    assert rem_char_res.status_code == 200
+    assert rem_char_res.json()["characters"] == []
+
+    # After removal, GM cannot re-add Player's character without Player's consent
+    assert (
+        gm_client.post(
+            f"/v1/api/campaigns/{campaign_id}/characters",
+            json={"character_id": char_id, "active": True},
+        ).status_code
+        == 403
+    )
+
+    del_enc = gm_client.delete(f"/v1/api/encounters/{encounter_id}")
+    assert del_enc.status_code == 200
+    assert del_enc.json()["deleted"] is True
+
+    del_camp = gm_client.delete(f"/v1/api/campaigns/{campaign_id}")
+    assert del_camp.status_code == 200
+    assert del_camp.json()["deleted"] is True
+
+    del_char = player_client.delete(f"/v1/api/characters/{char_id}")
+    assert del_char.status_code == 200
+    assert del_char.json()["deleted"] is True
+
