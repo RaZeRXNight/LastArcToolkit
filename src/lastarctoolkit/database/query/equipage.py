@@ -207,7 +207,7 @@ def get_equipage_by_name(
         stmt = stmt.where(Equipage.source_id == source_id)
     if category is not None:
         stmt = stmt.where(Equipage.category == category)
-    return session.scalar(stmt)
+    return session.scalar(stmt.order_by(Equipage.id.asc()))
 
 
 _EQUIPAGE_SORT_COLUMNS: dict[str, Any] = {

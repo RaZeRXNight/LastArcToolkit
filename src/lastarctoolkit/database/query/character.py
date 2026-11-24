@@ -49,7 +49,7 @@ from lastarctoolkit.shared.character_logic import (
     parse_cost_value,
     parse_race_rules,
 )
-from lastarctoolkit.shared.encounter_logic import resolve_uuid as _resolve_uuid
+from lastarctoolkit.shared.database_query import resolve_uuid as _resolve_uuid
 
 _BUILDER_DATA_KEYS = frozenset(
     {
@@ -133,17 +133,10 @@ def user_can_view_character(
     except ValueError:
         return False
 
-    for link in character.campaign_links:
-        camp = link.campaign
-        if camp is None:
-            continue
-        if camp.public or camp.creator_id == resolved_user_id:
-            return True
-        if any(
-            cc.user_id == resolved_user_id for cc in camp.campaign_characters
-        ):
-            return True
-    return False
+    return any(
+        _viewer_can_see_campaign(link.campaign, resolved_user_id)
+        for link in character.campaign_links
+    )
 
 
 def _character_eager_options() -> tuple[Any, ...]:

@@ -392,7 +392,7 @@ def get_monster_by_name(
     stmt = select(Monster).where(func.lower(Monster.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Monster.source_id == source_id)
-    return session.scalar(stmt)
+    return session.scalar(stmt.order_by(Monster.id.asc()))
 
 
 _MONSTER_SORT_COLUMNS: dict[str, Any] = {

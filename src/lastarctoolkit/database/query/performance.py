@@ -100,7 +100,7 @@ def get_performance_by_name(
     )
     if source_id is not None:
         stmt = stmt.where(Performance.source_id == source_id)
-    return session.scalar(stmt)
+    return session.scalar(stmt.order_by(Performance.id.asc()))
 
 
 _PERFORMANCE_SORT_COLUMNS: dict[str, Any] = {

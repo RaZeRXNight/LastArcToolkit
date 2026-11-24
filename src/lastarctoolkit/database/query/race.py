@@ -135,7 +135,7 @@ def get_race_by_name(
     stmt = select(Race).where(func.lower(Race.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Race.source_id == source_id)
-    return session.scalar(stmt)
+    return session.scalar(stmt.order_by(Race.id.asc()))
 
 
 _RACE_SORT_COLUMNS: dict[str, Any] = {

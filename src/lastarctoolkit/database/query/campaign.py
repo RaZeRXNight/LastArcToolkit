@@ -24,7 +24,7 @@ from lastarctoolkit.database.query.character import (
     character_to_dict,
     get_character_by_id,
 )
-from lastarctoolkit.shared.encounter_logic import resolve_uuid as _resolve_uuid
+from lastarctoolkit.shared.database_query import resolve_uuid as _resolve_uuid
 
 
 def get_campaign_by_id(

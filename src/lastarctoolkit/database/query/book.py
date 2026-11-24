@@ -9,14 +9,16 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models.book_models import Book
+from lastarctoolkit.shared.database_query import resolve_uuid as _resolve_uuid
 
 
 def get_book_by_id(session: Session, book_uuid: UUID | str) -> Book | None:
     """Return the :class:`Book` with primary key *book_uuid*, or ``None``."""
 
-    resolved_uuid = (
-        UUID(book_uuid) if isinstance(book_uuid, str) else book_uuid
-    )
+    try:
+        resolved_uuid = _resolve_uuid(book_uuid)
+    except ValueError:
+        return None
     return session.get(Book, resolved_uuid)
 
 

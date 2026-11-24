@@ -27,7 +27,11 @@ from lastarctoolkit.shared.constants import (
 
 TModel = TypeVar("TModel")
 
-_ELEMENT_TYPE_ALIASES = ELEMENT_TYPE_ALIASES
+
+def resolve_uuid(value: UUID | str) -> UUID:
+    """Convert *value* into a :class:`~uuid.UUID`, raising ``ValueError`` if invalid."""
+
+    return value if isinstance(value, UUID) else UUID(str(value).strip())
 
 
 def _escape_like(value: str) -> str:
@@ -431,4 +435,5 @@ __all__ = [
     "query_elements",
     "resolve_element_type",
     "resolve_pagination",
+    "resolve_uuid",
 ]

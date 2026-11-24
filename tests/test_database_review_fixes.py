@@ -17,8 +17,9 @@ from lastarctoolkit.database import (
     init_db,
     populate_database,
 )
+from lastarctoolkit.database.models.base import Base, NAMING_CONVENTION
 from lastarctoolkit.database.models.book_models import Book, Monster, Race
-from lastarctoolkit.database.models.web_models import AuthSession
+from lastarctoolkit.database.models.web_models import AuthSession, Character
 from lastarctoolkit.database.query import (
     EncounterStateConflictError,
     authenticate_user,
@@ -34,6 +35,7 @@ from lastarctoolkit.database.query import (
     create_user_with_password,
     create_verification_token,
     equipage_to_dict,
+    get_book_by_id,
     get_campaign_characters,
     get_character_builder_options,
     get_monsters,
@@ -45,7 +47,11 @@ from lastarctoolkit.database.query import (
     upsert_campaign_character,
     verify_password,
 )
-from lastarctoolkit.shared.database_query import query_elements, resolve_pagination
+from lastarctoolkit.shared.database_query import (
+    query_elements,
+    resolve_pagination,
+    resolve_uuid,
+)
 
 
 def _setup_db():
@@ -458,4 +464,30 @@ def test_indexes_and_normalize_url_and_campaign_characters() -> None:
         assert [c.name for c in get_campaign_characters(session, camp.campaign_id)] == [
             "Mustadio"
         ]
+
+
+# ---------------------------------------------------------------------------
+# Low Severity Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_metadata_naming_convention_check_constraints_and_uuid_helpers() -> None:
+    """Base.metadata defines naming_convention, domain check constraints enforce invariants, and get_book_by_id handles invalid UUIDs."""
+
+    assert Base.metadata.naming_convention == NAMING_CONVENTION
+
+    _setup_db()
+    with get_session() as session:
+        assert get_book_by_id(session, "not-a-valid-uuid") is None
+        user = create_user_with_password(
+            session, email="low@example.com", password="secret-password"
+        )
+        assert resolve_uuid(str(user.id)) == user.id
+
+        # CheckConstraint rejects level < 1
+        bad_char = Character(user_id=user.id, name="Invalid", level=0)
+        session.add(bad_char)
+        with pytest.raises(IntegrityError):
+            session.flush()
+        session.rollback()
 

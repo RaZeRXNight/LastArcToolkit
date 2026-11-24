@@ -213,7 +213,7 @@ def get_magick_by_name(
     stmt = select(Magick).where(func.lower(Magick.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Magick.source_id == source_id)
-    return session.scalar(stmt)
+    return session.scalar(stmt.order_by(Magick.id.asc()))
 
 
 _MAGICK_SORT_COLUMNS: dict[str, Any] = {

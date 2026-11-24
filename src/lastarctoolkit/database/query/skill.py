@@ -143,7 +143,7 @@ def get_skill_by_name(
     stmt = select(Skill).where(func.lower(Skill.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Skill.source_id == source_id)
-    return session.scalar(stmt)
+    return session.scalar(stmt.order_by(Skill.id.asc()))
 
 
 _SKILL_SORT_COLUMNS: dict[str, Any] = {

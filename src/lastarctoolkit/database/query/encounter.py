@@ -23,6 +23,7 @@ from lastarctoolkit.database.query.monster import (
     get_monster_by_id,
     monster_to_dict,
 )
+from lastarctoolkit.shared.database_query import resolve_uuid
 from lastarctoolkit.shared.encounter_logic import (
     CR_XP_TABLE,
     DEFAULT_INIT_DIE,
@@ -49,13 +50,10 @@ from lastarctoolkit.shared.encounter_logic import (
     parse_init_die,
     parse_stat_int,
     parse_xp_value,
-    resolve_uuid,
     roll_all_initiatives,
     roll_init_die,
     sort_combatants_by_initiative,
 )
-
-_CR_XP_TABLE = CR_XP_TABLE
 
 
 def get_encounter_by_id(

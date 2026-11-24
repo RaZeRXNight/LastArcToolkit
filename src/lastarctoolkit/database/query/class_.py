@@ -257,7 +257,7 @@ def get_class_by_name(
     stmt = select(BaseClass).where(func.lower(BaseClass.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(BaseClass.source_id == source_id)
-    return session.scalar(stmt)
+    return session.scalar(stmt.order_by(BaseClass.id.asc()))
 
 
 _CLASS_SORT_COLUMNS: dict[str, Any] = {
