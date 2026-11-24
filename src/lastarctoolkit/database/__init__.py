@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Lock
 from typing import Any
+from weakref import WeakSet
 
-from sqlalchemy import Engine, create_engine, inspect, text
+from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import QueuePool, StaticPool
 
@@ -41,10 +43,19 @@ def _normalize_url(url: str) -> str:
     return url
 
 
+def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) -> None:
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        cursor.close()
+
+
 def _build_engine(url: str, **engine_kwargs: Any) -> Engine:
     normalized_url = _normalize_url(url)
     kwargs: dict[str, Any] = {}
-    if normalized_url.startswith("sqlite"):
+    is_sqlite = normalized_url.startswith("sqlite")
+    if is_sqlite:
         kwargs["connect_args"] = {"check_same_thread": False}
         if normalized_url in {"sqlite://", "sqlite:///:memory:"}:
             kwargs["poolclass"] = StaticPool
@@ -62,20 +73,29 @@ def _build_engine(url: str, **engine_kwargs: Any) -> Engine:
             }
         )
     kwargs.update(engine_kwargs)
-    return create_engine(normalized_url, **kwargs)
+    built_engine = create_engine(normalized_url, **kwargs)
+    if is_sqlite:
+        event.listen(built_engine, "connect", _enable_sqlite_foreign_keys)
+    return built_engine
 
 
 engine: Engine = _build_engine(DEFAULT_DATABASE_URL)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
-_initialized_engines: set[int] = set()
+_initialized_engines: WeakSet[Engine] = WeakSet()
+_init_lock = Lock()
 
 
 def configure_database(url: str = DEFAULT_DATABASE_URL, **engine_kwargs: Any) -> Engine:
     """Configure the module-level SQLAlchemy engine and session factory."""
 
     global engine, SessionLocal
-    engine = _build_engine(url, **engine_kwargs)
-    SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+    with _init_lock:
+        previous_engine = engine
+        new_engine = _build_engine(url, **engine_kwargs)
+        engine = new_engine
+        SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+        _initialized_engines.discard(previous_engine)
+    previous_engine.dispose()
     return engine
 
 
@@ -101,11 +121,13 @@ def init_db(target_engine: Engine | None = None, *, force: bool = False) -> Engi
     """Create all declared database tables on *target_engine* (or the default engine)."""
 
     active_engine = target_engine or engine
-    engine_id = id(active_engine)
-    if force or engine_id not in _initialized_engines:
-        Base.metadata.create_all(active_engine)
-        _apply_schema_upgrades(active_engine)
-        _initialized_engines.add(engine_id)
+    if not force and active_engine in _initialized_engines:
+        return active_engine
+    with _init_lock:
+        if force or active_engine not in _initialized_engines:
+            Base.metadata.create_all(active_engine)
+            _apply_schema_upgrades(active_engine)
+            _initialized_engines.add(active_engine)
     return active_engine
 
 
@@ -113,9 +135,10 @@ def reset_database(target_engine: Engine | None = None) -> Engine:
     """Drop all declared database tables and recreate an empty schema."""
 
     active_engine = target_engine or engine
-    Base.metadata.drop_all(active_engine)
-    Base.metadata.create_all(active_engine)
-    _initialized_engines.add(id(active_engine))
+    with _init_lock:
+        Base.metadata.drop_all(active_engine)
+        Base.metadata.create_all(active_engine)
+        _initialized_engines.add(active_engine)
     return active_engine
 
 

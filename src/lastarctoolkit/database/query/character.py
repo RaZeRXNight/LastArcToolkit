@@ -453,7 +453,8 @@ def character_to_dict(
             resolved_viewer_id = None
 
     is_owner = (
-        resolved_viewer_id is None or character.user_id == resolved_viewer_id
+        resolved_viewer_id is not None
+        and character.user_id == resolved_viewer_id
     )
     campaigns = [
         {

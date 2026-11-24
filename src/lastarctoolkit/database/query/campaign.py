@@ -450,6 +450,7 @@ def campaign_to_dict(
     campaign: Campaign,
     *,
     include_details: bool = True,
+    viewer_user_id: UUID | str | None = None,
 ) -> dict[str, Any]:
     """Serialize a :class:`Campaign` into a dictionary."""
 
@@ -487,7 +488,9 @@ def campaign_to_dict(
                 "user_id": str(cc.user_id),
                 "active": bool(cc.active),
                 "character": (
-                    character_to_dict(cc.character)
+                    character_to_dict(
+                        cc.character, viewer_user_id=viewer_user_id
+                    )
                     if cc.character is not None
                     else None
                 ),

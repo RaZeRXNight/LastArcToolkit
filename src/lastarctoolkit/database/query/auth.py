@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models.web_models import (
@@ -35,7 +36,7 @@ def _ensure_utc(dt: datetime) -> datetime:
 
 
 def hash_password(password: str) -> str:
-    """Hash *password* using stdlib ``hashlib.scrypt``."""
+    """Hash *password* using stdlib ``hashlib.scrypt`` with embedded cost parameters."""
 
     if not password:
         raise ValueError("Password must not be empty.")
@@ -48,28 +49,46 @@ def hash_password(password: str) -> str:
         p=_SCRYPT_P,
         dklen=_SCRYPT_DKLEN,
     )
-    return f"scrypt${salt}${derived.hex()}"
+    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${salt}${derived.hex()}"
+
+
+_DUMMY_PASSWORD_HASH = hash_password("lastarc-dummy-timing-password")
 
 
 def verify_password(password: str, stored_hash: str | None) -> bool:
-    """Verify *password* against a ``scrypt$<salt>$<hex>`` hash."""
+    """Verify *password* against a ``scrypt$<n>$<r>$<p>$<salt>$<hex>`` or legacy ``scrypt$<salt>$<hex>`` hash."""
 
     if not password or not stored_hash:
         return False
     parts = stored_hash.split("$")
-    if len(parts) != 3 or parts[0] != "scrypt":
+    if parts[0] != "scrypt":
         return False
-    _, salt, expected_hex = parts
-    if not salt or not expected_hex:
+
+    if len(parts) == 6:
+        try:
+            n = int(parts[1])
+            r = int(parts[2])
+            p = int(parts[3])
+        except ValueError:
+            return False
+        salt, expected_hex = parts[4], parts[5]
+    elif len(parts) == 3:
+        n, r, p = _SCRYPT_N, _SCRYPT_R, _SCRYPT_P
+        salt, expected_hex = parts[1], parts[2]
+    else:
         return False
+
+    if not salt or not expected_hex or len(expected_hex) % 2 != 0:
+        return False
+    dklen = len(expected_hex) // 2
     try:
         derived = hashlib.scrypt(
             password.encode("utf-8"),
             salt=salt.encode("utf-8"),
-            n=_SCRYPT_N,
-            r=_SCRYPT_R,
-            p=_SCRYPT_P,
-            dklen=_SCRYPT_DKLEN,
+            n=n,
+            r=r,
+            p=p,
+            dklen=dklen,
         )
     except ValueError:
         return False
@@ -134,8 +153,14 @@ def create_user_with_password(
         provider_id="credential",
         password=hash_password(password),
     )
-    session.add_all([user, account])
-    session.flush()
+    try:
+        with session.begin_nested():
+            session.add_all([user, account])
+            session.flush()
+    except IntegrityError as exc:
+        raise ValueError(
+            f"A user with email '{normalized_email}' already exists."
+        ) from exc
     return user
 
 
@@ -148,6 +173,7 @@ def authenticate_user(
 
     user = get_user_by_email(session, email)
     if user is None:
+        verify_password(password or "dummy", _DUMMY_PASSWORD_HASH)
         return None
 
     account = session.scalar(
@@ -156,7 +182,11 @@ def authenticate_user(
             AuthAccount.provider_id == "credential",
         )
     )
-    if account is None or not verify_password(password, account.password):
+    if account is None or not account.password:
+        verify_password(password or "dummy", _DUMMY_PASSWORD_HASH)
+        return None
+
+    if not verify_password(password, account.password):
         return None
 
     return user
@@ -199,8 +229,14 @@ def create_auth_session(
 def get_session_by_token(
     session: Session,
     token: str | None,
+    *,
+    prune_expired: bool = True,
 ) -> AuthSession | None:
-    """Return an active (non-expired) :class:`AuthSession` for *token*, or ``None``."""
+    """Return an active (non-expired) :class:`AuthSession` for *token*, or ``None``.
+
+    Pass ``prune_expired=False`` for strictly read-only lookups (e.g. HTTP auth
+    dependencies), and use :func:`prune_expired_sessions` for periodic cleanup.
+    """
 
     if not token or not token.strip():
         return None
@@ -213,11 +249,27 @@ def get_session_by_token(
 
     now = datetime.now(UTC)
     if _ensure_utc(auth_session.expires_at) <= now:
-        session.delete(auth_session)
-        session.flush()
+        if prune_expired:
+            session.delete(auth_session)
+            session.flush()
         return None
 
     return auth_session
+
+
+def prune_expired_sessions(
+    session: Session,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Delete all expired :class:`AuthSession` records and return the count removed."""
+
+    cutoff = _ensure_utc(now) if now is not None else datetime.now(UTC)
+    result = session.execute(
+        delete(AuthSession).where(AuthSession.expires_at <= cutoff)
+    )
+    session.flush()
+    return int(result.rowcount or 0)
 
 
 def revoke_auth_session(session: Session, token: str | None) -> bool:
@@ -284,27 +336,34 @@ def consume_verification_token(
     identifier: str,
     value: str,
 ) -> bool:
-    """Validate and consume an :class:`AuthVerification` record."""
+    """Atomically validate and consume an :class:`AuthVerification` record."""
 
     clean_identifier = identifier.strip()
     clean_value = value.strip()
     if not clean_identifier or not clean_value:
         return False
 
-    verification = session.scalar(
-        select(AuthVerification).where(
+    now = datetime.now(UTC)
+    valid_result = session.execute(
+        delete(AuthVerification).where(
+            AuthVerification.identifier == clean_identifier,
+            AuthVerification.value == clean_value,
+            AuthVerification.expires_at > now,
+        )
+    )
+    if int(valid_result.rowcount or 0) > 0:
+        session.flush()
+        return True
+
+    # Clean up any matching expired verification record without treating it as valid.
+    session.execute(
+        delete(AuthVerification).where(
             AuthVerification.identifier == clean_identifier,
             AuthVerification.value == clean_value,
         )
     )
-    if verification is None:
-        return False
-
-    now = datetime.now(UTC)
-    is_valid = _ensure_utc(verification.expires_at) > now
-    session.delete(verification)
     session.flush()
-    return is_valid
+    return False
 
 
 def user_to_dict(user: User) -> dict[str, Any]:
@@ -370,6 +429,7 @@ __all__ = [
     "get_user_by_email",
     "get_user_by_id",
     "hash_password",
+    "prune_expired_sessions",
     "revoke_auth_session",
     "revoke_user_sessions",
     "user_to_dict",

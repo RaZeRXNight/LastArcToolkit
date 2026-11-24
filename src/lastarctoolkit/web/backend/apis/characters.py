@@ -291,7 +291,7 @@ def create_character_endpoint(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return {
-        **character_to_dict(character),
+        **character_to_dict(character, viewer_user_id=user.id),
         "can_edit": True,
     }
 
@@ -348,7 +348,7 @@ def update_character_endpoint(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     return {
-        **character_to_dict(updated),
+        **character_to_dict(updated, viewer_user_id=user.id),
         "can_edit": True,
     }
 

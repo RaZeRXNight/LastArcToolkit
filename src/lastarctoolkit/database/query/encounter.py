@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models.web_models import (
@@ -307,20 +307,79 @@ class EncounterStateConflictError(ValueError):
     """Raised when an encounter state write uses a stale revision."""
 
 
-def _apply_state_revision(
+_MAX_STATE_REVISION = 2_147_483_647
+
+
+def _validate_state_revision(revision: int) -> int:
+    if isinstance(revision, bool):
+        raise ValueError("Encounter state revision must be an integer.")
+    requested_revision = int(revision)
+    if requested_revision < 0 or requested_revision > _MAX_STATE_REVISION:
+        raise ValueError(
+            f"Encounter state revision must be between 0 and {_MAX_STATE_REVISION}."
+        )
+    return requested_revision
+
+
+def _apply_atomic_state_update(
+    session: Session,
     state: EncounterState,
+    *,
     revision: int | None,
-) -> None:
+    values: dict[str, Any],
+) -> EncounterState:
+    """Atomically apply *values* to *state* using a DB-level revision predicate."""
+
     current_revision = int(state.revision or 0)
+    update_values = {**values, "updated_at": func.now()}
+
     if revision is not None:
-        requested_revision = int(revision)
+        requested_revision = _validate_state_revision(revision)
         if requested_revision <= current_revision:
             raise EncounterStateConflictError(
                 f"Stale encounter state revision {requested_revision} (current: {current_revision})."
             )
-        state.revision = requested_revision
+        stmt = (
+            update(EncounterState)
+            .where(
+                EncounterState.encounter_id == state.encounter_id,
+                EncounterState.revision < requested_revision,
+            )
+            .values(revision=requested_revision, **update_values)
+        )
+        result = session.execute(stmt)
+        if int(result.rowcount or 0) != 1:
+            latest = session.scalar(
+                select(EncounterState.revision).where(
+                    EncounterState.encounter_id == state.encounter_id
+                )
+            )
+            raise EncounterStateConflictError(
+                f"Stale encounter state revision {requested_revision} (current: {latest})."
+            )
     else:
-        state.revision = current_revision + 1
+        stmt = (
+            update(EncounterState)
+            .where(
+                EncounterState.encounter_id == state.encounter_id,
+                EncounterState.revision == current_revision,
+            )
+            .values(revision=EncounterState.revision + 1, **update_values)
+        )
+        result = session.execute(stmt)
+        if int(result.rowcount or 0) != 1:
+            latest = session.scalar(
+                select(EncounterState.revision).where(
+                    EncounterState.encounter_id == state.encounter_id
+                )
+            )
+            raise EncounterStateConflictError(
+                f"Concurrent encounter state update detected (current revision: {latest})."
+            )
+
+    session.flush()
+    session.refresh(state)
+    return state
 
 
 def initialize_encounter_state_from_roster(
@@ -352,7 +411,13 @@ def initialize_encounter_state_from_roster(
         raise ValueError("Encounter not found.")
 
     state = get_or_create_encounter_state(session, target)
-    _apply_state_revision(state, revision)
+    if revision is not None:
+        requested = _validate_state_revision(revision)
+        current_revision = int(state.revision or 0)
+        if requested <= current_revision:
+            raise EncounterStateConflictError(
+                f"Stale encounter state revision {requested} (current: {current_revision})."
+            )
     active_characters: list[Any] = []
 
     if include_campaign_characters:
@@ -396,18 +461,24 @@ def initialize_encounter_state_from_roster(
                     }
                 )
 
-    state.combatants = build_combatant_instances(
+    combatants = build_combatant_instances(
         target.encounter_monsters,
         active_characters,
         roll_initiative=roll_initiative,
         group_initiative=group_initiative,
     )
-    state.status = "active"
-    state.round_number = 1
-    state.active_turn_index = 0
-    state.log = []
-    session.flush()
-    return state
+    return _apply_atomic_state_update(
+        session,
+        state,
+        revision=revision,
+        values={
+            "combatants": combatants,
+            "status": "active",
+            "round_number": 1,
+            "active_turn_index": 0,
+            "log": [],
+        },
+    )
 
 
 def update_encounter_state(
@@ -423,34 +494,52 @@ def update_encounter_state(
     effective_revision = (
         revision if revision is not None else data.get("revision")
     )
-    _apply_state_revision(state, effective_revision)
 
-    if "status" in data and data["status"] is not None:
-        state.status = str(data["status"]).strip()
+    next_status = (
+        str(data["status"]).strip()
+        if "status" in data and data["status"] is not None
+        else state.status
+    )
+    next_round = (
+        max(1, int(data["round_number"]))
+        if "round_number" in data and data["round_number"] is not None
+        else state.round_number
+    )
+    next_combatants = (
+        list(data["combatants"])
+        if "combatants" in data and isinstance(data["combatants"], list)
+        else list(state.combatants or [])
+    )
+    next_turn = (
+        max(0, int(data["active_turn_index"]))
+        if "active_turn_index" in data and data["active_turn_index"] is not None
+        else int(state.active_turn_index or 0)
+    )
 
-    if "round_number" in data and data["round_number"] is not None:
-        state.round_number = max(1, int(data["round_number"]))
-
-    if "combatants" in data and isinstance(data["combatants"], list):
-        state.combatants = list(data["combatants"])
-
-    if "active_turn_index" in data and data["active_turn_index"] is not None:
-        state.active_turn_index = max(0, int(data["active_turn_index"]))
-
-    combatant_count = len(state.combatants or [])
+    combatant_count = len(next_combatants)
     if combatant_count == 0:
-        state.active_turn_index = 0
+        next_turn = 0
     else:
-        state.active_turn_index = min(
-            max(0, int(state.active_turn_index or 0)),
-            combatant_count - 1,
-        )
+        next_turn = min(max(0, next_turn), combatant_count - 1)
 
-    if "log" in data and isinstance(data["log"], list):
-        state.log = list(data["log"])
+    next_log = (
+        list(data["log"])
+        if "log" in data and isinstance(data["log"], list)
+        else list(state.log or [])
+    )
 
-    session.flush()
-    return state
+    return _apply_atomic_state_update(
+        session,
+        state,
+        revision=effective_revision,
+        values={
+            "status": next_status,
+            "round_number": next_round,
+            "combatants": next_combatants,
+            "active_turn_index": next_turn,
+            "log": next_log,
+        },
+    )
 
 
 def create_encounter(
