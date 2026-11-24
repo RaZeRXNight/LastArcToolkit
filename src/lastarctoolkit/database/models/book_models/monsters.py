@@ -34,7 +34,10 @@ monster_abilities = Table(
         "monster_id", ForeignKey("monsters.id", ondelete="CASCADE"), primary_key=True
     ),
     Column(
-        "ability_id", ForeignKey("abilities.id", ondelete="CASCADE"), primary_key=True
+        "ability_id",
+        ForeignKey("abilities.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
     ),
 )
 
@@ -45,7 +48,10 @@ monster_behaviors = Table(
         "monster_id", ForeignKey("monsters.id", ondelete="CASCADE"), primary_key=True
     ),
     Column(
-        "behavior_id", ForeignKey("behaviors.id", ondelete="CASCADE"), primary_key=True
+        "behavior_id",
+        ForeignKey("behaviors.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
     ),
 )
 
@@ -64,7 +70,7 @@ class Monster(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source_id: Mapped[UUID] = mapped_column(
-        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+        ForeignKey("books.uuid", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255), index=True)
 
@@ -134,7 +140,7 @@ class Ability(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source_id: Mapped[UUID] = mapped_column(
-        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+        ForeignKey("books.uuid", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str] = mapped_column(Text)
@@ -153,7 +159,7 @@ class Behavior(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source_id: Mapped[UUID] = mapped_column(
-        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+        ForeignKey("books.uuid", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str] = mapped_column(Text)

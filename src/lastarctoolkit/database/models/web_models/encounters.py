@@ -126,6 +126,7 @@ class EncounterMonster(Base):
     monster_id: Mapped[int] = mapped_column(
         ForeignKey("monsters.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     )
     creator_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),

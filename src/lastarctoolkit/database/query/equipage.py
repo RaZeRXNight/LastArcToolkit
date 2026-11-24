@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from lastarctoolkit.database.models.book_models import (
     Book,
@@ -115,8 +115,9 @@ def create_equipage_item(
             properties[key] = value
     item.properties = properties
 
+    has_links_key = "magick_links" in data or "magicks" in data
     raw_links = data.get("magick_links") or data.get("magicks") or []
-    if raw_links:
+    if has_links_key:
         item.magick_links.clear()
         session.flush()
         seen_magicks: set[str] = set()
@@ -237,7 +238,11 @@ def get_equipage(
     """Return :class:`Equipage` records matching the supplied filters."""
 
     stmt = apply_query_options(
-        select(Equipage),
+        select(Equipage).options(
+            selectinload(Equipage.magick_links).joinedload(
+                MagickEquipage.magick
+            )
+        ),
         Equipage,
         source_id=source_id,
         query=query,
@@ -267,13 +272,10 @@ def get_equipage(
 def equipage_to_dict(item: Equipage) -> dict[str, Any]:
     """Serialize an :class:`Equipage` model into the parser dictionary schema."""
 
-    result: dict[str, Any] = {
-        "name": item.name,
-        "category": item.category,
-        "cost": item.cost or "",
-    }
-    if item.properties:
-        result.update(item.properties)
+    result: dict[str, Any] = dict(item.properties) if item.properties else {}
+    result["name"] = item.name
+    result["category"] = item.category
+    result["cost"] = item.cost or ""
     if item.availability is not None:
         result["availability"] = item.availability
     if item.description is not None:

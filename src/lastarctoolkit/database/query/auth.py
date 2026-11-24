@@ -111,9 +111,7 @@ def get_user_by_email(session: Session, email: str) -> User | None:
     normalized = email.strip().lower()
     if not normalized:
         return None
-    return session.scalar(
-        select(User).where(func.lower(User.email) == normalized)
-    )
+    return session.scalar(select(User).where(User.email == normalized))
 
 
 def create_user_with_password(

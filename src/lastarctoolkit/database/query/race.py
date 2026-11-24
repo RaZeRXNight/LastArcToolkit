@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from lastarctoolkit.database.models.book_models import (
     Book,
@@ -158,7 +158,10 @@ def get_races(
     """Return :class:`Race` records matching the supplied filters."""
 
     stmt = apply_query_options(
-        select(Race),
+        select(Race).options(
+            selectinload(Race.traits),
+            selectinload(Race.technicks),
+        ),
         Race,
         source_id=source_id,
         query=query,

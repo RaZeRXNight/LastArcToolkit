@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import logging
 from pathlib import Path
 from threading import Lock
 from typing import Any
@@ -17,10 +18,14 @@ from lastarctoolkit.database.models.base import Base
 from lastarctoolkit.database.models.book_models import Book
 from lastarctoolkit.shared.settings import settings
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_DATABASE_URL = settings.lastarc_database_url
 
 if not DEFAULT_DATABASE_URL:
-    print("Empty Database URL, Falling Back to DEFAULT... sqlite:///lastarctoolkit.db")
+    logger.info(
+        "Empty Database URL, falling back to default sqlite:///lastarctoolkit.db"
+    )
     DEFAULT_DATABASE_URL = "sqlite:///lastarctoolkit.db"
 
 DEFAULT_POOL_SIZE = settings.lastarc_db_pool_size
@@ -36,10 +41,13 @@ def _normalize_url(url: str) -> str:
     if url.startswith("postgres://"):
         url = f"postgresql://{url.removeprefix('postgres://')}"
     if url.startswith("postgresql://"):
+        rest = url.removeprefix("postgresql://")
         try:
             import psycopg  # noqa: F401
         except ModuleNotFoundError:
-            url = f"postgresql+psycopg2://{url.removeprefix('postgresql://')}"
+            url = f"postgresql+psycopg2://{rest}"
+        else:
+            url = f"postgresql+psycopg://{rest}"
     return url
 
 
@@ -210,7 +218,7 @@ def populate_database(
         if monsters:
             create_monsters(active_session, book, monsters)
 
-        active_session.commit()
+        active_session.flush()
         return book
 
     if session is not None:
@@ -218,7 +226,9 @@ def populate_database(
 
     init_db()
     with get_session() as managed_session:
-        return _populate(managed_session)
+        book = _populate(managed_session)
+        managed_session.commit()
+        return book
 
 
 def get_source_name(path: str) -> str:

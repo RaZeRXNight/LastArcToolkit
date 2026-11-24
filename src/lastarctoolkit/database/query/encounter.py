@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from lastarctoolkit.database.models.web_models import (
     Campaign,
@@ -116,7 +116,13 @@ def list_encounters(
 ) -> list[Encounter]:
     """Return :class:`Encounter` records filtered by *creator_id* and/or *campaign_id*."""
 
-    stmt = select(Encounter)
+    stmt = select(Encounter).options(
+        joinedload(Encounter.state),
+        selectinload(Encounter.campaign_links),
+        selectinload(Encounter.encounter_monsters).joinedload(
+            EncounterMonster.monster
+        ),
+    )
     if creator_id is not None:
         stmt = stmt.where(Encounter.creator_id == resolve_uuid(creator_id))
     if campaign_id is not None:

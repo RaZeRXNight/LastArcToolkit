@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from lastarctoolkit.database.models.book_models import (
     Ability,
@@ -189,15 +189,18 @@ def create_monster(
 
     behavior_value = header.get("behavior")
     behaviors: list[Behavior] = []
+    seen_behaviors: set[str] = set()
     if isinstance(behavior_value, str) and behavior_value.strip():
         for part in behavior_value.split(","):
             b_name = part.strip()
-            if b_name:
-                behaviors.append(
-                    _get_or_create_behavior(
-                        session, book, b_name, cache=behavior_cache
-                    )
+            if not b_name or b_name.casefold() in seen_behaviors:
+                continue
+            seen_behaviors.add(b_name.casefold())
+            behaviors.append(
+                _get_or_create_behavior(
+                    session, book, b_name, cache=behavior_cache
                 )
+            )
     monster.behaviors = behaviors
 
     abilities: list[Ability] = []
@@ -241,6 +244,13 @@ def create_monster(
         technicks.append(technick)
     monster.technicks = technicks
 
+    has_magicks_key = (
+        "spells" in offence
+        or "magicks" in statistics
+        or "spells" in statistics
+        or "magicks" in data
+        or "spells" in data
+    )
     raw_magicks = (
         offence.get("spells")
         or statistics.get("magicks")
@@ -249,7 +259,7 @@ def create_monster(
         or data.get("spells")
         or []
     )
-    if raw_magicks:
+    if has_magicks_key:
         magicks: list[Magick] = []
         seen_magicks: set[str] = set()
         for m_entry in raw_magicks:
@@ -274,13 +284,18 @@ def create_monster(
             magicks.append(magick)
         monster.magicks = magicks
 
+    has_performances_key = (
+        "performances" in offence
+        or "performances" in statistics
+        or "performances" in data
+    )
     raw_performances = (
         offence.get("performances")
         or statistics.get("performances")
         or data.get("performances")
         or []
     )
-    if raw_performances:
+    if has_performances_key:
         performances: list[Performance] = []
         seen_performances: set[str] = set()
         for p_entry in raw_performances:
@@ -413,7 +428,14 @@ def get_monsters(
     """Return :class:`Monster` records matching the supplied filters."""
 
     stmt = apply_query_options(
-        select(Monster),
+        select(Monster).options(
+            selectinload(Monster.behaviors),
+            selectinload(Monster.abilities),
+            selectinload(Monster.technicks),
+            selectinload(Monster.magicks),
+            selectinload(Monster.performances),
+            selectinload(Monster.skill_links).joinedload(MonsterSkill.skill),
+        ),
         Monster,
         source_id=source_id,
         query=query,

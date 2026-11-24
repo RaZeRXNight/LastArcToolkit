@@ -6,11 +6,12 @@ import hashlib
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import event, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 
 from lastarctoolkit.database import (
     _initialized_engines,
+    _normalize_url,
     configure_database,
     get_session,
     init_db,
@@ -28,15 +29,23 @@ from lastarctoolkit.database.query import (
     create_campaign,
     create_character,
     create_encounter,
+    create_equipage_item,
+    create_monster,
     create_user_with_password,
     create_verification_token,
+    equipage_to_dict,
+    get_campaign_characters,
+    get_character_builder_options,
+    get_monsters,
     get_session_by_token,
     hash_password,
+    monster_to_dict,
     prune_expired_sessions,
     update_encounter_state,
     upsert_campaign_character,
     verify_password,
 )
+from lastarctoolkit.shared.database_query import query_elements, resolve_pagination
 
 
 def _setup_db():
@@ -246,3 +255,207 @@ def test_auth_scrypt_self_describing_and_legacy_compat_and_atomic_tokens() -> No
             consume_verification_token(session, "auth@example.com", exp_tok.value)
             is False
         )
+
+
+# ---------------------------------------------------------------------------
+# Medium Severity Regression Tests
+# ---------------------------------------------------------------------------
+
+
+def test_apply_query_options_escapes_like_wildcards_and_rejects_bool_pagination() -> None:
+    """LIKE wildcards (% and _) are treated literally, whitespace filters ignored, bool limits rejected."""
+
+    _setup_db()
+    populate_database(
+        {
+            "monsters": [
+                {"name": "50% Slime", "header": {"cr": "1"}},
+                {"name": "500 Slime", "header": {"cr": "2"}},
+                {"name": "A_B Golem", "header": {"cr": "3"}},
+                {"name": "AXB Golem", "header": {"cr": "4"}},
+            ]
+        },
+        source_name="Wildcard Book",
+    )
+
+    with get_session() as session:
+        pct_results = query_elements(
+            "monsters", filters={"name": "50%"}, session=session
+        )
+        assert [m["name"] for m in pct_results] == ["50% Slime"]
+
+        underscore_results = query_elements(
+            "monsters", filters={"name": "A_B"}, session=session
+        )
+        assert [m["name"] for m in underscore_results] == ["A_B Golem"]
+
+        # Whitespace-only query/filter is ignored and returns all rows
+        ws_results = query_elements(
+            "monsters", filters={"query": "   ", "name": "  "}, session=session
+        )
+        assert len(ws_results) == 4
+
+    with pytest.raises(ValueError, match="integer"):
+        resolve_pagination(limit=True)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="integer"):
+        resolve_pagination(offset=False)  # type: ignore[arg-type]
+
+
+def test_monster_duplicate_behaviors_and_clear_on_update_and_equipage_props() -> None:
+    """Duplicate behaviors deduplicate, empty lists clear links on update, and equipage canonical keys win."""
+
+    _setup_db()
+    with get_session() as session:
+        monster = create_monster(
+            session,
+            "Book A",
+            {
+                "name": "Chocobo",
+                "header": {"behavior": "Aggressive, aggressive, Skittish"},
+                "offence": {"spells": ["Fire"], "performances": ["Ballad"]},
+            },
+        )
+        assert len(monster.behaviors) == 2
+        assert [m.name for m in monster.magicks] == ["Fire"]
+        assert [p.name for p in monster.performances] == ["Ballad"]
+
+        # Updating with explicit empty lists clears stale magicks/performances
+        updated = create_monster(
+            session,
+            "Book A",
+            {
+                "name": "Chocobo",
+                "header": {"behavior": "Docile"},
+                "offence": {"spells": [], "performances": []},
+            },
+        )
+        assert [b.name for b in updated.behaviors] == ["Docile"]
+        assert updated.magicks == []
+        assert updated.performances == []
+
+        # Equipage magick_links clear on empty list and properties cannot clobber canonical fields
+        item = create_equipage_item(
+            session,
+            "Book A",
+            {
+                "name": "Flame Rod",
+                "category": "Weapons",
+                "cost": "100g",
+                "magicks": ["Fire"],
+                "properties": {"name": "Hacked", "category": "Evil", "bonus": "+1"},
+            },
+        )
+        serialized = equipage_to_dict(item)
+        assert serialized["name"] == "Flame Rod"
+        assert serialized["category"] == "Weapons"
+        assert serialized["cost"] == "100g"
+        assert serialized["bonus"] == "+1"
+        assert serialized["magicks"] == ["Fire"]
+
+        cleared_item = create_equipage_item(
+            session,
+            "Book A",
+            {
+                "name": "Flame Rod",
+                "category": "Weapons",
+                "cost": "100g",
+                "magicks": [],
+            },
+        )
+        assert cleared_item.magick_links == []
+
+
+def test_populate_database_does_not_commit_external_session() -> None:
+    """When an external session is passed, populate_database flushes without committing."""
+
+    _setup_db()
+    with get_session() as session:
+        populate_database(
+            {"races": [{"name": "Moogle", "metadata": {}, "traits": []}]},
+            source_name="Uncommitted Book",
+            session=session,
+        )
+        session.rollback()
+
+    with get_session() as session:
+        assert session.scalars(select(Race)).all() == []
+
+
+def test_eager_loading_eliminates_n_plus_one_queries() -> None:
+    """Serializing monsters and builder options uses bounded eager-loaded queries."""
+
+    test_engine = _setup_db()
+    populate_database(
+        {
+            "skills": [
+                {"name": f"Skill {i}", "attribute": "Agi", "actions": [{"name": "Act", "description": "Desc"}]}
+                for i in range(5)
+            ],
+            "monsters": [
+                {
+                    "name": f"Monster {i}",
+                    "header": {"cr": str(i), "behavior": "Bold"},
+                    "offence": {"spells": ["Fire"]},
+                    "statistics": {"skills": {"Skill 0": "+2", "Skill 1": "+3"}},
+                    "abilities": [{"name": f"Abil {i}", "description": "Desc"}],
+                }
+                for i in range(10)
+            ],
+        },
+        source_name="Perf Book",
+    )
+
+    query_count = 0
+
+    def _count_queries(*_args):
+        nonlocal query_count
+        query_count += 1
+
+    event.listen(test_engine, "before_cursor_execute", _count_queries)
+    try:
+        with get_session() as session:
+            monsters = get_monsters(session, limit=10)
+            serialized = [monster_to_dict(m) for m in monsters]
+            assert len(serialized) == 10
+        # 1 main query + 6 eager-load queries (behaviors, abilities, technicks, magicks, performances, skill_links)
+        assert query_count <= 10
+
+        query_count = 0
+        with get_session() as session:
+            options = get_character_builder_options(session)
+            assert len(options["skills"]) >= 5
+        assert query_count <= 20
+    finally:
+        event.remove(test_engine, "before_cursor_execute", _count_queries)
+
+
+def test_indexes_and_normalize_url_and_campaign_characters() -> None:
+    """Redundant source_id indexes are removed, secondary FK indexes exist, and helpers work."""
+
+    test_engine = _setup_db()
+    insp = inspect(test_engine)
+
+    # Leading-column redundant index on races.source_id should not exist
+    race_indexes = insp.get_indexes("races")
+    assert not any(idx["column_names"] == ["source_id"] for idx in race_indexes)
+
+    # Secondary FK index on campaign_characters.character_id should exist
+    cc_indexes = insp.get_indexes("campaign_characters")
+    assert any(idx["column_names"] == ["character_id"] for idx in cc_indexes)
+
+    # _normalize_url routes postgres:// to explicit driver scheme
+    normalized = _normalize_url("postgres://user:pass@localhost/db")
+    assert normalized.startswith(("postgresql+psycopg://", "postgresql+psycopg2://"))
+
+    with get_session() as session:
+        user = create_user_with_password(
+            session, email="c@example.com", password="secret-password"
+        )
+        camp = create_campaign(session, user, {"name": "Party"})
+        char = create_character(session, user, {"name": "Mustadio"})
+        upsert_campaign_character(session, camp, char)
+        session.commit()
+        assert [c.name for c in get_campaign_characters(session, camp.campaign_id)] == [
+            "Mustadio"
+        ]
+
