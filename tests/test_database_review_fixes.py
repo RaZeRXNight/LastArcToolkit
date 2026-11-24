@@ -6,7 +6,7 @@ import hashlib
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import event, inspect, select, text
+from sqlalchemy import event, inspect, select, text, update
 from sqlalchemy.exc import IntegrityError
 
 from lastarctoolkit.database import (
@@ -19,7 +19,11 @@ from lastarctoolkit.database import (
 )
 from lastarctoolkit.database.models.base import Base, NAMING_CONVENTION
 from lastarctoolkit.database.models.book_models import Book, Monster, Race
-from lastarctoolkit.database.models.web_models import AuthSession, Character
+from lastarctoolkit.database.models.web_models import (
+    AuthSession,
+    Character,
+    EncounterState,
+)
 from lastarctoolkit.database.query import (
     EncounterStateConflictError,
     authenticate_user,
@@ -193,6 +197,37 @@ def test_encounter_state_revision_atomic_bounds_and_conflict() -> None:
             session, encounter, {"round_number": 2}
         )
         assert next_state.revision == 3
+
+        # Intervening DB write invalidates stale loaded state even when requested_revision > db_revision
+        # Loaded encounter.state has revision == 3; simulate concurrent writer advancing DB to 4
+        session.execute(
+            update(EncounterState)
+            .where(EncounterState.encounter_id == encounter.id)
+            .values(revision=4),
+            execution_options={"synchronize_session": False},
+        )
+        session.flush()
+        assert encounter.state is not None
+        assert encounter.state.revision == 3
+        # encounter.state still holds stale revision=3 in memory; requesting revision=5 must conflict
+        with pytest.raises(EncounterStateConflictError):
+            update_encounter_state(
+                session, encounter, {"round_number": 9}, revision=5
+            )
+
+
+def test_sqlite_savepoint_rollback_undoes_create_user_with_password() -> None:
+    """Releasing the savepoint in create_user_with_password does not commit independently on SQLite."""
+
+    _setup_db()
+    with get_session() as session:
+        create_user_with_password(
+            session, email="rollback@example.com", password="secret-password"
+        )
+        session.rollback()
+
+    with get_session() as session:
+        assert authenticate_user(session, "rollback@example.com", "secret-password") is None
 
 
 def test_auth_scrypt_self_describing_and_legacy_compat_and_atomic_tokens() -> None:

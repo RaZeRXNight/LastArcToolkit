@@ -347,6 +347,7 @@ def _apply_atomic_state_update(
             update(EncounterState)
             .where(
                 EncounterState.encounter_id == state.encounter_id,
+                EncounterState.revision == current_revision,
                 EncounterState.revision < requested_revision,
             )
             .values(revision=requested_revision, **update_values)

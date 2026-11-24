@@ -51,12 +51,24 @@ def _normalize_url(url: str) -> str:
     return url
 
 
-def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) -> None:
+def _configure_sqlite_connection(
+    dbapi_connection: Any, _connection_record: Any
+) -> None:
+    # Disable pysqlite's implicit transaction management so SQLAlchemy controls
+    # explicit BEGIN/COMMIT/ROLLBACK boundaries and SAVEPOINTs nest inside a
+    # real outer transaction instead of committing on RELEASE.
+    dbapi_connection.isolation_level = None
     cursor = dbapi_connection.cursor()
     try:
         cursor.execute("PRAGMA foreign_keys=ON")
     finally:
         cursor.close()
+
+
+def _begin_sqlite_transaction(conn: Any) -> None:
+    raw_conn = getattr(conn.connection, "driver_connection", None)
+    if raw_conn is None or not getattr(raw_conn, "in_transaction", False):
+        conn.exec_driver_sql("BEGIN")
 
 
 def _build_engine(url: str, **engine_kwargs: Any) -> Engine:
@@ -83,7 +95,8 @@ def _build_engine(url: str, **engine_kwargs: Any) -> Engine:
     kwargs.update(engine_kwargs)
     built_engine = create_engine(normalized_url, **kwargs)
     if is_sqlite:
-        event.listen(built_engine, "connect", _enable_sqlite_foreign_keys)
+        event.listen(built_engine, "connect", _configure_sqlite_connection)
+        event.listen(built_engine, "begin", _begin_sqlite_transaction)
     return built_engine
 
 
