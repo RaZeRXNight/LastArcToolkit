@@ -739,13 +739,13 @@
 	</title>
 </svelte:head>
 
-<main class="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
+<main class="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6">
 	<!-- Top Builder Header -->
-	<Card.Root class="p-4 sm:p-5">
-		<div class="flex flex-col gap-4">
-			<div class="flex flex-wrap items-center justify-between gap-4">
-				<div class="flex flex-col gap-1">
-					<div class="flex flex-wrap items-center gap-2">
+	<Card.Root class="p-3.5 sm:p-4">
+		<div class="flex flex-col gap-3">
+			<div class="flex flex-wrap items-center justify-between gap-3">
+				<div class="flex flex-col gap-0.5">
+					<div class="flex flex-wrap items-center gap-1.5">
 						<Badge variant="default">
 							<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} data-icon="inline-start" />
 							{editingCharacterId ? 'Editing Character' : 'Character Creation'}
@@ -761,7 +761,7 @@
 						{/if}
 						<Badge variant="outline" class="font-mono">Lv {sheet.level}</Badge>
 					</div>
-					<h1 class="font-serif text-2xl font-bold tracking-tight sm:text-3xl">
+					<h1 class="font-serif text-xl font-bold tracking-tight sm:text-2xl">
 						{BUILDER_STEPS[currentStep - 1].title}
 					</h1>
 				</div>
@@ -770,7 +770,7 @@
 					<Input
 						type="text"
 						placeholder="Character Name..."
-						class="w-48 sm:w-56"
+						class="h-8 w-44 sm:w-52"
 						bind:value={build.name}
 						aria-label="Character Name"
 					/>
@@ -789,8 +789,8 @@
 			</div>
 
 			<!-- 10-Step Stepper Navigation Bar -->
-			<nav aria-label="Character Builder Steps" class="overflow-x-auto pb-1">
-				<ol class="flex min-w-max items-center gap-1.5">
+			<nav aria-label="Character Builder Steps" class="overflow-x-auto pb-0.5">
+				<ol class="flex min-w-max items-center gap-1">
 					{#each BUILDER_STEPS as s (s.step)}
 						{@const isActive = currentStep === s.step}
 						{@const isCompleted = currentStep > s.step}
@@ -799,7 +799,7 @@
 								type="button"
 								onclick={() => (currentStep = s.step)}
 								class={cn(
-									'flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors',
+									'flex items-center gap-1.5 rounded-xl px-2.5 py-1 text-xs font-semibold transition-colors',
 									isActive
 										? 'bg-primary text-primary-foreground shadow-xs'
 										: isCompleted
@@ -1240,27 +1240,27 @@
 					<!-- STEP 2: SELECT YOUR RACE -->
 				{:else if currentStep === 2}
 					<Card.Root>
-						<Card.Header>
-							<Card.Title class="font-serif text-xl font-bold">Step 2: Select Your Race</Card.Title>
-							<Card.Description>
+						<Card.Header class="pb-2">
+							<Card.Title class="font-serif text-lg font-bold">Step 2: Select Your Race</Card.Title>
+							<Card.Description class="text-xs">
 								Choose from the playable races of Val’daera. Each race has attribute adjustments,
 								attribute caps, base movement speed, known languages, and unique racial traits.
 							</Card.Description>
 						</Card.Header>
 
-						<Card.Content class="flex flex-col gap-5">
+						<Card.Content class="flex flex-col gap-3">
 							<!-- Flexible Racial Choice Banner (Human / Half-Elven) -->
 							{#if raceRules.flexible_adjustment !== 0 || raceRules.has_elven_heritage}
 								<div
-									class="flex flex-col gap-3 rounded-2xl border border-primary/50 bg-primary/10 p-4"
+									class="flex flex-col gap-2 rounded-xl border border-primary/50 bg-primary/10 p-3"
 								>
-									<span class="text-sm font-bold text-foreground">
+									<span class="text-xs font-bold text-foreground">
 										{selectedRace?.name} Racial Choices
 									</span>
-									<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+									<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
 										{#if raceRules.flexible_adjustment !== 0}
 											<Field.Field>
-												<Field.FieldLabel for="racial-flex-attr">
+												<Field.FieldLabel for="racial-flex-attr" class="text-xs">
 													Racial Attribute Adjustment (+{raceRules.flexible_adjustment} to any one attribute)
 												</Field.FieldLabel>
 												<Select.Root
@@ -1270,7 +1270,10 @@
 														if (v) build.racial_attribute_choice = v as AttributeKey;
 													}}
 												>
-													<Select.Trigger id="racial-flex-attr" class="w-full bg-background">
+													<Select.Trigger
+														id="racial-flex-attr"
+														class="h-8 w-full bg-background text-xs"
+													>
 														<span>
 															+{raceRules.flexible_adjustment}
 															{ATTRIBUTE_NAMES[build.racial_attribute_choice]} ({ATTRIBUTE_ABBR[
@@ -1297,7 +1300,7 @@
 
 										{#if raceRules.has_elven_heritage}
 											<Field.Field>
-												<Field.FieldLabel for="elven-heritage-def">
+												<Field.FieldLabel for="elven-heritage-def" class="text-xs">
 													Elven Heritage (+2 to a single defence of your choice)
 												</Field.FieldLabel>
 												<Select.Root
@@ -1309,7 +1312,10 @@
 														}
 													}}
 												>
-													<Select.Trigger id="elven-heritage-def" class="w-full bg-background">
+													<Select.Trigger
+														id="elven-heritage-def"
+														class="h-8 w-full bg-background text-xs"
+													>
 														<span>
 															{build.elven_heritage_defence === 'fort'
 																? '+2 Fortitude (Dark Elf Heritage)'
@@ -1338,8 +1344,10 @@
 								</div>
 							{/if}
 
-							<!-- Playable Races Grid -->
-							<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+							<!-- Playable Races Grid (Scrollable) -->
+							<div
+								class="grid max-h-[calc(100dvh-23rem)] min-h-64 grid-cols-1 gap-2.5 overflow-y-auto pr-1 md:grid-cols-2"
+							>
 								{#each options.races as race (race.id)}
 									{@const rRules = parseRaceRules(race)}
 									{@const isSelected = selectedRace?.id === race.id}
@@ -1350,41 +1358,40 @@
 											build.race_name = race.name;
 										}}
 										class={cn(
-											'flex flex-col justify-between gap-3 rounded-2xl border p-4 text-left transition-colors',
+											'flex flex-col justify-between gap-2 rounded-xl border p-3 text-left transition-colors',
 											isSelected
 												? 'border-primary bg-primary/10 ring-1 ring-primary'
 												: 'border-border bg-card hover:bg-muted/40'
 										)}
 									>
-										<div class="flex flex-col gap-2">
-											<div class="flex flex-wrap items-center justify-between gap-2">
-												<span class="font-serif text-lg font-bold text-foreground">
+										<div class="flex flex-col gap-1.5">
+											<div class="flex flex-wrap items-center justify-between gap-1.5">
+												<span class="font-serif text-base font-bold text-foreground">
 													{race.name}
 												</span>
-												<div class="flex flex-wrap items-center gap-1.5">
-													<Badge variant="outline" class="font-mono text-xs">
+												<div class="flex flex-wrap items-center gap-1">
+													<Badge variant="outline" class="font-mono text-[10px]">
 														{rRules.size} · {rRules.base_speed} sq
 													</Badge>
+													{#if race.metadata?.attribute_adjustments}
+														<Badge variant="secondary" class="font-mono text-[10px]">
+															{race.metadata.attribute_adjustments}
+														</Badge>
+													{/if}
+													{#if rRules.special_senses && rRules.special_senses !== 'None'}
+														<Badge variant="outline" class="text-[10px]">
+															{rRules.special_senses}
+														</Badge>
+													{/if}
 													{#if isSelected}
-														<Badge variant="default">Selected</Badge>
+														<Badge variant="default" class="text-[10px]">Selected</Badge>
 													{/if}
 												</div>
 											</div>
 
-											<div class="flex flex-wrap gap-1.5 font-mono text-xs">
-												{#if race.metadata?.attribute_adjustments}
-													<Badge variant="secondary">
-														{race.metadata.attribute_adjustments}
-													</Badge>
-												{/if}
-												{#if rRules.special_senses && rRules.special_senses !== 'None'}
-													<Badge variant="outline">{rRules.special_senses}</Badge>
-												{/if}
-											</div>
-
-											<div class="flex flex-col gap-1.5 pt-1">
+											<div class="flex flex-col gap-1">
 												{#each race.traits ?? [] as trait (trait.name)}
-													<div class="text-xs leading-relaxed">
+													<div class="text-[11px] leading-snug">
 														<strong class="font-semibold text-foreground">{trait.name}:</strong>
 														<span class="text-muted-foreground"> {trait.description}</span>
 													</div>
@@ -1394,7 +1401,7 @@
 
 										{#if race.metadata?.attribute_caps}
 											<div
-												class="border-t border-border/50 pt-2 font-mono text-[11px] text-muted-foreground"
+												class="border-t border-border/50 pt-1.5 font-mono text-[10px] text-muted-foreground"
 											>
 												Caps: {race.metadata.attribute_caps}
 											</div>
@@ -1408,18 +1415,20 @@
 					<!-- STEP 3: CHOOSE YOUR CLASS -->
 				{:else if currentStep === 3}
 					<Card.Root>
-						<Card.Header>
-							<Card.Title class="font-serif text-xl font-bold">
+						<Card.Header class="pb-2">
+							<Card.Title class="font-serif text-lg font-bold">
 								Step 3: Choose Your Base Class
 							</Card.Title>
-							<Card.Description>
+							<Card.Description class="text-xs">
 								Your base class determines your Hit Points, Mana Points, Defence bonuses, Initiative
 								die, Starting Gold, Class Skills, Starting Technicks, and Talent Trees.
 							</Card.Description>
 						</Card.Header>
 
-						<Card.Content class="flex flex-col gap-5">
-							<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+						<Card.Content class="flex flex-col gap-3">
+							<div
+								class="grid max-h-[calc(100dvh-22rem)] min-h-64 grid-cols-1 gap-2.5 overflow-y-auto pr-1 md:grid-cols-2"
+							>
 								{#each options.classes as cls (cls.id)}
 									{@const cRules = parseClassRules(cls)}
 									{@const isSelected = selectedClass?.id === cls.id}
@@ -1430,37 +1439,37 @@
 											build.class_name = cls.name;
 										}}
 										class={cn(
-											'flex flex-col justify-between gap-3 rounded-2xl border p-4 text-left transition-colors',
+											'flex flex-col justify-between gap-2 rounded-xl border p-3 text-left transition-colors',
 											isSelected
 												? 'border-primary bg-primary/10 ring-1 ring-primary'
 												: 'border-border bg-card hover:bg-muted/40'
 										)}
 									>
-										<div class="flex flex-col gap-2.5">
-											<div class="flex flex-wrap items-center justify-between gap-2">
-												<span class="font-serif text-xl font-bold text-foreground">
+										<div class="flex flex-col gap-2">
+											<div class="flex flex-wrap items-center justify-between gap-1.5">
+												<span class="font-serif text-base font-bold text-foreground">
 													{cls.name}
 												</span>
-												<div class="flex items-center gap-1.5">
-													<Badge variant="secondary" class="font-mono">
+												<div class="flex items-center gap-1">
+													<Badge variant="secondary" class="font-mono text-[10px]">
 														Init d{cRules.init_die}
 													</Badge>
-													<Badge variant="outline" class="font-mono">
+													<Badge variant="outline" class="font-mono text-[10px]">
 														{cRules.starting_gold} gp
 													</Badge>
 													{#if isSelected}
-														<Badge variant="default">Selected</Badge>
+														<Badge variant="default" class="text-[10px]">Selected</Badge>
 													{/if}
 												</div>
 											</div>
 
 											{#if cls.description}
-												<p class="text-xs leading-relaxed text-muted-foreground">
+												<p class="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
 													{cls.description}
 												</p>
 											{/if}
 
-											<div class="grid grid-cols-2 gap-2 rounded-xl bg-muted/40 p-2.5 text-xs">
+											<div class="grid grid-cols-2 gap-1.5 rounded-lg bg-muted/40 p-2 text-[11px]">
 												<div>
 													<span class="font-semibold text-foreground">HP:</span>
 													<span class="font-mono text-muted-foreground">
@@ -1492,31 +1501,27 @@
 													</span>
 												</div>
 												<div>
-													<span class="font-semibold text-foreground">Trained Skills:</span>
+													<span class="font-semibold text-foreground">Skills:</span>
 													<span class="font-mono text-muted-foreground">
 														{cRules.base_trained_skills} + Int
 													</span>
 												</div>
 											</div>
 
-											<div class="flex flex-col gap-1 text-xs">
-												<span class="font-semibold text-foreground">Starting Technicks:</span>
-												<div class="flex flex-wrap gap-1">
-													{#each cRules.starting_technicks as st (st)}
-														<Badge variant="outline" class="text-[11px]">{st}</Badge>
-													{/each}
-												</div>
+											<div class="flex flex-wrap items-center gap-1 text-[10px]">
+												<span class="font-semibold text-foreground">Technicks:</span>
+												{#each cRules.starting_technicks as st (st)}
+													<Badge variant="outline" class="h-4 px-1.5 text-[10px]">{st}</Badge>
+												{/each}
 											</div>
 
-											<div class="flex flex-col gap-1 text-xs">
-												<span class="font-semibold text-foreground">Talent Trees:</span>
-												<div class="flex flex-wrap gap-1">
-													{#each cls.talent_trees ?? [] as tree (tree.name)}
-														<Badge variant="secondary" class="text-[11px]">
-															{tree.name} ({tree.talents.length})
-														</Badge>
-													{/each}
-												</div>
+											<div class="flex flex-wrap items-center gap-1 text-[10px]">
+												<span class="font-semibold text-foreground">Trees:</span>
+												{#each cls.talent_trees ?? [] as tree (tree.name)}
+													<Badge variant="secondary" class="h-4 px-1.5 text-[10px]">
+														{tree.name} ({tree.talents.length})
+													</Badge>
+												{/each}
 											</div>
 										</div>
 									</button>
@@ -2041,12 +2046,12 @@
 					<!-- STEP 6: SELECT SKILLS -->
 				{:else if currentStep === 6}
 					<Card.Root>
-						<Card.Header>
+						<Card.Header class="pb-2">
 							<div class="flex flex-wrap items-center justify-between gap-2">
-								<Card.Title class="font-serif text-xl font-bold">
+								<Card.Title class="font-serif text-lg font-bold">
 									Step 6: Select Trained Skills
 								</Card.Title>
-								<div class="flex flex-wrap items-center gap-2">
+								<div class="flex flex-wrap items-center gap-1.5">
 									<Badge
 										variant={sheet.skills.slots_remaining === 0
 											? 'default'
@@ -2065,15 +2070,15 @@
 									{/if}
 								</div>
 							</div>
-							<Card.Description>
+							<Card.Description class="text-xs">
 								Characters can only be trained in skills on their class skill list (or granted by
 								their race). Trained skills receive a +5 bonus. Skill Check Modifier =
 								<code class="font-mono">floor(Level / 2) + Attribute Mod + 5 (if trained)</code>.
 							</Card.Description>
 						</Card.Header>
 
-						<Card.Content class="flex flex-col gap-4">
-							<div class="flex flex-wrap items-center justify-between gap-3">
+						<Card.Content class="flex flex-col gap-3">
+							<div class="flex flex-wrap items-center justify-between gap-2">
 								<InputGroup.Root class="max-w-md flex-1">
 									<InputGroup.Addon align="inline-start">
 										<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
@@ -2088,6 +2093,7 @@
 
 								<Toggle
 									variant="outline"
+									size="sm"
 									pressed={skillOnlyClass}
 									onPressedChange={(v) => (skillOnlyClass = v)}
 								>
@@ -2095,63 +2101,66 @@
 								</Toggle>
 							</div>
 
-							<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+							<div
+								class="grid max-h-[calc(100dvh-25rem)] min-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+							>
 								{#each filteredSkills as sk (sk.name)}
 									<div
 										class={cn(
-											'flex flex-col justify-between gap-2 rounded-xl border p-3 transition-colors',
+											'flex flex-col justify-between gap-1.5 rounded-xl border p-2.5 transition-colors',
 											sk.trained
 												? 'border-primary bg-primary/10'
 												: 'border-border bg-card hover:bg-muted/30'
 										)}
 									>
 										<div class="flex items-start justify-between gap-2">
-											<div class="flex flex-col gap-0.5">
-												<div class="flex flex-wrap items-center gap-1.5">
-													<span class="text-sm font-bold text-foreground">{sk.name}</span>
-													<Badge variant="outline" class="font-mono text-[10px]">
+											<div class="flex min-w-0 flex-col gap-0.5">
+												<div class="flex flex-wrap items-center gap-1">
+													<span class="text-xs font-bold text-foreground">{sk.name}</span>
+													<Badge variant="outline" class="h-4 px-1.5 font-mono text-[10px]">
 														{sk.attribute}
 													</Badge>
 													{#if sk.class_skill}
-														<Badge variant="secondary" class="text-[10px]">Class Skill</Badge>
+														<Badge variant="secondary" class="h-4 px-1.5 text-[10px]">Class</Badge>
 													{/if}
 													{#if sk.trained_only}
-														<Badge variant="outline" class="text-[10px]">Trained Only</Badge>
+														<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+															Trained Only
+														</Badge>
 													{/if}
 												</div>
-												<span class="text-xs text-muted-foreground">{sk.description}</span>
+												<span class="line-clamp-1 text-[11px] text-muted-foreground">
+													{sk.description}
+												</span>
 											</div>
 
-											<div class="flex flex-col items-end">
-												<span class="font-mono text-lg font-bold text-foreground">
+											<div class="flex shrink-0 items-center gap-1.5">
+												<span class="font-mono text-base font-bold text-foreground">
 													{formatSignedModifier(sk.modifier)}
-												</span>
-												<span class="font-mono text-[10px] text-muted-foreground">
-													{sk.can_use ? 'Usable' : 'Locked'}
 												</span>
 											</div>
 										</div>
 
-										<div class="flex flex-wrap items-center justify-between gap-2 pt-1">
-											<span class="font-mono text-[11px] text-muted-foreground">
+										<div class="flex flex-wrap items-center justify-between gap-1.5">
+											<span class="font-mono text-[10px] text-muted-foreground">
 												1/2 Lv (+{sk.breakdown.half_level}) · Attr ({formatSignedModifier(
 													sk.breakdown.attribute_mod
 												)})
 												{#if sk.trained}
-													· Trained (+5)
+													· +5
 												{/if}
 												{#if sk.focused}
-													· Focus (+5)
+													· Focus +5
 												{/if}
 												{#if sk.breakdown.racial_bonus}
-													· Race (+{sk.breakdown.racial_bonus})
+													· Race +{sk.breakdown.racial_bonus}
 												{/if}
 												{#if sk.breakdown.talent_bonus}
-													· Talent (+{sk.breakdown.talent_bonus})
+													· Talent +{sk.breakdown.talent_bonus}
 												{/if}
 											</span>
 
-											<div class="flex items-center gap-1.5">
+											<div class="flex items-center gap-1">
 												{#if sk.trained && sheet.skills.focus_slots_total > 0}
 													<Button
 														type="button"
@@ -2182,12 +2191,12 @@
 					<!-- STEP 7: SELECT TECHNICKS -->
 				{:else if currentStep === 7}
 					<Card.Root>
-						<Card.Header>
+						<Card.Header class="pb-2">
 							<div class="flex flex-wrap items-center justify-between gap-2">
-								<Card.Title class="font-serif text-xl font-bold">
+								<Card.Title class="font-serif text-lg font-bold">
 									Step 7: Select Technicks
 								</Card.Title>
-								<div class="flex flex-wrap items-center gap-2">
+								<div class="flex flex-wrap items-center gap-1.5">
 									<Badge
 										variant={sheet.technicks.character_selected.length <=
 										sheet.technicks.character_slots_total
@@ -2195,8 +2204,8 @@
 											: 'destructive'}
 										class="font-mono"
 									>
-										Character Technicks: {sheet.technicks.character_selected.length} / {sheet
-											.technicks.character_slots_total}
+										Character: {sheet.technicks.character_selected.length} / {sheet.technicks
+											.character_slots_total}
 									</Badge>
 									{#if sheet.technicks.class_bonus_slots_total > 0}
 										<Badge
@@ -2206,94 +2215,83 @@
 												: 'destructive'}
 											class="font-mono"
 										>
-											Class Bonus Technicks: {sheet.technicks.class_bonus_selected.length} / {sheet
-												.technicks.class_bonus_slots_total}
+											Class Bonus: {sheet.technicks.class_bonus_selected.length} / {sheet.technicks
+												.class_bonus_slots_total}
 										</Badge>
 									{/if}
 								</div>
 							</div>
-							<Card.Description>
-								A level 1 character begins with 1 character technick (humans gain +1 bonus technick
-								from Versatile), plus 1 character technick at every odd level and 1 class bonus
-								technick at every even class level.
+							<Card.Description class="text-xs">
+								Lv 1 begins with 1 character technick (humans gain +1 from Versatile), +1 character
+								technick every odd level, and +1 class bonus technick every even level.
 							</Card.Description>
 						</Card.Header>
 
-						<Card.Content class="flex flex-col gap-5">
-							<!-- Starting Class Technicks & Selected Technicks Summary -->
-							<div class="flex flex-col gap-3 rounded-2xl border border-border bg-muted/25 p-4">
-								<div class="flex flex-col gap-1.5">
-									<span class="text-xs font-bold tracking-wider text-muted-foreground uppercase">
-										Automatic Starting Class Technicks ({selectedClass?.name ?? 'Class'})
-									</span>
-									<div class="flex flex-wrap gap-1.5">
-										{#each sheet.technicks.starting as st (st)}
-											<Badge variant="secondary">{st}</Badge>
-										{/each}
-									</div>
+						<Card.Content class="flex flex-col gap-3">
+							<!-- Compact Starting & Selected Technicks Strip -->
+							<div
+								class="flex flex-col gap-2 rounded-xl border border-border bg-muted/25 p-2.5 text-xs"
+							>
+								<div class="flex flex-wrap items-center gap-1">
+									<span class="font-bold text-muted-foreground"
+										>Starting ({selectedClass?.name ?? 'Class'}):</span
+									>
+									{#each sheet.technicks.starting as st (st)}
+										<Badge variant="secondary" class="h-5 px-1.5 text-[10px]">{st}</Badge>
+									{/each}
 								</div>
 
-								<Separator />
-
-								<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-									<div class="flex flex-col gap-1.5">
-										<span class="text-xs font-bold text-foreground">
-											Selected Character Technicks ({sheet.technicks.character_selected
-												.length}/{sheet.technicks.character_slots_total})
-										</span>
-										{#if sheet.technicks.character_selected.length === 0}
-											<span class="text-xs text-muted-foreground">None selected yet.</span>
-										{:else}
-											<div class="flex flex-wrap gap-1.5">
-												{#each sheet.technicks.character_selected as ct, idx (`ct-${idx}-${ct}`)}
-													<Badge variant="default" class="gap-1">
-														<span>{ct}</span>
-														<button
-															type="button"
-															onclick={() => removeTechnickAt(idx, 'character')}
-															class="ml-1 hover:opacity-80"
-															aria-label={`Remove ${ct}`}
-														>
-															×
-														</button>
-													</Badge>
-												{/each}
-											</div>
-										{/if}
-									</div>
+								<div class="flex flex-wrap items-center gap-1">
+									<span class="font-bold text-foreground">
+										Character ({sheet.technicks.character_selected.length}/{sheet.technicks
+											.character_slots_total}):
+									</span>
+									{#if sheet.technicks.character_selected.length === 0}
+										<span class="text-muted-foreground">None selected</span>
+									{:else}
+										{#each sheet.technicks.character_selected as ct, idx (`ct-${idx}-${ct}`)}
+											<Badge variant="default" class="h-5 gap-1 px-1.5 text-[10px]">
+												<span>{ct}</span>
+												<button
+													type="button"
+													onclick={() => removeTechnickAt(idx, 'character')}
+													class="ml-0.5 hover:opacity-80"
+													aria-label={`Remove ${ct}`}
+												>
+													×
+												</button>
+											</Badge>
+										{/each}
+									{/if}
 
 									{#if sheet.technicks.class_bonus_slots_total > 0}
-										<div class="flex flex-col gap-1.5">
-											<span class="text-xs font-bold text-foreground">
-												Selected Class Bonus Technicks ({sheet.technicks.class_bonus_selected
-													.length}/{sheet.technicks.class_bonus_slots_total})
-											</span>
-											{#if sheet.technicks.class_bonus_selected.length === 0}
-												<span class="text-xs text-muted-foreground">None selected yet.</span>
-											{:else}
-												<div class="flex flex-wrap gap-1.5">
-													{#each sheet.technicks.class_bonus_selected as bt, idx (`bt-${idx}-${bt}`)}
-														<Badge variant="secondary" class="gap-1">
-															<span>{bt}</span>
-															<button
-																type="button"
-																onclick={() => removeTechnickAt(idx, 'class_bonus')}
-																class="ml-1 hover:opacity-80"
-																aria-label={`Remove ${bt}`}
-															>
-																×
-															</button>
-														</Badge>
-													{/each}
-												</div>
-											{/if}
-										</div>
+										<span class="ml-2 font-bold text-foreground">
+											Class Bonus ({sheet.technicks.class_bonus_selected.length}/{sheet.technicks
+												.class_bonus_slots_total}):
+										</span>
+										{#if sheet.technicks.class_bonus_selected.length === 0}
+											<span class="text-muted-foreground">None</span>
+										{:else}
+											{#each sheet.technicks.class_bonus_selected as bt, idx (`bt-${idx}-${bt}`)}
+												<Badge variant="secondary" class="h-5 gap-1 px-1.5 text-[10px]">
+													<span>{bt}</span>
+													<button
+														type="button"
+														onclick={() => removeTechnickAt(idx, 'class_bonus')}
+														class="ml-0.5 hover:opacity-80"
+														aria-label={`Remove ${bt}`}
+													>
+														×
+													</button>
+												</Badge>
+											{/each}
+										{/if}
 									{/if}
 								</div>
 							</div>
 
 							<!-- Technick Pool Tabs & Search -->
-							<div class="flex flex-wrap items-center justify-between gap-3">
+							<div class="flex flex-wrap items-center justify-between gap-2">
 								{#if sheet.technicks.class_bonus_slots_total > 0}
 									<Tabs.Root
 										value={technickTab}
@@ -2325,6 +2323,7 @@
 
 									<Toggle
 										variant="outline"
+										size="sm"
 										pressed={technickOnlyMet}
 										onPressedChange={(v) => (technickOnlyMet = v)}
 									>
@@ -2333,7 +2332,7 @@
 								</div>
 							</div>
 
-							<!-- Technick Cards Grid -->
+							<!-- Technick Cards Grid (Scrollable) -->
 							{#if deferredLoading && options.technicks.length === 0}
 								<div
 									class="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground"
@@ -2346,7 +2345,9 @@
 									technickTab === 'class_bonus' && sheet.technicks.class_bonus_slots_total > 0
 										? filteredClassBonusTechnicks
 										: filteredCharacterTechnicks}
-								<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+								<div
+									class="grid max-h-[calc(100dvh-28rem)] min-h-60 grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2"
+								>
 									{#each activeTechList as tech (tech.id)}
 										{@const prereq = evaluatePrerequisites(tech.prerequisites, {
 											level: sheet.level,
@@ -2361,16 +2362,45 @@
 										{@const canTakeMulti = MULTI_TAKE_TECHNICKS.has(tech.name.toLowerCase())}
 										<div
 											class={cn(
-												'flex flex-col justify-between gap-2.5 rounded-xl border p-3.5',
+												'flex flex-col justify-between gap-2 rounded-xl border p-2.5',
 												isAlreadyTaken ? 'border-primary bg-primary/10' : 'border-border bg-card'
 											)}
 										>
-											<div class="flex flex-col gap-1.5">
-												<div class="flex flex-wrap items-center justify-between gap-2">
-													<span class="text-sm font-bold text-foreground">{tech.name}</span>
-													{#if isAlreadyTaken}
-														<Badge variant="default">Active</Badge>
-													{/if}
+											<div class="flex flex-col gap-1">
+												<div class="flex flex-wrap items-center justify-between gap-1.5">
+													<span class="text-xs font-bold text-foreground">{tech.name}</span>
+													<div class="flex items-center gap-1">
+														{#if isAlreadyTaken}
+															<Badge variant="default" class="h-4 px-1.5 text-[10px]">Active</Badge>
+														{/if}
+														<Button
+															type="button"
+															variant={isAlreadyTaken && !canTakeMulti ? 'secondary' : 'outline'}
+															size="xs"
+															disabled={!prereq.met || (isAlreadyTaken && !canTakeMulti)}
+															onclick={() =>
+																addTechnick(
+																	tech.name,
+																	technickTab === 'class_bonus' &&
+																		sheet.technicks.class_bonus_slots_total > 0
+																		? 'class_bonus'
+																		: 'character'
+																)}
+														>
+															<HugeiconsIcon
+																icon={PlusSignIcon}
+																strokeWidth={2}
+																data-icon="inline-start"
+															/>
+															<span>
+																{isAlreadyTaken
+																	? canTakeMulti
+																		? 'Take Again'
+																		: 'Selected'
+																	: 'Select'}
+															</span>
+														</Button>
+													</div>
 												</div>
 
 												{#if (tech.prerequisites ?? []).length > 0}
@@ -2379,7 +2409,7 @@
 															<Badge
 																variant={reqItem.met ? 'secondary' : 'outline'}
 																class={cn(
-																	'text-[10px]',
+																	'h-4 px-1.5 text-[10px]',
 																	!reqItem.met && 'border-destructive/50 text-destructive'
 																)}
 															>
@@ -2390,44 +2420,14 @@
 													</div>
 												{/if}
 
-												<p class="text-xs leading-relaxed text-muted-foreground">
+												<p class="text-[11px] leading-snug text-muted-foreground">
 													{tech.description}
 												</p>
 												{#if tech.special}
-													<p class="text-[11px] text-muted-foreground italic">
+													<p class="text-[10px] text-muted-foreground italic">
 														Special: {tech.special}
 													</p>
 												{/if}
-											</div>
-
-											<div class="flex justify-end pt-1">
-												<Button
-													type="button"
-													variant={isAlreadyTaken && !canTakeMulti ? 'secondary' : 'outline'}
-													size="xs"
-													disabled={!prereq.met || (isAlreadyTaken && !canTakeMulti)}
-													onclick={() =>
-														addTechnick(
-															tech.name,
-															technickTab === 'class_bonus' &&
-																sheet.technicks.class_bonus_slots_total > 0
-																? 'class_bonus'
-																: 'character'
-														)}
-												>
-													<HugeiconsIcon
-														icon={PlusSignIcon}
-														strokeWidth={2}
-														data-icon="inline-start"
-													/>
-													<span>
-														{isAlreadyTaken
-															? canTakeMulti
-																? 'Take Again'
-																: 'Selected'
-															: 'Select Technick'}
-													</span>
-												</Button>
 											</div>
 										</div>
 									{/each}
@@ -2439,9 +2439,9 @@
 					<!-- STEP 8: SELECT A TALENT -->
 				{:else if currentStep === 8}
 					<Card.Root>
-						<Card.Header>
+						<Card.Header class="pb-2">
 							<div class="flex flex-wrap items-center justify-between gap-2">
-								<Card.Title class="font-serif text-xl font-bold">
+								<Card.Title class="font-serif text-lg font-bold">
 									Step 8: Select Class Talents ({selectedClass?.name ?? 'Base Class'})
 								</Card.Title>
 								<Badge
@@ -2453,101 +2453,98 @@
 									Talents: {sheet.talents.selected.length} / {sheet.talents.slots_total}
 								</Badge>
 							</div>
-							<Card.Description>
-								Talents are unique, class-specific abilities. At 1st level (and every odd class
-								level thereafter), select a talent from one of your class’s talent trees for which
-								you meet the prerequisites.
+							<Card.Description class="text-xs">
+								At 1st level (and every odd class level thereafter), select a talent from one of
+								your class’s talent trees for which you meet the prerequisites.
 							</Card.Description>
 						</Card.Header>
 
-						<Card.Content class="flex flex-col gap-6">
-							{#each classRules.talent_trees as tree (tree.name)}
-								<div class="flex flex-col gap-3 rounded-2xl border border-border bg-muted/20 p-4">
-									<div class="flex flex-col gap-0.5">
-										<h3 class="font-serif text-base font-bold text-foreground">
-											{tree.name} Talent Tree
-										</h3>
-										{#if tree.description}
-											<p class="text-xs text-muted-foreground">{tree.description}</p>
-										{/if}
-									</div>
+						<Card.Content>
+							<div
+								class="flex max-h-[calc(100dvh-23rem)] min-h-64 flex-col gap-3 overflow-y-auto pr-1"
+							>
+								{#each classRules.talent_trees as tree (tree.name)}
+									<div class="flex flex-col gap-2 rounded-xl border border-border bg-muted/20 p-3">
+										<div class="flex flex-col">
+											<h3 class="font-serif text-sm font-bold text-foreground">
+												{tree.name} Talent Tree
+											</h3>
+											{#if tree.description}
+												<p class="text-[11px] text-muted-foreground">{tree.description}</p>
+											{/if}
+										</div>
 
-									<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-										{#each tree.talents as talent (talent.name)}
-											{@const isSelected = sheet.talents.selected.includes(talent.name)}
-											{@const prereq = evaluatePrerequisites(talent.prerequisites, {
-												level: sheet.level,
-												finalAttributes: sheet.attributes,
-												trainedSkills: sheet.skills.trained_skills,
-												activeTechnicks: sheet.technicks.all,
-												selectedTalents: sheet.talents.selected
-											})}
-											<div
-												class={cn(
-													'flex flex-col justify-between gap-2.5 rounded-xl border p-3.5',
-													isSelected
-														? 'border-primary bg-primary/10'
-														: 'border-border bg-background'
-												)}
-											>
-												<div class="flex flex-col gap-1.5">
-													<div class="flex items-center justify-between gap-2">
-														<span class="text-sm font-bold text-foreground">{talent.name}</span>
-														{#if isSelected}
-															<Badge variant="default">Selected</Badge>
-														{/if}
-													</div>
-
-													{#if (talent.prerequisites ?? []).length > 0}
-														<div class="flex flex-wrap gap-1">
-															{#each prereq.items as reqItem (reqItem.text)}
-																<Badge
-																	variant={reqItem.met ? 'secondary' : 'outline'}
-																	class={cn(
-																		'text-[10px]',
-																		!reqItem.met && 'border-destructive/50 text-destructive'
-																	)}
-																>
-																	{reqItem.met ? '✓' : '✗'}
-																	{reqItem.text}
-																</Badge>
-															{/each}
+										<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+											{#each tree.talents as talent (talent.name)}
+												{@const isSelected = sheet.talents.selected.includes(talent.name)}
+												{@const prereq = evaluatePrerequisites(talent.prerequisites, {
+													level: sheet.level,
+													finalAttributes: sheet.attributes,
+													trainedSkills: sheet.skills.trained_skills,
+													activeTechnicks: sheet.technicks.all,
+													selectedTalents: sheet.talents.selected
+												})}
+												<div
+													class={cn(
+														'flex flex-col justify-between gap-1.5 rounded-xl border p-2.5',
+														isSelected
+															? 'border-primary bg-primary/10'
+															: 'border-border bg-background'
+													)}
+												>
+													<div class="flex flex-col gap-1">
+														<div class="flex items-center justify-between gap-1.5">
+															<span class="text-xs font-bold text-foreground">{talent.name}</span>
+															<Button
+																type="button"
+																variant={isSelected ? 'default' : 'outline'}
+																size="xs"
+																disabled={!isSelected && !prereq.met}
+																onclick={() => toggleTalent(talent.name)}
+															>
+																{isSelected ? 'Remove' : 'Select'}
+															</Button>
 														</div>
-													{/if}
 
-													<p class="text-xs leading-relaxed text-muted-foreground">
-														{talent.description}
-													</p>
-												</div>
+														{#if (talent.prerequisites ?? []).length > 0}
+															<div class="flex flex-wrap gap-1">
+																{#each prereq.items as reqItem (reqItem.text)}
+																	<Badge
+																		variant={reqItem.met ? 'secondary' : 'outline'}
+																		class={cn(
+																			'h-4 px-1.5 text-[10px]',
+																			!reqItem.met && 'border-destructive/50 text-destructive'
+																		)}
+																	>
+																		{reqItem.met ? '✓' : '✗'}
+																		{reqItem.text}
+																	</Badge>
+																{/each}
+															</div>
+														{/if}
 
-												<div class="flex justify-end pt-1">
-													<Button
-														type="button"
-														variant={isSelected ? 'default' : 'outline'}
-														size="xs"
-														disabled={!isSelected && !prereq.met}
-														onclick={() => toggleTalent(talent.name)}
-													>
-														{isSelected ? 'Remove Talent' : 'Select Talent'}
-													</Button>
+														<p class="text-[11px] leading-snug text-muted-foreground">
+															{talent.description}
+														</p>
+													</div>
 												</div>
-											</div>
-										{/each}
+											{/each}
+										</div>
 									</div>
-								</div>
-							{/each}
+								{/each}
+							</div>
 						</Card.Content>
 					</Card.Root>
 
 					<!-- STEP 9: PURCHASE STARTING EQUIPMENT -->
 				{:else if currentStep === 9}
 					<Card.Root>
-						<Card.Header>
+						<Card.Header class="pb-2">
 							<div class="flex flex-wrap items-center justify-between gap-2">
-								<Card.Title class="font-serif text-xl font-bold">
+								<Card.Title class="font-serif text-lg font-bold">
 									Step 9: Purchase Starting Equipment &amp; Repertoire
 								</Card.Title>
-								<div class="flex flex-wrap items-center gap-2 font-mono">
+								<div class="flex flex-wrap items-center gap-1.5 font-mono">
 									<Badge variant={sheet.equipment.gold_remaining >= 0 ? 'default' : 'destructive'}>
 										{sheet.equipment.gold_remaining} / {sheet.equipment.starting_gold} gp remaining
 									</Badge>
@@ -2556,57 +2553,53 @@
 									</Badge>
 								</div>
 							</div>
-							<Card.Description>
-								Every base class has a set amount of starting gold ({classRules.starting_gold} gp for
-								{selectedClass?.name ?? 'your class'}). Level 1 characters are restricted to Common
-								gear.
+							<Card.Description class="text-xs">
+								Starting gold: {classRules.starting_gold} gp ({selectedClass?.name ?? 'Class'}).
+								Level 1 characters are restricted to Common gear unless unlocked.
 							</Card.Description>
 						</Card.Header>
 
-						<Card.Content class="flex flex-col gap-5">
-							<!-- Current Inventory & Equipped Loadout -->
-							<div class="flex flex-col gap-3 rounded-2xl border border-border bg-muted/25 p-4">
+						<Card.Content class="flex flex-col gap-3">
+							<!-- Current Inventory & Equipped Loadout (Compact & Scrollable) -->
+							<div class="flex flex-col gap-2 rounded-xl border border-border bg-muted/25 p-2.5">
 								<div class="flex flex-wrap items-center justify-between gap-2">
-									<span class="text-sm font-bold text-foreground">
+									<span class="text-xs font-bold text-foreground">
 										Purchased Gear &amp; Loadout ({sheet.equipment.items.length} items)
 									</span>
-									<div class="flex items-center gap-2">
-										<Toggle
-											variant="outline"
-											size="sm"
-											pressed={build.allow_uncommon_gear}
-											onPressedChange={(v) => (build.allow_uncommon_gear = v)}
-										>
-											<span>
-												{build.allow_uncommon_gear
-													? 'All Availabilities Shown'
-													: 'Level 1 Common Gear Only'}
-											</span>
-										</Toggle>
-									</div>
+									<Toggle
+										variant="outline"
+										size="sm"
+										pressed={build.allow_uncommon_gear}
+										onPressedChange={(v) => (build.allow_uncommon_gear = v)}
+									>
+										<span class="text-xs">
+											{build.allow_uncommon_gear ? 'All Availabilities' : 'Lv 1 Common Only'}
+										</span>
+									</Toggle>
 								</div>
 
 								{#if sheet.equipment.items.length === 0}
-									<p class="text-xs text-muted-foreground">
-										No equipment purchased yet. Browse weapons, armour, shields, and adventuring
-										gear below.
+									<p class="text-[11px] text-muted-foreground">
+										No equipment purchased yet. Browse weapons, armour, shields, and gear below.
 									</p>
 								{:else}
-									<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+									<div
+										class="grid max-h-28 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2"
+									>
 										{#each sheet.equipment.items as item, idx (`inv-${item.category}-${item.name}`)}
 											<div
-												class="flex items-center justify-between gap-2 rounded-xl border border-border bg-background px-3 py-2"
+												class="flex items-center justify-between gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5"
 											>
 												<div class="flex min-w-0 flex-col">
-													<div class="flex flex-wrap items-center gap-1.5">
+													<div class="flex flex-wrap items-center gap-1">
 														<span class="truncate text-xs font-bold text-foreground">
 															{item.name}
 														</span>
-														<Badge variant="outline" class="text-[10px]">
+														<Badge variant="outline" class="h-4 px-1 text-[9px]">
 															{item.category}
 														</Badge>
 													</div>
-													<span class="font-mono text-[11px] text-muted-foreground">
+													<span class="font-mono text-[10px] text-muted-foreground">
 														{item.cost_value * item.quantity} gp
 														{#if item.damage}
 															· {item.damage}
@@ -2638,7 +2631,7 @@
 													>
 														<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
 													</Button>
-													<span class="w-5 text-center font-mono text-xs font-bold">
+													<span class="w-4 text-center font-mono text-xs font-bold">
 														{item.quantity}
 													</span>
 													<Button
@@ -2690,8 +2683,8 @@
 									{/if}
 								</Tabs.List>
 
-								<Tabs.Content value="shop" class="flex flex-col gap-4 pt-3">
-									<div class="grid grid-cols-1 gap-3 sm:grid-cols-12">
+								<Tabs.Content value="shop" class="flex flex-col gap-2.5 pt-2">
+									<div class="grid grid-cols-1 gap-2 sm:grid-cols-12">
 										<div class="sm:col-span-7">
 											<InputGroup.Root class="w-full">
 												<InputGroup.Addon align="inline-start">
@@ -2740,69 +2733,70 @@
 										</div>
 									{:else}
 										<div
-											class="grid max-h-[34rem] grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2"
+											class="grid max-h-[calc(100dvh-29rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
 										>
 											{#each filteredEquipage.slice(0, 80) as item (`${item.category}:${item.name}`)}
 												{@const wpnClass = classifyWeaponForWielder(item, sheet.stats.size)}
 												<div
-													class="flex flex-col justify-between gap-2 rounded-xl border border-border bg-card p-3"
+													class="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-2.5"
 												>
 													<div class="flex flex-col gap-1">
-														<div class="flex items-start justify-between gap-2">
-															<span class="text-sm font-bold text-foreground">{item.name}</span>
-															<Badge variant="secondary" class="font-mono text-xs">
-																{item.cost_value} gp
-															</Badge>
+														<div class="flex items-center justify-between gap-1.5">
+															<span class="text-xs font-bold text-foreground">{item.name}</span>
+															<Button
+																type="button"
+																variant="outline"
+																size="xs"
+																onclick={() => addEquipmentItem(item)}
+															>
+																<HugeiconsIcon
+																	icon={PlusSignIcon}
+																	strokeWidth={2}
+																	data-icon="inline-start"
+																/>
+																<span class="font-mono">Buy ({item.cost_value} gp)</span>
+															</Button>
 														</div>
 														<div class="flex flex-wrap gap-1 text-[10px]">
-															<Badge variant="outline">{item.category}</Badge>
+															<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+																{item.category}
+															</Badge>
 															{#if item.size}
-																<Badge variant="outline">{item.size}</Badge>
+																<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+																	{item.size}
+																</Badge>
 															{/if}
 															{#if wpnClass.is_light}
 																<Badge
 																	variant="secondary"
+																	class="h-4 px-1.5 text-[10px]"
 																	title="Light weapon (1/10 Bulk, throwable, compatible with Weapon Finesse)"
 																>
 																	Light · 1/10 Bulk
 																</Badge>
 															{/if}
 															{#if item.availability}
-																<Badge variant="outline">{item.availability}</Badge>
+																<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+																	{item.availability}
+																</Badge>
 															{/if}
 															{#if item.damage}
-																<Badge variant="secondary" class="font-mono">
+																<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
 																	{item.damage}
 																	{item.damage_type ?? ''}
 																</Badge>
 															{/if}
 															{#if item.reflex_bonus}
-																<Badge variant="secondary" class="font-mono">
+																<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
 																	+{item.reflex_bonus} Ref / DR {item.damage_reduction ?? 0}
 																</Badge>
 															{/if}
 														</div>
 														{#if item.description}
-															<p class="line-clamp-2 text-xs text-muted-foreground">
+															<p class="line-clamp-1 text-[11px] text-muted-foreground">
 																{item.description}
 															</p>
 														{/if}
-													</div>
-
-													<div class="flex justify-end pt-1">
-														<Button
-															type="button"
-															variant="outline"
-															size="xs"
-															onclick={() => addEquipmentItem(item)}
-														>
-															<HugeiconsIcon
-																icon={PlusSignIcon}
-																strokeWidth={2}
-																data-icon="inline-start"
-															/>
-															<span>Buy ({item.cost_value} gp)</span>
-														</Button>
 													</div>
 												</div>
 											{/each}
@@ -2810,45 +2804,51 @@
 									{/if}
 								</Tabs.Content>
 
-								<Tabs.Content value="spells" class="flex flex-col gap-3 pt-3">
-									<p class="text-xs text-muted-foreground">
-										Arcane Study allows you to learn up to <strong class="font-mono text-foreground"
-											>{sheet.spellbook.max_spells_known}</strong
-										>
-										spells (1 + Int modifier per Arcane Study technick).
-									</p>
-									<InputGroup.Root class="max-w-md">
-										<InputGroup.Addon align="inline-start">
-											<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
-										</InputGroup.Addon>
-										<InputGroup.Input
-											type="search"
-											placeholder="Search spells by name or school..."
-											bind:value={spellSearch}
-										/>
-									</InputGroup.Root>
-									<div class="grid max-h-96 grid-cols-1 gap-2.5 overflow-y-auto sm:grid-cols-2">
+								<Tabs.Content value="spells" class="flex flex-col gap-2.5 pt-2">
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<p class="text-xs text-muted-foreground">
+											Arcane Study allows up to <strong class="font-mono text-foreground"
+												>{sheet.spellbook.max_spells_known}</strong
+											>
+											spells (1 + Int mod per Arcane Study).
+										</p>
+										<InputGroup.Root class="max-w-xs flex-1">
+											<InputGroup.Addon align="inline-start">
+												<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+											</InputGroup.Addon>
+											<InputGroup.Input
+												type="search"
+												placeholder="Search spells..."
+												bind:value={spellSearch}
+											/>
+										</InputGroup.Root>
+									</div>
+									<div
+										class="grid max-h-[calc(100dvh-29rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+									>
 										{#each filteredSpells as spell (spell.id)}
 											{@const isLearned = build.spells.includes(spell.name)}
 											<div
 												class={cn(
-													'flex items-center justify-between gap-2 rounded-xl border p-3',
+													'flex items-center justify-between gap-2 rounded-xl border p-2.5',
 													isLearned ? 'border-primary bg-primary/10' : 'border-border bg-card'
 												)}
 											>
 												<div class="flex min-w-0 flex-col">
 													<div class="flex items-center gap-1.5">
-														<span class="text-sm font-bold text-foreground">{spell.name}</span>
+														<span class="text-xs font-bold text-foreground">{spell.name}</span>
 														{#if spell.school}
-															<Badge variant="outline" class="text-[10px]">{spell.school}</Badge>
+															<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+																{spell.school}
+															</Badge>
 														{/if}
 														{#if spell.mp_cost != null}
-															<Badge variant="secondary" class="font-mono text-[10px]">
+															<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
 																{spell.mp_cost} MP
 															</Badge>
 														{/if}
 													</div>
-													<span class="line-clamp-1 text-xs text-muted-foreground">
+													<span class="line-clamp-1 text-[11px] text-muted-foreground">
 														{spell.description ?? ''}
 													</span>
 												</div>
@@ -2865,35 +2865,39 @@
 									</div>
 								</Tabs.Content>
 
-								<Tabs.Content value="performances" class="flex flex-col gap-3 pt-3">
-									<p class="text-xs text-muted-foreground">
-										Bardic Study allows you to learn up to <strong class="font-mono text-foreground"
-											>{sheet.spellbook.max_performances_known}</strong
-										>
-										performances (1 + Int modifier per Bardic Study technick).
-									</p>
-									<InputGroup.Root class="max-w-md">
-										<InputGroup.Addon align="inline-start">
-											<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
-										</InputGroup.Addon>
-										<InputGroup.Input
-											type="search"
-											placeholder="Search performances..."
-											bind:value={perfSearch}
-										/>
-									</InputGroup.Root>
-									<div class="grid max-h-96 grid-cols-1 gap-2.5 overflow-y-auto sm:grid-cols-2">
+								<Tabs.Content value="performances" class="flex flex-col gap-2.5 pt-2">
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<p class="text-xs text-muted-foreground">
+											Bardic Study allows up to <strong class="font-mono text-foreground"
+												>{sheet.spellbook.max_performances_known}</strong
+											>
+											performances (1 + Int mod per Bardic Study).
+										</p>
+										<InputGroup.Root class="max-w-xs flex-1">
+											<InputGroup.Addon align="inline-start">
+												<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+											</InputGroup.Addon>
+											<InputGroup.Input
+												type="search"
+												placeholder="Search performances..."
+												bind:value={perfSearch}
+											/>
+										</InputGroup.Root>
+									</div>
+									<div
+										class="grid max-h-[calc(100dvh-29rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+									>
 										{#each filteredPerformances as perf (perf.id)}
 											{@const isLearned = build.performances.includes(perf.name)}
 											<div
 												class={cn(
-													'flex items-center justify-between gap-2 rounded-xl border p-3',
+													'flex items-center justify-between gap-2 rounded-xl border p-2.5',
 													isLearned ? 'border-primary bg-primary/10' : 'border-border bg-card'
 												)}
 											>
 												<div class="flex min-w-0 flex-col">
-													<span class="text-sm font-bold text-foreground">{perf.name}</span>
-													<span class="line-clamp-1 text-xs text-muted-foreground">
+													<span class="text-xs font-bold text-foreground">{perf.name}</span>
+													<span class="line-clamp-1 text-[11px] text-muted-foreground">
 														{perf.description ?? ''}
 													</span>
 												</div>
