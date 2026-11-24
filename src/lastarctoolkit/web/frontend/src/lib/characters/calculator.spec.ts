@@ -4,7 +4,9 @@ import {
 	calculateCharacterSheet,
 	calculateHeroPoints,
 	calculatePointBuyCost,
+	classifyWeaponForWielder,
 	evaluatePrerequisites,
+	getWeaponAttackSummary,
 	rollAttributePairs,
 	stepDownInitDie,
 	validateStandardArray
@@ -205,5 +207,159 @@ describe('Last Arc Character Calculator', () => {
 			}
 		);
 		expect(prereqs.met).toBe(true);
+	});
+
+	it('supports manual base attribute allocation without point-buy or standard-array warnings', () => {
+		const sheet = calculateCharacterSheet({
+			level: 1,
+			attribute_method: 'manual',
+			base_attributes: {
+				str: 18,
+				vit: 15,
+				agi: 17,
+				int: 12,
+				mnd: 9,
+				chr: 14
+			}
+		});
+
+		expect(sheet.attribute_method).toBe('manual');
+		expect(sheet.attributes.str).toBe(18);
+		expect(sheet.attributes.agi).toBe(17);
+		expect(sheet.attribute_modifiers.str).toBe(4);
+		expect(sheet.attribute_modifiers.agi).toBe(3);
+		expect(
+			sheet.warnings.some((w) => w.includes('Point Buy') || w.includes('Standard Array'))
+		).toBe(false);
+	});
+
+	it('applies Last Arc Light weapon size rules, 1/10 bulk, and Weapon Finesse compatibility', () => {
+		const mediumRace: RaceOption = {
+			id: 1,
+			source_id: 'src',
+			name: 'Human',
+			metadata: { size: 'Medium' }
+		};
+		const smallRace: RaceOption = {
+			id: 2,
+			source_id: 'src',
+			name: 'Halfling',
+			metadata: { size: 'Small' }
+		};
+
+		// Medium wielder: Tiny is 2 smaller (must use Light Weapon), Small is 1 smaller (Light Weapon or 1-Handed)
+		const tinyForMedium = classifyWeaponForWielder({ category: 'Knives', size: 'Tiny' }, 'Medium');
+		expect(tinyForMedium.is_light).toBe(true);
+		expect(tinyForMedium.must_use_light_skill).toBe(true);
+		expect(tinyForMedium.can_be_thrown).toBe(true);
+		expect(tinyForMedium.allowed_skills).toEqual(['Light Weapon']);
+		expect(tinyForMedium.light_bulk).toBe(0.1);
+
+		const smallSwordForMedium = classifyWeaponForWielder(
+			{ category: 'Swords', size: 'Small' },
+			'Medium'
+		);
+		expect(smallSwordForMedium.is_light).toBe(true);
+		expect(smallSwordForMedium.must_use_light_skill).toBe(false);
+		expect(smallSwordForMedium.can_be_thrown).toBe(true);
+		expect(smallSwordForMedium.allowed_skills).toEqual(['Light Weapon', '1-Handed']);
+		expect(smallSwordForMedium.light_bulk).toBe(0.1);
+
+		// Small wielder: Tiny is 1 smaller (Light Weapon or 1-Handed), Small is same size (NOT light)
+		const tinyForSmall = classifyWeaponForWielder({ category: 'Knives', size: 'Tiny' }, 'Small');
+		expect(tinyForSmall.is_light).toBe(true);
+		expect(tinyForSmall.must_use_light_skill).toBe(false);
+		expect(tinyForSmall.allowed_skills).toEqual(['Light Weapon', '1-Handed']);
+
+		const smallSwordForSmall = classifyWeaponForWielder(
+			{ category: 'Swords', size: 'Small' },
+			'Small'
+		);
+		expect(smallSwordForSmall.is_light).toBe(false);
+		expect(smallSwordForSmall.allowed_skills).toEqual(['1-Handed']);
+
+		// Weapon Finesse applies Agi to damage for any Light weapon (e.g., Small Sword for Medium wielder)
+		const mediumFinesseSheet = calculateCharacterSheet(
+			{
+				level: 1,
+				attribute_method: 'manual',
+				base_attributes: { str: 10, vit: 10, agi: 18, int: 10, mnd: 10, chr: 10 },
+				trained_skills: ['Light Weapon'],
+				character_technicks: ['Weapon Finesse'],
+				equipment: [
+					{
+						name: 'Copper Sword',
+						category: 'Swords',
+						size: 'Small',
+						damage: '2d6-1',
+						cost_value: 20,
+						bulk_value: 0,
+						quantity: 1,
+						equipped: true
+					},
+					{
+						name: 'Longsword',
+						category: 'Swords',
+						size: 'Medium',
+						damage: '2d8',
+						cost_value: 50,
+						bulk_value: 0,
+						quantity: 1,
+						equipped: true
+					}
+				]
+			},
+			{ race: mediumRace }
+		);
+
+		// Light weapon gets 1/10 Bulk automatically
+		expect(mediumFinesseSheet.equipment.bulk_total).toBe(0.1);
+
+		const smallSwordAtk = getWeaponAttackSummary(
+			{ category: 'Swords', size: 'Small', damage: '2d6-1' },
+			mediumFinesseSheet
+		);
+		expect(smallSwordAtk.is_light).toBe(true);
+		expect(smallSwordAtk.finesse_applied).toBe(true);
+		expect(smallSwordAtk.damage_mod).toBe(4); // Agi 18 -> +4 instead of Str +0
+		expect(smallSwordAtk.skill_name).toBe('Light Weapon');
+		expect(smallSwordAtk.allowed_skills).toEqual(['Light Weapon', '1-Handed']);
+
+		// Can explicitly choose 1-Handed for a 1-size-smaller Light weapon
+		const smallSwordOneHanded = getWeaponAttackSummary(
+			{ category: 'Swords', size: 'Small', damage: '2d6-1' },
+			mediumFinesseSheet,
+			'1-Handed'
+		);
+		expect(smallSwordOneHanded.skill_name).toBe('1-Handed');
+		expect(smallSwordOneHanded.finesse_applied).toBe(true);
+		expect(smallSwordOneHanded.damage_mod).toBe(4);
+
+		// Medium sword for Medium wielder is NOT light -> Weapon Finesse does NOT apply
+		const mediumSwordAtk = getWeaponAttackSummary(
+			{ category: 'Swords', size: 'Medium', damage: '2d8' },
+			mediumFinesseSheet
+		);
+		expect(mediumSwordAtk.is_light).toBe(false);
+		expect(mediumSwordAtk.finesse_applied).toBe(false);
+		expect(mediumSwordAtk.damage_mod).toBe(0); // Str +0
+
+		// Small wielder with Small sword -> NOT light -> Weapon Finesse does NOT apply
+		const smallFinesseSheet = calculateCharacterSheet(
+			{
+				level: 1,
+				attribute_method: 'manual',
+				base_attributes: { str: 10, vit: 10, agi: 18, int: 10, mnd: 10, chr: 10 },
+				character_technicks: ['Weapon Finesse']
+			},
+			{ race: smallRace }
+		);
+		const smallOnSmallAtk = getWeaponAttackSummary(
+			{ category: 'Swords', size: 'Small', damage: '2d6-1' },
+			smallFinesseSheet
+		);
+		expect(smallOnSmallAtk.is_light).toBe(false);
+		expect(smallOnSmallAtk.finesse_applied).toBe(false);
+		expect(smallOnSmallAtk.damage_mod).toBe(0);
 	});
 });

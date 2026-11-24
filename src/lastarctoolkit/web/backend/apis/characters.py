@@ -129,6 +129,15 @@ def get_character_options_endpoint(
         UUID | None,
         Query(description="Filter character builder options by a specific Book UUID."),
     ] = None,
+    sections: Annotated[
+        str | None,
+        Query(
+            description=(
+                "Comma-separated subset of option sections to load "
+                "(races, classes, skills, technicks, magick, performances, equipage, core, deferred, all)."
+            )
+        ),
+    ] = None,
 ) -> dict[str, Any]:
     """Return races, classes, skills, technicks, spells, performances, and equipage for the Character Builder."""
 
@@ -161,7 +170,20 @@ def get_character_options_endpoint(
         else:
             source_ids = [source_id]
 
-    return get_character_builder_options(session, source_ids=source_ids)
+    parsed_sections = (
+        [part.strip() for part in sections.split(",") if part.strip()]
+        if sections
+        else None
+    )
+
+    try:
+        return get_character_builder_options(
+            session,
+            source_ids=source_ids,
+            sections=parsed_sections,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/calculate")

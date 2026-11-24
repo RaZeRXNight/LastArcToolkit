@@ -14,7 +14,10 @@ import type {
 	RaceOption,
 	RaceRules,
 	RolledAttributePair,
-	SkillOption
+	SkillOption,
+	WeaponAttackSummary,
+	WeaponClassification,
+	WeaponSkillOption
 } from './types.js';
 
 export const ATTRIBUTES: readonly AttributeKey[] = ['str', 'vit', 'agi', 'int', 'mnd', 'chr'];
@@ -85,6 +88,32 @@ export const ATTRIBUTE_INCREASE_LEVELS: readonly number[] = [4, 8, 12, 16, 20];
 export const DEFAULT_ATTRIBUTE_CAP = 20;
 export const MIN_CHARACTER_LEVEL = 1;
 export const MAX_BUILDER_LEVEL = 20;
+
+export const SIZE_RANKS: Record<string, number> = {
+	fine: 0,
+	diminutive: 1,
+	tiny: 2,
+	small: 3,
+	medium: 4,
+	large: 5,
+	huge: 6,
+	gargantuan: 7,
+	colossal: 8
+};
+
+export const MELEE_WEAPON_CATEGORIES = new Set([
+	'axes',
+	'bludgeons',
+	'knives',
+	'polearms',
+	'swords'
+]);
+export const RANGED_WEAPON_CATEGORIES = new Set(['bows', 'crossbows']);
+export const WEAPON_CATEGORIES = new Set([
+	...MELEE_WEAPON_CATEGORIES,
+	...RANGED_WEAPON_CATEGORIES,
+	'staves'
+]);
 
 export const LORE_SUBSKILLS: readonly string[] = [
 	'Lore (Arcane)',
@@ -882,6 +911,137 @@ export function parseCostValue(rawCost: string | number | null | undefined): num
 	return match ? Math.max(0, Number.parseInt(match[0], 10)) : 0;
 }
 
+export function getSizeRank(size: string | null | undefined): number | null {
+	if (!size) return null;
+	const rank = SIZE_RANKS[String(size).trim().toLowerCase()];
+	return rank === undefined ? null : rank;
+}
+
+export function classifyWeaponForWielder(
+	weapon: { category?: string | null; size?: string | null },
+	wielderSize: string | null | undefined = 'Medium'
+): WeaponClassification {
+	const cat = String(weapon.category ?? '')
+		.trim()
+		.toLowerCase();
+	const isMelee = MELEE_WEAPON_CATEGORIES.has(cat);
+	const isRanged = RANGED_WEAPON_CATEGORIES.has(cat);
+	const isStaff = cat === 'staves';
+
+	const wielderRank = getSizeRank(wielderSize) ?? SIZE_RANKS.medium;
+	let weaponRank = getSizeRank(weapon.size);
+	if (weaponRank === null && cat === 'knives') {
+		weaponRank = SIZE_RANKS.tiny;
+	}
+
+	const sizeDiff = weaponRank !== null ? wielderRank - weaponRank : 0;
+	const isLight = isMelee && weaponRank !== null && sizeDiff >= 1;
+	const mustUseLightSkill = isLight && sizeDiff >= 2;
+	const canBeThrown = isLight;
+
+	let allowedSkills: string[];
+	if (isRanged) {
+		allowedSkills = ['Ranged'];
+	} else if (isStaff) {
+		allowedSkills = ['Spellcraft'];
+	} else if (isLight) {
+		allowedSkills = mustUseLightSkill ? ['Light Weapon'] : ['Light Weapon', '1-Handed'];
+	} else if (cat === 'polearms' || (isMelee && weaponRank !== null && sizeDiff <= -1)) {
+		allowedSkills = ['2-Handed'];
+	} else {
+		allowedSkills = ['1-Handed'];
+	}
+
+	return {
+		is_light: isLight,
+		must_use_light_skill: mustUseLightSkill,
+		can_be_thrown: canBeThrown,
+		size_diff: sizeDiff,
+		allowed_skills: allowedSkills,
+		light_bulk: isLight ? 0.1 : null
+	};
+}
+
+export function getWeaponAttackSummary(
+	weapon: { category: string; size?: string | null; damage?: string; damage_type?: string },
+	sheet: ComputedCharacterSheet,
+	preferredSkill?: string | null
+): WeaponAttackSummary {
+	const classification = classifyWeaponForWielder(weapon, sheet.stats.size);
+	const strMod = sheet.attribute_modifiers.str;
+	const agiMod = sheet.attribute_modifiers.agi;
+	const mndMod = sheet.attribute_modifiers.mnd;
+
+	const hasWeaponFinesse = sheet.technicks.all.some(
+		(t) => t.replace(/\*+$/, '').trim().toLowerCase() === 'weapon finesse'
+	);
+	const hasDeadShot = sheet.talents.selected.some((t) => t.trim().toLowerCase() === 'dead shot');
+
+	const skillOptions: WeaponSkillOption[] = classification.allowed_skills.map((skillName) => {
+		const entry = sheet.skills.list.find((s) => s.name === skillName);
+		return {
+			skill_name: skillName,
+			attack_mod: entry?.modifier ?? 0,
+			trained: Boolean(entry?.trained)
+		};
+	});
+
+	let chosenSkill: string;
+	if (preferredSkill && classification.allowed_skills.includes(preferredSkill)) {
+		chosenSkill = preferredSkill;
+	} else if (skillOptions.length > 1) {
+		chosenSkill = [...skillOptions].sort((a, b) => {
+			if (b.attack_mod !== a.attack_mod) return b.attack_mod - a.attack_mod;
+			if (b.trained !== a.trained) return Number(b.trained) - Number(a.trained);
+			const aPref =
+				a.skill_name === 'Light Weapon' ? (hasWeaponFinesse ? 1 : 0) : hasWeaponFinesse ? 0 : 1;
+			const bPref =
+				b.skill_name === 'Light Weapon' ? (hasWeaponFinesse ? 1 : 0) : hasWeaponFinesse ? 0 : 1;
+			return bPref - aPref;
+		})[0].skill_name;
+	} else {
+		chosenSkill = classification.allowed_skills[0];
+	}
+
+	const cat = weapon.category.trim().toLowerCase();
+	let damageMod = strMod;
+	let finesseApplied = false;
+
+	if (classification.is_light) {
+		if (hasWeaponFinesse) {
+			damageMod = Math.max(agiMod, strMod);
+			finesseApplied = true;
+		} else {
+			damageMod = strMod;
+		}
+	} else if (RANGED_WEAPON_CATEGORIES.has(cat)) {
+		if (hasDeadShot) {
+			damageMod = Math.max(1, agiMod, strMod);
+		} else if (cat === 'crossbows') {
+			damageMod = 0;
+		} else {
+			damageMod = strMod;
+		}
+	} else if (cat === 'staves') {
+		damageMod = mndMod;
+	} else if (chosenSkill === '2-Handed') {
+		damageMod = strMod * 2;
+	}
+
+	const chosenEntry = skillOptions.find((s) => s.skill_name === chosenSkill);
+	return {
+		skill_name: chosenSkill,
+		attack_mod: chosenEntry?.attack_mod ?? 0,
+		damage_mod: damageMod,
+		is_light: classification.is_light,
+		must_use_light_skill: classification.must_use_light_skill,
+		can_be_thrown: classification.can_be_thrown,
+		finesse_applied: finesseApplied,
+		allowed_skills: classification.allowed_skills,
+		skill_options: skillOptions
+	};
+}
+
 export function calculateCharacterSheet(
 	buildData: Partial<CharacterBuildData>,
 	options?: {
@@ -902,7 +1062,9 @@ export function calculateCharacterSheet(
 			: CANONICAL_SKILLS;
 
 	const method: AttributeMethod =
-		buildData.attribute_method === 'point_buy' || buildData.attribute_method === 'rolling'
+		buildData.attribute_method === 'point_buy' ||
+		buildData.attribute_method === 'rolling' ||
+		buildData.attribute_method === 'manual'
 			? buildData.attribute_method
 			: 'standard_array';
 
@@ -1035,15 +1197,21 @@ export function calculateCharacterSheet(
 	const talentSlots = Math.floor((level + 1) / 2);
 
 	// Equipment & Armour
-	const inventoryItems: CharacterEquipmentItem[] = (buildData.equipment ?? []).map((item) => ({
-		...item,
-		name: item.name.trim(),
-		category: (item.category || 'General Equipment').trim(),
-		quantity: Math.max(1, Math.trunc(item.quantity || 1)),
-		cost_value: parseCostValue(item.cost ?? item.cost_value),
-		bulk_value: Math.round(parseBulkValue(item.bulk ?? item.bulk_value) * 100) / 100,
-		equipped: Boolean(item.equipped)
-	}));
+	const inventoryItems: CharacterEquipmentItem[] = (buildData.equipment ?? []).map((item) => {
+		let bulkVal = parseBulkValue(item.bulk ?? item.bulk_value);
+		if (bulkVal === 0 && classifyWeaponForWielder(item, raceRules.size).is_light) {
+			bulkVal = 0.1;
+		}
+		return {
+			...item,
+			name: item.name.trim(),
+			category: (item.category || 'General Equipment').trim(),
+			quantity: Math.max(1, Math.trunc(item.quantity || 1)),
+			cost_value: parseCostValue(item.cost ?? item.cost_value),
+			bulk_value: Math.round(bulkVal * 100) / 100,
+			equipped: Boolean(item.equipped)
+		};
+	});
 
 	let equippedArmour: CharacterEquipmentItem | null = null;
 	let equippedShield: CharacterEquipmentItem | null = null;
@@ -1652,7 +1820,9 @@ export function extractBuildDataFromRecord(
 		class_id: record.class_id,
 		class_name: record.class_name,
 		attribute_method:
-			raw.attribute_method === 'point_buy' || raw.attribute_method === 'rolling'
+			raw.attribute_method === 'point_buy' ||
+			raw.attribute_method === 'rolling' ||
+			raw.attribute_method === 'manual'
 				? raw.attribute_method
 				: 'standard_array',
 		base_attributes: baseAttributes,

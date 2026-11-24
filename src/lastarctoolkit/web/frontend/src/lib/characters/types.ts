@@ -8,8 +8,46 @@ import type {
 } from '#lib/compendium/types.js';
 
 export type AttributeKey = 'str' | 'vit' | 'agi' | 'int' | 'mnd' | 'chr';
-export type AttributeMethod = 'standard_array' | 'point_buy' | 'rolling';
+export type AttributeMethod = 'standard_array' | 'point_buy' | 'rolling' | 'manual';
 export type DefenceKey = 'ref' | 'fort' | 'will';
+export type CharacterOptionSection =
+	| 'races'
+	| 'classes'
+	| 'skills'
+	| 'technicks'
+	| 'magick'
+	| 'performances'
+	| 'equipage'
+	| 'core'
+	| 'deferred'
+	| 'all';
+
+export interface WeaponClassification {
+	is_light: boolean;
+	must_use_light_skill: boolean;
+	can_be_thrown: boolean;
+	size_diff: number;
+	allowed_skills: string[];
+	light_bulk: number | null;
+}
+
+export interface WeaponSkillOption {
+	skill_name: string;
+	attack_mod: number;
+	trained: boolean;
+}
+
+export interface WeaponAttackSummary {
+	skill_name: string;
+	attack_mod: number;
+	damage_mod: number;
+	is_light: boolean;
+	must_use_light_skill: boolean;
+	can_be_thrown: boolean;
+	finesse_applied: boolean;
+	allowed_skills: string[];
+	skill_options: WeaponSkillOption[];
+}
 
 export interface RaceRules {
 	name: string | null;
@@ -426,23 +464,102 @@ export interface CharacterFullRecord {
 	updated_at: string | null;
 }
 
+const OPTIONS_CACHE_TTL_MS = 5 * 60 * 1000;
+const optionsCache = new Map<
+	string,
+	{ timestamp: number; data: Partial<CharacterBuilderOptions> }
+>();
+const optionsInFlight = new Map<string, Promise<Partial<CharacterBuilderOptions>>>();
+
+export function clearCharacterOptionsCache(): void {
+	optionsCache.clear();
+	optionsInFlight.clear();
+}
+
+function buildOptionsCacheKey(params?: {
+	campaign_id?: string | null;
+	source_id?: string | null;
+	sections?: CharacterOptionSection | CharacterOptionSection[] | null;
+}): string {
+	const camp = params?.campaign_id ?? '';
+	const src = params?.source_id ?? '';
+	const sec = Array.isArray(params?.sections)
+		? [...params.sections].sort().join(',')
+		: (params?.sections ?? 'all');
+	return `${camp}|${src}|${sec}`;
+}
+
+export async function fetchCharacterOptionsSection(
+	params?: {
+		campaign_id?: string | null;
+		source_id?: string | null;
+		sections?: CharacterOptionSection | CharacterOptionSection[] | null;
+		bypassCache?: boolean;
+	},
+	signal?: AbortSignal
+): Promise<Partial<CharacterBuilderOptions>> {
+	const cacheKey = buildOptionsCacheKey(params);
+	const now = Date.now();
+	if (!params?.bypassCache) {
+		const cached = optionsCache.get(cacheKey);
+		if (cached && now - cached.timestamp < OPTIONS_CACHE_TTL_MS) {
+			return cached.data;
+		}
+		if (!signal) {
+			const inflight = optionsInFlight.get(cacheKey);
+			if (inflight) return inflight;
+		}
+	}
+
+	const search = new URLSearchParams();
+	if (params?.campaign_id) search.set('campaign_id', params.campaign_id);
+	if (params?.source_id) search.set('source_id', params.source_id);
+	if (params?.sections) {
+		const secStr = Array.isArray(params.sections) ? params.sections.join(',') : params.sections;
+		if (secStr) search.set('sections', secStr);
+	}
+	const qs = search.toString();
+	const url = qs ? `/v1/api/characters/options?${qs}` : '/v1/api/characters/options';
+
+	const requestPromise = (async () => {
+		const res = await authFetch(url, { signal });
+		const payload = await res.json().catch(() => ({}));
+		if (!res.ok) {
+			throw new Error(
+				payload?.detail ? String(payload.detail) : 'Failed to load character builder options.'
+			);
+		}
+		const typed = payload as Partial<CharacterBuilderOptions>;
+		optionsCache.set(cacheKey, { timestamp: Date.now(), data: typed });
+		return typed;
+	})();
+
+	if (!signal) {
+		optionsInFlight.set(cacheKey, requestPromise);
+		requestPromise.finally(() => {
+			if (optionsInFlight.get(cacheKey) === requestPromise) {
+				optionsInFlight.delete(cacheKey);
+			}
+		});
+	}
+
+	return requestPromise;
+}
+
 export async function fetchCharacterOptions(
 	params?: { campaign_id?: string | null; source_id?: string | null },
 	signal?: AbortSignal
 ): Promise<CharacterBuilderOptions> {
-	const search = new URLSearchParams();
-	if (params?.campaign_id) search.set('campaign_id', params.campaign_id);
-	if (params?.source_id) search.set('source_id', params.source_id);
-	const qs = search.toString();
-	const url = qs ? `/v1/api/characters/options?${qs}` : '/v1/api/characters/options';
-	const res = await authFetch(url, { signal });
-	const payload = await res.json().catch(() => ({}));
-	if (!res.ok) {
-		throw new Error(
-			payload?.detail ? String(payload.detail) : 'Failed to load character builder options.'
-		);
-	}
-	return payload as CharacterBuilderOptions;
+	const data = await fetchCharacterOptionsSection(params, signal);
+	return {
+		races: data.races ?? [],
+		classes: data.classes ?? [],
+		skills: data.skills ?? [],
+		technicks: data.technicks ?? [],
+		magick: data.magick ?? [],
+		performances: data.performances ?? [],
+		equipage: data.equipage ?? []
+	};
 }
 
 export async function rollAttributesApi(baseRolls?: number[]): Promise<{

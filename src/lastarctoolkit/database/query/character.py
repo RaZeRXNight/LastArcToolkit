@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+import copy
+from threading import Lock
+import time
 from typing import Any
 from uuid import UUID
 
@@ -40,7 +43,6 @@ from lastarctoolkit.database.query.race import (
     get_race_by_name,
     race_to_dict,
 )
-from lastarctoolkit.database.query.skill import skill_to_dict
 from lastarctoolkit.database.query.technick import technick_to_dict
 from lastarctoolkit.shared.character_logic import (
     build_canonical_skills_catalog,
@@ -70,6 +72,75 @@ _BUILDER_DATA_KEYS = frozenset(
         "misc_modifiers",
     }
 )
+
+CHARACTER_BUILDER_OPTION_SECTIONS: tuple[str, ...] = (
+    "races",
+    "classes",
+    "skills",
+    "technicks",
+    "magick",
+    "performances",
+    "equipage",
+)
+CHARACTER_BUILDER_CORE_SECTIONS: tuple[str, ...] = (
+    "races",
+    "classes",
+    "skills",
+)
+CHARACTER_BUILDER_DEFERRED_SECTIONS: tuple[str, ...] = (
+    "technicks",
+    "magick",
+    "performances",
+    "equipage",
+)
+
+_OPTIONS_CACHE_TTL_SECONDS = 300.0
+_OPTIONS_CACHE_LOCK = Lock()
+_OPTIONS_CACHE: dict[
+    tuple[int, tuple[UUID, ...] | None, tuple[str, ...]],
+    tuple[float, dict[str, Any]],
+] = {}
+
+
+def clear_character_builder_options_cache() -> None:
+    """Clear the in-memory character builder options cache."""
+
+    with _OPTIONS_CACHE_LOCK:
+        _OPTIONS_CACHE.clear()
+
+
+def resolve_character_builder_sections(
+    sections: Sequence[str] | None = None,
+) -> tuple[str, ...]:
+    """Expand and validate requested option sections (including 'core', 'deferred', 'all')."""
+
+    if not sections:
+        return CHARACTER_BUILDER_OPTION_SECTIONS
+
+    resolved: list[str] = []
+    valid_set = set(CHARACTER_BUILDER_OPTION_SECTIONS)
+    for raw in sections:
+        token = str(raw).strip().casefold()
+        if not token:
+            continue
+        if token == "all":
+            expanded: Sequence[str] = CHARACTER_BUILDER_OPTION_SECTIONS
+        elif token == "core":
+            expanded = CHARACTER_BUILDER_CORE_SECTIONS
+        elif token == "deferred":
+            expanded = CHARACTER_BUILDER_DEFERRED_SECTIONS
+        elif token in valid_set:
+            expanded = (token,)
+        else:
+            raise ValueError(
+                f"Unknown character builder option section: {raw!r}. "
+                f"Valid sections: {', '.join(CHARACTER_BUILDER_OPTION_SECTIONS)}, core, deferred, all."
+            )
+        for sec in expanded:
+            if sec not in resolved:
+                resolved.append(sec)
+
+    return tuple(resolved) if resolved else CHARACTER_BUILDER_OPTION_SECTIONS
 
 
 def _validate_race_id(session: Session, race_id: Any) -> int | None:
@@ -529,201 +600,239 @@ def get_character_builder_options(
     session: Session,
     *,
     source_ids: Sequence[UUID] | None = None,
+    sections: Sequence[str] | None = None,
+    use_cache: bool = True,
 ) -> dict[str, Any]:
-    """Return the full catalog of races, classes, skills, technicks, spells, performances, and equipage."""
+    """Return requested catalog sections of races, classes, skills, technicks, spells, performances, and equipage."""
+
+    requested_sections = resolve_character_builder_sections(sections)
+    requested_set = set(requested_sections)
 
     if source_ids is not None and len(source_ids) == 0:
-        return {
-            "races": [],
-            "classes": [],
-            "skills": build_canonical_skills_catalog([]),
-            "technicks": [],
-            "magick": [],
-            "performances": [],
-            "equipage": [],
-        }
+        empty_payload: dict[str, Any] = {}
+        for sec in requested_sections:
+            empty_payload[sec] = (
+                build_canonical_skills_catalog([]) if sec == "skills" else []
+            )
+        return empty_payload
+
+    bind = session.get_bind()
+    cache_key: tuple[int, tuple[UUID, ...] | None, tuple[str, ...]] | None = None
+    if use_cache and bind is not None:
+        normalized_sources = (
+            tuple(sorted(source_ids)) if source_ids is not None else None
+        )
+        cache_key = (id(bind), normalized_sources, requested_sections)
+        now = time.monotonic()
+        with _OPTIONS_CACHE_LOCK:
+            cached = _OPTIONS_CACHE.get(cache_key)
+            if cached is not None and (now - cached[0]) < _OPTIONS_CACHE_TTL_SECONDS:
+                return copy.deepcopy(cached[1])
 
     def _scope(stmt: Any, model: Any) -> Any:
         if source_ids is not None:
             return stmt.where(model.source_id.in_(source_ids))
         return stmt
 
-    race_rows = list(
-        session.scalars(
-            _scope(
-                select(Race).options(
-                    selectinload(Race.traits),
-                    selectinload(Race.technicks),
-                ),
-                Race,
-            ).order_by(Race.id.asc())
-        ).all()
-    )
-    class_rows = list(
-        session.scalars(
-            _scope(
-                select(BaseClass).options(
-                    selectinload(BaseClass.level_perks),
-                    selectinload(BaseClass.class_skills).joinedload(
-                        ClassSkill.skill
-                    ),
-                    selectinload(BaseClass.class_technicks).joinedload(
-                        ClassTechnick.technick
-                    ),
-                    selectinload(BaseClass.talent_trees).selectinload(
-                        ClassTalentTree.talents
-                    ),
-                ),
-                BaseClass,
-            ).order_by(BaseClass.id.asc())
-        ).all()
-    )
-    skill_rows = list(
-        session.scalars(
-            _scope(
-                select(Skill).options(
-                    selectinload(Skill.actions),
-                    selectinload(Skill.class_skills).joinedload(
-                        ClassSkill.base_class
-                    ),
-                ),
-                Skill,
-            ).order_by(Skill.name.asc())
-        ).all()
-    )
-    technick_rows = list(
-        session.scalars(
-            _scope(select(Technick), Technick).order_by(Technick.name.asc())
-        ).all()
-    )
-    magick_rows = list(
-        session.scalars(
-            _scope(
-                select(Magick).options(
-                    joinedload(Magick.school),
-                    selectinload(Magick.dc_effects),
-                ),
-                Magick,
-            ).order_by(Magick.name.asc())
-        ).all()
-    )
-    performance_rows = list(
-        session.scalars(
-            _scope(
-                select(Performance).options(
-                    selectinload(Performance.dc_effects)
-                ),
-                Performance,
-            ).order_by(Performance.name.asc())
-        ).all()
-    )
-    equipage_rows = list(
-        session.scalars(
-            _scope(
-                select(Equipage).options(
-                    selectinload(Equipage.magick_links).joinedload(
-                        MagickEquipage.magick
-                    )
-                ),
-                Equipage,
-            ).order_by(Equipage.category.asc(), Equipage.name.asc())
-        ).all()
-    )
+    payload: dict[str, Any] = {}
 
-    races_payload: list[dict[str, Any]] = []
-    for r in race_rows:
-        r_dict = race_to_dict(r)
-        races_payload.append(
-            {
-                "id": r.id,
-                "source_id": str(r.source_id),
-                **r_dict,
-                "rules": parse_race_rules(r_dict),
-            }
+    if "races" in requested_set:
+        race_rows = list(
+            session.scalars(
+                _scope(
+                    select(Race).options(
+                        selectinload(Race.traits),
+                        selectinload(Race.technicks),
+                    ),
+                    Race,
+                ).order_by(Race.id.asc())
+            ).all()
         )
+        races_payload: list[dict[str, Any]] = []
+        for r in race_rows:
+            r_dict = race_to_dict(r)
+            races_payload.append(
+                {
+                    "id": r.id,
+                    "source_id": str(r.source_id),
+                    **r_dict,
+                    "rules": parse_race_rules(r_dict),
+                }
+            )
+        payload["races"] = races_payload
 
-    classes_payload: list[dict[str, Any]] = []
-    for c in class_rows:
-        c_dict = class_to_dict(c)
-        classes_payload.append(
-            {
-                "id": c.id,
-                "source_id": str(c.source_id),
-                **c_dict,
-                "rules": parse_class_rules(c_dict),
-            }
+    if "classes" in requested_set:
+        class_rows = list(
+            session.scalars(
+                _scope(
+                    select(BaseClass).options(
+                        selectinload(BaseClass.level_perks),
+                        selectinload(BaseClass.class_skills).joinedload(
+                            ClassSkill.skill
+                        ),
+                        selectinload(BaseClass.class_technicks).joinedload(
+                            ClassTechnick.technick
+                        ),
+                        selectinload(BaseClass.talent_trees).selectinload(
+                            ClassTalentTree.talents
+                        ),
+                    ),
+                    BaseClass,
+                ).order_by(BaseClass.id.asc())
+            ).all()
         )
+        classes_payload: list[dict[str, Any]] = []
+        for c in class_rows:
+            c_dict = class_to_dict(c)
+            classes_payload.append(
+                {
+                    "id": c.id,
+                    "source_id": str(c.source_id),
+                    **c_dict,
+                    "rules": parse_class_rules(c_dict),
+                }
+            )
+        payload["classes"] = classes_payload
 
-    db_skills_dicts = [
-        {"id": sk.id, "source_id": str(sk.source_id), **skill_to_dict(sk)}
-        for sk in skill_rows
-        if sk.attribute and str(sk.attribute).strip()
-    ]
-    skills_payload = build_canonical_skills_catalog(db_skills_dicts)
-
-    technicks_payload = [
-        {
-            "id": t.id,
-            "source_id": str(t.source_id),
-            **technick_to_dict(t),
-        }
-        for t in technick_rows
-        if not t.name.endswith("*")
-        and t.description
-        and str(t.description).strip()
-    ]
-
-    magick_payload = [
-        {
-            "id": m.id,
-            "source_id": str(m.source_id),
-            **magick_to_dict(m),
-        }
-        for m in magick_rows
-        if m.school_id is not None
-        or (m.description and str(m.description).strip())
-    ]
-
-    performances_payload = [
-        {
-            "id": p.id,
-            "source_id": str(p.source_id),
-            **performance_to_dict(p),
-        }
-        for p in performance_rows
-    ]
-
-    equipage_payload: list[dict[str, Any]] = []
-    for e in equipage_rows:
-        e_dict = equipage_to_dict(e)
-        equipage_payload.append(
-            {
-                "id": e.id,
-                "source_id": str(e.source_id),
-                "cost_value": parse_cost_value(e.cost),
-                **e_dict,
-            }
+    if "skills" in requested_set:
+        skill_rows = list(
+            session.scalars(
+                _scope(
+                    select(Skill).options(selectinload(Skill.actions)),
+                    Skill,
+                ).order_by(Skill.name.asc())
+            ).all()
         )
+        db_skills_dicts = [
+            {
+                "id": sk.id,
+                "source_id": str(sk.source_id),
+                "name": sk.name,
+                "attribute": sk.attribute,
+                "trained_only": bool(sk.trained_only),
+                "armour_check_penalty": bool(sk.armour_check_penalty),
+                "description": sk.description,
+                "actions": [
+                    {
+                        "name": a.name,
+                        "trained_only": bool(a.trained_only),
+                        "description": a.description or "",
+                    }
+                    for a in sk.actions
+                ],
+            }
+            for sk in skill_rows
+            if sk.attribute and str(sk.attribute).strip()
+        ]
+        payload["skills"] = build_canonical_skills_catalog(db_skills_dicts)
 
-    return {
-        "races": races_payload,
-        "classes": classes_payload,
-        "skills": skills_payload,
-        "technicks": technicks_payload,
-        "magick": magick_payload,
-        "performances": performances_payload,
-        "equipage": equipage_payload,
-    }
+    if "technicks" in requested_set:
+        technick_rows = list(
+            session.scalars(
+                _scope(select(Technick), Technick).order_by(Technick.name.asc())
+            ).all()
+        )
+        payload["technicks"] = [
+            {
+                "id": t.id,
+                "source_id": str(t.source_id),
+                **technick_to_dict(t),
+            }
+            for t in technick_rows
+            if not t.name.endswith("*")
+            and t.description
+            and str(t.description).strip()
+        ]
+
+    if "magick" in requested_set:
+        magick_rows = list(
+            session.scalars(
+                _scope(
+                    select(Magick).options(
+                        joinedload(Magick.school),
+                        selectinload(Magick.dc_effects),
+                    ),
+                    Magick,
+                ).order_by(Magick.name.asc())
+            ).all()
+        )
+        payload["magick"] = [
+            {
+                "id": m.id,
+                "source_id": str(m.source_id),
+                **magick_to_dict(m),
+            }
+            for m in magick_rows
+            if m.school_id is not None
+            or (m.description and str(m.description).strip())
+        ]
+
+    if "performances" in requested_set:
+        performance_rows = list(
+            session.scalars(
+                _scope(
+                    select(Performance).options(
+                        selectinload(Performance.dc_effects)
+                    ),
+                    Performance,
+                ).order_by(Performance.name.asc())
+            ).all()
+        )
+        payload["performances"] = [
+            {
+                "id": p.id,
+                "source_id": str(p.source_id),
+                **performance_to_dict(p),
+            }
+            for p in performance_rows
+        ]
+
+    if "equipage" in requested_set:
+        equipage_rows = list(
+            session.scalars(
+                _scope(
+                    select(Equipage).options(
+                        selectinload(Equipage.magick_links).joinedload(
+                            MagickEquipage.magick
+                        )
+                    ),
+                    Equipage,
+                ).order_by(Equipage.category.asc(), Equipage.name.asc())
+            ).all()
+        )
+        equipage_payload: list[dict[str, Any]] = []
+        for e in equipage_rows:
+            e_dict = equipage_to_dict(e)
+            equipage_payload.append(
+                {
+                    "id": e.id,
+                    "source_id": str(e.source_id),
+                    "cost_value": parse_cost_value(e.cost),
+                    **e_dict,
+                }
+            )
+        payload["equipage"] = equipage_payload
+
+    if cache_key is not None:
+        with _OPTIONS_CACHE_LOCK:
+            _OPTIONS_CACHE[cache_key] = (time.monotonic(), copy.deepcopy(payload))
+
+    return payload
 
 
 __all__ = [
+    "CHARACTER_BUILDER_CORE_SECTIONS",
+    "CHARACTER_BUILDER_DEFERRED_SECTIONS",
+    "CHARACTER_BUILDER_OPTION_SECTIONS",
     "character_to_dict",
+    "clear_character_builder_options_cache",
     "create_character",
     "delete_character",
     "get_campaign_characters",
     "get_character_builder_options",
     "get_character_by_id",
     "get_user_characters",
+    "resolve_character_builder_sections",
     "update_character",
     "user_can_edit_character",
     "user_can_view_character",

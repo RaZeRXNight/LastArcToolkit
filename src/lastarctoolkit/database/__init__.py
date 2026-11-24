@@ -117,6 +117,11 @@ def configure_database(url: str = DEFAULT_DATABASE_URL, **engine_kwargs: Any) ->
         SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
         _initialized_engines.discard(previous_engine)
     previous_engine.dispose()
+    from lastarctoolkit.database.query.character import (
+        clear_character_builder_options_cache,
+    )
+
+    clear_character_builder_options_cache()
     return engine
 
 
@@ -232,6 +237,11 @@ def populate_database(
             create_monsters(active_session, book, monsters)
 
         active_session.flush()
+        from lastarctoolkit.database.query.character import (
+            clear_character_builder_options_cache,
+        )
+
+        clear_character_builder_options_cache()
         return book
 
     if session is not None:

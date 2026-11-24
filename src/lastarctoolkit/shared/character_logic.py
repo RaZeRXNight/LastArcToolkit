@@ -61,6 +61,26 @@ MAX_BUILDER_LEVEL: int = 20
 
 INIT_DIE_STEPS: tuple[int, ...] = (3, 4, 6, 8, 10, 12)
 
+SIZE_RANKS: dict[str, int] = {
+    "fine": 0,
+    "diminutive": 1,
+    "tiny": 2,
+    "small": 3,
+    "medium": 4,
+    "large": 5,
+    "huge": 6,
+    "gargantuan": 7,
+    "colossal": 8,
+}
+
+MELEE_WEAPON_CATEGORIES: frozenset[str] = frozenset(
+    {"axes", "bludgeons", "knives", "polearms", "swords"}
+)
+RANGED_WEAPON_CATEGORIES: frozenset[str] = frozenset({"bows", "crossbows"})
+WEAPON_CATEGORIES: frozenset[str] = (
+    MELEE_WEAPON_CATEGORIES | RANGED_WEAPON_CATEGORIES | frozenset({"staves"})
+)
+
 LORE_SUBSKILLS: tuple[str, ...] = (
     "Lore (Arcane)",
     "Lore (Mystic)",
@@ -920,6 +940,176 @@ def parse_cost_value(raw_cost: str | float | int | None) -> int:
     return max(0, int(match.group(0))) if match else 0
 
 
+def get_size_rank(size: str | None) -> int | None:
+    """Return numeric rank for a Last Arc size category, or None if unrecognized."""
+
+    if not size:
+        return None
+    return SIZE_RANKS.get(str(size).strip().casefold())
+
+
+def classify_weapon_for_wielder(
+    weapon: Mapping[str, Any],
+    wielder_size: str | None = "Medium",
+) -> dict[str, Any]:
+    """Classify a weapon relative to the wielder's size according to Last Arc Light weapon rules.
+
+    Light: A weapon that is one or more size categories smaller than the wielder is considered
+    to be light. Light weapons can be thrown and may be used with either the 1-Handed or
+    Light Weapon skill. Weapons that are two or more size categories smaller than the wielder
+    must be used with the Light Weapon skill. 1/10 Bulk.
+    """
+
+    cat = str(weapon.get("category") or "").strip().casefold()
+    is_melee = cat in MELEE_WEAPON_CATEGORIES
+    is_ranged = cat in RANGED_WEAPON_CATEGORIES
+    is_staff = cat == "staves"
+
+    wielder_rank = get_size_rank(wielder_size)
+    if wielder_rank is None:
+        wielder_rank = SIZE_RANKS["medium"]
+
+    raw_weapon_size = weapon.get("size")
+    weapon_rank = get_size_rank(str(raw_weapon_size)) if raw_weapon_size else None
+    if weapon_rank is None and cat == "knives":
+        weapon_rank = SIZE_RANKS["tiny"]
+
+    size_diff = (wielder_rank - weapon_rank) if weapon_rank is not None else 0
+    is_light = is_melee and weapon_rank is not None and size_diff >= 1
+    must_use_light_skill = is_light and size_diff >= 2
+    can_be_thrown = is_light
+
+    if is_ranged:
+        allowed_skills = ["Ranged"]
+    elif is_staff:
+        allowed_skills = ["Spellcraft"]
+    elif is_light:
+        allowed_skills = (
+            ["Light Weapon"]
+            if must_use_light_skill
+            else ["Light Weapon", "1-Handed"]
+        )
+    elif cat == "polearms" or (is_melee and weapon_rank is not None and size_diff <= -1):
+        allowed_skills = ["2-Handed"]
+    else:
+        allowed_skills = ["1-Handed"]
+
+    return {
+        "is_light": is_light,
+        "must_use_light_skill": must_use_light_skill,
+        "can_be_thrown": can_be_thrown,
+        "size_diff": size_diff,
+        "allowed_skills": allowed_skills,
+        "light_bulk": 0.1 if is_light else None,
+    }
+
+
+def get_weapon_attack_summary(
+    weapon: Mapping[str, Any],
+    sheet: Mapping[str, Any],
+    *,
+    preferred_skill: str | None = None,
+) -> dict[str, Any]:
+    """Compute attack skill, attack modifier, damage modifier, and Light/Finesse traits."""
+
+    stats = sheet.get("stats") if isinstance(sheet.get("stats"), Mapping) else {}
+    wielder_size = str(stats.get("size") or "Medium")
+    classification = classify_weapon_for_wielder(weapon, wielder_size)
+
+    attr_mods = (
+        sheet.get("attribute_modifiers")
+        if isinstance(sheet.get("attribute_modifiers"), Mapping)
+        else {}
+    )
+    str_mod = int(attr_mods.get("str", 0))
+    agi_mod = int(attr_mods.get("agi", 0))
+    mnd_mod = int(attr_mods.get("mnd", 0))
+
+    technicks = sheet.get("technicks") if isinstance(sheet.get("technicks"), Mapping) else {}
+    all_technicks = technicks.get("all") or []
+    has_weapon_finesse = any(
+        str(t).rstrip("*").strip().casefold() == "weapon finesse"
+        for t in all_technicks
+    )
+
+    talents = sheet.get("talents") if isinstance(sheet.get("talents"), Mapping) else {}
+    selected_talents = talents.get("selected") or []
+    has_dead_shot = any(
+        str(t).strip().casefold() == "dead shot" for t in selected_talents
+    )
+
+    skills_section = sheet.get("skills") if isinstance(sheet.get("skills"), Mapping) else {}
+    skills_list = skills_section.get("list") or []
+    skill_by_name = {
+        str(s.get("name")): s
+        for s in skills_list
+        if isinstance(s, Mapping) and s.get("name")
+    }
+
+    allowed_skills: list[str] = list(classification["allowed_skills"])
+    skill_options = [
+        {
+            "skill_name": s_name,
+            "attack_mod": int(skill_by_name.get(s_name, {}).get("modifier", 0)),
+            "trained": bool(skill_by_name.get(s_name, {}).get("trained", False)),
+        }
+        for s_name in allowed_skills
+    ]
+
+    if preferred_skill and preferred_skill in allowed_skills:
+        chosen_skill = preferred_skill
+    elif len(skill_options) > 1:
+        def _rank_option(opt: dict[str, Any]) -> tuple[int, int, int]:
+            is_light_opt = 1 if opt["skill_name"] == "Light Weapon" else 0
+            return (
+                opt["attack_mod"],
+                1 if opt["trained"] else 0,
+                is_light_opt if has_weapon_finesse else (1 - is_light_opt),
+            )
+
+        chosen_skill = max(skill_options, key=_rank_option)["skill_name"]
+    else:
+        chosen_skill = allowed_skills[0]
+
+    cat = str(weapon.get("category") or "").strip().casefold()
+    finesse_applied = False
+    if classification["is_light"]:
+        if has_weapon_finesse and agi_mod > str_mod:
+            damage_mod = agi_mod
+            finesse_applied = True
+        elif has_weapon_finesse:
+            damage_mod = max(agi_mod, str_mod)
+            finesse_applied = True
+        else:
+            damage_mod = str_mod
+    elif cat in RANGED_WEAPON_CATEGORIES:
+        if has_dead_shot:
+            damage_mod = max(1, agi_mod, str_mod)
+        elif cat == "crossbows":
+            damage_mod = 0
+        else:
+            damage_mod = str_mod
+    elif cat == "staves":
+        damage_mod = mnd_mod
+    elif chosen_skill == "2-Handed":
+        damage_mod = str_mod * 2
+    else:
+        damage_mod = str_mod
+
+    chosen_entry = skill_by_name.get(chosen_skill, {})
+    return {
+        "skill_name": chosen_skill,
+        "attack_mod": int(chosen_entry.get("modifier", 0)),
+        "damage_mod": damage_mod,
+        "is_light": classification["is_light"],
+        "must_use_light_skill": classification["must_use_light_skill"],
+        "can_be_thrown": classification["can_be_thrown"],
+        "finesse_applied": finesse_applied,
+        "allowed_skills": allowed_skills,
+        "skill_options": skill_options,
+    }
+
+
 def build_canonical_skills_catalog(
     db_skills: Sequence[Mapping[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
@@ -1007,7 +1197,7 @@ def calculate_character_sheet(
 
     # 1. Attribute generation & base scores
     generation_method = str(_pick("attribute_method", "standard_array")).strip().casefold()
-    if generation_method not in {"standard_array", "point_buy", "rolling"}:
+    if generation_method not in {"standard_array", "point_buy", "rolling", "manual"}:
         generation_method = "standard_array"
 
     raw_base_attrs = _pick("base_attributes") or _pick("attributes") or {}
@@ -1153,7 +1343,13 @@ def calculate_character_sheet(
             if isinstance(item, Mapping) and str(item.get("name") or "").strip():
                 qty = max(1, int(item.get("quantity", 1) or 1))
                 cost_each = parse_cost_value(item.get("cost"))
-                bulk_each = parse_bulk_value(item.get("bulk"))
+                raw_bulk = item.get("bulk")
+                bulk_each = parse_bulk_value(
+                    raw_bulk if raw_bulk is not None else item.get("bulk_value")
+                )
+                weapon_class = classify_weapon_for_wielder(item, race_rules["size"])
+                if bulk_each == 0.0 and weapon_class["is_light"]:
+                    bulk_each = 0.1
                 inventory_items.append(
                     {
                         **dict(item),
@@ -1788,20 +1984,27 @@ __all__ = [
     "INIT_DIE_STEPS",
     "LORE_SUBSKILLS",
     "MAX_BUILDER_LEVEL",
+    "MELEE_WEAPON_CATEGORIES",
     "MIN_CHARACTER_LEVEL",
     "PERFORM_SUBSKILLS",
     "POINT_BUY_BUDGET",
     "POINT_BUY_COSTS",
     "POINT_BUY_MAX_SCORE",
     "POINT_BUY_MIN_SCORE",
+    "RANGED_WEAPON_CATEGORIES",
+    "SIZE_RANKS",
     "STANDARD_ARRAY",
+    "WEAPON_CATEGORIES",
     "build_canonical_skills_catalog",
     "calculate_attribute_modifier",
     "calculate_character_sheet",
     "calculate_hero_points",
     "calculate_point_buy_cost",
+    "classify_weapon_for_wielder",
     "evaluate_prerequisites",
     "expand_class_skill_names",
+    "get_size_rank",
+    "get_weapon_attack_summary",
     "normalize_attribute_key",
     "parse_bulk_value",
     "parse_class_rules",

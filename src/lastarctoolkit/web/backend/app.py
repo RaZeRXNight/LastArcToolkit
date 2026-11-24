@@ -9,6 +9,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -60,6 +61,7 @@ def create_app(
         lifespan=lifespan,
     )
 
+    fastapi_app.add_middleware(GZipMiddleware, minimum_size=1000)
     fastapi_app.add_middleware(
         CORSMiddleware,
         allow_origins=[

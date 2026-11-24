@@ -19,6 +19,7 @@
 		STANDARD_ARRAY,
 		calculateAttributeModifier,
 		calculateCharacterSheet,
+		classifyWeaponForWielder,
 		createDefaultBuildData,
 		evaluatePrerequisites,
 		extractBuildDataFromRecord,
@@ -33,7 +34,7 @@
 	import {
 		createCharacterFullApi,
 		fetchCharacterById,
-		fetchCharacterOptions,
+		fetchCharacterOptionsSection,
 		updateCharacterFullApi,
 		type AttributeKey,
 		type CharacterBuildData,
@@ -117,6 +118,7 @@
 	let build = $state<CharacterBuildData>(createDefaultBuildData());
 
 	let loading = $state(true);
+	let deferredLoading = $state(false);
 	let saving = $state(false);
 	let errorMessage = $state<string | null>(null);
 	let statusMessage = $state<string | null>(null);
@@ -281,7 +283,34 @@
 			};
 		} else if (method === 'rolling') {
 			handleRoll2d6Pairs();
+		} else if (method === 'manual') {
+			build.base_attributes = { ...build.base_attributes };
 		}
+	}
+
+	function setManualAttributeScore(attr: AttributeKey, rawValue: number) {
+		if (Number.isNaN(rawValue)) return;
+		const clamped = Math.min(30, Math.max(1, Math.trunc(rawValue)));
+		build.base_attributes = {
+			...build.base_attributes,
+			[attr]: clamped
+		};
+	}
+
+	function adjustManualAttributeScore(attr: AttributeKey, delta: number) {
+		const current = build.base_attributes[attr] ?? 10;
+		setManualAttributeScore(attr, current + delta);
+	}
+
+	function resetManualAttributes() {
+		build.base_attributes = {
+			str: 10,
+			vit: 10,
+			agi: 10,
+			int: 10,
+			mnd: 10,
+			chr: 10
+		};
 	}
 
 	function handleRoll2d6Pairs(explicitRolls?: number[]) {
@@ -491,26 +520,64 @@
 		}
 	}
 
-	async function reloadOptionsForCampaign(campId: string) {
+	let optionsLoadVersion = 0;
+
+	async function loadDeferredOptions(campId: string | null, version: number) {
+		deferredLoading = true;
 		try {
-			const loadedOpts = await fetchCharacterOptions(campId ? { campaign_id: campId } : undefined);
-			options = loadedOpts;
-			if (
-				build.race_id != null &&
-				!loadedOpts.races.some((r) => r.id === build.race_id) &&
-				loadedOpts.races.length > 0
-			) {
-				build.race_id = loadedOpts.races[0].id;
-				build.race_name = loadedOpts.races[0].name;
+			const deferred = await fetchCharacterOptionsSection({
+				campaign_id: campId || undefined,
+				sections: 'deferred'
+			});
+			if (version !== optionsLoadVersion) return;
+			options = {
+				...options,
+				technicks: deferred.technicks ?? [],
+				magick: deferred.magick ?? [],
+				performances: deferred.performances ?? [],
+				equipage: deferred.equipage ?? []
+			};
+		} catch (err) {
+			if (version !== optionsLoadVersion) return;
+			errorMessage =
+				err instanceof Error ? err.message : 'Failed to load extended builder catalogs.';
+		} finally {
+			if (version === optionsLoadVersion) {
+				deferredLoading = false;
+			}
+		}
+	}
+
+	async function reloadOptionsForCampaign(campId: string) {
+		const version = ++optionsLoadVersion;
+		try {
+			const core = await fetchCharacterOptionsSection({
+				campaign_id: campId || undefined,
+				sections: 'core'
+			});
+			if (version !== optionsLoadVersion) return;
+			const races = core.races ?? [];
+			const classes = core.classes ?? [];
+			const skills = core.skills ?? [];
+			options = {
+				...options,
+				races,
+				classes,
+				skills
+			};
+			if (build.race_id != null && !races.some((r) => r.id === build.race_id) && races.length > 0) {
+				build.race_id = races[0].id;
+				build.race_name = races[0].name;
 			}
 			if (
 				build.class_id != null &&
-				!loadedOpts.classes.some((c) => c.id === build.class_id) &&
-				loadedOpts.classes.length > 0
+				!classes.some((c) => c.id === build.class_id) &&
+				classes.length > 0
 			) {
-				build.class_id = loadedOpts.classes[0].id;
-				build.class_name = loadedOpts.classes[0].name;
+				build.class_id = classes[0].id;
+				build.class_name = classes[0].name;
 			}
+			void loadDeferredOptions(campId || null, version);
 		} catch (err) {
 			errorMessage =
 				err instanceof Error ? err.message : 'Failed to load campaign builder options.';
@@ -522,26 +589,50 @@
 		campId: string | null,
 		preserveInProgress = false
 	) {
+		const version = ++optionsLoadVersion;
 		loading = true;
 		errorMessage = null;
 		try {
-			const [loadedOpts, loadedCampaigns] = await Promise.all([
-				fetchCharacterOptions(campId ? { campaign_id: campId } : undefined),
-				authState.isAuthenticated ? fetchCampaigns(true) : Promise.resolve([])
+			const corePromise = fetchCharacterOptionsSection({
+				campaign_id: campId || undefined,
+				sections: 'core'
+			});
+			const campaignsPromise = authState.isAuthenticated
+				? fetchCampaigns(true)
+				: Promise.resolve([]);
+			const existingPromise =
+				charId && authState.isAuthenticated ? fetchCharacterById(charId) : Promise.resolve(null);
+
+			// Start prefetching heavy catalogs (technicks, magick, performances, equipage) in parallel
+			const deferredPromise = loadDeferredOptions(campId, version);
+
+			const [core, loadedCampaigns, existing] = await Promise.all([
+				corePromise,
+				campaignsPromise,
+				existingPromise
 			]);
-			options = loadedOpts;
+			if (version !== optionsLoadVersion) return;
+
+			const races = core.races ?? [];
+			const classes = core.classes ?? [];
+			const skills = core.skills ?? [];
+			options = {
+				...options,
+				races,
+				classes,
+				skills
+			};
 			campaigns = loadedCampaigns;
 
-			if (charId && authState.isAuthenticated) {
-				const existing = await fetchCharacterById(charId);
+			if (existing) {
 				if (existing.can_edit === false && existing.user_id !== authState.user?.id) {
 					void goto(resolve(`/characters/sheet?id=${encodeURIComponent(existing.id)}`));
 					return;
 				}
 				editingCharacterId = existing.id;
 				build = extractBuildDataFromRecord(existing, {
-					races: loadedOpts.races,
-					classes: loadedOpts.classes
+					races,
+					classes
 				});
 				if (!campId && existing.campaigns && existing.campaigns.length > 0) {
 					selectedCampaignId = existing.campaigns[0].campaign_id;
@@ -549,15 +640,20 @@
 			} else if (!preserveInProgress) {
 				editingCharacterId = null;
 				build = createDefaultBuildData({
-					races: loadedOpts.races,
-					classes: loadedOpts.classes
+					races,
+					classes
 				});
 			}
+
+			// Do not block initial UI render on deferred catalogs
+			void deferredPromise;
 		} catch (err) {
 			errorMessage =
 				err instanceof Error ? err.message : 'Failed to load character builder options.';
 		} finally {
-			loading = false;
+			if (version === optionsLoadVersion) {
+				loading = false;
+			}
 		}
 	}
 
@@ -602,8 +698,19 @@
 
 	let initializedForUrl = $state(false);
 	let lastLoadedUserId: string | null = null;
+	let prefetchedPublicOptions = false;
 
 	$effect(() => {
+		// Warm public core & deferred options immediately without waiting for auth bootstrap
+		if (!prefetchedPublicOptions && typeof window !== 'undefined') {
+			prefetchedPublicOptions = true;
+			const params = new URLSearchParams(window.location.search);
+			if (!params.get('campaign_id')) {
+				void fetchCharacterOptionsSection({ sections: 'core' }).catch(() => {});
+				void fetchCharacterOptionsSection({ sections: 'deferred' }).catch(() => {});
+			}
+		}
+
 		if (!authState.initialized) return;
 		const currentUserId = authState.user?.id ?? null;
 		if (initializedForUrl && currentUserId === lastLoadedUserId) return;
@@ -742,7 +849,7 @@
 							<Card.Description>
 								There are 6 attributes that define your character’s core statistics: Strength (Str),
 								Vitality (Vit), Agility (Agi), Intelligence (Int), Mind (Mnd), and Charisma (Chr).
-								The average score is 10–11 (modifier 0). Choose one of the three generation methods
+								The average score is 10–11 (modifier 0). Choose one of the four generation methods
 								below.
 							</Card.Description>
 						</Card.Header>
@@ -831,7 +938,7 @@
 							<Separator />
 
 							<!-- Generation Method Selector -->
-							<div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+							<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
 								<button
 									type="button"
 									onclick={() => selectMethod('standard_array')}
@@ -842,7 +949,7 @@
 											: 'border-border bg-card hover:bg-muted/40'
 									)}
 								>
-									<div class="flex items-center justify-between">
+									<div class="flex items-center justify-between gap-2">
 										<span class="font-bold text-foreground">Standard Array</span>
 										<Badge variant="secondary" class="font-mono">Fast &amp; Balanced</Badge>
 									</div>
@@ -863,7 +970,7 @@
 											: 'border-border bg-card hover:bg-muted/40'
 									)}
 								>
-									<div class="flex items-center justify-between">
+									<div class="flex items-center justify-between gap-2">
 										<span class="font-bold text-foreground">Point Buy</span>
 										<Badge variant="secondary" class="font-mono">35 Points</Badge>
 									</div>
@@ -884,7 +991,7 @@
 											: 'border-border bg-card hover:bg-muted/40'
 									)}
 								>
-									<div class="flex items-center justify-between">
+									<div class="flex items-center justify-between gap-2">
 										<span class="font-bold text-foreground">Rolling (2d6 Pairs)</span>
 										<Badge variant="secondary" class="font-mono">2d6 × 3</Badge>
 									</div>
@@ -892,6 +999,26 @@
 										Roll <strong class="font-mono text-foreground">2d6</strong> three times. Each
 										base number <code class="font-mono">b</code> produces
 										<code class="font-mono">b + 6</code> and <code class="font-mono">19 - b</code>.
+									</p>
+								</button>
+
+								<button
+									type="button"
+									onclick={() => selectMethod('manual')}
+									class={cn(
+										'flex flex-col gap-1.5 rounded-2xl border p-4 text-left transition-colors',
+										build.attribute_method === 'manual'
+											? 'border-primary bg-primary/10'
+											: 'border-border bg-card hover:bg-muted/40'
+									)}
+								>
+									<div class="flex items-center justify-between gap-2">
+										<span class="font-bold text-foreground">Manual Entry</span>
+										<Badge variant="secondary" class="font-mono">Custom</Badge>
+									</div>
+									<p class="text-xs text-muted-foreground">
+										Directly enter any base attribute scores (1–30) for homebrew rules, table rolls,
+										or importing an existing character.
 									</p>
 								</button>
 							</div>
@@ -1010,6 +1137,81 @@
 														<span class="text-base font-bold text-foreground">{pair.second}</span>
 													</div>
 												</div>
+											</div>
+										{/each}
+									</div>
+								</div>
+							{:else if build.attribute_method === 'manual'}
+								<div class="flex flex-col gap-4 rounded-2xl border border-border bg-muted/25 p-4">
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<div class="flex flex-col">
+											<span class="text-sm font-bold">Manual Base Attribute Allocation</span>
+											<span class="text-xs text-muted-foreground">
+												Set each base attribute directly (1–30). Racial adjustments and level-up
+												increases are applied on top and capped by your race.
+											</span>
+										</div>
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											onclick={resetManualAttributes}
+										>
+											<span>Reset All to 10</span>
+										</Button>
+									</div>
+
+									<div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+										{#each ATTRIBUTES as attrKey (attrKey)}
+											{@const baseVal = build.base_attributes[attrKey]}
+											<div
+												class="flex flex-col items-center gap-2 rounded-xl border border-border bg-background p-3"
+											>
+												<span class="font-mono text-xs font-bold text-primary">
+													{ATTRIBUTE_ABBR[attrKey]}
+												</span>
+												<div class="flex items-center gap-1">
+													<Button
+														type="button"
+														variant="outline"
+														size="icon-xs"
+														disabled={baseVal <= 1}
+														onclick={() => adjustManualAttributeScore(attrKey, -1)}
+														aria-label={`Decrease base ${ATTRIBUTE_NAMES[attrKey]}`}
+													>
+														<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
+													</Button>
+													<Input
+														type="number"
+														min="1"
+														max="30"
+														value={baseVal}
+														oninput={(e) => {
+															const v = Number.parseInt(
+																(e.currentTarget as HTMLInputElement).value,
+																10
+															);
+															if (!Number.isNaN(v)) {
+																setManualAttributeScore(attrKey, v);
+															}
+														}}
+														class="h-7 w-14 px-1 text-center font-mono text-xs font-bold"
+														aria-label={`Base ${ATTRIBUTE_NAMES[attrKey]} score`}
+													/>
+													<Button
+														type="button"
+														variant="outline"
+														size="icon-xs"
+														disabled={baseVal >= 30}
+														onclick={() => adjustManualAttributeScore(attrKey, 1)}
+														aria-label={`Increase base ${ATTRIBUTE_NAMES[attrKey]}`}
+													>
+														<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
+													</Button>
+												</div>
+												<span class="font-mono text-[11px] text-muted-foreground">
+													Mod {formatSignedModifier(calculateAttributeModifier(baseVal))}
+												</span>
 											</div>
 										{/each}
 									</div>
@@ -1337,7 +1539,9 @@
 											? 'Standard Array'
 											: build.attribute_method === 'point_buy'
 												? 'Point Buy (35 pts)'
-												: 'Rolling (2d6 Pairs)'}
+												: build.attribute_method === 'manual'
+													? 'Manual Entry'
+													: 'Rolling (2d6 Pairs)'}
 									</Badge>
 									{#if build.attribute_method === 'point_buy'}
 										{@const pb = sheet.attribute_generation.point_buy}
@@ -1428,6 +1632,47 @@
 													<span class="font-mono text-xs text-muted-foreground">
 														({POINT_BUY_COSTS[detail.base] ?? 0} pts)
 													</span>
+												</div>
+											{:else if build.attribute_method === 'manual'}
+												<div class="flex items-center gap-1.5">
+													<Button
+														type="button"
+														variant="outline"
+														size="icon-xs"
+														disabled={detail.base <= 1}
+														onclick={() => adjustManualAttributeScore(attrKey, -1)}
+														aria-label={`Decrease ${ATTRIBUTE_NAMES[attrKey]}`}
+													>
+														<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
+													</Button>
+													<Input
+														type="number"
+														min="1"
+														max="30"
+														value={detail.base}
+														oninput={(e) => {
+															const v = Number.parseInt(
+																(e.currentTarget as HTMLInputElement).value,
+																10
+															);
+															if (!Number.isNaN(v)) {
+																setManualAttributeScore(attrKey, v);
+															}
+														}}
+														class="h-7 w-16 px-1.5 text-center font-mono text-xs font-bold"
+														aria-label={`Manual base ${ATTRIBUTE_NAMES[attrKey]}`}
+													/>
+													<Button
+														type="button"
+														variant="outline"
+														size="icon-xs"
+														disabled={detail.base >= 30}
+														onclick={() => adjustManualAttributeScore(attrKey, 1)}
+														aria-label={`Increase ${ATTRIBUTE_NAMES[attrKey]}`}
+													>
+														<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
+													</Button>
+													<span class="font-mono text-[11px] text-muted-foreground">Base</span>
 												</div>
 											{:else}
 												<div class="flex items-center gap-2">
@@ -2089,96 +2334,105 @@
 							</div>
 
 							<!-- Technick Cards Grid -->
-							{@const activeTechList =
-								technickTab === 'class_bonus' && sheet.technicks.class_bonus_slots_total > 0
-									? filteredClassBonusTechnicks
-									: filteredCharacterTechnicks}
-							<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-								{#each activeTechList as tech (tech.id)}
-									{@const prereq = evaluatePrerequisites(tech.prerequisites, {
-										level: sheet.level,
-										finalAttributes: sheet.attributes,
-										trainedSkills: sheet.skills.trained_skills,
-										activeTechnicks: sheet.technicks.all,
-										selectedTalents: sheet.talents.selected
-									})}
-									{@const isAlreadyTaken = sheet.technicks.all.some(
-										(t) => t.toLowerCase() === tech.name.toLowerCase()
-									)}
-									{@const canTakeMulti = MULTI_TAKE_TECHNICKS.has(tech.name.toLowerCase())}
-									<div
-										class={cn(
-											'flex flex-col justify-between gap-2.5 rounded-xl border p-3.5',
-											isAlreadyTaken ? 'border-primary bg-primary/10' : 'border-border bg-card'
+							{#if deferredLoading && options.technicks.length === 0}
+								<div
+									class="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground"
+								>
+									<Spinner class="size-5 text-primary" />
+									<span>Loading technicks catalog...</span>
+								</div>
+							{:else}
+								{@const activeTechList =
+									technickTab === 'class_bonus' && sheet.technicks.class_bonus_slots_total > 0
+										? filteredClassBonusTechnicks
+										: filteredCharacterTechnicks}
+								<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+									{#each activeTechList as tech (tech.id)}
+										{@const prereq = evaluatePrerequisites(tech.prerequisites, {
+											level: sheet.level,
+											finalAttributes: sheet.attributes,
+											trainedSkills: sheet.skills.trained_skills,
+											activeTechnicks: sheet.technicks.all,
+											selectedTalents: sheet.talents.selected
+										})}
+										{@const isAlreadyTaken = sheet.technicks.all.some(
+											(t) => t.toLowerCase() === tech.name.toLowerCase()
 										)}
-									>
-										<div class="flex flex-col gap-1.5">
-											<div class="flex flex-wrap items-center justify-between gap-2">
-												<span class="text-sm font-bold text-foreground">{tech.name}</span>
-												{#if isAlreadyTaken}
-													<Badge variant="default">Active</Badge>
+										{@const canTakeMulti = MULTI_TAKE_TECHNICKS.has(tech.name.toLowerCase())}
+										<div
+											class={cn(
+												'flex flex-col justify-between gap-2.5 rounded-xl border p-3.5',
+												isAlreadyTaken ? 'border-primary bg-primary/10' : 'border-border bg-card'
+											)}
+										>
+											<div class="flex flex-col gap-1.5">
+												<div class="flex flex-wrap items-center justify-between gap-2">
+													<span class="text-sm font-bold text-foreground">{tech.name}</span>
+													{#if isAlreadyTaken}
+														<Badge variant="default">Active</Badge>
+													{/if}
+												</div>
+
+												{#if (tech.prerequisites ?? []).length > 0}
+													<div class="flex flex-wrap gap-1">
+														{#each prereq.items as reqItem (reqItem.text)}
+															<Badge
+																variant={reqItem.met ? 'secondary' : 'outline'}
+																class={cn(
+																	'text-[10px]',
+																	!reqItem.met && 'border-destructive/50 text-destructive'
+																)}
+															>
+																{reqItem.met ? '✓' : '✗'}
+																{reqItem.text}
+															</Badge>
+														{/each}
+													</div>
+												{/if}
+
+												<p class="text-xs leading-relaxed text-muted-foreground">
+													{tech.description}
+												</p>
+												{#if tech.special}
+													<p class="text-[11px] text-muted-foreground italic">
+														Special: {tech.special}
+													</p>
 												{/if}
 											</div>
 
-											{#if (tech.prerequisites ?? []).length > 0}
-												<div class="flex flex-wrap gap-1">
-													{#each prereq.items as reqItem (reqItem.text)}
-														<Badge
-															variant={reqItem.met ? 'secondary' : 'outline'}
-															class={cn(
-																'text-[10px]',
-																!reqItem.met && 'border-destructive/50 text-destructive'
-															)}
-														>
-															{reqItem.met ? '✓' : '✗'}
-															{reqItem.text}
-														</Badge>
-													{/each}
-												</div>
-											{/if}
-
-											<p class="text-xs leading-relaxed text-muted-foreground">
-												{tech.description}
-											</p>
-											{#if tech.special}
-												<p class="text-[11px] text-muted-foreground italic">
-													Special: {tech.special}
-												</p>
-											{/if}
+											<div class="flex justify-end pt-1">
+												<Button
+													type="button"
+													variant={isAlreadyTaken && !canTakeMulti ? 'secondary' : 'outline'}
+													size="xs"
+													disabled={!prereq.met || (isAlreadyTaken && !canTakeMulti)}
+													onclick={() =>
+														addTechnick(
+															tech.name,
+															technickTab === 'class_bonus' &&
+																sheet.technicks.class_bonus_slots_total > 0
+																? 'class_bonus'
+																: 'character'
+														)}
+												>
+													<HugeiconsIcon
+														icon={PlusSignIcon}
+														strokeWidth={2}
+														data-icon="inline-start"
+													/>
+													<span>
+														{isAlreadyTaken
+															? canTakeMulti
+																? 'Take Again'
+																: 'Selected'
+															: 'Select Technick'}
+													</span>
+												</Button>
+											</div>
 										</div>
-
-										<div class="flex justify-end pt-1">
-											<Button
-												type="button"
-												variant={isAlreadyTaken && !canTakeMulti ? 'secondary' : 'outline'}
-												size="xs"
-												disabled={!prereq.met || (isAlreadyTaken && !canTakeMulti)}
-												onclick={() =>
-													addTechnick(
-														tech.name,
-														technickTab === 'class_bonus' &&
-															sheet.technicks.class_bonus_slots_total > 0
-															? 'class_bonus'
-															: 'character'
-													)}
-											>
-												<HugeiconsIcon
-													icon={PlusSignIcon}
-													strokeWidth={2}
-													data-icon="inline-start"
-												/>
-												<span>
-													{isAlreadyTaken
-														? canTakeMulti
-															? 'Take Again'
-															: 'Selected'
-														: 'Select Technick'}
-												</span>
-											</Button>
-										</div>
-									</div>
-								{/each}
-							</div>
+									{/each}
+								</div>
+							{/if}
 						</Card.Content>
 					</Card.Root>
 
@@ -2477,62 +2731,83 @@
 										</div>
 									</div>
 
-									<div
-										class="grid max-h-[34rem] grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2"
-									>
-										{#each filteredEquipage.slice(0, 80) as item (`${item.category}:${item.name}`)}
-											<div
-												class="flex flex-col justify-between gap-2 rounded-xl border border-border bg-card p-3"
-											>
-												<div class="flex flex-col gap-1">
-													<div class="flex items-start justify-between gap-2">
-														<span class="text-sm font-bold text-foreground">{item.name}</span>
-														<Badge variant="secondary" class="font-mono text-xs">
-															{item.cost_value} gp
-														</Badge>
-													</div>
-													<div class="flex flex-wrap gap-1 text-[10px]">
-														<Badge variant="outline">{item.category}</Badge>
-														{#if item.availability}
-															<Badge variant="outline">{item.availability}</Badge>
-														{/if}
-														{#if item.damage}
-															<Badge variant="secondary" class="font-mono">
-																{item.damage}
-																{item.damage_type ?? ''}
+									{#if deferredLoading && options.equipage.length === 0}
+										<div
+											class="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground"
+										>
+											<Spinner class="size-5 text-primary" />
+											<span>Loading equipage catalog...</span>
+										</div>
+									{:else}
+										<div
+											class="grid max-h-[34rem] grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2"
+										>
+											{#each filteredEquipage.slice(0, 80) as item (`${item.category}:${item.name}`)}
+												{@const wpnClass = classifyWeaponForWielder(item, sheet.stats.size)}
+												<div
+													class="flex flex-col justify-between gap-2 rounded-xl border border-border bg-card p-3"
+												>
+													<div class="flex flex-col gap-1">
+														<div class="flex items-start justify-between gap-2">
+															<span class="text-sm font-bold text-foreground">{item.name}</span>
+															<Badge variant="secondary" class="font-mono text-xs">
+																{item.cost_value} gp
 															</Badge>
-														{/if}
-														{#if item.reflex_bonus}
-															<Badge variant="secondary" class="font-mono">
-																+{item.reflex_bonus} Ref / DR {item.damage_reduction ?? 0}
-															</Badge>
+														</div>
+														<div class="flex flex-wrap gap-1 text-[10px]">
+															<Badge variant="outline">{item.category}</Badge>
+															{#if item.size}
+																<Badge variant="outline">{item.size}</Badge>
+															{/if}
+															{#if wpnClass.is_light}
+																<Badge
+																	variant="secondary"
+																	title="Light weapon (1/10 Bulk, throwable, compatible with Weapon Finesse)"
+																>
+																	Light · 1/10 Bulk
+																</Badge>
+															{/if}
+															{#if item.availability}
+																<Badge variant="outline">{item.availability}</Badge>
+															{/if}
+															{#if item.damage}
+																<Badge variant="secondary" class="font-mono">
+																	{item.damage}
+																	{item.damage_type ?? ''}
+																</Badge>
+															{/if}
+															{#if item.reflex_bonus}
+																<Badge variant="secondary" class="font-mono">
+																	+{item.reflex_bonus} Ref / DR {item.damage_reduction ?? 0}
+																</Badge>
+															{/if}
+														</div>
+														{#if item.description}
+															<p class="line-clamp-2 text-xs text-muted-foreground">
+																{item.description}
+															</p>
 														{/if}
 													</div>
-													{#if item.description}
-														<p class="line-clamp-2 text-xs text-muted-foreground">
-															{item.description}
-														</p>
-													{/if}
-												</div>
 
-												<div class="flex justify-end pt-1">
-													<Button
-														type="button"
-														variant="outline"
-														size="xs"
-														onclick={() => addEquipmentItem(item)}
-													>
-														<HugeiconsIcon
-															icon={PlusSignIcon}
-															strokeWidth={2}
-															data-icon="inline-start"
-														/>
-														<span>Buy ({item.cost_value} gp)</span>
-													</Button>
+													<div class="flex justify-end pt-1">
+														<Button
+															type="button"
+															variant="outline"
+															size="xs"
+															onclick={() => addEquipmentItem(item)}
+														>
+															<HugeiconsIcon
+																icon={PlusSignIcon}
+																strokeWidth={2}
+																data-icon="inline-start"
+															/>
+															<span>Buy ({item.cost_value} gp)</span>
+														</Button>
+													</div>
 												</div>
-											</div>
-										{/each}
-									</div>
+											{/each}
+										</div>
+									{/if}
 								</Tabs.Content>
 
 								<Tabs.Content value="spells" class="flex flex-col gap-3 pt-3">

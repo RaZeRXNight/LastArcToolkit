@@ -7,11 +7,12 @@
 		calculateCharacterSheet,
 		extractBuildDataFromRecord,
 		formatSignedModifier,
+		getWeaponAttackSummary,
 		serializeBuildDataToPayload
 	} from '#lib/characters/calculator.js';
 	import {
 		fetchCharacterById,
-		fetchCharacterOptions,
+		fetchCharacterOptionsSection,
 		updateCharacterFullApi,
 		type CharacterBuildData,
 		type CharacterBuilderOptions,
@@ -66,6 +67,7 @@
 
 	let skillsTrainedOnlyFilter = $state(false);
 	let sheetTab = $state<'equipment' | 'talents' | 'technicks' | 'magick' | 'bio'>('equipment');
+	let weaponSkillOverrides = $state<Record<string, string>>({});
 
 	let selectedRace = $derived(
 		build
@@ -161,44 +163,28 @@
 		});
 	});
 
-	function getWeaponAttackSummary(weapon: {
+	function resolveWeaponAttack(weapon: {
+		name: string;
 		category: string;
+		size?: string | null;
 		damage?: string;
 		damage_type?: string;
 	}) {
-		if (!sheet) return { skillName: '1-Handed', attackMod: 0, damageMod: 0 };
-		const cat = weapon.category.toLowerCase();
-		const hasWeaponFinesse = sheet.technicks.all.some((t) => t.toLowerCase() === 'weapon finesse');
-		const hasDeadShot = sheet.talents.selected.some((t) => t.toLowerCase() === 'dead shot');
-		let skillName = '1-Handed';
-		let damageMod = sheet.attribute_modifiers.str;
-
-		if (cat === 'knives') {
-			skillName = 'Light Weapon';
-			damageMod = hasWeaponFinesse
-				? Math.max(sheet.attribute_modifiers.agi, sheet.attribute_modifiers.str)
-				: sheet.attribute_modifiers.str;
-		} else if (cat === 'bows' || cat === 'crossbows') {
-			skillName = 'Ranged';
-			if (hasDeadShot) {
-				damageMod = Math.max(1, sheet.attribute_modifiers.agi, sheet.attribute_modifiers.str);
-			} else if (cat === 'crossbows') {
-				damageMod = 0;
-			}
-		} else if (cat === 'staves') {
-			skillName = 'Spellcraft';
-			damageMod = sheet.attribute_modifiers.mnd;
-		} else if (cat === 'polearms') {
-			skillName = '2-Handed';
-			damageMod = sheet.attribute_modifiers.str * 2;
+		if (!sheet) {
+			return {
+				skill_name: '1-Handed',
+				attack_mod: 0,
+				damage_mod: 0,
+				is_light: false,
+				must_use_light_skill: false,
+				can_be_thrown: false,
+				finesse_applied: false,
+				allowed_skills: ['1-Handed'],
+				skill_options: [{ skill_name: '1-Handed', attack_mod: 0, trained: false }]
+			};
 		}
-
-		const skillEntry = sheet.skills.list.find((s) => s.name === skillName);
-		return {
-			skillName,
-			attackMod: skillEntry?.modifier ?? 0,
-			damageMod
-		};
+		const key = `${weapon.category}:${weapon.name}`;
+		return getWeaponAttackSummary(weapon, sheet, weaponSkillOverrides[key]);
 	}
 
 	async function persistSheetState() {
@@ -306,17 +292,38 @@
 		loading = true;
 		errorMessage = null;
 		try {
-			const [loadedChar, loadedOpts] = await Promise.all([
+			const deferredPromise = fetchCharacterOptionsSection({ sections: 'deferred' })
+				.then((deferred) => {
+					options = {
+						...options,
+						technicks: deferred.technicks ?? [],
+						magick: deferred.magick ?? [],
+						performances: deferred.performances ?? [],
+						equipage: deferred.equipage ?? []
+					};
+				})
+				.catch(() => {});
+
+			const [loadedChar, coreOpts] = await Promise.all([
 				fetchCharacterById(charId),
-				fetchCharacterOptions()
+				fetchCharacterOptionsSection({ sections: 'core' })
 			]);
+			const races = coreOpts.races ?? [];
+			const classes = coreOpts.classes ?? [];
+			const skills = coreOpts.skills ?? [];
 			character = loadedChar;
-			options = loadedOpts;
+			options = {
+				...options,
+				races,
+				classes,
+				skills
+			};
 			canEdit = Boolean(loadedChar.can_edit ?? loadedChar.user_id === authState.user?.id);
 			build = extractBuildDataFromRecord(loadedChar, {
-				races: loadedOpts.races,
-				classes: loadedOpts.classes
+				races,
+				classes
 			});
+			void deferredPromise;
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Unable to load character sheet.';
 		} finally {
@@ -887,16 +894,17 @@
 										Equipped Weapons &amp; Attack Rolls
 									</span>
 									<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-										{#each sheet.equipment.equipped_weapons as wpn (`wpn-${wpn.name}`)}
-											{@const atk = getWeaponAttackSummary(wpn)}
+										{#each sheet.equipment.equipped_weapons as wpn (`wpn-${wpn.category}-${wpn.name}`)}
+											{@const wpnKey = `${wpn.category}:${wpn.name}`}
+											{@const atk = resolveWeaponAttack(wpn)}
 											<div
-												class="flex flex-col gap-1 rounded-xl border border-primary/40 bg-primary/5 p-3"
+												class="flex flex-col gap-1.5 rounded-xl border border-primary/40 bg-primary/5 p-3"
 											>
-												<div class="flex items-center justify-between">
+												<div class="flex items-center justify-between gap-2">
 													<span class="text-sm font-bold text-foreground">{wpn.name}</span>
 													<Badge variant="default" class="font-mono text-xs">
-														{atk.skillName}
-														{formatSignedModifier(atk.attackMod)}
+														{atk.skill_name}
+														{formatSignedModifier(atk.attack_mod)}
 													</Badge>
 												</div>
 												<div
@@ -905,8 +913,8 @@
 													<span>
 														Damage: <strong class="text-foreground"
 															>{wpn.damage ?? '1d6'}
-															{atk.damageMod !== 0
-																? formatSignedModifier(atk.damageMod)
+															{atk.damage_mod !== 0
+																? formatSignedModifier(atk.damage_mod)
 																: ''}</strong
 														>
 													</span>
@@ -914,6 +922,51 @@
 														<span>· {wpn.damage_type}</span>
 													{/if}
 												</div>
+												{#if atk.is_light || atk.finesse_applied || atk.skill_options.length > 1}
+													<div class="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
+														<div class="flex flex-wrap items-center gap-1">
+															{#if atk.is_light}
+																<Badge variant="secondary" class="h-4 px-1.5 text-[10px]">
+																	Light · 1/10 Bulk
+																</Badge>
+															{/if}
+															{#if atk.can_be_thrown}
+																<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+																	Thrown
+																</Badge>
+															{/if}
+															{#if atk.finesse_applied}
+																<Badge variant="default" class="h-4 px-1.5 text-[10px]">
+																	Weapon Finesse
+																</Badge>
+															{/if}
+														</div>
+														{#if atk.skill_options.length > 1}
+															<div class="flex items-center gap-1">
+																{#each atk.skill_options as opt (opt.skill_name)}
+																	<button
+																		type="button"
+																		onclick={() => {
+																			weaponSkillOverrides = {
+																				...weaponSkillOverrides,
+																				[wpnKey]: opt.skill_name
+																			};
+																		}}
+																		class={cn(
+																			'rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors',
+																			atk.skill_name === opt.skill_name
+																				? 'border-primary bg-primary text-primary-foreground'
+																				: 'border-border bg-background text-muted-foreground hover:text-foreground'
+																		)}
+																	>
+																		{opt.skill_name}
+																		{formatSignedModifier(opt.attack_mod)}
+																	</button>
+																{/each}
+															</div>
+														{/if}
+													</div>
+												{/if}
 											</div>
 										{/each}
 									</div>
