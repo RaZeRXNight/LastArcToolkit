@@ -22,6 +22,7 @@ from lastarctoolkit.shared.database_query import (
     query_elements,
     resolve_element_type,
 )
+from lastarctoolkit.web.backend.apis.auth import DbSessionDep
 
 router = APIRouter(prefix="/v1/api", tags=["compendium"])
 compendium_router = router
@@ -104,6 +105,7 @@ def get_query_schema() -> dict[str, Any]:
 @router.get("/query")
 def query_endpoint(
     request: Request,
+    session: DbSessionDep,
     element_type: Annotated[
         str | None,
         Query(
@@ -286,6 +288,7 @@ def query_endpoint(
             sort_order=resolved_sort_order,
             limit=parsed_limit,
             offset=parsed_offset,
+            session=session,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

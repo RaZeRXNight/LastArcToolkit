@@ -83,7 +83,7 @@ def get_technick_by_name(
     stmt = select(Technick).where(func.lower(Technick.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Technick.source_id == source_id)
-    return session.scalar(stmt)
+    return session.scalar(stmt.order_by(Technick.id.asc()))
 
 
 _TECHNICK_SORT_COLUMNS: dict[str, Any] = {

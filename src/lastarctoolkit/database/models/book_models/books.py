@@ -40,27 +40,75 @@ class Book(Base):
         nullable=False,
     )
 
-    races: Mapped[list[Race]] = relationship(back_populates="source")
-    base_classes: Mapped[list[BaseClass]] = relationship(back_populates="source")
-    monsters: Mapped[list[Monster]] = relationship(back_populates="source")
-    abilities: Mapped[list[Ability]] = relationship(back_populates="source")
-    behaviors: Mapped[list[Behavior]] = relationship(back_populates="source")
-    technicks: Mapped[list[Technick]] = relationship(back_populates="source")
-    skills: Mapped[list[Skill]] = relationship(back_populates="source")
+    races: Mapped[list[Race]] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    base_classes: Mapped[list[BaseClass]] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    monsters: Mapped[list[Monster]] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    abilities: Mapped[list[Ability]] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    behaviors: Mapped[list[Behavior]] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    technicks: Mapped[list[Technick]] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    skills: Mapped[list[Skill]] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
     monster_skills: Mapped[list[MonsterSkill]] = relationship(
-        back_populates="source"
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
     magick_schools: Mapped[list[MagickSchool]] = relationship(
-        back_populates="source"
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
-    magicks: Mapped[list[Magick]] = relationship(back_populates="source")
-    high_arcana: Mapped[list[HighArcana]] = relationship(back_populates="source")
+    magicks: Mapped[list[Magick]] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    high_arcana: Mapped[list[HighArcana]] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
     performances: Mapped[list[Performance]] = relationship(
-        back_populates="source"
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
-    equipage: Mapped[list[Equipage]] = relationship(back_populates="source")
+    equipage: Mapped[list[Equipage]] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
     campaign_sources: Mapped[list[CampaignSource]] = relationship(
-        back_populates="book", cascade="all, delete-orphan"
+        back_populates="book",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
     campaigns: Mapped[list[Campaign]] = relationship(
         secondary="campaign_sources", viewonly=True

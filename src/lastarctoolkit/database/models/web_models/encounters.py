@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     JSON,
+    CheckConstraint,
     DateTime,
     ForeignKey,
     Integer,
@@ -29,6 +30,9 @@ class Encounter(Base):
     """A tactical encounter definition with party configuration and monster roster."""
 
     __tablename__ = "encounters"
+    __table_args__ = (
+        CheckConstraint("player_count >= 1", name="player_count_positive"),
+    )
 
     id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     creator_id: Mapped[UUID | None] = mapped_column(
@@ -78,6 +82,13 @@ class EncounterState(Base):
     """Live combat tracker state associated 1:1 with an :class:`Encounter`."""
 
     __tablename__ = "encounter_states"
+    __table_args__ = (
+        CheckConstraint("round_number >= 1", name="round_number_positive"),
+        CheckConstraint(
+            "active_turn_index >= 0", name="active_turn_index_non_negative"
+        ),
+        CheckConstraint("revision >= 0", name="revision_non_negative"),
+    )
 
     encounter_id: Mapped[UUID] = mapped_column(
         ForeignKey("encounters.id", ondelete="CASCADE"),
@@ -118,6 +129,9 @@ class EncounterMonster(Base):
     """Association assigning a monster and its count to an :class:`Encounter`."""
 
     __tablename__ = "encounter_monsters"
+    __table_args__ = (
+        CheckConstraint("count >= 1", name="count_positive"),
+    )
 
     encounter_id: Mapped[UUID] = mapped_column(
         ForeignKey("encounters.id", ondelete="CASCADE"),
@@ -126,6 +140,7 @@ class EncounterMonster(Base):
     monster_id: Mapped[int] = mapped_column(
         ForeignKey("monsters.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     )
     creator_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"),

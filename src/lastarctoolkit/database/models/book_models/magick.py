@@ -31,7 +31,10 @@ monster_magicks = Table(
         "monster_id", ForeignKey("monsters.id", ondelete="CASCADE"), primary_key=True
     ),
     Column(
-        "magick_id", ForeignKey("magicks.id", ondelete="CASCADE"), primary_key=True
+        "magick_id",
+        ForeignKey("magicks.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
     ),
     Column("sort_order", Integer, nullable=True),
 )
@@ -45,7 +48,7 @@ class MagickSchool(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source_id: Mapped[UUID] = mapped_column(
-        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+        ForeignKey("books.uuid", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str] = mapped_column(Text, default="")
@@ -62,7 +65,7 @@ class Magick(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source_id: Mapped[UUID] = mapped_column(
-        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+        ForeignKey("books.uuid", ondelete="CASCADE")
     )
     school_id: Mapped[int | None] = mapped_column(
         ForeignKey("magick_schools.id", ondelete="CASCADE"),
@@ -103,7 +106,7 @@ class MagickDCEffect(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     magick_id: Mapped[int] = mapped_column(
-        ForeignKey("magicks.id", ondelete="CASCADE"), index=True
+        ForeignKey("magicks.id", ondelete="CASCADE")
     )
     dc: Mapped[int] = mapped_column(Integer)
     description: Mapped[str] = mapped_column(Text, default="")
@@ -120,7 +123,7 @@ class HighArcana(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source_id: Mapped[UUID] = mapped_column(
-        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+        ForeignKey("books.uuid", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str] = mapped_column(Text, default="")

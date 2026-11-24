@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import logging
 from pathlib import Path
+from threading import Lock
 from typing import Any
+from weakref import WeakSet
 
-from sqlalchemy import Engine, create_engine, inspect, text
+from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import QueuePool, StaticPool
 
@@ -15,10 +18,14 @@ from lastarctoolkit.database.models.base import Base
 from lastarctoolkit.database.models.book_models import Book
 from lastarctoolkit.shared.settings import settings
 
+logger = logging.getLogger(__name__)
+
 DEFAULT_DATABASE_URL = settings.lastarc_database_url
 
 if not DEFAULT_DATABASE_URL:
-    print("Empty Database URL, Falling Back to DEFAULT... sqlite:///lastarctoolkit.db")
+    logger.info(
+        "Empty Database URL, falling back to default sqlite:///lastarctoolkit.db"
+    )
     DEFAULT_DATABASE_URL = "sqlite:///lastarctoolkit.db"
 
 DEFAULT_POOL_SIZE = settings.lastarc_db_pool_size
@@ -34,17 +41,41 @@ def _normalize_url(url: str) -> str:
     if url.startswith("postgres://"):
         url = f"postgresql://{url.removeprefix('postgres://')}"
     if url.startswith("postgresql://"):
+        rest = url.removeprefix("postgresql://")
         try:
             import psycopg  # noqa: F401
         except ModuleNotFoundError:
-            url = f"postgresql+psycopg2://{url.removeprefix('postgresql://')}"
+            url = f"postgresql+psycopg2://{rest}"
+        else:
+            url = f"postgresql+psycopg://{rest}"
     return url
+
+
+def _configure_sqlite_connection(
+    dbapi_connection: Any, _connection_record: Any
+) -> None:
+    # Disable pysqlite's implicit transaction management so SQLAlchemy controls
+    # explicit BEGIN/COMMIT/ROLLBACK boundaries and SAVEPOINTs nest inside a
+    # real outer transaction instead of committing on RELEASE.
+    dbapi_connection.isolation_level = None
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+    finally:
+        cursor.close()
+
+
+def _begin_sqlite_transaction(conn: Any) -> None:
+    raw_conn = getattr(conn.connection, "driver_connection", None)
+    if raw_conn is None or not getattr(raw_conn, "in_transaction", False):
+        conn.exec_driver_sql("BEGIN")
 
 
 def _build_engine(url: str, **engine_kwargs: Any) -> Engine:
     normalized_url = _normalize_url(url)
     kwargs: dict[str, Any] = {}
-    if normalized_url.startswith("sqlite"):
+    is_sqlite = normalized_url.startswith("sqlite")
+    if is_sqlite:
         kwargs["connect_args"] = {"check_same_thread": False}
         if normalized_url in {"sqlite://", "sqlite:///:memory:"}:
             kwargs["poolclass"] = StaticPool
@@ -62,20 +93,30 @@ def _build_engine(url: str, **engine_kwargs: Any) -> Engine:
             }
         )
     kwargs.update(engine_kwargs)
-    return create_engine(normalized_url, **kwargs)
+    built_engine = create_engine(normalized_url, **kwargs)
+    if is_sqlite:
+        event.listen(built_engine, "connect", _configure_sqlite_connection)
+        event.listen(built_engine, "begin", _begin_sqlite_transaction)
+    return built_engine
 
 
 engine: Engine = _build_engine(DEFAULT_DATABASE_URL)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
-_initialized_engines: set[int] = set()
+_initialized_engines: WeakSet[Engine] = WeakSet()
+_init_lock = Lock()
 
 
 def configure_database(url: str = DEFAULT_DATABASE_URL, **engine_kwargs: Any) -> Engine:
     """Configure the module-level SQLAlchemy engine and session factory."""
 
     global engine, SessionLocal
-    engine = _build_engine(url, **engine_kwargs)
-    SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+    with _init_lock:
+        previous_engine = engine
+        new_engine = _build_engine(url, **engine_kwargs)
+        engine = new_engine
+        SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
+        _initialized_engines.discard(previous_engine)
+    previous_engine.dispose()
     return engine
 
 
@@ -101,11 +142,13 @@ def init_db(target_engine: Engine | None = None, *, force: bool = False) -> Engi
     """Create all declared database tables on *target_engine* (or the default engine)."""
 
     active_engine = target_engine or engine
-    engine_id = id(active_engine)
-    if force or engine_id not in _initialized_engines:
-        Base.metadata.create_all(active_engine)
-        _apply_schema_upgrades(active_engine)
-        _initialized_engines.add(engine_id)
+    if not force and active_engine in _initialized_engines:
+        return active_engine
+    with _init_lock:
+        if force or active_engine not in _initialized_engines:
+            Base.metadata.create_all(active_engine)
+            _apply_schema_upgrades(active_engine)
+            _initialized_engines.add(active_engine)
     return active_engine
 
 
@@ -113,9 +156,10 @@ def reset_database(target_engine: Engine | None = None) -> Engine:
     """Drop all declared database tables and recreate an empty schema."""
 
     active_engine = target_engine or engine
-    Base.metadata.drop_all(active_engine)
-    Base.metadata.create_all(active_engine)
-    _initialized_engines.add(id(active_engine))
+    with _init_lock:
+        Base.metadata.drop_all(active_engine)
+        Base.metadata.create_all(active_engine)
+        _initialized_engines.add(active_engine)
     return active_engine
 
 
@@ -187,7 +231,7 @@ def populate_database(
         if monsters:
             create_monsters(active_session, book, monsters)
 
-        active_session.commit()
+        active_session.flush()
         return book
 
     if session is not None:
@@ -195,7 +239,9 @@ def populate_database(
 
     init_db()
     with get_session() as managed_session:
-        return _populate(managed_session)
+        book = _populate(managed_session)
+        managed_session.commit()
+        return book
 
 
 def get_source_name(path: str) -> str:

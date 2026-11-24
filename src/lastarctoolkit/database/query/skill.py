@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from lastarctoolkit.database.models.book_models import (
     Book,
@@ -143,7 +143,7 @@ def get_skill_by_name(
     stmt = select(Skill).where(func.lower(Skill.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Skill.source_id == source_id)
-    return session.scalar(stmt)
+    return session.scalar(stmt.order_by(Skill.id.asc()))
 
 
 _SKILL_SORT_COLUMNS: dict[str, Any] = {
@@ -171,7 +171,10 @@ def get_skills(
     """Return :class:`Skill` records matching the supplied filters."""
 
     stmt = apply_query_options(
-        select(Skill),
+        select(Skill).options(
+            selectinload(Skill.actions),
+            selectinload(Skill.class_skills).joinedload(ClassSkill.base_class),
+        ),
         Skill,
         source_id=source_id,
         query=query,

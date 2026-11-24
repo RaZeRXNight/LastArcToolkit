@@ -23,7 +23,7 @@ class Equipage(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source_id: Mapped[UUID] = mapped_column(
-        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+        ForeignKey("books.uuid", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
     category: Mapped[str] = mapped_column(String(64), index=True)
@@ -55,7 +55,7 @@ class MagickEquipage(Base):
         ForeignKey("equipage.id", ondelete="CASCADE"), primary_key=True
     )
     magick_id: Mapped[int] = mapped_column(
-        ForeignKey("magicks.id", ondelete="CASCADE"), primary_key=True
+        ForeignKey("magicks.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     relationship_type: Mapped[str | None] = mapped_column(
         String(64), nullable=True

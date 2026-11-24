@@ -35,6 +35,7 @@ racial_technicks = Table(
         "technick_id",
         ForeignKey("technicks.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     ),
 )
 
@@ -47,7 +48,7 @@ class Race(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source_id: Mapped[UUID] = mapped_column(
-        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+        ForeignKey("books.uuid", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
     race_metadata: Mapped[dict[str, Any] | None] = mapped_column(
@@ -79,7 +80,7 @@ class RacialTrait(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     race_id: Mapped[int] = mapped_column(
-        ForeignKey("races.id", ondelete="CASCADE"), index=True
+        ForeignKey("races.id", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str] = mapped_column(Text, default="")

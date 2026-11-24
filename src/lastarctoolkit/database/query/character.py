@@ -7,12 +7,16 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from lastarctoolkit.database.models.book_models import (
     BaseClass,
+    ClassSkill,
+    ClassTalentTree,
+    ClassTechnick,
     Equipage,
     Magick,
+    MagickEquipage,
     Performance,
     Race,
     Skill,
@@ -45,7 +49,7 @@ from lastarctoolkit.shared.character_logic import (
     parse_cost_value,
     parse_race_rules,
 )
-from lastarctoolkit.shared.encounter_logic import resolve_uuid as _resolve_uuid
+from lastarctoolkit.shared.database_query import resolve_uuid as _resolve_uuid
 
 _BUILDER_DATA_KEYS = frozenset(
     {
@@ -129,17 +133,40 @@ def user_can_view_character(
     except ValueError:
         return False
 
-    for link in character.campaign_links:
-        camp = link.campaign
-        if camp is None:
-            continue
-        if camp.public or camp.creator_id == resolved_user_id:
-            return True
-        if any(
-            cc.user_id == resolved_user_id for cc in camp.campaign_characters
-        ):
-            return True
-    return False
+    return any(
+        _viewer_can_see_campaign(link.campaign, resolved_user_id)
+        for link in character.campaign_links
+    )
+
+
+def _character_eager_options() -> tuple[Any, ...]:
+    return (
+        joinedload(Character.race),
+        joinedload(Character.base_class),
+        selectinload(Character.campaign_links).joinedload(
+            CampaignCharacter.campaign
+        ),
+    )
+
+
+def get_campaign_characters(
+    session: Session,
+    campaign_id: UUID | str,
+) -> list[Character]:
+    """Return all :class:`Character` records assigned to *campaign_id*."""
+
+    resolved_camp_id = _resolve_uuid(campaign_id)
+    stmt = (
+        select(Character)
+        .options(*_character_eager_options())
+        .join(
+            CampaignCharacter,
+            CampaignCharacter.character_id == Character.id,
+        )
+        .where(CampaignCharacter.campaign_id == resolved_camp_id)
+        .order_by(Character.name.asc(), Character.created_at.asc())
+    )
+    return list(session.scalars(stmt).all())
 
 
 def get_user_characters(
@@ -152,20 +179,11 @@ def get_user_characters(
 
     resolved_user_id = _resolve_uuid(user_id)
     if campaign_id is not None:
-        resolved_camp_id = _resolve_uuid(campaign_id)
-        stmt = (
-            select(Character)
-            .join(
-                CampaignCharacter,
-                CampaignCharacter.character_id == Character.id,
-            )
-            .where(CampaignCharacter.campaign_id == resolved_camp_id)
-            .order_by(Character.name.asc(), Character.created_at.asc())
-        )
-        return list(session.scalars(stmt).all())
+        return get_campaign_characters(session, campaign_id)
 
     stmt = (
         select(Character)
+        .options(*_character_eager_options())
         .where(Character.user_id == resolved_user_id)
         .order_by(Character.name.asc(), Character.created_at.asc())
     )
@@ -453,7 +471,8 @@ def character_to_dict(
             resolved_viewer_id = None
 
     is_owner = (
-        resolved_viewer_id is None or character.user_id == resolved_viewer_id
+        resolved_viewer_id is not None
+        and character.user_id == resolved_viewer_id
     )
     campaigns = [
         {
@@ -530,16 +549,46 @@ def get_character_builder_options(
         return stmt
 
     race_rows = list(
-        session.scalars(_scope(select(Race), Race).order_by(Race.id.asc())).all()
+        session.scalars(
+            _scope(
+                select(Race).options(
+                    selectinload(Race.traits),
+                    selectinload(Race.technicks),
+                ),
+                Race,
+            ).order_by(Race.id.asc())
+        ).all()
     )
     class_rows = list(
         session.scalars(
-            _scope(select(BaseClass), BaseClass).order_by(BaseClass.id.asc())
+            _scope(
+                select(BaseClass).options(
+                    selectinload(BaseClass.level_perks),
+                    selectinload(BaseClass.class_skills).joinedload(
+                        ClassSkill.skill
+                    ),
+                    selectinload(BaseClass.class_technicks).joinedload(
+                        ClassTechnick.technick
+                    ),
+                    selectinload(BaseClass.talent_trees).selectinload(
+                        ClassTalentTree.talents
+                    ),
+                ),
+                BaseClass,
+            ).order_by(BaseClass.id.asc())
         ).all()
     )
     skill_rows = list(
         session.scalars(
-            _scope(select(Skill), Skill).order_by(Skill.name.asc())
+            _scope(
+                select(Skill).options(
+                    selectinload(Skill.actions),
+                    selectinload(Skill.class_skills).joinedload(
+                        ClassSkill.base_class
+                    ),
+                ),
+                Skill,
+            ).order_by(Skill.name.asc())
         ).all()
     )
     technick_rows = list(
@@ -549,21 +598,35 @@ def get_character_builder_options(
     )
     magick_rows = list(
         session.scalars(
-            _scope(select(Magick), Magick).order_by(Magick.name.asc())
+            _scope(
+                select(Magick).options(
+                    joinedload(Magick.school),
+                    selectinload(Magick.dc_effects),
+                ),
+                Magick,
+            ).order_by(Magick.name.asc())
         ).all()
     )
     performance_rows = list(
         session.scalars(
-            _scope(select(Performance), Performance).order_by(
-                Performance.name.asc()
-            )
+            _scope(
+                select(Performance).options(
+                    selectinload(Performance.dc_effects)
+                ),
+                Performance,
+            ).order_by(Performance.name.asc())
         ).all()
     )
     equipage_rows = list(
         session.scalars(
-            _scope(select(Equipage), Equipage).order_by(
-                Equipage.category.asc(), Equipage.name.asc()
-            )
+            _scope(
+                select(Equipage).options(
+                    selectinload(Equipage.magick_links).joinedload(
+                        MagickEquipage.magick
+                    )
+                ),
+                Equipage,
+            ).order_by(Equipage.category.asc(), Equipage.name.asc())
         ).all()
     )
 
@@ -657,6 +720,7 @@ __all__ = [
     "character_to_dict",
     "create_character",
     "delete_character",
+    "get_campaign_characters",
     "get_character_builder_options",
     "get_character_by_id",
     "get_user_characters",

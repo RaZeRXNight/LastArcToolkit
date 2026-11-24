@@ -27,7 +27,17 @@ from lastarctoolkit.shared.constants import (
 
 TModel = TypeVar("TModel")
 
-_ELEMENT_TYPE_ALIASES = ELEMENT_TYPE_ALIASES
+
+def resolve_uuid(value: UUID | str) -> UUID:
+    """Convert *value* into a :class:`~uuid.UUID`, raising ``ValueError`` if invalid."""
+
+    return value if isinstance(value, UUID) else UUID(str(value).strip())
+
+
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcard characters (``\\``, ``%``, ``_``)."""
+
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def resolve_pagination(
@@ -35,6 +45,11 @@ def resolve_pagination(
     offset: int | None = None,
 ) -> tuple[int, int]:
     """Validate and resolve *limit* and *offset* against forced pagination bounds."""
+
+    if isinstance(limit, bool):
+        raise ValueError(f"limit must be an integer, got {limit!r}")
+    if isinstance(offset, bool):
+        raise ValueError(f"offset must be an integer, got {offset!r}")
 
     resolved_limit = DEFAULT_QUERY_LIMIT if limit is None else limit
     if resolved_limit < MIN_QUERY_LIMIT or resolved_limit > MAX_QUERY_LIMIT:
@@ -87,17 +102,24 @@ def apply_query_options(
     if source_id is not None:
         stmt = stmt.where(model.source_id == source_id)
 
-    if query and search_columns:
-        pattern = f"%{query}%"
-        stmt = stmt.where(or_(*[col.ilike(pattern) for col in search_columns]))
+    cleaned_query = query.strip() if isinstance(query, str) else ""
+    if cleaned_query and search_columns:
+        pattern = f"%{_escape_like(cleaned_query)}%"
+        stmt = stmt.where(
+            or_(*[col.ilike(pattern, escape="\\") for col in search_columns])
+        )
 
     for col, value in ilike_filters:
-        if value:
-            stmt = stmt.where(col.ilike(f"%{value}%"))
+        cleaned = value.strip() if isinstance(value, str) else ""
+        if cleaned:
+            stmt = stmt.where(
+                col.ilike(f"%{_escape_like(cleaned)}%", escape="\\")
+            )
 
     for col, value in exact_filters:
-        if value:
-            stmt = stmt.where(func.lower(col) == value.lower())
+        cleaned = value.strip() if isinstance(value, str) else ""
+        if cleaned:
+            stmt = stmt.where(func.lower(col) == cleaned.lower())
 
     for col, value in eq_filters:
         if value is not None:
@@ -107,7 +129,11 @@ def apply_query_options(
         if value is not None:
             stmt = stmt.where(col.is_(value))
 
-    ordering = column.desc() if sort_order == "desc" else column.asc()
+    ordering = (
+        column.desc().nulls_last()
+        if sort_order == "desc"
+        else column.asc().nulls_last()
+    )
     stmt = stmt.order_by(ordering, model.id.asc())
 
     stmt = stmt.offset(resolved_offset).limit(resolved_limit)
@@ -409,4 +435,5 @@ __all__ = [
     "query_elements",
     "resolve_element_type",
     "resolve_pagination",
+    "resolve_uuid",
 ]
