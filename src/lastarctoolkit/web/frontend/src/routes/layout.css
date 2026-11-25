@@ -71,6 +71,7 @@
 	--shadow-2xl: 2px 2px 4px 0px hsl(33.3333 25.7143% 13.7255% / 0.75);
 	--tracking-normal: -0.01em;
 	--spacing: 0.25rem;
+	--nav-height: 4rem;
 }
 
 .dark {

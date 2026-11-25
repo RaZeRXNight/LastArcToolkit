@@ -1149,6 +1149,9 @@ def build_canonical_skills_catalog(
                     if matched_db and "armour_check_penalty" in matched_db
                     else entry["armour_check_penalty"]
                 ),
+                "classes": list(
+                    (matched_db.get("classes") if matched_db else None) or []
+                ),
                 "description": str(
                     entry["description"]
                     if low.startswith(("lore (", "perform ("))
@@ -1159,6 +1162,15 @@ def build_canonical_skills_catalog(
                 ),
                 "actions": list(
                     (matched_db.get("actions") if matched_db else None) or []
+                ),
+                "additional": str(
+                    (matched_db.get("additional") if matched_db else None) or ""
+                ),
+                "time": str(
+                    (matched_db.get("time") if matched_db else None) or ""
+                ),
+                "retry": str(
+                    (matched_db.get("retry") if matched_db else None) or ""
                 ),
             }
         )

@@ -10,14 +10,26 @@
 		getWeaponAttackSummary,
 		serializeBuildDataToPayload
 	} from '#lib/characters/calculator.js';
+	import CompendiumEntrySheet, {
+		resolveEquipageCompendiumEntry,
+		resolveMagickCompendiumEntry,
+		resolvePerformanceCompendiumEntry,
+		resolveSkillCompendiumEntry,
+		resolveTechnickCompendiumEntry
+	} from '#lib/characters/CompendiumEntrySheet.svelte';
 	import {
 		fetchCharacterById,
 		fetchCharacterOptionsSection,
 		updateCharacterFullApi,
 		type CharacterBuildData,
 		type CharacterBuilderOptions,
-		type CharacterFullRecord
+		type CharacterEquipmentItem,
+		type CharacterFullRecord,
+		type ComputedSkillEntry,
+		type MagickOption,
+		type PerformanceOption
 	} from '#lib/characters/types.js';
+	import type { CompendiumEntry, ElementType } from '#lib/compendium/types.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -78,6 +90,42 @@
 	let breakSheetOpen = $state(false);
 	let customHpAmount = $state<number>(5);
 	let customMpAmount = $state<number>(2);
+
+	let compendiumSheetOpen = $state(false);
+	let compendiumSheetType = $state<ElementType | null>(null);
+	let compendiumSheetEntry = $state.raw<CompendiumEntry | null>(null);
+
+	function openCompendiumEntry(type: ElementType, entry: CompendiumEntry) {
+		compendiumSheetType = type;
+		compendiumSheetEntry = entry;
+		compendiumSheetOpen = true;
+	}
+
+	function inspectSkill(skillOrName: ComputedSkillEntry | string) {
+		openCompendiumEntry('skills', resolveSkillCompendiumEntry(skillOrName, options));
+	}
+
+	function inspectTechnick(
+		techOrName: { name: string; description?: string; special?: string } | string
+	) {
+		openCompendiumEntry('technicks', resolveTechnickCompendiumEntry(techOrName, options));
+	}
+
+	function inspectEquipage(item: CharacterEquipmentItem) {
+		openCompendiumEntry('equipage', resolveEquipageCompendiumEntry(item, options));
+	}
+
+	function inspectMagick(
+		spellOrName: MagickOption | { name: string; description?: string } | string
+	) {
+		openCompendiumEntry('magick', resolveMagickCompendiumEntry(spellOrName, options));
+	}
+
+	function inspectPerformance(
+		perfOrName: PerformanceOption | { name: string; description?: string } | string
+	) {
+		openCompendiumEntry('performances', resolvePerformanceCompendiumEntry(perfOrName, options));
+	}
 
 	let selectedRace = $derived(
 		build
@@ -457,13 +505,49 @@
 						<div class="flex flex-wrap items-center gap-1.5">
 							<Badge variant="default" class="font-mono text-xs">Level {sheet.level}</Badge>
 							{#if character.race_name || sheet.race_name}
-								<Badge variant="secondary">{character.race_name ?? sheet.race_name}</Badge>
+								<button
+									type="button"
+									onclick={() => {
+										if (selectedRace) {
+											openCompendiumEntry('races', {
+												name: selectedRace.name,
+												metadata: selectedRace.metadata,
+												traits: selectedRace.traits,
+												technicks: selectedRace.technicks
+											});
+										}
+									}}
+									class="inline-flex items-center rounded-md border border-transparent bg-secondary px-2 py-0.5 text-xs font-semibold text-secondary-foreground transition-opacity hover:opacity-85"
+								>
+									{character.race_name ?? sheet.race_name}
+								</button>
 							{/if}
 							{#if character.class_name || sheet.class_name}
-								<Badge variant="secondary">
-									<HugeiconsIcon icon={CrownIcon} strokeWidth={2} data-icon="inline-start" />
-									{character.class_name ?? sheet.class_name}
-								</Badge>
+								<button
+									type="button"
+									onclick={() => {
+										if (selectedClass) {
+											openCompendiumEntry('classes', {
+												name: selectedClass.name,
+												description: selectedClass.description,
+												progression: selectedClass.progression,
+												class_skills: selectedClass.class_skills,
+												hit_points: selectedClass.hit_points,
+												mana_points: selectedClass.mana_points,
+												defence_bonuses: selectedClass.defence_bonuses,
+												initiative: selectedClass.initiative,
+												starting_technicks: selectedClass.starting_technicks,
+												bonus_technicks: selectedClass.bonus_technicks,
+												talent_trees: selectedClass.talent_trees,
+												starting_gold: selectedClass.starting_gold
+											});
+										}
+									}}
+									class="inline-flex items-center gap-1 rounded-md border border-transparent bg-secondary px-2 py-0.5 text-xs font-semibold text-secondary-foreground transition-opacity hover:opacity-85"
+								>
+									<HugeiconsIcon icon={CrownIcon} strokeWidth={2} class="size-3.5" />
+									<span>{character.class_name ?? sheet.class_name}</span>
+								</button>
 							{/if}
 							<Badge variant="outline" class="font-mono">
 								{sheet.stats.size} · {sheet.stats.speed} sq
@@ -828,7 +912,7 @@
 
 				<Card.Content>
 					<div
-						class="flex max-h-[calc(100dvh-23rem)] min-h-80 flex-col gap-1.5 overflow-y-auto pr-1"
+						class="flex max-h-[calc(100dvh-var(--nav-height)-22rem)] min-h-72 flex-col gap-1.5 overflow-y-auto pr-1"
 					>
 						{#each visibleSkills as sk (sk.name)}
 							<div
@@ -840,7 +924,13 @@
 								)}
 							>
 								<div class="flex min-w-0 flex-wrap items-center gap-1.5">
-									<span class="font-bold text-foreground">{sk.name}</span>
+									<button
+										type="button"
+										onclick={() => inspectSkill(sk)}
+										class="text-left font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+									>
+										{sk.name}
+									</button>
 									<span class="font-mono text-[10px] text-muted-foreground">({sk.attribute})</span>
 									{#if sk.trained}
 										<Badge variant="default" class="h-4 px-1.5 text-[9px]">Trained</Badge>
@@ -914,7 +1004,7 @@
 						<!-- TAB 1: EQUIPAGE & ATTACKS (Scrollable + Gold Exclusively Here) -->
 						<Tabs.Content
 							value="equipment"
-							class="flex max-h-[calc(100dvh-23rem)] min-h-80 flex-col gap-3.5 overflow-y-auto pt-2 pr-1"
+							class="flex max-h-[calc(100dvh-var(--nav-height)-22rem)] min-h-72 flex-col gap-3.5 overflow-y-auto pt-2 pr-1"
 						>
 							<!-- Carrying Capacity & Gold Bar -->
 							<div
@@ -989,7 +1079,13 @@
 												class="flex flex-col gap-1.5 rounded-xl border border-primary/40 bg-primary/5 p-2.5"
 											>
 												<div class="flex items-center justify-between gap-2">
-													<span class="text-sm font-bold text-foreground">{wpn.name}</span>
+													<button
+														type="button"
+														onclick={() => inspectEquipage(wpn)}
+														class="text-left text-sm font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+													>
+														{wpn.name}
+													</button>
 													<Badge variant="default" class="font-mono text-xs">
 														{atk.skill_name}
 														{formatSignedModifier(atk.attack_mod)}
@@ -1079,10 +1175,14 @@
 										>
 											<div class="flex min-w-0 flex-1 flex-col gap-0.5">
 												<div class="flex flex-wrap items-center gap-1.5">
-													<span class="text-sm font-bold text-foreground">
+													<button
+														type="button"
+														onclick={() => inspectEquipage(item)}
+														class="text-left text-sm font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+													>
 														{item.name}
 														{item.quantity > 1 ? `×${item.quantity}` : ''}
-													</span>
+													</button>
 													<Badge variant="outline" class="text-[10px]">{item.category}</Badge>
 													{#if item.equipped}
 														<Badge variant="default" class="text-[10px]">Equipped</Badge>
@@ -1112,7 +1212,7 @@
 						<!-- TAB 2: TALENTS & RACIAL TRAITS (Scrollable) -->
 						<Tabs.Content
 							value="talents"
-							class="flex max-h-[calc(100dvh-23rem)] min-h-80 flex-col gap-4 overflow-y-auto pt-2 pr-1"
+							class="flex max-h-[calc(100dvh-var(--nav-height)-22rem)] min-h-72 flex-col gap-4 overflow-y-auto pt-2 pr-1"
 						>
 							<div class="flex flex-col gap-2">
 								<span class="text-xs font-bold tracking-wider text-muted-foreground uppercase">
@@ -1163,15 +1263,19 @@
 						<!-- TAB 3: TECHNICKS (Scrollable) -->
 						<Tabs.Content
 							value="technicks"
-							class="flex max-h-[calc(100dvh-23rem)] min-h-80 flex-col gap-2 overflow-y-auto pt-2 pr-1"
+							class="flex max-h-[calc(100dvh-var(--nav-height)-22rem)] min-h-72 flex-col gap-2 overflow-y-auto pt-2 pr-1"
 						>
 							{#each resolvedTechnicks as tech (tech.name)}
 								<div class="flex flex-col gap-1 rounded-xl border border-border bg-muted/20 p-2.5">
 									<div class="flex items-center justify-between gap-2">
-										<span class="text-sm font-bold text-foreground">
+										<button
+											type="button"
+											onclick={() => inspectTechnick(tech)}
+											class="text-left text-sm font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+										>
 											{tech.name}
 											{tech.count > 1 ? `(×${tech.count})` : ''}
-										</span>
+										</button>
 										<Badge variant={tech.isStarting ? 'outline' : 'secondary'} class="text-[10px]">
 											{tech.isStarting ? 'Starting Class Technick' : 'Selected Technick'}
 										</Badge>
@@ -1193,7 +1297,7 @@
 						<!-- TAB 4: MAGICK & PERFORMANCES (Scrollable) -->
 						<Tabs.Content
 							value="magick"
-							class="flex max-h-[calc(100dvh-23rem)] min-h-80 flex-col gap-4 overflow-y-auto pt-2 pr-1"
+							class="flex max-h-[calc(100dvh-var(--nav-height)-22rem)] min-h-72 flex-col gap-4 overflow-y-auto pt-2 pr-1"
 						>
 							{#if resolvedSpells.length === 0 && resolvedPerformances.length === 0}
 								<Empty.Root class="py-8">
@@ -1216,7 +1320,13 @@
 												class="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 p-2.5"
 											>
 												<div class="flex flex-wrap items-center justify-between gap-2">
-													<span class="text-sm font-bold text-foreground">{spell.name}</span>
+													<button
+														type="button"
+														onclick={() => inspectMagick(spell)}
+														class="text-left text-sm font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+													>
+														{spell.name}
+													</button>
 													<div class="flex items-center gap-1.5">
 														{#if spell.school}
 															<Badge variant="outline" class="text-[10px]">{spell.school}</Badge>
@@ -1258,7 +1368,15 @@
 											<div
 												class="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 p-2.5"
 											>
-												<span class="text-sm font-bold text-foreground">{perf.name}</span>
+												<div>
+													<button
+														type="button"
+														onclick={() => inspectPerformance(perf)}
+														class="text-left text-sm font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+													>
+														{perf.name}
+													</button>
+												</div>
 												{#if perf.description}
 													<p class="text-xs text-muted-foreground">{perf.description}</p>
 												{/if}
@@ -1282,7 +1400,7 @@
 						<!-- TAB 5: BIO & NOTES (Scrollable) -->
 						<Tabs.Content
 							value="bio"
-							class="flex max-h-[calc(100dvh-23rem)] min-h-80 flex-col gap-3.5 overflow-y-auto pt-2 pr-1"
+							class="flex max-h-[calc(100dvh-var(--nav-height)-22rem)] min-h-72 flex-col gap-3.5 overflow-y-auto pt-2 pr-1"
 						>
 							<div
 								class="grid grid-cols-2 gap-3 rounded-xl border border-border bg-muted/20 p-3 text-xs sm:grid-cols-4"
@@ -1682,5 +1800,11 @@
 				</div>
 			</Sheet.Content>
 		</Sheet.Root>
+
+		<CompendiumEntrySheet
+			bind:open={compendiumSheetOpen}
+			type={compendiumSheetType}
+			entry={compendiumSheetEntry}
+		/>
 	{/if}
 </main>

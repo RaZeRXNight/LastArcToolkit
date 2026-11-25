@@ -132,11 +132,11 @@
 <svelte:window onkeydown={handleWindowKeyDown} />
 
 <header
-	class="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
+	class="sticky top-0 z-30 h-(--nav-height) border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
 >
 	<div
 		class={cn(
-			'relative flex items-center justify-between gap-2 px-4 py-3 sm:gap-4 sm:px-6',
+			'relative flex h-full items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6',
 			fullWidth ? 'w-full' : 'mx-auto max-w-7xl'
 		)}
 	>

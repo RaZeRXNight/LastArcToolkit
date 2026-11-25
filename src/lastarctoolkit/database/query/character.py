@@ -698,7 +698,12 @@ def get_character_builder_options(
         skill_rows = list(
             session.scalars(
                 _scope(
-                    select(Skill).options(selectinload(Skill.actions)),
+                    select(Skill).options(
+                        selectinload(Skill.actions),
+                        selectinload(Skill.class_skills).joinedload(
+                            ClassSkill.base_class
+                        ),
+                    ),
                     Skill,
                 ).order_by(Skill.name.asc())
             ).all()
@@ -711,6 +716,11 @@ def get_character_builder_options(
                 "attribute": sk.attribute,
                 "trained_only": bool(sk.trained_only),
                 "armour_check_penalty": bool(sk.armour_check_penalty),
+                "classes": [
+                    link.base_class.name
+                    for link in sk.class_skills
+                    if link.base_class is not None
+                ],
                 "description": sk.description,
                 "actions": [
                     {
@@ -720,6 +730,9 @@ def get_character_builder_options(
                     }
                     for a in sk.actions
                 ],
+                "additional": sk.additional or "",
+                "time": sk.time or "",
+                "retry": sk.retry or "",
             }
             for sk in skill_rows
             if sk.attribute and str(sk.attribute).strip()

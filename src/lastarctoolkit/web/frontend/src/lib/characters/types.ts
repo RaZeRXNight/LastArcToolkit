@@ -120,8 +120,12 @@ export interface SkillOption {
 	attribute: string;
 	trained_only: boolean;
 	armour_check_penalty: boolean;
+	classes?: string[];
 	description: string;
 	actions?: SkillAction[];
+	additional?: string;
+	time?: string;
+	retry?: string;
 }
 
 export interface TechnickOption {
