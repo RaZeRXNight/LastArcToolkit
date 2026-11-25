@@ -174,6 +174,38 @@ export const BREAK_GAUGE_LABELS: Record<number, { label: string; effect: string 
 	}
 };
 
+export interface BreakGaugePenalties {
+	step: number;
+	roll_penalty: number;
+	defence_penalty: number;
+	half_speed: boolean;
+	single_action_only: boolean;
+	is_broken: boolean;
+	label: string;
+	effect: string;
+}
+
+export function getBreakGaugePenalties(step: number | null | undefined): BreakGaugePenalties {
+	const clamped = Math.min(0, Math.max(-5, Math.trunc(step ?? 0)));
+	const info = BREAK_GAUGE_LABELS[clamped] ?? BREAK_GAUGE_LABELS[0];
+	let penalty = 0;
+	if (clamped === -1) penalty = -1;
+	else if (clamped === -2) penalty = -2;
+	else if (clamped === -3) penalty = -5;
+	else if (clamped <= -4) penalty = -10;
+
+	return {
+		step: clamped,
+		roll_penalty: penalty,
+		defence_penalty: penalty,
+		half_speed: clamped <= -3,
+		single_action_only: clamped <= -4,
+		is_broken: clamped <= -5,
+		label: info.label,
+		effect: info.effect
+	};
+}
+
 export const CANONICAL_SKILLS: readonly SkillOption[] = [
 	{
 		name: '1-Handed',

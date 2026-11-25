@@ -6,6 +6,7 @@ import {
 	calculatePointBuyCost,
 	classifyWeaponForWielder,
 	evaluatePrerequisites,
+	getBreakGaugePenalties,
 	getWeaponAttackSummary,
 	rollAttributePairs,
 	stepDownInitDie,
@@ -361,5 +362,51 @@ describe('Last Arc Character Calculator', () => {
 		expect(smallOnSmallAtk.is_light).toBe(false);
 		expect(smallOnSmallAtk.finesse_applied).toBe(false);
 		expect(smallOnSmallAtk.damage_mod).toBe(0);
+	});
+
+	it('computes Break Gauge penalties across steps 0 to -5', () => {
+		expect(getBreakGaugePenalties(0)).toMatchObject({
+			step: 0,
+			roll_penalty: 0,
+			defence_penalty: 0,
+			half_speed: false,
+			single_action_only: false,
+			is_broken: false
+		});
+		expect(getBreakGaugePenalties(-1)).toMatchObject({
+			step: -1,
+			roll_penalty: -1,
+			defence_penalty: -1,
+			half_speed: false
+		});
+		expect(getBreakGaugePenalties(-2)).toMatchObject({
+			step: -2,
+			roll_penalty: -2,
+			defence_penalty: -2,
+			half_speed: false
+		});
+		expect(getBreakGaugePenalties(-3)).toMatchObject({
+			step: -3,
+			roll_penalty: -5,
+			defence_penalty: -5,
+			half_speed: true,
+			single_action_only: false
+		});
+		expect(getBreakGaugePenalties(-4)).toMatchObject({
+			step: -4,
+			roll_penalty: -10,
+			defence_penalty: -10,
+			half_speed: true,
+			single_action_only: true,
+			is_broken: false
+		});
+		expect(getBreakGaugePenalties(-5)).toMatchObject({
+			step: -5,
+			roll_penalty: -10,
+			defence_penalty: -10,
+			half_speed: true,
+			single_action_only: true,
+			is_broken: true
+		});
 	});
 });

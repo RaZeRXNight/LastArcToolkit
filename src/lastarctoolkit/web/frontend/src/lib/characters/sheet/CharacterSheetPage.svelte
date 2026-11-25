@@ -7,6 +7,7 @@
 		calculateCharacterSheet,
 		extractBuildDataFromRecord,
 		formatSignedModifier,
+		getBreakGaugePenalties,
 		getWeaponAttackSummary,
 		serializeBuildDataToPayload
 	} from '#lib/characters/calculator.js';
@@ -56,7 +57,7 @@
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 
-	type SheetSection = 'combat' | 'skills' | 'equipment' | 'talents_technicks' | 'magick' | 'bio';
+	type SheetSection = 'combat' | 'equipment' | 'talents_technicks' | 'magick' | 'bio';
 
 	let character = $state.raw<CharacterFullRecord | null>(null);
 	let options = $state.raw<CharacterBuilderOptions>({
@@ -151,6 +152,25 @@
 	let maxAttributeScore = $derived.by(() => {
 		if (!sheet) return 0;
 		return Math.max(...ATTRIBUTES.map((k) => sheet!.attributes[k]));
+	});
+
+	let breakPenalties = $derived(getBreakGaugePenalties(sheet?.play_state.break_gauge ?? 0));
+
+	let effectiveSpeed = $derived.by(() => {
+		if (!sheet) return 6;
+		if (breakPenalties.is_broken) return 0;
+		if (breakPenalties.half_speed) return Math.floor(sheet.stats.speed / 2);
+		return sheet.stats.speed;
+	});
+
+	let effectiveDefences = $derived.by(() => {
+		if (!sheet) return { ref: 10, fort: 10, will: 10 };
+		const pen = breakPenalties.defence_penalty;
+		return {
+			ref: sheet.stats.defences.ref + pen,
+			fort: sheet.stats.defences.fort + pen,
+			will: sheet.stats.defences.will + pen
+		};
 	});
 
 	let visibleSkills = $derived.by(() => {
@@ -588,11 +608,46 @@
 							</h1>
 
 							<p class="font-mono text-xs text-muted-foreground">
-								{sheet.stats.size} · {sheet.stats.speed} sq · Init 1{sheet.stats.init_die}
+								{sheet.stats.size} ·
+								<span
+									class={cn(
+										(breakPenalties.half_speed || breakPenalties.is_broken) &&
+											'font-bold text-destructive'
+									)}
+									title={breakPenalties.is_broken
+										? `Base ${sheet.stats.speed} sq (Broken: Helpless)`
+										: breakPenalties.half_speed
+											? `Base ${sheet.stats.speed} sq (Halved by Break Gauge ${breakPenalties.step})`
+											: undefined}
+								>
+									{effectiveSpeed} sq
+								</span>
+								· Init 1{sheet.stats.init_die}
 								{#if sheet.stats.special_senses && sheet.stats.special_senses !== 'None'}
 									· {sheet.stats.special_senses}
 								{/if}
 							</p>
+
+							{#if breakPenalties.is_broken || breakPenalties.single_action_only || breakPenalties.half_speed}
+								<div class="flex flex-wrap items-center gap-1 pt-0.5">
+									{#if breakPenalties.is_broken}
+										<Badge variant="destructive" class="h-4 px-1.5 font-mono text-[10px]">
+											Broken · Helpless
+										</Badge>
+									{:else}
+										{#if breakPenalties.half_speed}
+											<Badge variant="destructive" class="h-4 px-1.5 font-mono text-[10px]">
+												Half Speed
+											</Badge>
+										{/if}
+										{#if breakPenalties.single_action_only}
+											<Badge variant="destructive" class="h-4 px-1.5 font-mono text-[10px]">
+												Single Action Only
+											</Badge>
+										{/if}
+									{/if}
+								</div>
+							{/if}
 
 							<div class="text-xs leading-relaxed text-muted-foreground">
 								{#if sheet.bio.ethos}
@@ -767,30 +822,60 @@
 
 						<!-- Compact Defences, DR, Hero Points & Break Gauge Row -->
 						<div class="grid grid-cols-6 gap-1 text-center">
-							<div class="flex flex-col items-center">
+							<div
+								class="flex flex-col items-center"
+								title={breakPenalties.defence_penalty < 0
+									? `Base Reflex ${sheet.stats.defences.ref} (${breakPenalties.defence_penalty} Break Gauge)`
+									: `Reflex ${sheet.stats.defences.ref}`}
+							>
 								<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
 									Ref
 								</span>
-								<span class="font-mono text-sm font-bold text-foreground">
-									{sheet.stats.defences.ref}
+								<span
+									class={cn(
+										'font-mono text-sm font-bold',
+										breakPenalties.defence_penalty < 0 ? 'text-destructive' : 'text-foreground'
+									)}
+								>
+									{effectiveDefences.ref}
 								</span>
 							</div>
 
-							<div class="flex flex-col items-center">
+							<div
+								class="flex flex-col items-center"
+								title={breakPenalties.defence_penalty < 0
+									? `Base Fortitude ${sheet.stats.defences.fort} (${breakPenalties.defence_penalty} Break Gauge)`
+									: `Fortitude ${sheet.stats.defences.fort}`}
+							>
 								<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
 									Fort
 								</span>
-								<span class="font-mono text-sm font-bold text-foreground">
-									{sheet.stats.defences.fort}
+								<span
+									class={cn(
+										'font-mono text-sm font-bold',
+										breakPenalties.defence_penalty < 0 ? 'text-destructive' : 'text-foreground'
+									)}
+								>
+									{effectiveDefences.fort}
 								</span>
 							</div>
 
-							<div class="flex flex-col items-center">
+							<div
+								class="flex flex-col items-center"
+								title={breakPenalties.defence_penalty < 0
+									? `Base Will ${sheet.stats.defences.will} (${breakPenalties.defence_penalty} Break Gauge)`
+									: `Will ${sheet.stats.defences.will}`}
+							>
 								<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
 									Will
 								</span>
-								<span class="font-mono text-sm font-bold text-foreground">
-									{sheet.stats.defences.will}
+								<span
+									class={cn(
+										'font-mono text-sm font-bold',
+										breakPenalties.defence_penalty < 0 ? 'text-destructive' : 'text-foreground'
+									)}
+								>
+									{effectiveDefences.will}
 								</span>
 							</div>
 
@@ -841,13 +926,24 @@
 								</span>
 							</button>
 						</div>
+
+						{#if breakPenalties.step < 0}
+							<button
+								type="button"
+								onclick={() => (breakSheetOpen = true)}
+								class="rounded-lg border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-left font-mono text-[10px] leading-snug text-destructive transition-colors hover:bg-destructive/15"
+							>
+								<strong>{breakPenalties.label}:</strong>
+								{breakPenalties.effect}
+							</button>
+						{/if}
 					</div>
 				</Card.Root>
 
 				<!-- CARD 3: VERTICAL SECTION NAVIGATION -->
 				<Card.Root class="rounded-2xl border-border/80 p-2">
 					<nav aria-label="Character Sheet Sections" class="flex flex-col gap-1">
-						{#each [{ id: 'combat' as const, label: 'Combat & Attributes' }, { id: 'skills' as const, label: `Skills & Proficiencies (${sheet.skills.slots_used}/${sheet.skills.slots_total})` }, { id: 'equipment' as const, label: `Equipage (${sheet.equipment.items.length})` }, { id: 'talents_technicks' as const, label: `Talents & Technicks (${resolvedTalents.length + resolvedTechnicks.length})` }, { id: 'magick' as const, label: `Magick & Performances (${resolvedSpells.length + resolvedPerformances.length})` }, { id: 'bio' as const, label: 'Bio & Notes' }] as navItem (navItem.id)}
+						{#each [{ id: 'combat' as const, label: 'Combat, Attributes & Skills' }, { id: 'equipment' as const, label: `Equipage (${sheet.equipment.items.length})` }, { id: 'talents_technicks' as const, label: `Talents & Technicks (${resolvedTalents.length + resolvedTechnicks.length})` }, { id: 'magick' as const, label: `Magick & Performances (${resolvedSpells.length + resolvedPerformances.length})` }, { id: 'bio' as const, label: 'Bio & Notes' }] as navItem (navItem.id)}
 							{@const isActive = activeSection === navItem.id}
 							<button
 								type="button"
@@ -867,12 +963,18 @@
 			</aside>
 
 			<!-- RIGHT WORKSPACE COLUMN -->
-			<section aria-label="Character Sheet Workspace" class="flex min-w-0 flex-col gap-6">
+			<section
+				aria-label="Character Sheet Workspace"
+				class={cn(
+					'flex min-w-0 flex-col gap-3.5',
+					activeSection === 'combat' && 'lg:h-[calc(100dvh-var(--nav-height)-2rem)] lg:min-h-144'
+				)}
+			>
 				{#if activeSection === 'combat'}
 					<!-- SECTION 1: PRIMARY ATTACK & EQUIPPED DEFENCE (Fixed height & scrollable) -->
-					<div class="flex flex-col gap-3">
+					<div class="flex shrink-0 flex-col gap-2">
 						<div class="flex flex-wrap items-center justify-between gap-2">
-							<h2 class="font-serif text-xl font-bold text-foreground">
+							<h2 class="font-serif text-lg font-bold text-foreground">
 								Primary Attack &amp; Equipped Defence
 							</h2>
 							<button
@@ -885,22 +987,30 @@
 								>
 								· Break Step:
 								<strong
-									class={cn(sheet.play_state.break_gauge < 0 ? 'text-primary' : 'text-foreground')}
+									class={cn(
+										breakPenalties.step <= -3
+											? 'text-destructive'
+											: breakPenalties.step < 0
+												? 'text-primary'
+												: 'text-foreground'
+									)}
 								>
-									{sheet.play_state.break_gauge === 0 ? '0 (OK)' : sheet.play_state.break_gauge}
+									{breakPenalties.step === 0
+										? '0 (OK)'
+										: `${breakPenalties.step} (${breakPenalties.roll_penalty} rolls/def)`}
 								</strong>
 							</button>
 						</div>
 
-						<div class="flex h-76 flex-col gap-3 overflow-y-auto pr-1">
+						<div class="flex h-52 flex-col gap-2.5 overflow-y-auto pr-1">
 							{#if sheet.equipment.equipped_weapons.length === 0 && !sheet.equipment.equipped_armour && !sheet.equipment.equipped_shield}
-								<Card.Root class="flex h-full items-center justify-center rounded-2xl p-6">
+								<Card.Root class="flex h-full items-center justify-center rounded-2xl p-4">
 									<Empty.Root>
 										<Empty.Header>
 											<Empty.Title>No weapons or armour equipped</Empty.Title>
 											<Empty.Description>
-												Equip weapons, armour, or shields from the Equipage section to view your
-												active attack rolls and defences here.
+												Equip weapons, armour, or shields from Equipage to view active attack rolls
+												and defences here.
 											</Empty.Description>
 										</Empty.Header>
 										<Empty.Content>
@@ -919,23 +1029,27 @@
 								{#each sheet.equipment.equipped_weapons as wpn (`wpn-${wpn.category}-${wpn.name}`)}
 									{@const wpnKey = `${wpn.category}:${wpn.name}`}
 									{@const atk = resolveWeaponAttack(wpn)}
+									{@const effectiveAtkMod = atk.attack_mod + breakPenalties.roll_penalty}
 									<div
-										class="flex shrink-0 flex-col gap-2.5 rounded-2xl border border-primary/50 bg-card/80 p-5"
+										class="flex shrink-0 flex-col gap-2 rounded-2xl border border-primary/50 bg-card/80 p-4"
 									>
 										<div class="flex flex-wrap items-center justify-between gap-2">
 											<button
 												type="button"
 												onclick={() => inspectEquipage(wpn)}
-												class="text-left font-serif text-xl font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+												class="text-left font-serif text-lg font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
 											>
 												{wpn.name}
 											</button>
 											<Badge
-												variant="default"
-												class="rounded-full px-3 py-1 font-mono text-xs font-bold"
+												variant={breakPenalties.roll_penalty < 0 ? 'destructive' : 'default'}
+												class="rounded-full px-3 py-0.5 font-mono text-xs font-bold"
+												title={breakPenalties.roll_penalty < 0
+													? `Base ${formatSignedModifier(atk.attack_mod)} (${breakPenalties.roll_penalty} Break Gauge)`
+													: undefined}
 											>
 												{atk.skill_name}
-												{formatSignedModifier(atk.attack_mod)}
+												{formatSignedModifier(effectiveAtkMod)}
 											</Badge>
 										</div>
 
@@ -958,18 +1072,18 @@
 													{#if atk.is_light}
 														<Badge
 															variant="secondary"
-															class="rounded-md px-2 py-0.5 font-mono text-[11px]"
+															class="rounded-md px-2 py-0.5 font-mono text-[10px]"
 														>
 															Light · 1/10 Bulk
 														</Badge>
 													{/if}
 													{#if atk.can_be_thrown}
-														<Badge variant="outline" class="rounded-md px-2 py-0.5 text-[11px]">
+														<Badge variant="outline" class="rounded-md px-2 py-0.5 text-[10px]">
 															Thrown
 														</Badge>
 													{/if}
 													{#if atk.finesse_applied}
-														<Badge variant="default" class="rounded-md px-2 py-0.5 text-[11px]">
+														<Badge variant="default" class="rounded-md px-2 py-0.5 text-[10px]">
 															Weapon Finesse
 														</Badge>
 													{/if}
@@ -978,6 +1092,8 @@
 												{#if atk.skill_options.length > 1}
 													<div class="flex items-center gap-1">
 														{#each atk.skill_options as opt (opt.skill_name)}
+															{@const effectiveOptMod =
+																opt.attack_mod + breakPenalties.roll_penalty}
 															<button
 																type="button"
 																onclick={() => {
@@ -989,12 +1105,14 @@
 																class={cn(
 																	'rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors',
 																	atk.skill_name === opt.skill_name
-																		? 'border-primary bg-primary text-primary-foreground'
+																		? breakPenalties.roll_penalty < 0
+																			? 'border-destructive bg-destructive text-destructive-foreground'
+																			: 'border-primary bg-primary text-primary-foreground'
 																		: 'border-border bg-background text-muted-foreground hover:text-foreground'
 																)}
 															>
 																{opt.skill_name}
-																{formatSignedModifier(opt.attack_mod)}
+																{formatSignedModifier(effectiveOptMod)}
 															</button>
 														{/each}
 													</div>
@@ -1008,13 +1126,13 @@
 								{#if sheet.equipment.equipped_armour}
 									{@const arm = sheet.equipment.equipped_armour}
 									<div
-										class="flex shrink-0 flex-col gap-2 rounded-2xl border border-border/80 bg-card/80 p-5"
+										class="flex shrink-0 flex-col gap-1.5 rounded-2xl border border-border/80 bg-card/80 p-4"
 									>
 										<div class="flex flex-wrap items-center justify-between gap-2">
 											<button
 												type="button"
 												onclick={() => inspectEquipage(arm)}
-												class="text-left font-serif text-xl font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+												class="text-left font-serif text-lg font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
 											>
 												{arm.name}
 											</button>
@@ -1027,12 +1145,12 @@
 										</div>
 
 										{#if arm.description}
-											<p class="text-xs leading-relaxed text-muted-foreground">
+											<p class="line-clamp-2 text-xs leading-snug text-muted-foreground">
 												{arm.description}
 											</p>
 										{/if}
 
-										<div class="pt-0.5 font-mono text-xs text-accent">
+										<div class="font-mono text-xs text-accent">
 											<span>{arm.category}</span>
 											<span> · DR {sheet.stats.damage_reduction}</span>
 											{#if arm.reflex_bonus}
@@ -1047,13 +1165,13 @@
 								{#if sheet.equipment.equipped_shield}
 									{@const shd = sheet.equipment.equipped_shield}
 									<div
-										class="flex shrink-0 flex-col gap-2 rounded-2xl border border-border/80 bg-card/80 p-5"
+										class="flex shrink-0 flex-col gap-1.5 rounded-2xl border border-border/80 bg-card/80 p-4"
 									>
 										<div class="flex flex-wrap items-center justify-between gap-2">
 											<button
 												type="button"
 												onclick={() => inspectEquipage(shd)}
-												class="text-left font-serif text-xl font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+												class="text-left font-serif text-lg font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
 											>
 												{shd.name}
 											</button>
@@ -1066,12 +1184,12 @@
 										</div>
 
 										{#if shd.description}
-											<p class="text-xs leading-relaxed text-muted-foreground">
+											<p class="line-clamp-2 text-xs leading-snug text-muted-foreground">
 												{shd.description}
 											</p>
 										{/if}
 
-										<div class="pt-0.5 font-mono text-xs text-accent">
+										<div class="font-mono text-xs text-accent">
 											<span>{shd.category}</span>
 											{#if shd.reflex_bonus}
 												<span> · +{shd.reflex_bonus} Reflex</span>
@@ -1083,21 +1201,21 @@
 						</div>
 					</div>
 
-					<!-- SECTION 2: CORE ATTRIBUTES (3x2 Horizontal Cards Matching Screenshot) -->
-					<div class="flex flex-col gap-3">
-						<h2 class="font-serif text-xl font-bold text-foreground">Core Attributes</h2>
+					<!-- SECTION 2: CORE ATTRIBUTES (Compact 3x2 Horizontal Cards) -->
+					<div class="flex shrink-0 flex-col gap-2">
+						<h2 class="font-serif text-lg font-bold text-foreground">Core Attributes</h2>
 
-						<div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+						<div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
 							{#each ATTRIBUTES as attrKey (attrKey)}
 								{@const d = sheet.attributes_detail[attrKey]}
 								{@const isPeak = d.final === maxAttributeScore && d.final > 10}
 								<div
 									class={cn(
-										'flex items-center justify-between rounded-2xl border bg-card/80 px-4 py-3.5 transition-colors',
+										'flex items-center justify-between rounded-2xl border bg-card/80 px-3.5 py-2.5 transition-colors',
 										isPeak ? 'border-accent/70' : 'border-border/80'
 									)}
 								>
-									<div class="flex flex-col gap-0.5">
+									<div class="flex flex-col">
 										<span
 											class={cn(
 												'font-mono text-xs font-bold uppercase',
@@ -1106,18 +1224,18 @@
 										>
 											{ATTRIBUTE_ABBR[attrKey]}
 										</span>
-										<span class="font-mono text-[11px] text-muted-foreground">
+										<span class="font-mono text-[10px] text-muted-foreground">
 											Cap {d.cap}
 										</span>
 									</div>
 
-									<div class="flex items-center gap-2">
-										<span class="font-mono text-2xl font-bold text-foreground">
+									<div class="flex items-center gap-1.5">
+										<span class="font-mono text-xl font-bold text-foreground">
 											{d.final}
 										</span>
 										<Badge
 											variant={d.modifier >= 0 ? 'default' : 'secondary'}
-											class="rounded-full px-2.5 py-0.5 font-mono text-xs font-bold"
+											class="rounded-full px-2 py-0.5 font-mono text-[11px] font-bold"
 										>
 											{formatSignedModifier(d.modifier)}
 										</Badge>
@@ -1126,21 +1244,28 @@
 							{/each}
 						</div>
 					</div>
-				{:else if activeSection === 'skills'}
-					<!-- SKILLS & PROFICIENCIES SECTION -->
-					<Card.Root class="rounded-2xl border-border/80">
-						<Card.Header class="pb-3">
+
+					<!-- SECTION 3: SKILLS & PROFICIENCIES (Fills remaining height & scrolls) -->
+					<Card.Root
+						class="flex min-h-48 flex-1 flex-col overflow-hidden rounded-2xl border-border/80 py-3"
+					>
+						<Card.Header class="shrink-0 px-4 py-0 pb-2">
 							<div class="flex flex-wrap items-center justify-between gap-2">
-								<div>
-									<Card.Title class="font-serif text-xl font-bold">
+								<div class="flex flex-wrap items-baseline gap-2">
+									<Card.Title class="font-serif text-lg font-bold">
 										Skills &amp; Proficiencies
 									</Card.Title>
-									<Card.Description class="text-xs">
-										Trained: {sheet.skills.slots_used} / {sheet.skills.slots_total}
+									<span class="text-xs text-muted-foreground">
+										Trained: {sheet.skills.slots_used}/{sheet.skills.slots_total}
 										{#if sheet.equipment.effective_acp > 0}
-											· Armour Check Penalty -{sheet.equipment.effective_acp}
+											· ACP -{sheet.equipment.effective_acp}
 										{/if}
-									</Card.Description>
+										{#if breakPenalties.roll_penalty < 0}
+											· <strong class="font-mono text-destructive"
+												>Break {breakPenalties.roll_penalty}</strong
+											>
+										{/if}
+									</span>
 								</div>
 								<Toggle
 									variant="outline"
@@ -1155,18 +1280,22 @@
 							</div>
 						</Card.Header>
 
-						<Card.Content>
+						<Card.Content class="min-h-0 flex-1 overflow-hidden px-4 py-0">
 							<div
-								class="grid max-h-[calc(100dvh-var(--nav-height)-11rem)] min-h-80 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+								class="grid h-full max-h-96 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 lg:max-h-none"
 							>
 								{#each visibleSkills as sk (sk.name)}
+									{@const effectiveSkillMod = sk.modifier + breakPenalties.roll_penalty}
 									<div
 										class={cn(
-											'flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs',
+											'flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs',
 											sk.trained
 												? 'border-primary/50 bg-primary/10 font-medium'
 												: 'border-border/60 bg-background/50'
 										)}
+										title={breakPenalties.roll_penalty < 0
+											? `Base ${formatSignedModifier(sk.modifier)} (${breakPenalties.roll_penalty} Break Gauge)`
+											: undefined}
 									>
 										<div class="flex min-w-0 flex-wrap items-center gap-1.5">
 											<button
@@ -1193,10 +1322,14 @@
 										<span
 											class={cn(
 												'font-mono text-sm font-bold',
-												sk.can_use ? 'text-foreground' : 'text-muted-foreground/50'
+												!sk.can_use
+													? 'text-muted-foreground/50'
+													: breakPenalties.roll_penalty < 0
+														? 'text-destructive'
+														: 'text-foreground'
 											)}
 										>
-											{formatSignedModifier(sk.modifier)}
+											{formatSignedModifier(effectiveSkillMod)}
 										</span>
 									</div>
 								{/each}
