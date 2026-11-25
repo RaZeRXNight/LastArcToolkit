@@ -8,6 +8,7 @@
 	import { cn } from '#lib/utils.js';
 	import { ArrowDown01Icon, ArrowUp01Icon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import type { Snippet } from 'svelte';
 	import {
 		getEntryKey,
 		type ClassEntry,
@@ -30,6 +31,9 @@
 		sortBy: string;
 		sortOrder: 'asc' | 'desc';
 		loading?: boolean;
+		compact?: boolean;
+		class?: string;
+		rowAction?: Snippet<[CompendiumEntry]>;
 		onToggleSortColumn: (field: string) => void;
 		onSelectEntry: (entry: CompendiumEntry) => void;
 	}
@@ -41,6 +45,9 @@
 		sortBy,
 		sortOrder,
 		loading = false,
+		compact = false,
+		class: className,
+		rowAction,
 		onToggleSortColumn,
 		onSelectEntry
 	}: Props = $props();
@@ -83,11 +90,16 @@
 			<col class="w-[30%]" />
 			<col class="hidden w-[40%] sm:table-column" />
 		{:else if activeType === 'equipage'}
-			<col class="w-[32%]" />
-			<col class="w-[24%]" />
-			<col class="w-[14%]" />
-			<col class="hidden w-[16%] sm:table-column" />
-			<col class="hidden w-[14%] md:table-column" />
+			{#if compact}
+				<col />
+				<col class="w-24" />
+			{:else}
+				<col class="w-[32%]" />
+				<col class="w-[24%]" />
+				<col class="w-[14%]" />
+				<col class="hidden w-[16%] sm:table-column" />
+				<col class="hidden w-[14%] md:table-column" />
+			{/if}
 		{:else if activeType === 'magick'}
 			<col class="w-[30%]" />
 			<col class="w-[22%]" />
@@ -110,6 +122,9 @@
 		{:else}
 			<col class="w-[35%]" />
 			<col class="w-[65%]" />
+		{/if}
+		{#if rowAction}
+			<col class="w-28" />
 		{/if}
 	</colgroup>
 {/snippet}
@@ -135,7 +150,10 @@
 {/snippet}
 
 <Card.Root
-	class="flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 flex-col gap-0 overflow-hidden py-0"
+	class={cn(
+		'flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 flex-col gap-0 overflow-hidden py-0',
+		className
+	)}
 >
 	<!-- Fixed Table Header (outside ScrollArea) -->
 	<div class="shrink-0 border-b border-border bg-muted/40">
@@ -158,10 +176,14 @@
 						<Table.Head class="text-start font-semibold">Adjustments</Table.Head>
 						<Table.Head class="hidden text-start font-semibold sm:table-cell">Traits</Table.Head>
 					{:else if activeType === 'equipage'}
-						{@render sortHeader('category', 'Category')}
-						{@render sortHeader('cost', 'Cost')}
-						{@render sortHeader('availability', 'Availability', 'hidden sm:table-cell')}
-						{@render sortHeader('bulk', 'Bulk', 'hidden md:table-cell')}
+						{#if compact}
+							{@render sortHeader('cost', 'Cost', 'text-end')}
+						{:else}
+							{@render sortHeader('category', 'Category')}
+							{@render sortHeader('cost', 'Cost')}
+							{@render sortHeader('availability', 'Availability', 'hidden sm:table-cell')}
+							{@render sortHeader('bulk', 'Bulk', 'hidden md:table-cell')}
+						{/if}
 					{:else if activeType === 'magick'}
 						{@render sortHeader('school', 'School')}
 						{@render sortHeader('mp_cost', 'MP')}
@@ -179,6 +201,9 @@
 						<Table.Head class="hidden text-start font-semibold sm:table-cell">Summary</Table.Head>
 					{:else}
 						<Table.Head class="text-start font-semibold">Description</Table.Head>
+					{/if}
+					{#if rowAction}
+						<Table.Head class="text-end font-semibold">Action</Table.Head>
 					{/if}
 				</Table.Row>
 			</Table.Header>
@@ -211,7 +236,25 @@
 							)}
 						>
 							<Table.Cell class="font-semibold whitespace-normal">
-								<span class="text-foreground">{entry.name}</span>
+								{#if compact && activeType === 'equipage'}
+									{@const eq = entry as EquipageEntry}
+									<div class="flex min-w-0 flex-col gap-1">
+										<span class="truncate text-foreground">{eq.name}</span>
+										<div class="flex flex-wrap items-center gap-1.5 text-[11px] font-normal">
+											<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+												{eq.category}
+											</Badge>
+											{#if eq.availability}
+												<span class="text-muted-foreground">{eq.availability}</span>
+											{/if}
+											{#if eq.bulk}
+												<span class="text-muted-foreground">· {eq.bulk}</span>
+											{/if}
+										</div>
+									</div>
+								{:else}
+									<span class="text-foreground">{entry.name}</span>
+								{/if}
 							</Table.Cell>
 
 							{#if activeType === 'monsters'}
@@ -260,20 +303,26 @@
 								</Table.Cell>
 							{:else if activeType === 'equipage'}
 								{@const eq = entry as EquipageEntry}
-								<Table.Cell class="whitespace-normal">
-									<Badge variant="outline">{eq.category}</Badge>
-								</Table.Cell>
-								<Table.Cell class="font-mono text-xs whitespace-normal">
-									{eq.cost ? `${eq.cost} gil` : '—'}
-								</Table.Cell>
-								<Table.Cell class="hidden text-xs whitespace-normal sm:table-cell">
-									{eq.availability || '—'}
-								</Table.Cell>
-								<Table.Cell
-									class="hidden text-xs whitespace-normal text-muted-foreground md:table-cell"
-								>
-									{eq.bulk || '—'}
-								</Table.Cell>
+								{#if compact}
+									<Table.Cell class="text-end font-mono text-xs whitespace-nowrap">
+										{eq.cost ? `${eq.cost} gil` : '—'}
+									</Table.Cell>
+								{:else}
+									<Table.Cell class="whitespace-normal">
+										<Badge variant="outline">{eq.category}</Badge>
+									</Table.Cell>
+									<Table.Cell class="font-mono text-xs whitespace-normal">
+										{eq.cost ? `${eq.cost} gil` : '—'}
+									</Table.Cell>
+									<Table.Cell class="hidden text-xs whitespace-normal sm:table-cell">
+										{eq.availability || '—'}
+									</Table.Cell>
+									<Table.Cell
+										class="hidden text-xs whitespace-normal text-muted-foreground md:table-cell"
+									>
+										{eq.bulk || '—'}
+									</Table.Cell>
+								{/if}
 							{:else if activeType === 'magick'}
 								{@const sp = entry as MagickEntry}
 								<Table.Cell class="whitespace-normal">
@@ -341,6 +390,15 @@
 								{@const nd = entry as NamedDescription}
 								<Table.Cell class="text-xs whitespace-normal text-muted-foreground">
 									<span class="line-clamp-2">{nd.description || '—'}</span>
+								</Table.Cell>
+							{/if}
+							{#if rowAction}
+								<Table.Cell
+									class="text-end"
+									onclick={(e) => e.stopPropagation()}
+									onkeydown={(e) => e.stopPropagation()}
+								>
+									{@render rowAction(entry)}
 								</Table.Cell>
 							{/if}
 						</Table.Row>

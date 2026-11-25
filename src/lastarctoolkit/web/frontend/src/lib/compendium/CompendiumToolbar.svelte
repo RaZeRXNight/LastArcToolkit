@@ -41,7 +41,9 @@
 		sortBy: string;
 		sortOrder: 'asc' | 'desc';
 		viewMode: 'table' | 'cards';
-		onSelectCategory: (type: ElementType) => void;
+		showCategoryTabs?: boolean;
+		showHeader?: boolean;
+		onSelectCategory?: (type: ElementType) => void;
 		onSearchInput: (value: string) => void;
 		onSortByChange: (field: string) => void;
 		onToggleSortOrder: () => void;
@@ -62,6 +64,8 @@
 		sortBy,
 		sortOrder,
 		viewMode = $bindable('table'),
+		showCategoryTabs = true,
+		showHeader = true,
 		onSelectCategory,
 		onSearchInput,
 		onSortByChange,
@@ -78,42 +82,46 @@
 </script>
 
 <div class="flex flex-col gap-3">
-	<div class="overflow-x-auto rounded-4xl bg-muted">
-		<Tabs.Root
-			value={activeType}
-			onValueChange={(val) => {
-				if (isElementType(val)) onSelectCategory(val);
-			}}
-		>
-			<Tabs.List class="w-max min-w-full justify-start">
-				{#each COMPENDIUM_CATEGORIES as cat (cat.type)}
-					{@const CatIcon = CATEGORY_ICONS[cat.type]}
-					<Tabs.Trigger value={cat.type} class="gap-1.5 rounded-4xl px-3">
-						<HugeiconsIcon icon={CatIcon} strokeWidth={2} class="size-4" />
-						<span>{cat.label}</span>
-					</Tabs.Trigger>
-				{/each}
-			</Tabs.List>
-		</Tabs.Root>
-	</div>
+	{#if showCategoryTabs}
+		<div class="overflow-x-auto rounded-4xl bg-muted">
+			<Tabs.Root
+				value={activeType}
+				onValueChange={(val) => {
+					if (isElementType(val)) onSelectCategory?.(val);
+				}}
+			>
+				<Tabs.List class="w-max min-w-full justify-start">
+					{#each COMPENDIUM_CATEGORIES as cat (cat.type)}
+						{@const CatIcon = CATEGORY_ICONS[cat.type]}
+						<Tabs.Trigger value={cat.type} class="gap-1.5 rounded-4xl px-3">
+							<HugeiconsIcon icon={CatIcon} strokeWidth={2} class="size-4" />
+							<span>{cat.label}</span>
+						</Tabs.Trigger>
+					{/each}
+				</Tabs.List>
+			</Tabs.Root>
+		</div>
+	{/if}
 
 	<!-- Active Category Banner + Filter & Sort Controls -->
-	<Card.Root class="py-4">
-		<Card.Content class="flex flex-col gap-4 px-4 py-0">
+	<Card.Root class={cn(showHeader ? 'py-4' : 'py-3')}>
+		<Card.Content class={cn('flex flex-col px-4 py-0', showHeader ? 'gap-4' : 'gap-3')}>
 			<div class="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-				<div class="flex min-w-0 flex-1 flex-col gap-1">
-					<div class="flex flex-wrap items-center gap-2.5">
-						<h1 class="text-xl font-bold tracking-tight">{activeCategory.label}</h1>
-						<Badge variant="secondary">
-							{entryCount}
-							{entryCount === 1 ? activeCategory.singular : activeCategory.label}
-						</Badge>
+				{#if showHeader}
+					<div class="flex min-w-0 flex-1 flex-col gap-1">
+						<div class="flex flex-wrap items-center gap-2.5">
+							<h1 class="text-xl font-bold tracking-tight">{activeCategory.label}</h1>
+							<Badge variant="secondary">
+								{entryCount}
+								{entryCount === 1 ? activeCategory.singular : activeCategory.label}
+							</Badge>
+						</div>
+						<p class="text-sm text-muted-foreground">{activeCategory.blurb}</p>
 					</div>
-					<p class="text-sm text-muted-foreground">{activeCategory.blurb}</p>
-				</div>
+				{/if}
 
 				<!-- Search (top) + Filter, Sort & View Mode Controls (bottom) -->
-				<div class="flex w-full shrink-0 flex-col gap-2 md:w-88 lg:w-96">
+				<div class={cn('flex w-full shrink-0 flex-col gap-2', showHeader && 'md:w-88 lg:w-96')}>
 					<InputGroup.Root class="w-full">
 						<InputGroup.Addon align="inline-start">
 							<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
@@ -139,7 +147,12 @@
 						{/if}
 					</InputGroup.Root>
 
-					<div class="flex flex-wrap items-center justify-end gap-2">
+					<div
+						class={cn(
+							'flex flex-wrap items-center gap-2',
+							showHeader ? 'justify-end' : 'justify-between'
+						)}
+					>
 						{#if activeCategory.filters.length > 0}
 							<Button
 								variant={filtersOpen || activeFilterList.length > 0 ? 'secondary' : 'outline'}
@@ -226,7 +239,12 @@
 			<!-- Expandable Category-Specific Filters -->
 			{#if activeCategory.filters.length > 0 && filtersOpen}
 				<div class="border-t border-border pt-4">
-					<Field.FieldGroup class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+					<Field.FieldGroup
+						class={cn(
+							'grid grid-cols-1 gap-4 sm:grid-cols-2',
+							showHeader ? 'lg:grid-cols-4' : 'sm:grid-cols-3'
+						)}
+					>
 						{#each activeCategory.filters as filterDef (filterDef.key)}
 							<Field.Field>
 								<Field.FieldLabel for={`filter-${filterDef.key}`}>

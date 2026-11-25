@@ -9,6 +9,8 @@
 		formatSignedModifier,
 		getBreakGaugePenalties,
 		getWeaponAttackSummary,
+		parseBulkValue,
+		parseCostValue,
 		serializeBuildDataToPayload
 	} from '#lib/characters/calculator.js';
 	import CompendiumEntrySheet, {
@@ -18,6 +20,7 @@
 		resolveSkillCompendiumEntry,
 		resolveTechnickCompendiumEntry
 	} from '#lib/characters/CompendiumEntrySheet.svelte';
+	import BuyEquipmentSheet from '#lib/characters/sheet/BuyEquipmentSheet.svelte';
 	import {
 		fetchCharacterById,
 		fetchCharacterOptionsSection,
@@ -30,7 +33,7 @@
 		type MagickOption,
 		type PerformanceOption
 	} from '#lib/characters/types.js';
-	import type { CompendiumEntry, ElementType } from '#lib/compendium/types.js';
+	import type { CompendiumEntry, ElementType, EquipageEntry } from '#lib/compendium/types.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -53,6 +56,7 @@
 		PlusSignIcon,
 		RefreshIcon,
 		Settings02Icon,
+		ShoppingBag01Icon,
 		UserIcon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
@@ -85,6 +89,7 @@
 	let hpSheetOpen = $state(false);
 	let mpSheetOpen = $state(false);
 	let breakSheetOpen = $state(false);
+	let buyEquipmentSheetOpen = $state(false);
 	let customHpAmount = $state<number>(5);
 	let customMpAmount = $state<number>(2);
 
@@ -275,6 +280,7 @@
 				? {
 						data: {
 							...(character.data ?? {}),
+							equipment: sheet.equipment.items,
 							bio: sheet.bio,
 							play_state: sheet.play_state
 						}
@@ -411,6 +417,71 @@
 		const updated = [...build.equipment];
 		updated[index] = { ...target, equipped: !target.equipped };
 		build.equipment = updated;
+		void persistSheetState();
+	}
+
+	function readEquipageStringProp(entry: EquipageEntry, key: string): string | undefined {
+		const value = entry[key];
+		return typeof value === 'string' && value.trim() ? value : undefined;
+	}
+
+	function buyEquipmentItem(entry: EquipageEntry) {
+		if (!build || !sheet || !canEdit) return;
+
+		// Preserve current gold in play_state so adding equipment never deducts currency.
+		if (build.play_state?.gold_current == null) {
+			build.play_state = {
+				...sheet.play_state,
+				gold_current: sheet.play_state.gold_current
+			};
+		}
+
+		const lowName = entry.name.trim().toLowerCase();
+		const lowCat = (entry.category ?? '').trim().toLowerCase();
+		const existingIdx = build.equipment.findIndex(
+			(e) =>
+				e.name.trim().toLowerCase() === lowName &&
+				(e.category ?? '').trim().toLowerCase() === lowCat
+		);
+
+		if (existingIdx >= 0) {
+			const updated = [...build.equipment];
+			updated[existingIdx] = {
+				...updated[existingIdx],
+				quantity: updated[existingIdx].quantity + 1
+			};
+			build.equipment = updated;
+		} else {
+			const matchedOption = options.equipage.find(
+				(e) => e.name.toLowerCase() === lowName && e.category.toLowerCase() === lowCat
+			);
+			const newItem: CharacterEquipmentItem = {
+				id: matchedOption?.id,
+				name: entry.name,
+				category: entry.category,
+				cost: entry.cost,
+				cost_value: parseCostValue(entry.cost),
+				availability: entry.availability,
+				bulk: entry.bulk,
+				bulk_value: parseBulkValue(entry.bulk),
+				quantity: 1,
+				equipped: false,
+				description: entry.description,
+				damage: readEquipageStringProp(entry, 'damage'),
+				damage_type: readEquipageStringProp(entry, 'damage_type'),
+				attack_bonus: readEquipageStringProp(entry, 'attack_bonus'),
+				size: readEquipageStringProp(entry, 'size'),
+				reflex_bonus: readEquipageStringProp(entry, 'reflex_bonus'),
+				max_agility_bonus: readEquipageStringProp(entry, 'max_agility_bonus'),
+				armour_check_penalty: readEquipageStringProp(entry, 'armour_check_penalty'),
+				damage_reduction: readEquipageStringProp(entry, 'damage_reduction'),
+				slot: readEquipageStringProp(entry, 'slot'),
+				effect: readEquipageStringProp(entry, 'effect')
+			};
+			build.equipment = [...build.equipment, newItem];
+		}
+
+		statusMessage = `Added ${entry.name} to Equipage.`;
 		void persistSheetState();
 	}
 
@@ -971,7 +1042,51 @@
 				)}
 			>
 				{#if activeSection === 'combat'}
-					<!-- SECTION 1: PRIMARY ATTACK & EQUIPPED DEFENCE (Fixed height & scrollable) -->
+					<!-- SECTION 1: CORE ATTRIBUTES (Compact 3x2 Horizontal Cards) -->
+					<div class="flex shrink-0 flex-col gap-2">
+						<h2 class="font-serif text-lg font-bold text-foreground">Core Attributes</h2>
+
+						<div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+							{#each ATTRIBUTES as attrKey (attrKey)}
+								{@const d = sheet.attributes_detail[attrKey]}
+								{@const isPeak = d.final === maxAttributeScore && d.final > 10}
+								<div
+									class={cn(
+										'flex items-center justify-between rounded-2xl border bg-card/80 px-3.5 py-2.5 transition-colors',
+										isPeak ? 'border-accent/70' : 'border-border/80'
+									)}
+								>
+									<div class="flex flex-col">
+										<span
+											class={cn(
+												'font-mono text-xs font-bold uppercase',
+												isPeak ? 'text-accent' : 'text-muted-foreground'
+											)}
+										>
+											{ATTRIBUTE_ABBR[attrKey]}
+										</span>
+										<span class="font-mono text-[10px] text-muted-foreground">
+											Cap {d.cap}
+										</span>
+									</div>
+
+									<div class="flex items-center gap-1.5">
+										<span class="font-mono text-xl font-bold text-foreground">
+											{d.final}
+										</span>
+										<Badge
+											variant={d.modifier >= 0 ? 'default' : 'secondary'}
+											class="rounded-full px-2 py-0.5 font-mono text-[11px] font-bold"
+										>
+											{formatSignedModifier(d.modifier)}
+										</Badge>
+									</div>
+								</div>
+							{/each}
+						</div>
+					</div>
+
+					<!-- SECTION 2: PRIMARY ATTACK & EQUIPPED DEFENCE (Fixed height & scrollable) -->
 					<div class="flex shrink-0 flex-col gap-2">
 						<div class="flex flex-wrap items-center justify-between gap-2">
 							<h2 class="font-serif text-lg font-bold text-foreground">
@@ -1201,50 +1316,6 @@
 						</div>
 					</div>
 
-					<!-- SECTION 2: CORE ATTRIBUTES (Compact 3x2 Horizontal Cards) -->
-					<div class="flex shrink-0 flex-col gap-2">
-						<h2 class="font-serif text-lg font-bold text-foreground">Core Attributes</h2>
-
-						<div class="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-							{#each ATTRIBUTES as attrKey (attrKey)}
-								{@const d = sheet.attributes_detail[attrKey]}
-								{@const isPeak = d.final === maxAttributeScore && d.final > 10}
-								<div
-									class={cn(
-										'flex items-center justify-between rounded-2xl border bg-card/80 px-3.5 py-2.5 transition-colors',
-										isPeak ? 'border-accent/70' : 'border-border/80'
-									)}
-								>
-									<div class="flex flex-col">
-										<span
-											class={cn(
-												'font-mono text-xs font-bold uppercase',
-												isPeak ? 'text-accent' : 'text-muted-foreground'
-											)}
-										>
-											{ATTRIBUTE_ABBR[attrKey]}
-										</span>
-										<span class="font-mono text-[10px] text-muted-foreground">
-											Cap {d.cap}
-										</span>
-									</div>
-
-									<div class="flex items-center gap-1.5">
-										<span class="font-mono text-xl font-bold text-foreground">
-											{d.final}
-										</span>
-										<Badge
-											variant={d.modifier >= 0 ? 'default' : 'secondary'}
-											class="rounded-full px-2 py-0.5 font-mono text-[11px] font-bold"
-										>
-											{formatSignedModifier(d.modifier)}
-										</Badge>
-									</div>
-								</div>
-							{/each}
-						</div>
-					</div>
-
 					<!-- SECTION 3: SKILLS & PROFICIENCIES (Fills remaining height & scrolls) -->
 					<Card.Root
 						class="flex min-h-48 flex-1 flex-col overflow-hidden rounded-2xl border-border/80 py-3"
@@ -1353,55 +1424,73 @@
 									</Card.Description>
 								</div>
 
-								<!-- Gold Exclusively in Equipage Tab -->
-								<div
-									class="flex items-center gap-1.5 rounded-xl border border-border bg-muted/25 px-3 py-1.5 text-xs"
-								>
-									<span class="font-semibold text-muted-foreground">Gold:</span>
+								<!-- Gold & Buy Equipment in Equipage Tab -->
+								<div class="flex flex-wrap items-center gap-2">
+									<div
+										class="flex items-center gap-1.5 rounded-xl border border-border bg-muted/25 px-3 py-1.5 text-xs"
+									>
+										<span class="font-semibold text-muted-foreground">Gold:</span>
+										{#if canEdit}
+											<Button
+												type="button"
+												variant="outline"
+												size="icon-xs"
+												onclick={() => adjustGold(-10)}
+												aria-label="Subtract 10 gold"
+											>
+												<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
+											</Button>
+											<Input
+												type="number"
+												min="0"
+												value={sheet.play_state.gold_current}
+												onchange={(e) => {
+													const val = Number.parseInt(
+														(e.currentTarget as HTMLInputElement).value,
+														10
+													);
+													if (!Number.isNaN(val) && build && sheet) {
+														build.play_state = {
+															...sheet.play_state,
+															gold_current: Math.max(0, val)
+														};
+														void persistSheetState();
+													}
+												}}
+												class="h-7 w-24 font-mono text-xs font-bold"
+												aria-label="Current gold pieces"
+											/>
+											<Button
+												type="button"
+												variant="outline"
+												size="icon-xs"
+												onclick={() => adjustGold(10)}
+												aria-label="Add 10 gold"
+											>
+												<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
+											</Button>
+											<span class="font-mono text-xs text-muted-foreground">gp</span>
+										{:else}
+											<strong class="font-mono text-sm text-foreground">
+												{sheet.play_state.gold_current} gp
+											</strong>
+										{/if}
+									</div>
+
 									{#if canEdit}
 										<Button
 											type="button"
-											variant="outline"
-											size="icon-xs"
-											onclick={() => adjustGold(-10)}
-											aria-label="Subtract 10 gold"
+											variant="default"
+											size="sm"
+											onclick={() => (buyEquipmentSheetOpen = true)}
 										>
-											<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
+											<HugeiconsIcon
+												icon={ShoppingBag01Icon}
+												strokeWidth={2}
+												data-icon="inline-start"
+											/>
+											<span>Buy Equipment</span>
 										</Button>
-										<Input
-											type="number"
-											min="0"
-											value={sheet.play_state.gold_current}
-											onchange={(e) => {
-												const val = Number.parseInt(
-													(e.currentTarget as HTMLInputElement).value,
-													10
-												);
-												if (!Number.isNaN(val) && build && sheet) {
-													build.play_state = {
-														...sheet.play_state,
-														gold_current: Math.max(0, val)
-													};
-													void persistSheetState();
-												}
-											}}
-											class="h-7 w-24 font-mono text-xs font-bold"
-											aria-label="Current gold pieces"
-										/>
-										<Button
-											type="button"
-											variant="outline"
-											size="icon-xs"
-											onclick={() => adjustGold(10)}
-											aria-label="Add 10 gold"
-										>
-											<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
-										</Button>
-										<span class="font-mono text-xs text-muted-foreground">gp</span>
-									{:else}
-										<strong class="font-mono text-sm text-foreground">
-											{sheet.play_state.gold_current} gp
-										</strong>
 									{/if}
 								</div>
 							</div>
@@ -1416,10 +1505,27 @@
 										<Empty.Header>
 											<Empty.Title>No equipment recorded</Empty.Title>
 											<Empty.Description>
-												Open the Character Builder (Step 9) to purchase weapons, armour, and
-												equipment.
+												Buy equipment from the compendium or open the Character Builder (Step 9) to
+												add weapons, armour, and gear.
 											</Empty.Description>
 										</Empty.Header>
+										{#if canEdit}
+											<Empty.Content>
+												<Button
+													type="button"
+													variant="default"
+													size="sm"
+													onclick={() => (buyEquipmentSheetOpen = true)}
+												>
+													<HugeiconsIcon
+														icon={ShoppingBag01Icon}
+														strokeWidth={2}
+														data-icon="inline-start"
+													/>
+													<span>Buy Equipment</span>
+												</Button>
+											</Empty.Content>
+										{/if}
 									</Empty.Root>
 								{:else}
 									{#each sheet.equipment.items as item, idx (`sheet-eq-${item.category}-${item.name}`)}
@@ -2126,6 +2232,12 @@
 				</div>
 			</Sheet.Content>
 		</Sheet.Root>
+
+		<BuyEquipmentSheet
+			bind:open={buyEquipmentSheetOpen}
+			ownedEquipment={sheet.equipment.items}
+			onBuyItem={buyEquipmentItem}
+		/>
 
 		<CompendiumEntrySheet
 			bind:open={compendiumSheetOpen}
