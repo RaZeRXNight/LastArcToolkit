@@ -6,13 +6,15 @@ import {
 	calculatePointBuyCost,
 	classifyWeaponForWielder,
 	evaluatePrerequisites,
+	extractBuildDataFromRecord,
 	getBreakGaugePenalties,
 	getWeaponAttackSummary,
 	rollAttributePairs,
+	serializeBuildDataToPayload,
 	stepDownInitDie,
 	validateStandardArray
 } from './calculator.js';
-import type { ClassOption, RaceOption } from './types.js';
+import type { CharacterBuildData, CharacterFullRecord, ClassOption, RaceOption } from './types.js';
 
 describe('Last Arc Character Calculator', () => {
 	it('computes attribute modifiers matching the Last Arc rulebook table', () => {
@@ -408,5 +410,131 @@ describe('Last Arc Character Calculator', () => {
 			single_action_only: true,
 			is_broken: true
 		});
+	});
+
+	it('warns when learned spells or performances exceed Arcane Study / Bardic Study limits', () => {
+		const sheet = calculateCharacterSheet({
+			level: 1,
+			attribute_method: 'manual',
+			base_attributes: { str: 10, vit: 10, agi: 10, int: 12, mnd: 10, chr: 10 },
+			character_technicks: ['Arcane Study', 'Bardic Study'],
+			spells: ['Fire', 'Ice', 'Bolt'],
+			performances: ['Heroic Ballad', 'Lullaby', 'March']
+		});
+
+		expect(sheet.spellbook.max_spells_known).toBe(2);
+		expect(sheet.spellbook.max_performances_known).toBe(2);
+		expect(sheet.warnings).toContain('Selected 3 spell(s), exceeding Arcane Study limit of 2.');
+		expect(sheet.warnings).toContain(
+			'Selected 3 performance(s), exceeding Bardic Study limit of 2.'
+		);
+	});
+
+	it('preserves all 10-step builder fields and play_state across serialize -> extract round-trip', () => {
+		const originalBuild: CharacterBuildData = {
+			name: 'Lyra Vance',
+			level: 4,
+			race_id: 2,
+			race_name: 'Half-Elf',
+			class_id: 3,
+			class_name: 'Mage',
+			attribute_method: 'point_buy',
+			base_attributes: { str: 8, vit: 12, agi: 12, int: 16, mnd: 14, chr: 10 },
+			rolled_pairs: [],
+			rolled_pool: [],
+			racial_attribute_choice: 'int',
+			elven_heritage_defence: 'ref',
+			level_attribute_increases: { '4': ['int', 'mnd'] },
+			trained_skills: ['Lore (Arcane)', 'Spellcraft'],
+			focused_skills: ['Spellcraft'],
+			character_technicks: ['Skill Focus', 'Arcane Study'],
+			class_bonus_technicks: ['MP Up'],
+			talents: ['Elemental Mastery'],
+			equipment: [
+				{
+					name: 'Oak Staff',
+					category: 'Staves',
+					cost: '50 gp',
+					cost_value: 50,
+					availability: 'Common',
+					bulk: '1',
+					bulk_value: 1,
+					quantity: 1,
+					equipped: true
+				}
+			],
+			starting_gold_override: 600,
+			allow_uncommon_gear: true,
+			spells: ['Fire', 'Barrier'],
+			performances: [],
+			bonus_languages: ['Elven', 'Draconic'],
+			bio: {
+				ethos: 'Curious',
+				gender: 'Female',
+				age: '24',
+				height: '5\'7"',
+				weight: '130 lbs',
+				eye_colour: 'Amber',
+				skin_colour: 'Olive',
+				hair_colour: 'Black',
+				deity: 'Aether',
+				background: 'Academy archivist',
+				notes: 'Met the guildmaster in Port Sol.',
+				languages: ['Common', 'Elven', 'Draconic']
+			},
+			misc_modifiers: { hp: 2, mp: 3, ref: 1, fort: 0, will: 1, break_threshold: 2 },
+			play_state: {
+				hp_current: 19,
+				mp_current: 7,
+				break_gauge: -2,
+				hero_points_current: 0,
+				gold_current: 425,
+				second_wind_used: 1
+			}
+		};
+
+		const computed = calculateCharacterSheet(originalBuild);
+		const payload = serializeBuildDataToPayload(originalBuild, computed);
+		const simulatedRecord: CharacterFullRecord = {
+			id: 'char-123',
+			user_id: 'user-1',
+			name: payload.name,
+			level: payload.level,
+			race_id: payload.race_id,
+			race_name: 'Half-Elf',
+			class_id: payload.class_id,
+			class_name: 'Mage',
+			max_hp: payload.max_hp,
+			max_mp: payload.max_mp,
+			init_bonus: payload.init_bonus,
+			data: payload.data as unknown as Record<string, unknown>,
+			created_at: '2026-01-01T00:00:00Z',
+			updated_at: '2026-01-01T00:00:00Z'
+		};
+
+		const restored = extractBuildDataFromRecord(simulatedRecord);
+		expect(restored.name).toBe('Lyra Vance');
+		expect(restored.level).toBe(4);
+		expect(restored.attribute_method).toBe('point_buy');
+		expect(restored.base_attributes).toEqual(originalBuild.base_attributes);
+		expect(restored.racial_attribute_choice).toBe('int');
+		expect(restored.elven_heritage_defence).toBe('ref');
+		expect(restored.level_attribute_increases).toEqual({ '4': ['int', 'mnd'] });
+		expect(restored.trained_skills).toEqual(['Lore (Arcane)', 'Spellcraft']);
+		expect(restored.focused_skills).toEqual(['Spellcraft']);
+		expect(restored.character_technicks).toEqual(['Skill Focus', 'Arcane Study']);
+		expect(restored.class_bonus_technicks).toEqual(['MP Up']);
+		expect(restored.talents).toEqual(['Elemental Mastery']);
+		expect(restored.equipment).toHaveLength(1);
+		expect(restored.equipment[0].name).toBe('Oak Staff');
+		expect(restored.starting_gold_override).toBe(600);
+		expect(restored.allow_uncommon_gear).toBe(true);
+		expect(restored.spells).toEqual(['Fire', 'Barrier']);
+		expect(restored.bonus_languages).toEqual(['Elven', 'Draconic']);
+		expect(restored.bio.ethos).toBe('Curious');
+		expect(restored.bio.notes).toBe('Met the guildmaster in Port Sol.');
+		expect(restored.misc_modifiers).toEqual(originalBuild.misc_modifiers);
+		expect(restored.play_state).toEqual(computed.play_state);
+		expect(restored.is_quick_create).toBe(false);
 	});
 });

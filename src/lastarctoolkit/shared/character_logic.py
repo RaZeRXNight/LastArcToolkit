@@ -1742,6 +1742,14 @@ def calculate_character_sheet(
         )
         if str(p).strip()
     ]
+    if len(known_spells) > max_spells_known:
+        warnings.append(
+            f"Selected {len(known_spells)} spell(s), exceeding Arcane Study limit of {max_spells_known}."
+        )
+    if len(known_performances) > max_performances_known:
+        warnings.append(
+            f"Selected {len(known_performances)} performance(s), exceeding Bardic Study limit of {max_performances_known}."
+        )
 
     # 7. Equipment Gold & Bulk
     starting_gold = int(
@@ -1755,7 +1763,7 @@ def calculate_character_sheet(
         warnings.append(
             f"Equipment cost ({gold_spent} gp) exceeds starting gold ({starting_gold} gp)."
         )
-    if level == 1:
+    if level == 1 and not bool(_pick("allow_uncommon_gear")):
         non_common = [
             item["name"]
             for item in inventory_items

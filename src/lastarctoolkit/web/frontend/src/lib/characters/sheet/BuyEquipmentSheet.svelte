@@ -26,6 +26,7 @@
 		Search01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import { untrack } from 'svelte';
 
 	interface Props {
 		open: boolean;
@@ -128,6 +129,7 @@
 			errorMessage = err instanceof Error ? err.message : 'Unable to load equipage entries.';
 		} finally {
 			if (abortController === controller) {
+				abortController = null;
 				loading = false;
 				initialized = true;
 			}
@@ -189,11 +191,14 @@
 
 	$effect(() => {
 		if (!open) return;
-		if (!initialized && !loading) {
-			void loadEntries();
-		}
+		untrack(() => {
+			if (!initialized && !loading) {
+				void loadEntries();
+			}
+		});
 		return () => {
 			invalidatePendingQuery();
+			loading = false;
 		};
 	});
 </script>

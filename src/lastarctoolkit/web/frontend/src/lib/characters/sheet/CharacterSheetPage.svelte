@@ -51,6 +51,7 @@
 	import {
 		AlertCircleIcon,
 		CheckmarkCircle02Icon,
+		Delete02Icon,
 		Login01Icon,
 		MinusSignIcon,
 		PlusSignIcon,
@@ -420,6 +421,39 @@
 		void persistSheetState();
 	}
 
+	function preserveCurrentGoldInPlayState() {
+		if (!build || !sheet) return;
+		if (build.play_state?.gold_current == null) {
+			build.play_state = {
+				...sheet.play_state,
+				gold_current: sheet.play_state.gold_current
+			};
+		}
+	}
+
+	function adjustEquipmentQuantity(index: number, delta: number) {
+		if (!build || !sheet || !canEdit) return;
+		const target = build.equipment[index];
+		if (!target) return;
+		const nextQty = target.quantity + delta;
+		if (nextQty < 1) return;
+		preserveCurrentGoldInPlayState();
+		const updated = [...build.equipment];
+		updated[index] = { ...target, quantity: nextQty };
+		build.equipment = updated;
+		void persistSheetState();
+	}
+
+	function removeEquipmentItem(index: number) {
+		if (!build || !sheet || !canEdit) return;
+		const target = build.equipment[index];
+		if (!target) return;
+		preserveCurrentGoldInPlayState();
+		build.equipment = build.equipment.filter((_, idx) => idx !== index);
+		statusMessage = `Removed ${target.name} from Equipage.`;
+		void persistSheetState();
+	}
+
 	function readEquipageStringProp(entry: EquipageEntry, key: string): string | undefined {
 		const value = entry[key];
 		return typeof value === 'string' && value.trim() ? value : undefined;
@@ -429,12 +463,7 @@
 		if (!build || !sheet || !canEdit) return;
 
 		// Preserve current gold in play_state so adding equipment never deducts currency.
-		if (build.play_state?.gold_current == null) {
-			build.play_state = {
-				...sheet.play_state,
-				gold_current: sheet.play_state.gold_current
-			};
-		}
+		preserveCurrentGoldInPlayState();
 
 		const lowName = entry.name.trim().toLowerCase();
 		const lowCat = (entry.category ?? '').trim().toLowerCase();
@@ -963,8 +992,11 @@
 								type="button"
 								disabled={!canEdit}
 								onclick={cycleHeroPoints}
-								title="Click to spend or restore Hero Points"
-								class="flex flex-col items-center rounded-lg transition-colors hover:bg-muted/40"
+								title={canEdit ? 'Click to spend or restore Hero Points' : 'Daily Hero Points'}
+								class={cn(
+									'flex flex-col items-center rounded-lg transition-colors',
+									canEdit ? 'hover:bg-muted/40' : 'cursor-default'
+								)}
 							>
 								<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
 									Hero
@@ -1553,14 +1585,56 @@
 											</div>
 
 											{#if canEdit}
-												<Button
-													type="button"
-													variant={item.equipped ? 'secondary' : 'outline'}
-													size="xs"
-													onclick={() => toggleEquipItem(idx)}
-												>
-													{item.equipped ? 'Unequip' : 'Equip'}
-												</Button>
+												<div class="flex shrink-0 items-center gap-1.5">
+													<div
+														class="flex items-center gap-1 rounded-lg border border-border bg-background/60 px-1 py-0.5"
+													>
+														<Button
+															type="button"
+															variant="ghost"
+															size="icon-xs"
+															disabled={item.quantity <= 1}
+															onclick={() => adjustEquipmentQuantity(idx, -1)}
+															aria-label={`Decrease quantity of ${item.name}`}
+														>
+															<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
+														</Button>
+														<span
+															class="min-w-5 text-center font-mono text-xs font-semibold text-foreground"
+														>
+															{item.quantity}
+														</span>
+														<Button
+															type="button"
+															variant="ghost"
+															size="icon-xs"
+															onclick={() => adjustEquipmentQuantity(idx, 1)}
+															aria-label={`Increase quantity of ${item.name}`}
+														>
+															<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
+														</Button>
+													</div>
+
+													<Button
+														type="button"
+														variant={item.equipped ? 'secondary' : 'outline'}
+														size="xs"
+														onclick={() => toggleEquipItem(idx)}
+													>
+														{item.equipped ? 'Unequip' : 'Equip'}
+													</Button>
+
+													<Button
+														type="button"
+														variant="ghost"
+														size="icon-xs"
+														class="text-muted-foreground hover:text-destructive"
+														onclick={() => removeEquipmentItem(idx)}
+														aria-label={`Remove ${item.name}`}
+													>
+														<HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
+													</Button>
+												</div>
 											{/if}
 										</div>
 									{/each}
@@ -2233,11 +2307,13 @@
 			</Sheet.Content>
 		</Sheet.Root>
 
-		<BuyEquipmentSheet
-			bind:open={buyEquipmentSheetOpen}
-			ownedEquipment={sheet.equipment.items}
-			onBuyItem={buyEquipmentItem}
-		/>
+		{#if canEdit}
+			<BuyEquipmentSheet
+				bind:open={buyEquipmentSheetOpen}
+				ownedEquipment={sheet.equipment.items}
+				onBuyItem={buyEquipmentItem}
+			/>
+		{/if}
 
 		<CompendiumEntrySheet
 			bind:open={compendiumSheetOpen}

@@ -2929,12 +2929,19 @@
 
 								<Tabs.Content value="spells" class="flex flex-col gap-2.5 pt-2">
 									<div class="flex flex-wrap items-center justify-between gap-2">
-										<p class="text-xs text-muted-foreground">
-											Arcane Study allows up to <strong class="font-mono text-foreground"
-												>{sheet.spellbook.max_spells_known}</strong
-											>
-											spells (1 + Int mod per Arcane Study).
-										</p>
+										<div class="flex flex-wrap items-center gap-2">
+											<p class="text-xs text-muted-foreground">
+												Arcane Study allows up to <strong class="font-mono text-foreground"
+													>{sheet.spellbook.max_spells_known}</strong
+												>
+												spells (1 + Int mod per Arcane Study).
+											</p>
+											{#if build.spells.length > sheet.spellbook.max_spells_known}
+												<Badge variant="destructive" class="font-mono text-[10px]">
+													Over limit ({build.spells.length}/{sheet.spellbook.max_spells_known})
+												</Badge>
+											{/if}
+										</div>
 										<InputGroup.Root class="max-w-xs flex-1">
 											<InputGroup.Addon align="inline-start">
 												<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
@@ -2996,12 +3003,20 @@
 
 								<Tabs.Content value="performances" class="flex flex-col gap-2.5 pt-2">
 									<div class="flex flex-wrap items-center justify-between gap-2">
-										<p class="text-xs text-muted-foreground">
-											Bardic Study allows up to <strong class="font-mono text-foreground"
-												>{sheet.spellbook.max_performances_known}</strong
-											>
-											performances (1 + Int mod per Bardic Study).
-										</p>
+										<div class="flex flex-wrap items-center gap-2">
+											<p class="text-xs text-muted-foreground">
+												Bardic Study allows up to <strong class="font-mono text-foreground"
+													>{sheet.spellbook.max_performances_known}</strong
+												>
+												performances (1 + Int mod per Bardic Study).
+											</p>
+											{#if build.performances.length > sheet.spellbook.max_performances_known}
+												<Badge variant="destructive" class="font-mono text-[10px]">
+													Over limit ({build.performances.length}/{sheet.spellbook
+														.max_performances_known})
+												</Badge>
+											{/if}
+										</div>
 										<InputGroup.Root class="max-w-xs flex-1">
 											<InputGroup.Addon align="inline-start">
 												<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />

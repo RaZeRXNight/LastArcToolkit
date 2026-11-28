@@ -159,3 +159,46 @@ def test_character_options_sections_and_caching() -> None:
         first["races"].append({"id": 999, "name": "Mutated"})
         second = get_character_builder_options(session, sections=["core"])
         assert len(second["races"]) == 0
+
+
+def test_spellbook_capacity_warnings_and_allow_uncommon_gear() -> None:
+    sheet = calculate_character_sheet(
+        {
+            "level": 1,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 10,
+                "vit": 10,
+                "agi": 10,
+                "int": 12,
+                "mnd": 10,
+                "chr": 10,
+            },
+            "character_technicks": ["Arcane Study", "Bardic Study"],
+            "spells": ["Fire", "Ice", "Bolt"],
+            "performances": ["Heroic Ballad", "Lullaby", "March"],
+            "allow_uncommon_gear": True,
+            "equipment": [
+                {
+                    "name": "Runed Blade",
+                    "category": "Swords",
+                    "cost": "100",
+                    "availability": "Uncommon",
+                    "quantity": 1,
+                    "equipped": True,
+                }
+            ],
+        }
+    )
+
+    assert sheet["spellbook"]["max_spells_known"] == 2
+    assert sheet["spellbook"]["max_performances_known"] == 2
+    assert (
+        "Selected 3 spell(s), exceeding Arcane Study limit of 2."
+        in sheet["warnings"]
+    )
+    assert (
+        "Selected 3 performance(s), exceeding Bardic Study limit of 2."
+        in sheet["warnings"]
+    )
+    assert not any("Common gear" in w for w in sheet["warnings"])

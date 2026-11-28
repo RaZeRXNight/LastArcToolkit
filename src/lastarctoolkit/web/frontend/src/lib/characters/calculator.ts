@@ -1527,6 +1527,18 @@ export function calculateCharacterSheet(
 	const bardicStudyCount = allTechCounts['bardic study'] ?? 0;
 	const maxSpellsKnown = arcaneStudyCount * Math.max(1, 1 + intMod);
 	const maxPerformancesKnown = bardicStudyCount * Math.max(1, 1 + intMod);
+	const knownSpells = buildData.spells ?? [];
+	const knownPerformances = buildData.performances ?? [];
+	if (knownSpells.length > maxSpellsKnown) {
+		warnings.push(
+			`Selected ${knownSpells.length} spell(s), exceeding Arcane Study limit of ${maxSpellsKnown}.`
+		);
+	}
+	if (knownPerformances.length > maxPerformancesKnown) {
+		warnings.push(
+			`Selected ${knownPerformances.length} performance(s), exceeding Bardic Study limit of ${maxPerformancesKnown}.`
+		);
+	}
 
 	const startingGold =
 		buildData.starting_gold_override != null
