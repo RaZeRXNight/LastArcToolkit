@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-import math
 import random
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
+
+from lastarctoolkit.shared.effects_engine import evaluate_technick_and_talent_effects
 
 ATTRIBUTES: tuple[str, ...] = ("str", "vit", "agi", "int", "mnd", "chr")
 
@@ -381,7 +382,7 @@ def calculate_point_buy_cost(
         raw_val = attrs.get(key, 10)
         try:
             score = int(raw_val)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             score = 10
 
         if score < POINT_BUY_MIN_SCORE or score > POINT_BUY_MAX_SCORE:
@@ -415,7 +416,7 @@ def validate_standard_array(
     for key in ATTRIBUTES:
         try:
             values.append(int(base_attributes.get(key, 0)))
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             return False
     return sorted(values, reverse=True) == list(STANDARD_ARRAY)
 
@@ -488,9 +489,8 @@ def parse_race_rules(race_dict: Mapping[str, Any] | None) -> dict[str, Any]:
         elif "medium size" in t_name:
             size = "Medium"
 
-    speed_text = str(
-        meta_dict.get("speed") or meta_dict.get("movement") or ""
-    ).strip()
+    speed_text = str(meta_dict.get("speed")
+                     or meta_dict.get("movement") or "").strip()
     speed_match = _SPEED_RE.search(speed_text)
     if speed_match:
         base_speed = int(speed_match.group(1))
@@ -552,15 +552,30 @@ def parse_race_rules(race_dict: Mapping[str, Any] | None) -> dict[str, Any]:
                     known_languages.append(lang)
 
         # Check for "always treat <Skill> as a class skill"
-        if "deception as a class skill" in t_desc_lower and "Deception" not in racial_class_skills:
+        if (
+            "deception as a class skill" in t_desc_lower
+            and "Deception" not in racial_class_skills
+        ):
             racial_class_skills.append("Deception")
-        if "survival as a class skill" in t_desc_lower and "Survival" not in racial_class_skills:
+        if (
+            "survival as a class skill" in t_desc_lower
+            and "Survival" not in racial_class_skills
+        ):
             racial_class_skills.append("Survival")
-        if "pilot as a class skill" in t_desc_lower and "Pilot" not in racial_class_skills:
+        if (
+            "pilot as a class skill" in t_desc_lower
+            and "Pilot" not in racial_class_skills
+        ):
             racial_class_skills.append("Pilot")
-        if "stealth as a class skill" in t_desc_lower and "Stealth" not in racial_class_skills:
+        if (
+            "stealth as a class skill" in t_desc_lower
+            and "Stealth" not in racial_class_skills
+        ):
             racial_class_skills.append("Stealth")
-        if "acrobatics as a class skill" in t_desc_lower and "Acrobatics" not in racial_class_skills:
+        if (
+            "acrobatics as a class skill" in t_desc_lower
+            and "Acrobatics" not in racial_class_skills
+        ):
             racial_class_skills.append("Acrobatics")
 
     if not known_languages:
@@ -735,7 +750,8 @@ def parse_class_rules(class_dict: Mapping[str, Any] | None) -> dict[str, Any]:
     base_mp, mp_per_level = _parse_base_and_per_level_stat(
         mp_text, default_base=6, default_per_level=2
     )
-    defence_bonuses = _parse_class_defence_bonuses(def_text, class_name=class_name)
+    defence_bonuses = _parse_class_defence_bonuses(
+        def_text, class_name=class_name)
 
     die_match = _DIE_RE.search(init_text)
     init_die = int(die_match.group(1)) if die_match else 8
@@ -777,16 +793,12 @@ def parse_class_rules(class_dict: Mapping[str, Any] | None) -> dict[str, Any]:
 
     raw_starting_techs = class_dict.get("starting_technicks") or []
     starting_technicks = [
-        str(t).rstrip("*").strip()
-        for t in raw_starting_techs
-        if str(t).strip()
+        str(t).rstrip("*").strip() for t in raw_starting_techs if str(t).strip()
     ]
 
     raw_bonus_techs = class_dict.get("bonus_technicks") or []
     bonus_technicks = [
-        str(t).rstrip("*").strip()
-        for t in raw_bonus_techs
-        if str(t).strip()
+        str(t).rstrip("*").strip() for t in raw_bonus_techs if str(t).strip()
     ]
 
     return {
@@ -842,9 +854,8 @@ def evaluate_prerequisites(
     trained_lower = {str(s).strip().casefold() for s in trained_skills}
     has_any_perform = any(s.startswith("perform") for s in trained_lower)
     has_any_lore = any(s.startswith("lore") for s in trained_lower)
-    tech_lower = {
-        str(t).rstrip("*").strip().casefold() for t in active_technicks
-    }
+    tech_lower = {str(t).rstrip("*").strip().casefold()
+                  for t in active_technicks}
     # Normalize base technick prefixes like "Armour Proficiency (light)"
     talent_lower = {str(t).strip().casefold() for t in selected_talents}
     # Lay on Hands grants "treated as trained in Medicine for the sake of prerequisites"
@@ -970,7 +981,8 @@ def classify_weapon_for_wielder(
         wielder_rank = SIZE_RANKS["medium"]
 
     raw_weapon_size = weapon.get("size")
-    weapon_rank = get_size_rank(str(raw_weapon_size)) if raw_weapon_size else None
+    weapon_rank = get_size_rank(
+        str(raw_weapon_size)) if raw_weapon_size else None
     if weapon_rank is None and cat == "knives":
         weapon_rank = SIZE_RANKS["tiny"]
 
@@ -985,11 +997,12 @@ def classify_weapon_for_wielder(
         allowed_skills = ["Spellcraft"]
     elif is_light:
         allowed_skills = (
-            ["Light Weapon"]
-            if must_use_light_skill
-            else ["Light Weapon", "1-Handed"]
+            ["Light Weapon"] if must_use_light_skill else [
+                "Light Weapon", "1-Handed"]
         )
-    elif cat == "polearms" or (is_melee and weapon_rank is not None and size_diff <= -1):
+    elif cat == "polearms" or (
+        is_melee and weapon_rank is not None and size_diff <= -1
+    ):
         allowed_skills = ["2-Handed"]
     else:
         allowed_skills = ["1-Handed"]
@@ -1012,7 +1025,8 @@ def get_weapon_attack_summary(
 ) -> dict[str, Any]:
     """Compute attack skill, attack modifier, damage modifier, and Light/Finesse traits."""
 
-    stats = sheet.get("stats") if isinstance(sheet.get("stats"), Mapping) else {}
+    stats = sheet.get("stats") if isinstance(
+        sheet.get("stats"), Mapping) else {}
     wielder_size = str(stats.get("size") or "Medium")
     classification = classify_weapon_for_wielder(weapon, wielder_size)
 
@@ -1025,20 +1039,25 @@ def get_weapon_attack_summary(
     agi_mod = int(attr_mods.get("agi", 0))
     mnd_mod = int(attr_mods.get("mnd", 0))
 
-    technicks = sheet.get("technicks") if isinstance(sheet.get("technicks"), Mapping) else {}
+    technicks = (
+        sheet.get("technicks") if isinstance(
+            sheet.get("technicks"), Mapping) else {}
+    )
     all_technicks = technicks.get("all") or []
     has_weapon_finesse = any(
-        str(t).rstrip("*").strip().casefold() == "weapon finesse"
-        for t in all_technicks
+        str(t).rstrip("*").strip().casefold() == "weapon finesse" for t in all_technicks
     )
 
-    talents = sheet.get("talents") if isinstance(sheet.get("talents"), Mapping) else {}
+    talents = sheet.get("talents") if isinstance(
+        sheet.get("talents"), Mapping) else {}
     selected_talents = talents.get("selected") or []
     has_dead_shot = any(
         str(t).strip().casefold() == "dead shot" for t in selected_talents
     )
 
-    skills_section = sheet.get("skills") if isinstance(sheet.get("skills"), Mapping) else {}
+    skills_section = (
+        sheet.get("skills") if isinstance(sheet.get("skills"), Mapping) else {}
+    )
     skills_list = skills_section.get("list") or []
     skill_by_name = {
         str(s.get("name")): s
@@ -1059,6 +1078,7 @@ def get_weapon_attack_summary(
     if preferred_skill and preferred_skill in allowed_skills:
         chosen_skill = preferred_skill
     elif len(skill_options) > 1:
+
         def _rank_option(opt: dict[str, Any]) -> tuple[int, int, int]:
             is_light_opt = 1 if opt["skill_name"] == "Light Weapon" else 0
             return (
@@ -1166,12 +1186,8 @@ def build_canonical_skills_catalog(
                 "additional": str(
                     (matched_db.get("additional") if matched_db else None) or ""
                 ),
-                "time": str(
-                    (matched_db.get("time") if matched_db else None) or ""
-                ),
-                "retry": str(
-                    (matched_db.get("retry") if matched_db else None) or ""
-                ),
+                "time": str((matched_db.get("time") if matched_db else None) or ""),
+                "retry": str((matched_db.get("retry") if matched_db else None) or ""),
             }
         )
     return catalog
@@ -1183,6 +1199,7 @@ def calculate_character_sheet(
     race_dict: Mapping[str, Any] | None = None,
     class_dict: Mapping[str, Any] | None = None,
     skills_catalog: Sequence[Mapping[str, Any]] | None = None,
+    technicks_catalog: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Compute all Last Arc character statistics, modifiers, slots, and rule validations."""
 
@@ -1199,8 +1216,9 @@ def calculate_character_sheet(
 
     raw_level = _pick("level", 1)
     try:
-        level = min(MAX_BUILDER_LEVEL, max(MIN_CHARACTER_LEVEL, int(raw_level)))
-    except (TypeError, ValueError):
+        level = min(MAX_BUILDER_LEVEL, max(
+            MIN_CHARACTER_LEVEL, int(raw_level)))
+    except TypeError, ValueError:
         level = 1
 
     race_rules = parse_race_rules(race_dict)
@@ -1208,12 +1226,15 @@ def calculate_character_sheet(
     canonical_skills = build_canonical_skills_catalog(skills_catalog)
 
     # 1. Attribute generation & base scores
-    generation_method = str(_pick("attribute_method", "standard_array")).strip().casefold()
+    generation_method = (
+        str(_pick("attribute_method", "standard_array")).strip().casefold()
+    )
     if generation_method not in {"standard_array", "point_buy", "rolling", "manual"}:
         generation_method = "standard_array"
 
     raw_base_attrs = _pick("base_attributes") or _pick("attributes") or {}
-    base_attrs_map = raw_base_attrs if isinstance(raw_base_attrs, Mapping) else {}
+    base_attrs_map = raw_base_attrs if isinstance(
+        raw_base_attrs, Mapping) else {}
 
     default_standard = {
         "str": 16,
@@ -1229,12 +1250,18 @@ def calculate_character_sheet(
         if val is None:
             val = base_attrs_map.get(attr_key.upper())
         try:
-            base_scores[attr_key] = max(1, int(val)) if val is not None else default_standard[attr_key]
-        except (TypeError, ValueError):
+            base_scores[attr_key] = (
+                max(1, int(val)
+                    ) if val is not None else default_standard[attr_key]
+            )
+        except TypeError, ValueError:
             base_scores[attr_key] = default_standard[attr_key]
 
     # Racial adjustments (fixed + flexible "+2 to any one attribute")
-    flexible_attr_choice = normalize_attribute_key(_pick("racial_attribute_choice", "str")) or "str"
+    flexible_attr_choice = (
+        normalize_attribute_key(
+            _pick("racial_attribute_choice", "str")) or "str"
+    )
     racial_adjustments: dict[str, int] = {}
     for attr_key in ATTRIBUTES:
         adj = int(race_rules["fixed_adjustments"].get(attr_key, 0))
@@ -1252,7 +1279,8 @@ def calculate_character_sheet(
     if isinstance(raw_level_increases, Mapping):
         for m in reached_milestones:
             m_key = str(m)
-            picks = raw_level_increases.get(m_key) or raw_level_increases.get(m) or []
+            picks = raw_level_increases.get(
+                m_key) or raw_level_increases.get(m) or []
             clean_picks: list[str] = []
             if isinstance(picks, Iterable) and not isinstance(picks, (str, bytes)):
                 for p in picks:
@@ -1269,7 +1297,8 @@ def calculate_character_sheet(
     attributes_detail: dict[str, dict[str, int | bool]] = {}
 
     for attr_key in ATTRIBUTES:
-        cap = int(race_rules["attribute_caps"].get(attr_key, DEFAULT_ATTRIBUTE_CAP))
+        cap = int(race_rules["attribute_caps"].get(
+            attr_key, DEFAULT_ATTRIBUTE_CAP))
         unclamped = (
             base_scores[attr_key]
             + racial_adjustments[attr_key]
@@ -1278,7 +1307,9 @@ def calculate_character_sheet(
         exceeds_cap = unclamped > cap
         if exceeds_cap:
             warnings.append(
-                f"{ATTRIBUTE_NAMES[attr_key]} score ({unclamped}) exceeds racial cap ({cap})."
+                f"{ATTRIBUTE_NAMES[attr_key]} score ({unclamped}) exceeds racial cap ({
+                    cap
+                })."
             )
         final_score = min(cap, max(1, unclamped))
         mod = calculate_attribute_modifier(final_score)
@@ -1299,7 +1330,9 @@ def calculate_character_sheet(
     standard_array_ok = validate_standard_array(base_scores)
     if generation_method == "point_buy" and not point_buy_info["is_valid"]:
         warnings.append(
-            f"Point Buy allocation spent {point_buy_info['spent']} / {POINT_BUY_BUDGET} points."
+            f"Point Buy allocation spent {point_buy_info['spent']} / {
+                POINT_BUY_BUDGET
+            } points."
         )
     elif generation_method == "standard_array" and not standard_array_ok:
         warnings.append(
@@ -1310,24 +1343,38 @@ def calculate_character_sheet(
     used_inc_count = sum(level_inc_totals.values())
     if used_inc_count < expected_inc_count:
         warnings.append(
-            f"You have {expected_inc_count - used_inc_count} unallocated level-up attribute increase(s)."
+            f"You have {
+                expected_inc_count - used_inc_count
+            } unallocated level-up attribute increase(s)."
         )
 
     # 2. Technicks & Talents selections
-    raw_char_techs = _pick("character_technicks") or _pick("selected_technicks") or []
+    raw_char_techs = _pick("character_technicks") or _pick(
+        "selected_technicks") or []
     character_technicks = [
         str(t).rstrip("*").strip()
-        for t in (raw_char_techs if isinstance(raw_char_techs, Iterable) and not isinstance(raw_char_techs, (str, bytes)) else [])
+        for t in (
+            raw_char_techs
+            if isinstance(raw_char_techs, Iterable)
+            and not isinstance(raw_char_techs, (str, bytes))
+            else []
+        )
         if str(t).strip()
     ]
     raw_bonus_techs = _pick("class_bonus_technicks") or []
     class_bonus_technicks = [
         str(t).rstrip("*").strip()
-        for t in (raw_bonus_techs if isinstance(raw_bonus_techs, Iterable) and not isinstance(raw_bonus_techs, (str, bytes)) else [])
+        for t in (
+            raw_bonus_techs
+            if isinstance(raw_bonus_techs, Iterable)
+            and not isinstance(raw_bonus_techs, (str, bytes))
+            else []
+        )
         if str(t).strip()
     ]
     starting_technicks = list(class_rules["starting_technicks"])
-    all_technicks = [*starting_technicks, *character_technicks, *class_bonus_technicks]
+    all_technicks = [*starting_technicks, *
+                     character_technicks, *class_bonus_technicks]
     all_tech_counts: dict[str, int] = {}
     for t_name in all_technicks:
         t_key = t_name.casefold()
@@ -1341,7 +1388,12 @@ def calculate_character_sheet(
     raw_talents = _pick("talents") or _pick("selected_talents") or []
     selected_talents = [
         str(t).strip()
-        for t in (raw_talents if isinstance(raw_talents, Iterable) and not isinstance(raw_talents, (str, bytes)) else [])
+        for t in (
+            raw_talents
+            if isinstance(raw_talents, Iterable)
+            and not isinstance(raw_talents, (str, bytes))
+            else []
+        )
         if str(t).strip()
     ]
     selected_talents_lower = {t.casefold() for t in selected_talents}
@@ -1350,23 +1402,29 @@ def calculate_character_sheet(
     # 3. Equipment & Armour calculations
     raw_inventory = _pick("equipment") or _pick("inventory") or []
     inventory_items: list[dict[str, Any]] = []
-    if isinstance(raw_inventory, Iterable) and not isinstance(raw_inventory, (str, bytes)):
+    if isinstance(raw_inventory, Iterable) and not isinstance(
+        raw_inventory, (str, bytes)
+    ):
         for item in raw_inventory:
             if isinstance(item, Mapping) and str(item.get("name") or "").strip():
                 qty = max(1, int(item.get("quantity", 1) or 1))
                 cost_each = parse_cost_value(item.get("cost"))
                 raw_bulk = item.get("bulk")
                 bulk_each = parse_bulk_value(
-                    raw_bulk if raw_bulk is not None else item.get("bulk_value")
+                    raw_bulk if raw_bulk is not None else item.get(
+                        "bulk_value")
                 )
-                weapon_class = classify_weapon_for_wielder(item, race_rules["size"])
+                weapon_class = classify_weapon_for_wielder(
+                    item, race_rules["size"])
                 if bulk_each == 0.0 and weapon_class["is_light"]:
                     bulk_each = 0.1
                 inventory_items.append(
                     {
                         **dict(item),
                         "name": str(item["name"]).strip(),
-                        "category": str(item.get("category") or "General Equipment").strip(),
+                        "category": str(
+                            item.get("category") or "General Equipment"
+                        ).strip(),
                         "quantity": qty,
                         "cost_value": cost_each,
                         "bulk_value": round(bulk_each, 2),
@@ -1407,7 +1465,8 @@ def calculate_character_sheet(
 
     if equipped_armour is not None:
         cat_low = equipped_armour["category"].casefold()
-        armour_ref_bonus = parse_cost_value(equipped_armour.get("reflex_bonus"))
+        armour_ref_bonus = parse_cost_value(
+            equipped_armour.get("reflex_bonus"))
         armour_dr = parse_cost_value(equipped_armour.get("damage_reduction"))
 
         raw_max_agi = equipped_armour.get("max_agility_bonus")
@@ -1436,31 +1495,37 @@ def calculate_character_sheet(
                 "armour proficiency (mystic)" in all_tech_counts
             )
 
-        # Armour Training talent increases max Agi bonus of light armour (or light & heavy with Slow and Steady) by +1
-        if (
-            "armour training" in selected_talents_lower
-            and is_proficient_in_equipped_armour
-            and armour_max_agi is not None
-        ):
-            has_slow_and_steady = any(
-                str(t.get("name") or "").strip().casefold() == "slow and steady"
-                for t in race_rules["traits"]
-            )
-            if "light" in cat_low or ("heavy" in cat_low and has_slow_and_steady):
-                armour_max_agi += 1
-
-        # Advanced Armour Training grants +1 Ref and +2 DR when wearing light or heavy armour
-        if (
-            "advanced armour training" in selected_talents_lower
-            and is_proficient_in_equipped_armour
-            and ("light" in cat_low or "heavy" in cat_low)
-        ):
-            armour_ref_bonus += 1
-            armour_dr += 2
-
         # Armour Proficiency waives armour check penalty
         if not is_proficient_in_equipped_armour:
             effective_acp = parsed_acp
+
+    has_slow_and_steady = any(
+        str(t.get("name") or "").strip().casefold() == "slow and steady"
+        for t in race_rules["traits"]
+    )
+    effect_eval = evaluate_technick_and_talent_effects(
+        level=level,
+        all_technicks=all_technicks,
+        selected_talents=selected_talents,
+        technicks_catalog=technicks_catalog,
+        talent_trees=class_rules["talent_trees"],
+        known_skill_names=[str(s["name"]) for s in canonical_skills],
+        unarmed_without_shield=(not equipped_weapons and not equipped_shield),
+        proficient_in_equipped_armour=bool(
+            equipped_armour and is_proficient_in_equipped_armour
+        ),
+        equipped_armour_category=str(equipped_armour.get("category") or "")
+        if equipped_armour
+        else "",
+        has_slow_and_steady=has_slow_and_steady,
+    )
+    eff_totals = effect_eval["totals"]
+    eff_flags = effect_eval["flags"]
+
+    if armour_max_agi is not None:
+        armour_max_agi += int(eff_totals["armour_max_agi"])
+    armour_ref_bonus += int(eff_totals["armour_ref"])
+    armour_dr += int(eff_totals["armour_dr"]) + int(eff_totals["dr"])
 
     # 4. Step 5 Derived Statistics (HP, MP, Defences, Break Threshold, Speed, Hero Points, Init)
     vit_mod = attribute_modifiers["vit"]
@@ -1468,14 +1533,6 @@ def calculate_character_sheet(
     mnd_mod = attribute_modifiers["mnd"]
     int_mod = attribute_modifiers["int"]
     str_mod = attribute_modifiers["str"]
-
-    hp_up_count = all_tech_counts.get("hp up", 0)
-    mp_up_count = all_tech_counts.get("mp up", 0)
-    defence_up_count = all_tech_counts.get("defence up", 0)
-    threshold_up_count = all_tech_counts.get("threshold up", 0)
-    improved_init_count = all_tech_counts.get("improved initiative", 0)
-    heroic_count = all_tech_counts.get("heroic", 0)
-    extra_second_wind_count = all_tech_counts.get("extra second wind", 0)
 
     raw_misc = _pick("misc_modifiers") or {}
     misc_map = raw_misc if isinstance(raw_misc, Mapping) else {}
@@ -1488,18 +1545,19 @@ def calculate_character_sheet(
 
     lv1_hp = max(1, int(class_rules["base_hp"]) + vit_mod)
     per_lvl_hp = max(1, int(class_rules["hp_per_level"]) + vit_mod)
-    technick_hp = hp_up_count * (5 + level)
+    technick_hp = int(eff_totals["hp"])
     computed_max_hp = lv1_hp + (level - 1) * per_lvl_hp + technick_hp + misc_hp
 
     lv1_mp = max(0, int(class_rules["base_mp"]) + mnd_mod)
     per_lvl_mp = max(0, int(class_rules["mp_per_level"]) + mnd_mod)
-    technick_mp = mp_up_count * (5 + level)
-    computed_max_mp = max(
-        0, lv1_mp + (level - 1) * per_lvl_mp + technick_mp + misc_mp
-    )
+    technick_mp = int(eff_totals["mp"])
+    computed_max_mp = max(0, lv1_mp + (level - 1) *
+                          per_lvl_mp + technick_mp + misc_mp)
 
     # Half-Elven Elven Heritage (+2 to chosen defence)
-    elven_heritage_choice = str(_pick("elven_heritage_defence", "will")).strip().casefold()
+    elven_heritage_choice = (
+        str(_pick("elven_heritage_defence", "will")).strip().casefold()
+    )
     if elven_heritage_choice not in {"ref", "fort", "will"}:
         elven_heritage_choice = "will"
 
@@ -1517,14 +1575,9 @@ def calculate_character_sheet(
     class_fort = int(class_rules["defence_bonuses"]["fort"])
     class_will = int(class_rules["defence_bonuses"]["will"])
 
-    brawler_ref = 0
-    if not equipped_weapons and not equipped_shield:
-        if "brawler iii" in all_tech_counts:
-            brawler_ref = 3
-        elif "brawler ii" in all_tech_counts:
-            brawler_ref = 2
-        elif "brawler i" in all_tech_counts:
-            brawler_ref = 1
+    effect_ref = int(eff_totals["ref"])
+    effect_fort = int(eff_totals["fort"])
+    effect_will = int(eff_totals["will"])
 
     effective_agi_for_ref = (
         min(agi_mod, armour_max_agi) if armour_max_agi is not None else agi_mod
@@ -1537,38 +1590,27 @@ def calculate_character_sheet(
         + class_ref
         + race_ref
         + armour_ref_bonus
-        + defence_up_count
-        + brawler_ref
+        + effect_ref
         + misc_ref
     )
     fortitude_defence = (
-        10
-        + level
-        + vit_mod
-        + class_fort
-        + race_fort
-        + defence_up_count
-        + misc_fort
+        10 + level + vit_mod + class_fort + race_fort + effect_fort + misc_fort
     )
     will_defence = (
-        10
-        + level
-        + mnd_mod
-        + class_will
-        + race_will
-        + defence_up_count
-        + misc_will
+        10 + level + mnd_mod + class_will + race_will + effect_will + misc_will
     )
 
     break_threshold = (
-        fortitude_defence + (threshold_up_count * 5) + misc_threshold
+        fortitude_defence + int(eff_totals["break_threshold"]) + misc_threshold
     )
 
     init_die_sides = step_down_init_die(
-        int(class_rules["init_die"]), improved_init_count
+        int(class_rules["init_die"]), int(eff_totals["init_die_steps"])
     )
     init_die_str = f"d{init_die_sides}"
-    hero_points_max = calculate_hero_points(level, has_heroic=heroic_count > 0)
+    hero_points_max = calculate_hero_points(level, has_heroic=False) + int(
+        eff_totals["hero_points"]
+    )
 
     has_orc_resilient = any(
         str(t.get("name") or "").strip().casefold() == "resilient"
@@ -1577,16 +1619,17 @@ def calculate_character_sheet(
     second_wind_heal = max(1, computed_max_hp // 4) + (
         (5 + (level // 2)) if has_orc_resilient else 0
     )
-    second_wind_uses = 1 + extra_second_wind_count
+    second_wind_uses = 1 + int(eff_totals["second_wind_uses"])
+    effective_speed = max(
+        1, int(race_rules["base_speed"]) + int(eff_totals["speed"]))
 
     # 5. Step 6 Skills Calculation
-    skill_training_count = all_tech_counts.get("skill training", 0)
     skill_focus_count = all_tech_counts.get("skill focus", 0)
 
     trained_skill_slots = (
         max(1, int(class_rules["base_trained_skills"]) + int_mod)
         + int(race_rules["bonus_trained_skills"])
-        + skill_training_count
+        + int(eff_totals["skill_slots"])
     )
 
     raw_trained_skills = _pick("trained_skills") or []
@@ -1620,8 +1663,8 @@ def calculate_character_sheet(
         for s in [*class_rules["class_skills"], *race_rules["racial_class_skills"]]
     }
 
-    has_bard_educated = "educated" in selected_talents_lower
-    has_agile_manoeuvres = "agile manoeuvres" in all_tech_counts
+    has_bard_educated = bool(eff_flags["untrained_lore"])
+    has_agile_manoeuvres = bool(eff_flags["unarmed_agi"])
     half_level = level // 2
 
     computed_skills: list[dict[str, Any]] = []
@@ -1643,14 +1686,35 @@ def calculate_character_sheet(
         focus_bonus = 5 if is_focused else 0
         racial_bonus = int(race_rules["skill_bonuses"].get(s_name, 0))
 
-        talent_bonus = 0
+        talent_skill_map = eff_totals["talent_skill_bonuses"]
+        tech_skill_map = eff_totals["technick_skill_bonuses"]
+        talent_bonus = (
+            int(talent_skill_map.get(s_low, 0))
+            + (int(talent_skill_map.get("lore", 0))
+               if s_low.startswith("lore") else 0)
+            + (
+                int(talent_skill_map.get("perform", 0))
+                if s_low.startswith("perform")
+                else 0
+            )
+        )
+        technick_skill_bonus = (
+            int(tech_skill_map.get(s_low, 0))
+            + (int(tech_skill_map.get("lore", 0))
+               if s_low.startswith("lore") else 0)
+            + (
+                int(tech_skill_map.get("perform", 0))
+                if s_low.startswith("perform")
+                else 0
+            )
+        )
         can_use_untrained = not bool(sk["trained_only"]) or is_trained
         if s_low.startswith("lore") and has_bard_educated:
             can_use_untrained = True
             if not is_trained:
-                talent_bonus = 5
+                talent_bonus += 5
             elif not is_focused:
-                talent_bonus = 2
+                talent_bonus += 2
 
         acp_penalty = effective_acp if sk["armour_check_penalty"] else 0
         total_mod = (
@@ -1660,12 +1724,14 @@ def calculate_character_sheet(
             + focus_bonus
             + racial_bonus
             + talent_bonus
+            + technick_skill_bonus
             - acp_penalty
         )
 
         if is_trained and not is_class_skill and eligible_class_skills_lower:
             warnings.append(
-                f"Skill '{s_name}' is trained but is not on your class skill list."
+                f"Skill '{
+                    s_name}' is trained but is not on your class skill list."
             )
 
         computed_skills.append(
@@ -1687,6 +1753,7 @@ def calculate_character_sheet(
                     "focus_bonus": focus_bonus,
                     "racial_bonus": racial_bonus,
                     "talent_bonus": talent_bonus,
+                    "technick_bonus": technick_skill_bonus,
                     "acp_penalty": -acp_penalty if acp_penalty else 0,
                 },
                 "description": sk.get("description", ""),
@@ -1695,23 +1762,35 @@ def calculate_character_sheet(
 
     if len(trained_skills_list) > trained_skill_slots:
         warnings.append(
-            f"Selected {len(trained_skills_list)} trained skills, exceeding limit of {trained_skill_slots}."
+            f"Selected {len(trained_skills_list)} trained skills, exceeding limit of {
+                trained_skill_slots
+            }."
         )
     if len(focused_skills_list) > skill_focus_count:
         warnings.append(
-            f"Selected {len(focused_skills_list)} Skill Focus skills, but Skill Focus technick is taken {skill_focus_count} time(s)."
+            f"Selected {
+                len(focused_skills_list)
+            } Skill Focus skills, but Skill Focus technick is taken {
+                skill_focus_count
+            } time(s)."
         )
     if len(character_technicks) > character_technick_slots:
         warnings.append(
-            f"Selected {len(character_technicks)} character technick(s), exceeding limit of {character_technick_slots}."
+            f"Selected {
+                len(character_technicks)
+            } character technick(s), exceeding limit of {character_technick_slots}."
         )
     if len(class_bonus_technicks) > class_bonus_technick_slots:
         warnings.append(
-            f"Selected {len(class_bonus_technicks)} class bonus technick(s), exceeding limit of {class_bonus_technick_slots}."
+            f"Selected {
+                len(class_bonus_technicks)
+            } class bonus technick(s), exceeding limit of {class_bonus_technick_slots}."
         )
     if len(selected_talents) > talent_slots:
         warnings.append(
-            f"Selected {len(selected_talents)} talent(s), exceeding limit of {talent_slots}."
+            f"Selected {len(selected_talents)} talent(s), exceeding limit of {
+                talent_slots
+            }."
         )
 
     # 6. Spellbook & Performance capacity (Arcane Study & Bardic Study)
@@ -1744,24 +1823,28 @@ def calculate_character_sheet(
     ]
     if len(known_spells) > max_spells_known:
         warnings.append(
-            f"Selected {len(known_spells)} spell(s), exceeding Arcane Study limit of {max_spells_known}."
+            f"Selected {len(known_spells)} spell(s), exceeding Arcane Study limit of {
+                max_spells_known
+            }."
         )
     if len(known_performances) > max_performances_known:
         warnings.append(
-            f"Selected {len(known_performances)} performance(s), exceeding Bardic Study limit of {max_performances_known}."
+            f"Selected {
+                len(known_performances)
+            } performance(s), exceeding Bardic Study limit of {max_performances_known}."
         )
 
     # 7. Equipment Gold & Bulk
-    starting_gold = int(
-        _pick("starting_gold_override") or class_rules["starting_gold"]
-    )
-    gold_spent = sum(
-        item["cost_value"] * item["quantity"] for item in inventory_items
-    )
+    starting_gold = int(_pick("starting_gold_override")
+                        or class_rules["starting_gold"])
+    gold_spent = sum(item["cost_value"] * item["quantity"]
+                     for item in inventory_items)
     gold_remaining = starting_gold - gold_spent
     if level == 1 and gold_remaining < 0:
         warnings.append(
-            f"Equipment cost ({gold_spent} gp) exceeds starting gold ({starting_gold} gp)."
+            f"Equipment cost ({gold_spent} gp) exceeds starting gold ({
+                starting_gold
+            } gp)."
         )
     if level == 1 and not bool(_pick("allow_uncommon_gear")):
         non_common = [
@@ -1772,7 +1855,9 @@ def calculate_character_sheet(
         ]
         if non_common:
             warnings.append(
-                f"Level 1 characters are restricted to Common gear ({', '.join(non_common)})."
+                f"Level 1 characters are restricted to Common gear ({
+                    ', '.join(non_common)
+                })."
             )
 
     bulk_total = round(
@@ -1783,9 +1868,8 @@ def calculate_character_sheet(
 
     # 8. Languages & Bio
     linguist_count = all_tech_counts.get("linguist", 0)
-    bonus_language_slots = max(0, int_mod) + (
-        linguist_count * max(1, 1 + int_mod)
-    )
+    bonus_language_slots = max(0, int_mod) + \
+        (linguist_count * max(1, 1 + int_mod))
     raw_extra_langs = _pick("bonus_languages") or _pick("languages") or []
     extra_langs = [
         str(l).strip()
@@ -1846,7 +1930,8 @@ def calculate_character_sheet(
     )
     raw_break_step = play_map.get("break_gauge", _pick("break_gauge", 0))
     break_gauge = min(0, max(-5, int(raw_break_step or 0)))
-    raw_hp_pips = play_map.get("hero_points_current", _pick("hero_points_current"))
+    raw_hp_pips = play_map.get(
+        "hero_points_current", _pick("hero_points_current"))
     hero_points_current = (
         min(hero_points_max, max(0, int(raw_hp_pips)))
         if raw_hp_pips is not None
@@ -1858,7 +1943,8 @@ def calculate_character_sheet(
         if raw_gold_curr is not None
         else max(0, gold_remaining)
     )
-    raw_sw_used = play_map.get("second_wind_used", _pick("second_wind_used", 0))
+    raw_sw_used = play_map.get(
+        "second_wind_used", _pick("second_wind_used", 0))
     second_wind_used = min(second_wind_uses, max(0, int(raw_sw_used or 0)))
 
     return {
@@ -1913,9 +1999,9 @@ def calculate_character_sheet(
                     },
                     "armour_ref": armour_ref_bonus,
                     "technick": {
-                        "ref": defence_up_count + brawler_ref,
-                        "fort": defence_up_count,
-                        "will": defence_up_count,
+                        "ref": effect_ref,
+                        "fort": effect_fort,
+                        "will": effect_will,
                     },
                     "misc": {
                         "ref": misc_ref,
@@ -1929,7 +2015,7 @@ def calculate_character_sheet(
             "damage_reduction": armour_dr,
             "init_die": init_die_str,
             "init_die_sides": init_die_sides,
-            "speed": int(race_rules["base_speed"]),
+            "speed": effective_speed,
             "size": race_rules["size"],
             "special_senses": race_rules["special_senses"],
             "hero_points_max": hero_points_max,
@@ -1960,6 +2046,7 @@ def calculate_character_sheet(
             "slots_total": talent_slots,
             "selected": selected_talents,
         },
+        "effects": effect_eval["effects"],
         "spellbook": {
             "arcane_study_count": arcane_study_count,
             "max_spells_known": max_spells_known,

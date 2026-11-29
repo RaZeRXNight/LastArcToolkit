@@ -1,0 +1,968 @@
+"""Keyword-driven and rule-registered Technick & Talent effects framework.
+
+Evaluates selected Technicks and Class Talents in two layers:
+1. Explicit Rule Registry: deterministic handlers for core Last Arc technicks
+   and talents with scaling or conditional mechanics (e.g., HP Up, MP Up,
+   Brawler I-III, Armour Training, Educated).
+2. Keyword & Pattern Extractor: parses description/special text of any other
+   selected Technick or Talent to extract passive stat modifiers (defences,
+   HP, MP, Break Threshold, DR, speed, initiative die, skills, hero points,
+   second wind) and tag situational/conditional effects so they are surfaced
+   without polluting passive sheet totals.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
+
+# ---------------------------------------------------------------------------
+# Keyword & Pattern Definitions
+# ---------------------------------------------------------------------------
+
+_CONDITIONAL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\bwhen\s+you\b", re.IGNORECASE), "conditional:when"),
+    (re.compile(r"\bwhile\b", re.IGNORECASE), "conditional:while"),
+    (re.compile(r"\bif\s+you\b", re.IGNORECASE), "conditional:if"),
+    (
+        re.compile(r"\bagainst\s+(?:a|an|any|the)\b", re.IGNORECASE),
+        "conditional:against",
+    ),
+    (re.compile(r"\bon\s+your\s+turn\b", re.IGNORECASE), "conditional:turn"),
+    (re.compile(r"\bonce\s+per\b", re.IGNORECASE), "conditional:once_per"),
+    (re.compile(r"\byou\s+may\b", re.IGNORECASE), "conditional:optional"),
+    (re.compile(r"\bchoose\s+to\b", re.IGNORECASE), "conditional:choice"),
+    (
+        re.compile(
+            r"\bas\s+a\s+(?:standard|move|swift|full[- ]round)\s+action\b",
+            re.IGNORECASE,
+        ),
+        "conditional:action",
+    ),
+    (re.compile(r"\bas\s+a\s+reaction\b", re.IGNORECASE), "conditional:reaction"),
+    (re.compile(r"\bfor\s+\d+\s+round", re.IGNORECASE), "conditional:duration"),
+    (re.compile(r"\buntil\s+the\s+end\s+of\b", re.IGNORECASE), "conditional:duration"),
+    (
+        re.compile(r"\bspend\s+\d+\s*(?:mp|hero\s+point)", re.IGNORECASE),
+        "conditional:cost",
+    ),
+]
+
+_ALL_DEFENCES_RE = re.compile(
+    r"([+-]?\d+)\s+(?:bonus\s+)?(?:to\s+)?(?:all|every)\s+defen[cs]es?",
+    re.IGNORECASE,
+)
+_SPECIFIC_DEFENCE_RE = re.compile(
+    r"([+-]?\d+)\s+(?:(?:deflection|dodge|armour|armor|insight|morale|untyped|permanent)\s+)?(?:bonus\s+)?(?:to\s+)?(?:your\s+)?(ref(?:lex)?|fort(?:itude)?|will)(?:\s+defen[cs]e)?",
+    re.IGNORECASE,
+)
+_HP_SCALING_RE = re.compile(
+    r"([+-]?\d+)\s*\+\s*(?:your\s+)?(?:character\s+)?level\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:hp|hit\s+points?)",
+    re.IGNORECASE,
+)
+_HP_FLAT_RE = re.compile(
+    r"([+-]?\d+)\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:hp|hit\s+points?)",
+    re.IGNORECASE,
+)
+_MP_SCALING_RE = re.compile(
+    r"([+-]?\d+)\s*\+\s*(?:your\s+)?(?:character\s+)?level\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:mp|mana\s+points?)",
+    re.IGNORECASE,
+)
+_MP_FLAT_RE = re.compile(
+    r"([+-]?\d+)\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:mp|mana\s+points?)",
+    re.IGNORECASE,
+)
+_BREAK_THRESHOLD_RE = re.compile(
+    r"([+-]?\d+)\s+(?:bonus\s+)?(?:to\s+)?(?:your\s+)?break\s+threshold",
+    re.IGNORECASE,
+)
+_DR_RE = re.compile(
+    r"([+-]?\d+)\s+(?:bonus\s+)?(?:to\s+)?(?:your\s+)?(?:dr|damage\s+reduction)\b",
+    re.IGNORECASE,
+)
+_SPEED_RE = re.compile(
+    r"(?:increase[sd]?\s+(?:your\s+)?(?:base\s+|movement\s+)?speed\s+by\s+|([+-]?\d+)\s+squares?\s+(?:bonus\s+)?(?:to\s+)?(?:your\s+)?(?:base\s+|movement\s+)?speed|([+-]?\d+)\s+(?:to\s+)?(?:your\s+)?(?:base\s+|movement\s+)?speed)",
+    re.IGNORECASE,
+)
+_SPEED_INCREASE_VAL_RE = re.compile(
+    r"(?:increase[sd]?\s+(?:your\s+)?(?:base\s+|movement\s+)?speed\s+by\s+|(?:base\s+|movement\s+)?speed\s+increase[sd]?\s+by\s+)([+-]?\d+)\s*squares?",
+    re.IGNORECASE,
+)
+_INIT_STEP_RE = re.compile(
+    r"(?:step\s+down|improve[sd]?|decrease[sd]?)\s+(?:your\s+)?initiative(?:\s+die)?(?:\s+by\s+(\d+))?",
+    re.IGNORECASE,
+)
+_SECOND_WIND_RE = re.compile(
+    r"(?:(\d+)\s+additional|([+-]?\d+)\s+extra|an\s+additional)\s+second\s+wind",
+    re.IGNORECASE,
+)
+_HERO_POINT_RE = re.compile(
+    r"(?:(\d+)\s+additional|([+-]?\d+)\s+extra|an\s+additional)\s+hero\s+points?",
+    re.IGNORECASE,
+)
+_SKILL_BONUS_RE = re.compile(
+    r"([+-]?\d+)\s+(?:bonus\s+)?(?:to|on)\s+(?:all\s+)?([A-Za-z][A-Za-z0-9\s\-()/]{1,36}?)\s+(?:skill\s+)?checks?",
+    re.IGNORECASE,
+)
+
+
+def _normalize_name(name: str) -> str:
+    return name.rstrip("*").strip().casefold()
+
+
+def _signed(val: int) -> str:
+    return f"+{val}" if val >= 0 else str(val)
+
+
+def _make_effect(
+    *,
+    source_type: str,
+    source_name: str,
+    target: str,
+    operation: str,
+    value: int,
+    origin: str,
+    keywords: list[str],
+    label: str,
+    active: bool = True,
+    skill_name: str | None = None,
+    condition: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "source_type": source_type,
+        "source_name": source_name,
+        "target": target,
+        "operation": operation,
+        "value": value,
+        "skill_name": skill_name,
+        "condition": condition,
+        "active": active,
+        "origin": origin,
+        "keywords": keywords,
+        "label": label,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Layer 1: Explicit Rule Registry
+# ---------------------------------------------------------------------------
+
+RuleHandler = Callable[[dict[str, Any], str, int], list[dict[str, Any]]]
+
+
+def _rule_hp_up(ctx: dict[str, Any], name: str, count: int) -> list[dict[str, Any]]:
+    level = int(ctx["level"])
+    bonus = count * (5 + level)
+    return [
+        _make_effect(
+            source_type="technick",
+            source_name=name,
+            target="hp",
+            operation="add",
+            value=bonus,
+            origin="rule_registry",
+            keywords=["hp", "scaling_level"],
+            label=f"+{bonus} Max HP",
+        )
+    ]
+
+
+def _rule_mp_up(ctx: dict[str, Any], name: str, count: int) -> list[dict[str, Any]]:
+    level = int(ctx["level"])
+    bonus = count * (5 + level)
+    return [
+        _make_effect(
+            source_type="technick",
+            source_name=name,
+            target="mp",
+            operation="add",
+            value=bonus,
+            origin="rule_registry",
+            keywords=["mp", "scaling_level"],
+            label=f"+{bonus} Max MP",
+        )
+    ]
+
+
+def _rule_defence_up(
+    ctx: dict[str, Any], name: str, count: int
+) -> list[dict[str, Any]]:
+    return [
+        _make_effect(
+            source_type="technick",
+            source_name=name,
+            target="all_defences",
+            operation="add",
+            value=count,
+            origin="rule_registry",
+            keywords=["defence:all", "defence:ref",
+                      "defence:fort", "defence:will"],
+            label=f"+{count} All Defences",
+        )
+    ]
+
+
+def _rule_threshold_up(
+    ctx: dict[str, Any], name: str, count: int
+) -> list[dict[str, Any]]:
+    bonus = count * 5
+    return [
+        _make_effect(
+            source_type="technick",
+            source_name=name,
+            target="break_threshold",
+            operation="add",
+            value=bonus,
+            origin="rule_registry",
+            keywords=["break_threshold"],
+            label=f"+{bonus} Break Threshold",
+        )
+    ]
+
+
+def _rule_improved_initiative(
+    ctx: dict[str, Any], name: str, count: int
+) -> list[dict[str, Any]]:
+    return [
+        _make_effect(
+            source_type="technick",
+            source_name=name,
+            target="init_die_steps",
+            operation="step_down",
+            value=count,
+            origin="rule_registry",
+            keywords=["initiative"],
+            label=f"Init Die -{count} step{'s' if count != 1 else ''}",
+        )
+    ]
+
+
+def _rule_heroic(ctx: dict[str, Any], name: str, count: int) -> list[dict[str, Any]]:
+    return [
+        _make_effect(
+            source_type="technick",
+            source_name=name,
+            target="hero_points",
+            operation="add",
+            value=1,
+            origin="rule_registry",
+            keywords=["hero_points"],
+            label="+1 Daily Hero Point",
+        )
+    ]
+
+
+def _rule_extra_second_wind(
+    ctx: dict[str, Any], name: str, count: int
+) -> list[dict[str, Any]]:
+    return [
+        _make_effect(
+            source_type="technick",
+            source_name=name,
+            target="second_wind_uses",
+            operation="add",
+            value=count,
+            origin="rule_registry",
+            keywords=["second_wind"],
+            label=f"+{count} Second Wind use{'s' if count != 1 else ''}",
+        )
+    ]
+
+
+def _rule_skill_training(
+    ctx: dict[str, Any], name: str, count: int
+) -> list[dict[str, Any]]:
+    return [
+        _make_effect(
+            source_type="technick",
+            source_name=name,
+            target="skill_slots",
+            operation="add",
+            value=count,
+            origin="rule_registry",
+            keywords=["skill_slots"],
+            label=f"+{count} Trained Skill slot{'s' if count != 1 else ''}",
+        )
+    ]
+
+
+def _rule_weapon_finesse(
+    ctx: dict[str, Any], name: str, count: int
+) -> list[dict[str, Any]]:
+    return [
+        _make_effect(
+            source_type="technick",
+            source_name=name,
+            target="weapon_finesse",
+            operation="flag",
+            value=1,
+            origin="rule_registry",
+            keywords=["weapon_finesse", "light_weapon", "agi_damage"],
+            label="Use Agi for Light weapon damage",
+        )
+    ]
+
+
+def _rule_agile_manoeuvres(
+    ctx: dict[str, Any], name: str, count: int
+) -> list[dict[str, Any]]:
+    return [
+        _make_effect(
+            source_type="technick",
+            source_name=name,
+            target="unarmed_agi",
+            operation="flag",
+            value=1,
+            origin="rule_registry",
+            keywords=["unarmed", "agi_substitution"],
+            label="Use Agi for Unarmed checks",
+        )
+    ]
+
+
+def _rule_brawler(tier: int) -> RuleHandler:
+    def _handler(ctx: dict[str, Any], name: str, count: int) -> list[dict[str, Any]]:
+        unarmed = bool(ctx.get("unarmed_without_shield"))
+        highest_brawler = int(ctx.get("highest_brawler_tier", 0))
+        is_active = unarmed and highest_brawler == tier
+        return [
+            _make_effect(
+                source_type="technick",
+                source_name=name,
+                target="ref",
+                operation="add",
+                value=tier,
+                active=is_active,
+                condition="when unarmed without a shield",
+                origin="rule_registry",
+                keywords=["defence:ref", "unarmed", "conditional"],
+                label=f"+{tier} Ref (unarmed, no shield)",
+            )
+        ]
+
+    return _handler
+
+
+def _rule_armour_training(
+    ctx: dict[str, Any], name: str, count: int
+) -> list[dict[str, Any]]:
+    has_armour = bool(ctx.get("proficient_in_equipped_armour"))
+    cat = str(ctx.get("equipped_armour_category") or "").casefold()
+    has_slow_and_steady = bool(ctx.get("has_slow_and_steady"))
+    applies = has_armour and (
+        "light" in cat or ("heavy" in cat and has_slow_and_steady)
+    )
+    return [
+        _make_effect(
+            source_type="talent",
+            source_name=name,
+            target="armour_max_agi",
+            operation="add",
+            value=1,
+            active=applies,
+            condition="when wearing proficient light armour",
+            origin="rule_registry",
+            keywords=["armour", "max_agi", "conditional"],
+            label="+1 Armour Max Agi bonus",
+        )
+    ]
+
+
+def _rule_advanced_armour_training(
+    ctx: dict[str, Any], name: str, count: int
+) -> list[dict[str, Any]]:
+    has_armour = bool(ctx.get("proficient_in_equipped_armour"))
+    cat = str(ctx.get("equipped_armour_category") or "").casefold()
+    applies = has_armour and ("light" in cat or "heavy" in cat)
+    return [
+        _make_effect(
+            source_type="talent",
+            source_name=name,
+            target="armour_ref",
+            operation="add",
+            value=1,
+            active=applies,
+            condition="when wearing proficient light or heavy armour",
+            origin="rule_registry",
+            keywords=["armour", "defence:ref", "conditional"],
+            label="+1 Ref (proficient armour)",
+        ),
+        _make_effect(
+            source_type="talent",
+            source_name=name,
+            target="armour_dr",
+            operation="add",
+            value=2,
+            active=applies,
+            condition="when wearing proficient light or heavy armour",
+            origin="rule_registry",
+            keywords=["armour", "dr", "conditional"],
+            label="+2 DR (proficient armour)",
+        ),
+    ]
+
+
+def _rule_educated(ctx: dict[str, Any], name: str, count: int) -> list[dict[str, Any]]:
+    return [
+        _make_effect(
+            source_type="talent",
+            source_name=name,
+            target="untrained_lore",
+            operation="flag",
+            value=1,
+            origin="rule_registry",
+            keywords=["skill:Lore", "untrained_access"],
+            label="Untrained Lore (+5 trained, +2 untrained)",
+        )
+    ]
+
+
+def _rule_dead_shot(ctx: dict[str, Any], name: str, count: int) -> list[dict[str, Any]]:
+    return [
+        _make_effect(
+            source_type="talent",
+            source_name=name,
+            target="dead_shot",
+            operation="flag",
+            value=1,
+            origin="rule_registry",
+            keywords=["ranged", "weapon_damage"],
+            label="Ranged attack bonus applied",
+        )
+    ]
+
+
+TECHNICK_RULE_REGISTRY: dict[str, RuleHandler] = {
+    "hp up": _rule_hp_up,
+    "mp up": _rule_mp_up,
+    "defence up": _rule_defence_up,
+    "threshold up": _rule_threshold_up,
+    "improved initiative": _rule_improved_initiative,
+    "heroic": _rule_heroic,
+    "extra second wind": _rule_extra_second_wind,
+    "skill training": _rule_skill_training,
+    "weapon finesse": _rule_weapon_finesse,
+    "agile manoeuvres": _rule_agile_manoeuvres,
+    "brawler i": _rule_brawler(1),
+    "brawler ii": _rule_brawler(2),
+    "brawler iii": _rule_brawler(3),
+}
+
+TALENT_RULE_REGISTRY: dict[str, RuleHandler] = {
+    "armour training": _rule_armour_training,
+    "advanced armour training": _rule_advanced_armour_training,
+    "educated": _rule_educated,
+    "dead shot": _rule_dead_shot,
+}
+
+
+# ---------------------------------------------------------------------------
+# Layer 2: Keyword & Pattern Extractor
+# ---------------------------------------------------------------------------
+
+
+def _detect_conditional_tags(text: str) -> list[str]:
+    tags: list[str] = []
+    for pattern, tag in _CONDITIONAL_PATTERNS:
+        if pattern.search(text):
+            tags.append(tag)
+    return tags
+
+
+def extract_effects_from_description(
+    *,
+    source_type: str,
+    source_name: str,
+    description: str,
+    special: str = "",
+    level: int = 1,
+    count: int = 1,
+    known_skill_names: Iterable[str] = (),
+) -> list[dict[str, Any]]:
+    """Extract mechanical effects and keywords from free-text rule descriptions."""
+    text = f"{description or ''} {special or ''}".strip()
+    if not text:
+        return []
+
+    conditional_tags = _detect_conditional_tags(text)
+    is_conditional = len(conditional_tags) > 0
+    condition_note = "situational / conditional effect" if is_conditional else None
+    active = not is_conditional
+    effects: list[dict[str, Any]] = []
+    mult = max(1, count)
+
+    def _kw(*base: str) -> list[str]:
+        return [*base, *conditional_tags] if is_conditional else list(base)
+
+    # 1. All defences
+    all_def_match = _ALL_DEFENCES_RE.search(text)
+    if all_def_match:
+        val = int(all_def_match.group(1)) * mult
+        effects.append(
+            _make_effect(
+                source_type=source_type,
+                source_name=source_name,
+                target="all_defences",
+                operation="add",
+                value=val,
+                active=active,
+                condition=condition_note,
+                origin="keyword_extractor",
+                keywords=_kw(
+                    "defence:all", "defence:ref", "defence:fort", "defence:will"
+                ),
+                label=f"{_signed(val)} All Defences",
+            )
+        )
+    else:
+        # Specific defences (Ref / Fort / Will)
+        seen_defs: set[str] = set()
+        for m in _SPECIFIC_DEFENCE_RE.finditer(text):
+            val = int(m.group(1)) * mult
+            raw_def = m.group(2).casefold()
+            if raw_def.startswith("ref"):
+                target, short = "ref", "Ref"
+            elif raw_def.startswith("fort"):
+                target, short = "fort", "Fort"
+            else:
+                target, short = "will", "Will"
+            if target in seen_defs:
+                continue
+            seen_defs.add(target)
+            effects.append(
+                _make_effect(
+                    source_type=source_type,
+                    source_name=source_name,
+                    target=target,
+                    operation="add",
+                    value=val,
+                    active=active,
+                    condition=condition_note,
+                    origin="keyword_extractor",
+                    keywords=_kw(f"defence:{target}"),
+                    label=f"{_signed(val)} {short}",
+                )
+            )
+
+    # 2. HP (scaling or flat)
+    hp_scale = _HP_SCALING_RE.search(text)
+    if hp_scale:
+        val = (int(hp_scale.group(1)) + level) * mult
+        effects.append(
+            _make_effect(
+                source_type=source_type,
+                source_name=source_name,
+                target="hp",
+                operation="add",
+                value=val,
+                active=active,
+                condition=condition_note,
+                origin="keyword_extractor",
+                keywords=_kw("hp", "scaling_level"),
+                label=f"{_signed(val)} Max HP",
+            )
+        )
+    else:
+        hp_flat = _HP_FLAT_RE.search(text)
+        if hp_flat:
+            val = int(hp_flat.group(1)) * mult
+            effects.append(
+                _make_effect(
+                    source_type=source_type,
+                    source_name=source_name,
+                    target="hp",
+                    operation="add",
+                    value=val,
+                    active=active,
+                    condition=condition_note,
+                    origin="keyword_extractor",
+                    keywords=_kw("hp"),
+                    label=f"{_signed(val)} Max HP",
+                )
+            )
+
+    # 3. MP (scaling or flat)
+    mp_scale = _MP_SCALING_RE.search(text)
+    if mp_scale:
+        val = (int(mp_scale.group(1)) + level) * mult
+        effects.append(
+            _make_effect(
+                source_type=source_type,
+                source_name=source_name,
+                target="mp",
+                operation="add",
+                value=val,
+                active=active,
+                condition=condition_note,
+                origin="keyword_extractor",
+                keywords=_kw("mp", "scaling_level"),
+                label=f"{_signed(val)} Max MP",
+            )
+        )
+    else:
+        mp_flat = _MP_FLAT_RE.search(text)
+        if mp_flat:
+            val = int(mp_flat.group(1)) * mult
+            effects.append(
+                _make_effect(
+                    source_type=source_type,
+                    source_name=source_name,
+                    target="mp",
+                    operation="add",
+                    value=val,
+                    active=active,
+                    condition=condition_note,
+                    origin="keyword_extractor",
+                    keywords=_kw("mp"),
+                    label=f"{_signed(val)} Max MP",
+                )
+            )
+
+    # 4. Break Threshold
+    bt_match = _BREAK_THRESHOLD_RE.search(text)
+    if bt_match:
+        val = int(bt_match.group(1)) * mult
+        effects.append(
+            _make_effect(
+                source_type=source_type,
+                source_name=source_name,
+                target="break_threshold",
+                operation="add",
+                value=val,
+                active=active,
+                condition=condition_note,
+                origin="keyword_extractor",
+                keywords=_kw("break_threshold"),
+                label=f"{_signed(val)} Break Threshold",
+            )
+        )
+
+    # 5. Damage Reduction (DR)
+    dr_match = _DR_RE.search(text)
+    if dr_match and not re.search(
+        r"ignores?\s+\d+\s+(?:points?\s+of\s+)?(?:dr|damage\s+reduction)",
+        text,
+        re.IGNORECASE,
+    ):
+        val = int(dr_match.group(1)) * mult
+        effects.append(
+            _make_effect(
+                source_type=source_type,
+                source_name=source_name,
+                target="dr",
+                operation="add",
+                value=val,
+                active=active,
+                condition=condition_note,
+                origin="keyword_extractor",
+                keywords=_kw("dr"),
+                label=f"{_signed(val)} DR",
+            )
+        )
+
+    # 6. Speed
+    spd_inc = _SPEED_INCREASE_VAL_RE.search(text)
+    spd_val: int | None = None
+    if spd_inc:
+        spd_val = int(spd_inc.group(1)) * mult
+    else:
+        spd_m = _SPEED_RE.search(text)
+        if spd_m:
+            raw_v = spd_m.group(1) or spd_m.group(2)
+            if raw_v is not None:
+                spd_val = int(raw_v) * mult
+    if spd_val is not None and spd_val != 0:
+        effects.append(
+            _make_effect(
+                source_type=source_type,
+                source_name=source_name,
+                target="speed",
+                operation="add",
+                value=spd_val,
+                active=active,
+                condition=condition_note,
+                origin="keyword_extractor",
+                keywords=_kw("speed"),
+                label=f"{_signed(spd_val)} sq Speed",
+            )
+        )
+
+    # 7. Initiative die step down
+    init_m = _INIT_STEP_RE.search(text)
+    if init_m:
+        steps = int(init_m.group(1) or 1) * mult
+        effects.append(
+            _make_effect(
+                source_type=source_type,
+                source_name=source_name,
+                target="init_die_steps",
+                operation="step_down",
+                value=steps,
+                active=active,
+                condition=condition_note,
+                origin="keyword_extractor",
+                keywords=_kw("initiative"),
+                label=f"Init Die -{steps} step{'s' if steps != 1 else ''}",
+            )
+        )
+
+    # 8. Second Wind / Hero Points
+    sw_m = _SECOND_WIND_RE.search(text)
+    if sw_m:
+        sw_val = int(sw_m.group(1) or sw_m.group(2) or 1) * mult
+        effects.append(
+            _make_effect(
+                source_type=source_type,
+                source_name=source_name,
+                target="second_wind_uses",
+                operation="add",
+                value=sw_val,
+                active=active,
+                condition=condition_note,
+                origin="keyword_extractor",
+                keywords=_kw("second_wind"),
+                label=f"{_signed(sw_val)} Second Wind",
+            )
+        )
+
+    hp_pt_m = _HERO_POINT_RE.search(text)
+    if hp_pt_m:
+        hpt_val = int(hp_pt_m.group(1) or hp_pt_m.group(2) or 1) * mult
+        effects.append(
+            _make_effect(
+                source_type=source_type,
+                source_name=source_name,
+                target="hero_points",
+                operation="add",
+                value=hpt_val,
+                active=active,
+                condition=condition_note,
+                origin="keyword_extractor",
+                keywords=_kw("hero_points"),
+                label=f"{_signed(hpt_val)} Hero Point{
+                    's' if abs(hpt_val) != 1 else ''
+                }",
+            )
+        )
+
+    # 9. Skill check bonuses (matched against canonical skill names)
+    skill_lookup = {s.casefold(): s for s in known_skill_names}
+    seen_skills: set[str] = set()
+    for sm in _SKILL_BONUS_RE.finditer(text):
+        val = int(sm.group(1)) * mult
+        raw_skill = sm.group(2).strip()
+        raw_low = raw_skill.casefold()
+        matched_skill: str | None = None
+        if raw_low in skill_lookup:
+            matched_skill = skill_lookup[raw_low]
+        else:
+            for k_low, canonical in skill_lookup.items():
+                if raw_low == k_low or (
+                    raw_low in {
+                        "lore", "perform"} and k_low.startswith(raw_low)
+                ):
+                    matched_skill = (
+                        raw_skill.title()
+                        if raw_low in {"lore", "perform"}
+                        else canonical
+                    )
+                    break
+        if matched_skill and matched_skill.casefold() not in seen_skills:
+            seen_skills.add(matched_skill.casefold())
+            effects.append(
+                _make_effect(
+                    source_type=source_type,
+                    source_name=source_name,
+                    target="skill",
+                    operation="add",
+                    value=val,
+                    skill_name=matched_skill,
+                    active=active,
+                    condition=condition_note,
+                    origin="keyword_extractor",
+                    keywords=_kw(f"skill:{matched_skill}"),
+                    label=f"{_signed(val)} {matched_skill}",
+                )
+            )
+
+    return effects
+
+
+# ---------------------------------------------------------------------------
+# Aggregator
+# ---------------------------------------------------------------------------
+
+
+def evaluate_technick_and_talent_effects(
+    *,
+    level: int,
+    all_technicks: Iterable[str],
+    selected_talents: Iterable[str],
+    technicks_catalog: Iterable[Mapping[str, Any]] | None = None,
+    talent_trees: Iterable[Mapping[str, Any]] | None = None,
+    known_skill_names: Iterable[str] = (),
+    unarmed_without_shield: bool = False,
+    proficient_in_equipped_armour: bool = False,
+    equipped_armour_category: str = "",
+    has_slow_and_steady: bool = False,
+) -> dict[str, Any]:
+    """Evaluate all selected technicks & talents and aggregate passive totals."""
+    tech_counts: dict[str, int] = {}
+    tech_display_names: dict[str, str] = {}
+    for raw in all_technicks:
+        clean = str(raw).rstrip("*").strip()
+        if not clean:
+            continue
+        key = clean.casefold()
+        tech_counts[key] = tech_counts.get(key, 0) + 1
+        tech_display_names.setdefault(key, clean)
+
+    highest_brawler = 0
+    if "brawler iii" in tech_counts:
+        highest_brawler = 3
+    elif "brawler ii" in tech_counts:
+        highest_brawler = 2
+    elif "brawler i" in tech_counts:
+        highest_brawler = 1
+
+    ctx: dict[str, Any] = {
+        "level": level,
+        "unarmed_without_shield": unarmed_without_shield,
+        "highest_brawler_tier": highest_brawler,
+        "proficient_in_equipped_armour": proficient_in_equipped_armour,
+        "equipped_armour_category": equipped_armour_category,
+        "has_slow_and_steady": has_slow_and_steady,
+    }
+
+    tech_catalog_map: dict[str, Mapping[str, Any]] = {}
+    for entry in technicks_catalog or []:
+        if isinstance(entry, Mapping) and entry.get("name"):
+            tech_catalog_map[_normalize_name(str(entry["name"]))] = entry
+
+    talent_catalog_map: dict[str, Mapping[str, Any]] = {}
+    for tree in talent_trees or []:
+        if not isinstance(tree, Mapping):
+            continue
+        for t_entry in tree.get("talents") or []:
+            if isinstance(t_entry, Mapping) and t_entry.get("name"):
+                talent_catalog_map[_normalize_name(
+                    str(t_entry["name"]))] = t_entry
+
+    effects: list[dict[str, Any]] = []
+
+    # Evaluate Technicks (Layer 1 -> Layer 2 fallback)
+    for key, count in tech_counts.items():
+        display = tech_display_names[key]
+        if key in TECHNICK_RULE_REGISTRY:
+            effects.extend(TECHNICK_RULE_REGISTRY[key](ctx, display, count))
+        else:
+            cat_entry = tech_catalog_map.get(key)
+            if cat_entry:
+                effects.extend(
+                    extract_effects_from_description(
+                        source_type="technick",
+                        source_name=display,
+                        description=str(cat_entry.get("description") or ""),
+                        special=str(cat_entry.get("special") or ""),
+                        level=level,
+                        count=count,
+                        known_skill_names=known_skill_names,
+                    )
+                )
+
+    # Evaluate Talents (Layer 1 -> Layer 2 fallback)
+    seen_talents: set[str] = set()
+    for raw_t in selected_talents:
+        clean = str(raw_t).strip()
+        if not clean:
+            continue
+        key = clean.casefold()
+        if key in seen_talents:
+            continue
+        seen_talents.add(key)
+        if key in TALENT_RULE_REGISTRY:
+            effects.extend(TALENT_RULE_REGISTRY[key](ctx, clean, 1))
+        else:
+            t_entry = talent_catalog_map.get(key)
+            if t_entry:
+                effects.extend(
+                    extract_effects_from_description(
+                        source_type="talent",
+                        source_name=clean,
+                        description=str(t_entry.get("description") or ""),
+                        level=level,
+                        count=1,
+                        known_skill_names=known_skill_names,
+                    )
+                )
+
+    totals: dict[str, Any] = {
+        "hp": 0,
+        "mp": 0,
+        "ref": 0,
+        "fort": 0,
+        "will": 0,
+        "break_threshold": 0,
+        "dr": 0,
+        "speed": 0,
+        "init_die_steps": 0,
+        "hero_points": 0,
+        "second_wind_uses": 0,
+        "skill_slots": 0,
+        "armour_max_agi": 0,
+        "armour_ref": 0,
+        "armour_dr": 0,
+        "skill_bonuses": {},
+        "technick_skill_bonuses": {},
+        "talent_skill_bonuses": {},
+    }
+    flags: dict[str, bool] = {
+        "weapon_finesse": False,
+        "unarmed_agi": False,
+        "untrained_lore": False,
+        "dead_shot": False,
+        "heroic": False,
+    }
+
+    for eff in effects:
+        if not eff.get("active"):
+            continue
+        target = eff["target"]
+        val = int(eff.get("value") or 0)
+        if target == "all_defences":
+            totals["ref"] += val
+            totals["fort"] += val
+            totals["will"] += val
+        elif target == "skill" and eff.get("skill_name"):
+            s_key = str(eff["skill_name"]).casefold()
+            totals["skill_bonuses"][s_key] = totals["skill_bonuses"].get(
+                s_key, 0) + val
+            if eff["source_type"] == "talent":
+                totals["talent_skill_bonuses"][s_key] = (
+                    totals["talent_skill_bonuses"].get(s_key, 0) + val
+                )
+            else:
+                totals["technick_skill_bonuses"][s_key] = (
+                    totals["technick_skill_bonuses"].get(s_key, 0) + val
+                )
+        elif target in totals and isinstance(totals[target], int):
+            totals[target] += val
+            if target == "hero_points" and val > 0:
+                flags["heroic"] = True
+        elif target in flags:
+            flags[target] = True
+
+    return {
+        "effects": effects,
+        "totals": totals,
+        "flags": flags,
+    }
+
+
+__all__ = [
+    "TALENT_RULE_REGISTRY",
+    "TECHNICK_RULE_REGISTRY",
+    "evaluate_technick_and_talent_effects",
+    "extract_effects_from_description",
+]

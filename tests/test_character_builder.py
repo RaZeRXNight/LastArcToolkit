@@ -202,3 +202,67 @@ def test_spellbook_capacity_warnings_and_allow_uncommon_gear() -> None:
         in sheet["warnings"]
     )
     assert not any("Common gear" in w for w in sheet["warnings"])
+
+
+def test_technick_and_talent_effects_framework_keyword_extraction() -> None:
+    rogue_class = {
+        "name": "Rogue",
+        "hit_points": "Rogues begin with 24+Vit. Every level gain 5+Vit.",
+        "mana_points": "Rogues begin with 4+Mnd. Every level gain 1+Mnd.",
+        "defence_bonuses": "+2 Ref, +1 Fort.",
+        "initiative": "1d6",
+        "starting_gold": "750 gp",
+        "talent_trees": [
+            {
+                "name": "Shadow",
+                "talents": [
+                    {
+                        "name": "Ghost Step",
+                        "description": (
+                            "Your base speed increases by 2 squares and you gain a +2 bonus to Stealth checks."
+                        ),
+                    },
+                    {
+                        "name": "Ambush Guard",
+                        "description": "While flanking, you gain a +3 bonus to Ref defence.",
+                    },
+                ],
+            }
+        ],
+    }
+
+    sheet = calculate_character_sheet(
+        {
+            "level": 2,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 10,
+                "vit": 10,
+                "agi": 14,
+                "int": 10,
+                "mnd": 10,
+                "chr": 10,
+            },
+            "character_technicks": ["Iron Resolve", "HP Up"],
+            "talents": ["Ghost Step", "Ambush Guard"],
+        },
+        class_dict=rogue_class,
+        technicks_catalog=[
+            {
+                "name": "Iron Resolve",
+                "description": "You gain a +2 bonus to Will defence and +2 DR.",
+            }
+        ],
+    )
+
+    assert sheet["stats"]["technick_hp_bonus"] == 7
+    assert sheet["stats"]["defences"]["breakdown"]["technick"]["will"] == 2
+    assert sheet["stats"]["damage_reduction"] == 2
+    assert sheet["stats"]["speed"] == 8
+    stealth = next(s for s in sheet["skills"]["list"] if s["name"] == "Stealth")
+    assert stealth["breakdown"]["talent_bonus"] == 2
+    assert sheet["stats"]["defences"]["breakdown"]["technick"]["ref"] == 0
+
+    ambush = next(e for e in sheet["effects"] if e["source_name"] == "Ambush Guard")
+    assert ambush["active"] is False
+    assert "conditional:while" in ambush["keywords"]

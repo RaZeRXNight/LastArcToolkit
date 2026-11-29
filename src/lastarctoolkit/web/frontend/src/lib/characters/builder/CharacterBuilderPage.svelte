@@ -197,7 +197,8 @@
 		calculateCharacterSheet(build, {
 			race: selectedRace,
 			cls: selectedClass,
-			skillsCatalog: options.skills
+			skillsCatalog: options.skills,
+			technicksCatalog: options.technicks
 		})
 	);
 
@@ -619,6 +620,7 @@
 			) {
 				build.class_id = classes[0].id;
 				build.class_name = classes[0].name;
+				build.talents = [];
 			}
 			void loadDeferredOptions(campId || null, version);
 		} catch (err) {
@@ -1531,8 +1533,12 @@
 														variant={isSelected ? 'default' : 'outline'}
 														size="xs"
 														onclick={() => {
+															const classChanged = build.class_id !== cls.id;
 															build.class_id = cls.id;
 															build.class_name = cls.name;
+															if (classChanged) {
+																build.talents = [];
+															}
 														}}
 													>
 														{isSelected ? 'Selected' : 'Select'}

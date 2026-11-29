@@ -1,3 +1,4 @@
+import { evaluateTechnickAndTalentEffects } from './effects.js';
 import type {
 	AttributeDetail,
 	AttributeKey,
@@ -15,6 +16,7 @@ import type {
 	RaceRules,
 	RolledAttributePair,
 	SkillOption,
+	TechnickOption,
 	WeaponAttackSummary,
 	WeaponClassification,
 	WeaponSkillOption
@@ -1080,6 +1082,7 @@ export function calculateCharacterSheet(
 		race?: RaceOption | null;
 		cls?: ClassOption | null;
 		skillsCatalog?: SkillOption[];
+		technicksCatalog?: TechnickOption[];
 	}
 ): ComputedCharacterSheet {
 	const level = Math.min(
@@ -1225,7 +1228,6 @@ export function calculateCharacterSheet(
 	const classBonusTechnickSlots = Math.floor(level / 2);
 
 	const selectedTalents = (buildData.talents ?? []).map((t) => t.trim()).filter(Boolean);
-	const selectedTalentsLower = new Set(selectedTalents.map((t) => t.toLowerCase()));
 	const talentSlots = Math.floor((level + 1) / 2);
 
 	// Equipment & Armour
@@ -1270,6 +1272,7 @@ export function calculateCharacterSheet(
 	let armourMaxAgi: number | null = null;
 	let effectiveAcp = 0;
 
+	let isProficientInArmour = false;
 	if (equippedArmour) {
 		const catLow = equippedArmour.category.toLowerCase();
 		armourRefBonus = parseCostValue(equippedArmour.reflex_bonus);
@@ -1295,43 +1298,40 @@ export function calculateCharacterSheet(
 		} else if (catLow.includes('mystic')) {
 			proficient = (allTechCounts['armour proficiency (mystic)'] ?? 0) > 0;
 		}
-
-		if (selectedTalentsLower.has('armour training') && proficient && armourMaxAgi != null) {
-			const hasSlowAndSteady = raceRules.traits.some(
-				(t) => t.name.trim().toLowerCase() === 'slow and steady'
-			);
-			if (catLow.includes('light') || (catLow.includes('heavy') && hasSlowAndSteady)) {
-				armourMaxAgi += 1;
-			}
-		}
-
-		if (
-			selectedTalentsLower.has('advanced armour training') &&
-			proficient &&
-			(catLow.includes('light') || catLow.includes('heavy'))
-		) {
-			armourRefBonus += 1;
-			armourDr += 2;
-		}
+		isProficientInArmour = proficient;
 
 		if (!proficient) {
 			effectiveAcp = parsedAcp;
 		}
 	}
 
+	const hasSlowAndSteady = raceRules.traits.some(
+		(t) => t.name.trim().toLowerCase() === 'slow and steady'
+	);
+	const effectEval = evaluateTechnickAndTalentEffects({
+		level,
+		allTechnicks,
+		selectedTalents,
+		technicksCatalog: options?.technicksCatalog,
+		talentTrees: classRules.talent_trees,
+		knownSkillNames: skillsCatalog.map((s) => s.name),
+		unarmedWithoutShield: equippedWeapons.length === 0 && !equippedShield,
+		proficientInEquippedArmour: Boolean(equippedArmour && isProficientInArmour),
+		equippedArmourCategory: equippedArmour?.category ?? '',
+		hasSlowAndSteady
+	});
+
+	if (armourMaxAgi != null) {
+		armourMaxAgi += effectEval.totals.armour_max_agi;
+	}
+	armourRefBonus += effectEval.totals.armour_ref;
+	armourDr += effectEval.totals.armour_dr + effectEval.totals.dr;
+
 	const vitMod = attributeModifiers.vit;
 	const agiMod = attributeModifiers.agi;
 	const mndMod = attributeModifiers.mnd;
 	const intMod = attributeModifiers.int;
 	const strMod = attributeModifiers.str;
-
-	const hpUpCount = allTechCounts['hp up'] ?? 0;
-	const mpUpCount = allTechCounts['mp up'] ?? 0;
-	const defenceUpCount = allTechCounts['defence up'] ?? 0;
-	const thresholdUpCount = allTechCounts['threshold up'] ?? 0;
-	const improvedInitCount = allTechCounts['improved initiative'] ?? 0;
-	const heroicCount = allTechCounts['heroic'] ?? 0;
-	const extraSecondWindCount = allTechCounts['extra second wind'] ?? 0;
 
 	const misc = buildData.misc_modifiers ?? {
 		hp: 0,
@@ -1344,7 +1344,7 @@ export function calculateCharacterSheet(
 
 	const lv1Hp = Math.max(1, classRules.base_hp + vitMod);
 	const perLevelHp = Math.max(1, classRules.hp_per_level + vitMod);
-	const technickHpBonus = hpUpCount * (5 + level);
+	const technickHpBonus = effectEval.totals.hp;
 	const computedMaxHp = lv1Hp + (level - 1) * perLevelHp + technickHpBonus + (misc.hp || 0);
 	const maxHp =
 		buildData.is_quick_create && buildData.custom_max_hp != null
@@ -1353,7 +1353,7 @@ export function calculateCharacterSheet(
 
 	const lv1Mp = Math.max(0, classRules.base_mp + mndMod);
 	const perLevelMp = Math.max(0, classRules.mp_per_level + mndMod);
-	const technickMpBonus = mpUpCount * (5 + level);
+	const technickMpBonus = effectEval.totals.mp;
 	const computedMaxMp = Math.max(
 		0,
 		lv1Mp + (level - 1) * perLevelMp + technickMpBonus + (misc.mp || 0)
@@ -1382,12 +1382,9 @@ export function calculateCharacterSheet(
 	const classFort = classRules.defence_bonuses.fort;
 	const classWill = classRules.defence_bonuses.will;
 
-	let brawlerRef = 0;
-	if (equippedWeapons.length === 0 && !equippedShield) {
-		if ((allTechCounts['brawler iii'] ?? 0) > 0) brawlerRef = 3;
-		else if ((allTechCounts['brawler ii'] ?? 0) > 0) brawlerRef = 2;
-		else if ((allTechCounts['brawler i'] ?? 0) > 0) brawlerRef = 1;
-	}
+	const effectRef = effectEval.totals.ref;
+	const effectFort = effectEval.totals.fort;
+	const effectWill = effectEval.totals.will;
 
 	const effectiveAgiForRef = armourMaxAgi != null ? Math.min(agiMod, armourMaxAgi) : agiMod;
 
@@ -1398,36 +1395,35 @@ export function calculateCharacterSheet(
 		classRef +
 		raceRef +
 		armourRefBonus +
-		defenceUpCount +
-		brawlerRef +
+		effectRef +
 		(misc.ref || 0);
 	const fortitudeDefence =
-		10 + level + vitMod + classFort + raceFort + defenceUpCount + (misc.fort || 0);
-	const willDefence =
-		10 + level + mndMod + classWill + raceWill + defenceUpCount + (misc.will || 0);
+		10 + level + vitMod + classFort + raceFort + effectFort + (misc.fort || 0);
+	const willDefence = 10 + level + mndMod + classWill + raceWill + effectWill + (misc.will || 0);
 
-	const breakThreshold = fortitudeDefence + thresholdUpCount * 5 + (misc.break_threshold || 0);
+	const breakThreshold =
+		fortitudeDefence + effectEval.totals.break_threshold + (misc.break_threshold || 0);
 
-	const initDieSides = stepDownInitDie(classRules.init_die, improvedInitCount);
+	const initDieSides = stepDownInitDie(classRules.init_die, effectEval.totals.init_die_steps);
 	const initDie =
 		buildData.is_quick_create && buildData.custom_init_bonus?.trim()
 			? buildData.custom_init_bonus.trim()
 			: `d${initDieSides}`;
-	const heroPointsMax = calculateHeroPoints(level, heroicCount > 0);
+	const heroPointsMax = calculateHeroPoints(level, false) + effectEval.totals.hero_points;
 
 	const hasOrcResilient = raceRules.traits.some((t) => t.name.trim().toLowerCase() === 'resilient');
 	const secondWindHeal =
 		Math.max(1, Math.floor(maxHp / 4)) + (hasOrcResilient ? 5 + Math.floor(level / 2) : 0);
-	const secondWindUses = 1 + extraSecondWindCount;
+	const secondWindUses = 1 + effectEval.totals.second_wind_uses;
+	const baseSpeed = Math.max(1, raceRules.base_speed + effectEval.totals.speed);
 
 	// Skills
-	const skillTrainingCount = allTechCounts['skill training'] ?? 0;
 	const skillFocusCount = allTechCounts['skill focus'] ?? 0;
 
 	const trainedSkillSlots =
 		Math.max(1, classRules.base_trained_skills + intMod) +
 		raceRules.bonus_trained_skills +
-		skillTrainingCount;
+		effectEval.totals.skill_slots;
 
 	const trainedSkills = (buildData.trained_skills ?? []).map((s) => s.trim()).filter(Boolean);
 	const trainedLower = new Set(trainedSkills.map((s) => s.toLowerCase()));
@@ -1438,8 +1434,8 @@ export function calculateCharacterSheet(
 		[...classRules.class_skills, ...raceRules.racial_class_skills].map((s) => s.toLowerCase())
 	);
 
-	const hasBardEducated = selectedTalentsLower.has('educated');
-	const hasAgileManoeuvres = (allTechCounts['agile manoeuvres'] ?? 0) > 0;
+	const hasBardEducated = effectEval.flags.untrained_lore;
+	const hasAgileManoeuvres = effectEval.flags.unarmed_agi;
 	const halfLevel = Math.floor(level / 2);
 
 	const computedSkills: ComputedSkillEntry[] = skillsCatalog.map((sk) => {
@@ -1457,17 +1453,31 @@ export function calculateCharacterSheet(
 		const focusBonus = isFocused ? 5 : 0;
 		const racialBonus = raceRules.skill_bonuses[sName] ?? 0;
 
-		let talentBonus = 0;
+		let talentBonus =
+			(effectEval.totals.talent_skill_bonuses[sLow] ?? 0) +
+			(sLow.startsWith('lore') ? (effectEval.totals.talent_skill_bonuses['lore'] ?? 0) : 0) +
+			(sLow.startsWith('perform') ? (effectEval.totals.talent_skill_bonuses['perform'] ?? 0) : 0);
+		const technickSkillBonus =
+			(effectEval.totals.technick_skill_bonuses[sLow] ?? 0) +
+			(sLow.startsWith('lore') ? (effectEval.totals.technick_skill_bonuses['lore'] ?? 0) : 0) +
+			(sLow.startsWith('perform') ? (effectEval.totals.technick_skill_bonuses['perform'] ?? 0) : 0);
 		let canUse = !sk.trained_only || isTrained;
 		if (sLow.startsWith('lore') && hasBardEducated) {
 			canUse = true;
-			if (!isTrained) talentBonus = 5;
-			else if (!isFocused) talentBonus = 2;
+			if (!isTrained) talentBonus += 5;
+			else if (!isFocused) talentBonus += 2;
 		}
 
 		const acpPenalty = sk.armour_check_penalty ? effectiveAcp : 0;
 		const totalMod =
-			halfLevel + attrMod + trainedBonus + focusBonus + racialBonus + talentBonus - acpPenalty;
+			halfLevel +
+			attrMod +
+			trainedBonus +
+			focusBonus +
+			racialBonus +
+			talentBonus +
+			technickSkillBonus -
+			acpPenalty;
 
 		if (isTrained && !isClassSkill && eligibleClassSkillsLower.size > 0) {
 			warnings.push(`Skill '${sName}' is trained but is not on your class skill list.`);
@@ -1491,6 +1501,7 @@ export function calculateCharacterSheet(
 				focus_bonus: focusBonus,
 				racial_bonus: racialBonus,
 				talent_bonus: talentBonus,
+				technick_bonus: technickSkillBonus,
 				acp_penalty: acpPenalty ? -acpPenalty : 0
 			},
 			description: sk.description
@@ -1659,9 +1670,9 @@ export function calculateCharacterSheet(
 					race: { ref: raceRef, fort: raceFort, will: raceWill },
 					armour_ref: armourRefBonus,
 					technick: {
-						ref: defenceUpCount + brawlerRef,
-						fort: defenceUpCount,
-						will: defenceUpCount
+						ref: effectRef,
+						fort: effectFort,
+						will: effectWill
 					},
 					misc: {
 						ref: misc.ref || 0,
@@ -1675,7 +1686,7 @@ export function calculateCharacterSheet(
 			damage_reduction: armourDr,
 			init_die: initDie,
 			init_die_sides: initDieSides,
-			speed: raceRules.base_speed,
+			speed: baseSpeed,
 			size: raceRules.size,
 			special_senses: raceRules.special_senses,
 			hero_points_max: heroPointsMax,
@@ -1706,6 +1717,7 @@ export function calculateCharacterSheet(
 			slots_total: talentSlots,
 			selected: selectedTalents
 		},
+		effects: effectEval.effects,
 		spellbook: {
 			arcane_study_count: arcaneStudyCount,
 			max_spells_known: maxSpellsKnown,

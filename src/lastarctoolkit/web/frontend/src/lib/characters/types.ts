@@ -304,6 +304,10 @@ export interface AttributeDetail {
 	exceeds_cap: boolean;
 }
 
+import type { CharacterEffect } from './effects.js';
+
+export type { CharacterEffect };
+
 export interface ComputedSkillEntry {
 	name: string;
 	attribute: string;
@@ -322,6 +326,7 @@ export interface ComputedSkillEntry {
 		focus_bonus: number;
 		racial_bonus: number;
 		talent_bonus: number;
+		technick_bonus?: number;
 		acp_penalty: number;
 	};
 	description: string;
@@ -416,6 +421,7 @@ export interface ComputedCharacterSheet {
 		slots_total: number;
 		selected: string[];
 	};
+	effects: CharacterEffect[];
 	spellbook: {
 		arcane_study_count: number;
 		max_spells_known: number;

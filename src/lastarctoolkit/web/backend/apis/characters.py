@@ -218,11 +218,13 @@ def calculate_character_endpoint(
 
     race_dict = race_to_dict(race_obj) if race_obj is not None else None
     class_dict = class_to_dict(class_obj) if class_obj is not None else None
+    deferred_opts = get_character_builder_options(session, sections=["deferred"])
 
     return calculate_character_sheet(
         raw,
         race_dict=race_dict,
         class_dict=class_dict,
+        technicks_catalog=deferred_opts.get("technicks") or [],
     )
 
 

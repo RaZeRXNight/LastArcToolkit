@@ -537,4 +537,70 @@ describe('Last Arc Character Calculator', () => {
 		expect(restored.play_state).toEqual(computed.play_state);
 		expect(restored.is_quick_create).toBe(false);
 	});
+
+	it('applies keyword-extracted Technick and Talent effects while keeping situational triggers inactive', () => {
+		const rogueClass: ClassOption = {
+			id: 5,
+			source_id: 'book-1',
+			name: 'Rogue',
+			hit_points: 'Rogues begin with 24+Vit. Every level gain 5+Vit.',
+			mana_points: 'Rogues begin with 4+Mnd. Every level gain 1+Mnd.',
+			defence_bonuses: '+2 Ref, +1 Fort.',
+			initiative: '1d6',
+			starting_gold: '750 gp',
+			talent_trees: [
+				{
+					name: 'Shadow',
+					talents: [
+						{
+							name: 'Ghost Step',
+							description:
+								'Your base speed increases by 2 squares and you gain a +2 bonus to Stealth checks.'
+						},
+						{
+							name: 'Ambush Guard',
+							description: 'While flanking, you gain a +3 bonus to Ref defence.'
+						}
+					]
+				}
+			]
+		};
+
+		const sheet = calculateCharacterSheet(
+			{
+				level: 2,
+				attribute_method: 'manual',
+				base_attributes: { str: 10, vit: 10, agi: 14, int: 10, mnd: 10, chr: 10 },
+				character_technicks: ['Iron Resolve', 'HP Up'],
+				talents: ['Ghost Step', 'Ambush Guard']
+			},
+			{
+				cls: rogueClass,
+				technicksCatalog: [
+					{
+						id: 101,
+						source_id: 'book-1',
+						name: 'Iron Resolve',
+						description: 'You gain a +2 bonus to Will defence and +2 DR.'
+					}
+				]
+			}
+		);
+
+		// Registry effect: HP Up (+5 + level = +7)
+		expect(sheet.stats.technick_hp_bonus).toBe(7);
+		// Keyword-extracted passive technick: +2 Will, +2 DR
+		expect(sheet.stats.defences.breakdown.technick.will).toBe(2);
+		expect(sheet.stats.damage_reduction).toBe(2);
+		// Keyword-extracted passive talent: +2 sq speed (base 6 -> 8), +2 Stealth
+		expect(sheet.stats.speed).toBe(8);
+		const stealth = sheet.skills.list.find((s) => s.name === 'Stealth');
+		expect(stealth?.breakdown.talent_bonus).toBe(2);
+		// Situational talent ("While flanking") is extracted as inactive and does NOT inflate passive Ref
+		expect(sheet.stats.defences.breakdown.technick.ref).toBe(0);
+		const ambushEff = sheet.effects.find((e) => e.source_name === 'Ambush Guard');
+		expect(ambushEff).toBeDefined();
+		expect(ambushEff?.active).toBe(false);
+		expect(ambushEff?.keywords).toContain('conditional:while');
+	});
 });

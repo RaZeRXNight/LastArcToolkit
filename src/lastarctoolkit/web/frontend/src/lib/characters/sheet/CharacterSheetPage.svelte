@@ -150,10 +150,20 @@
 			? calculateCharacterSheet(build, {
 					race: selectedRace,
 					cls: selectedClass,
-					skillsCatalog: options.skills
+					skillsCatalog: options.skills,
+					technicksCatalog: options.technicks
 				})
 			: null
 	);
+
+	let effectsBySource = $derived.by(() => {
+		const map: Record<string, NonNullable<typeof sheet>['effects']> = {};
+		for (const eff of sheet?.effects ?? []) {
+			const key = `${eff.source_type}:${eff.source_name.toLowerCase()}`;
+			(map[key] ??= []).push(eff);
+		}
+		return map;
+	});
 
 	let maxAttributeScore = $derived.by(() => {
 		if (!sheet) return 0;
@@ -1670,6 +1680,8 @@
 									{:else}
 										<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
 											{#each resolvedTalents as tal (tal.name)}
+												{@const talEffects =
+													effectsBySource[`talent:${tal.name.toLowerCase()}`] ?? []}
 												<div
 													class="flex flex-col gap-1 rounded-xl border border-border bg-muted/20 p-3"
 												>
@@ -1679,6 +1691,19 @@
 															{tal.treeName} Tree
 														</Badge>
 													</div>
+													{#if talEffects.length > 0}
+														<div class="flex flex-wrap items-center gap-1 pt-0.5">
+															{#each talEffects as eff, effIdx (`tal-eff-${tal.name}-${effIdx}`)}
+																<Badge
+																	variant={eff.active ? 'default' : 'outline'}
+																	class="h-4 px-1.5 font-mono text-[10px]"
+																	title={eff.condition ?? 'Applied to character sheet'}
+																>
+																	{eff.active ? eff.label : `Situational: ${eff.label}`}
+																</Badge>
+															{/each}
+														</div>
+													{/if}
 													{#if tal.description}
 														<p class="text-xs leading-relaxed text-muted-foreground">
 															{tal.description}
@@ -1699,6 +1724,8 @@
 									</span>
 									<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
 										{#each resolvedTechnicks as tech (tech.name)}
+											{@const techEffects =
+												effectsBySource[`technick:${tech.name.toLowerCase()}`] ?? []}
 											<div
 												class="flex flex-col gap-1 rounded-xl border border-border bg-muted/20 p-3"
 											>
@@ -1718,6 +1745,19 @@
 														{tech.isStarting ? 'Starting' : 'Selected'}
 													</Badge>
 												</div>
+												{#if techEffects.length > 0}
+													<div class="flex flex-wrap items-center gap-1 pt-0.5">
+														{#each techEffects as eff, effIdx (`tech-eff-${tech.name}-${effIdx}`)}
+															<Badge
+																variant={eff.active ? 'default' : 'outline'}
+																class="h-4 px-1.5 font-mono text-[10px]"
+																title={eff.condition ?? 'Applied to character sheet'}
+															>
+																{eff.active ? eff.label : `Situational: ${eff.label}`}
+															</Badge>
+														{/each}
+													</div>
+												{/if}
 												{#if tech.description}
 													<p class="text-xs leading-relaxed text-muted-foreground">
 														{tech.description}
