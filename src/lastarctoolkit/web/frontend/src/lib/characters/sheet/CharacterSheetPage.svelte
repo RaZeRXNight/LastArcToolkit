@@ -165,6 +165,8 @@
 		return map;
 	});
 
+	let toggleableEffects = $derived((sheet?.effects ?? []).filter((e) => e.toggleable));
+
 	let maxAttributeScore = $derived.by(() => {
 		if (!sheet) return 0;
 		return Math.max(...ATTRIBUTES.map((k) => sheet!.attributes[k]));
@@ -415,9 +417,23 @@
 			mp_current: sheet.stats.max_mp,
 			break_gauge: 0,
 			hero_points_current: sheet.stats.hero_points_max,
-			second_wind_used: 0
+			second_wind_used: 0,
+			active_effect_ids: []
 		};
 		statusMessage = 'Completed a Full Rest: HP, MP, Break Gauge, and Hero Points restored.';
+		void persistSheetState();
+	}
+
+	function toggleSituationalEffect(effectId: string) {
+		if (!build || !sheet || !canEdit) return;
+		const current = sheet.play_state.active_effect_ids ?? [];
+		const next = current.includes(effectId)
+			? current.filter((id) => id !== effectId)
+			: [...current, effectId];
+		build.play_state = {
+			...sheet.play_state,
+			active_effect_ids: next
+		};
 		void persistSheetState();
 	}
 
@@ -1159,6 +1175,35 @@
 							</button>
 						</div>
 
+						{#if toggleableEffects.length > 0}
+							<div
+								class="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/70 bg-muted/20 px-3 py-2"
+							>
+								<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
+									Situational Effects:
+								</span>
+								{#each toggleableEffects as eff (eff.id)}
+									<button
+										type="button"
+										disabled={!canEdit}
+										onclick={() => toggleSituationalEffect(eff.id)}
+										title={canEdit
+											? `${eff.source_name}: click to ${eff.active ? 'deactivate' : 'activate'}`
+											: `${eff.source_name} (${eff.active ? 'Active' : 'Inactive'})`}
+										class={cn(
+											'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold transition-colors',
+											eff.active
+												? 'border-primary bg-primary text-primary-foreground'
+												: 'border-border bg-background text-muted-foreground hover:border-primary/60 hover:text-foreground',
+											!canEdit && 'cursor-default opacity-80'
+										)}
+									>
+										<span>{eff.source_name}: {eff.label}</span>
+									</button>
+								{/each}
+							</div>
+						{/if}
+
 						<div class="flex h-52 flex-col gap-2.5 overflow-y-auto pr-1">
 							{#if sheet.equipment.equipped_weapons.length === 0 && !sheet.equipment.equipped_armour && !sheet.equipment.equipped_shield}
 								<Card.Root class="flex h-full items-center justify-center rounded-2xl p-4">
@@ -1223,7 +1268,7 @@
 											{/if}
 										</div>
 
-										{#if atk.is_light || atk.can_be_thrown || atk.finesse_applied || atk.skill_options.length > 1}
+										{#if atk.is_light || atk.can_be_thrown || atk.finesse_applied || (atk.applied_weapon_effects?.length ?? 0) > 0 || atk.skill_options.length > 1}
 											<div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
 												<div class="flex flex-wrap items-center gap-1.5">
 													{#if atk.is_light}
@@ -1244,6 +1289,14 @@
 															Weapon Finesse
 														</Badge>
 													{/if}
+													{#each atk.applied_weapon_effects ?? [] as effLabel (effLabel)}
+														<Badge
+															variant="default"
+															class="rounded-md px-2 py-0.5 font-mono text-[10px]"
+														>
+															{effLabel}
+														</Badge>
+													{/each}
 												</div>
 
 												{#if atk.skill_options.length > 1}
@@ -1693,14 +1746,30 @@
 													</div>
 													{#if talEffects.length > 0}
 														<div class="flex flex-wrap items-center gap-1 pt-0.5">
-															{#each talEffects as eff, effIdx (`tal-eff-${tal.name}-${effIdx}`)}
-																<Badge
-																	variant={eff.active ? 'default' : 'outline'}
-																	class="h-4 px-1.5 font-mono text-[10px]"
-																	title={eff.condition ?? 'Applied to character sheet'}
-																>
-																	{eff.active ? eff.label : `Situational: ${eff.label}`}
-																</Badge>
+															{#each talEffects as eff (eff.id)}
+																{#if eff.toggleable && canEdit}
+																	<button
+																		type="button"
+																		onclick={() => toggleSituationalEffect(eff.id)}
+																		title={`Click to ${eff.active ? 'deactivate' : 'activate'} situational effect`}
+																		class={cn(
+																			'inline-flex h-4 items-center rounded-full border px-1.5 font-mono text-[10px] font-semibold transition-colors',
+																			eff.active
+																				? 'border-primary bg-primary text-primary-foreground'
+																				: 'border-border bg-background text-muted-foreground hover:border-primary/60 hover:text-foreground'
+																		)}
+																	>
+																		{eff.active ? `Active: ${eff.label}` : `Toggle: ${eff.label}`}
+																	</button>
+																{:else}
+																	<Badge
+																		variant={eff.active ? 'default' : 'outline'}
+																		class="h-4 px-1.5 font-mono text-[10px]"
+																		title={eff.condition ?? 'Applied to character sheet'}
+																	>
+																		{eff.active ? eff.label : `Situational: ${eff.label}`}
+																	</Badge>
+																{/if}
 															{/each}
 														</div>
 													{/if}
@@ -1747,14 +1816,30 @@
 												</div>
 												{#if techEffects.length > 0}
 													<div class="flex flex-wrap items-center gap-1 pt-0.5">
-														{#each techEffects as eff, effIdx (`tech-eff-${tech.name}-${effIdx}`)}
-															<Badge
-																variant={eff.active ? 'default' : 'outline'}
-																class="h-4 px-1.5 font-mono text-[10px]"
-																title={eff.condition ?? 'Applied to character sheet'}
-															>
-																{eff.active ? eff.label : `Situational: ${eff.label}`}
-															</Badge>
+														{#each techEffects as eff (eff.id)}
+															{#if eff.toggleable && canEdit}
+																<button
+																	type="button"
+																	onclick={() => toggleSituationalEffect(eff.id)}
+																	title={`Click to ${eff.active ? 'deactivate' : 'activate'} situational effect`}
+																	class={cn(
+																		'inline-flex h-4 items-center rounded-full border px-1.5 font-mono text-[10px] font-semibold transition-colors',
+																		eff.active
+																			? 'border-primary bg-primary text-primary-foreground'
+																			: 'border-border bg-background text-muted-foreground hover:border-primary/60 hover:text-foreground'
+																	)}
+																>
+																	{eff.active ? `Active: ${eff.label}` : `Toggle: ${eff.label}`}
+																</button>
+															{:else}
+																<Badge
+																	variant={eff.active ? 'default' : 'outline'}
+																	class="h-4 px-1.5 font-mono text-[10px]"
+																	title={eff.condition ?? 'Applied to character sheet'}
+																>
+																	{eff.active ? eff.label : `Situational: ${eff.label}`}
+																</Badge>
+															{/if}
 														{/each}
 													</div>
 												{/if}
