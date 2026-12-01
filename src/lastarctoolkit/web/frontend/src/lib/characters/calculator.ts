@@ -1,15 +1,19 @@
-import { evaluateTechnickAndTalentEffects } from './effects.js';
+import { evaluateTechnickAndTalentEffects, getEquipageItemKey } from './effects.js';
 import type {
 	AttributeDetail,
 	AttributeKey,
 	AttributeMethod,
 	CharacterBioData,
 	CharacterBuildData,
+	CharacterClassEntry,
 	CharacterEquipmentItem,
 	CharacterFullRecord,
+	CharacterXpProgression,
 	ClassOption,
 	ClassRules,
 	ComputedCharacterSheet,
+	ComputedClassSummary,
+	ComputedClassTalentBudget,
 	ComputedSkillEntry,
 	DefenceKey,
 	RaceOption,
@@ -90,6 +94,72 @@ export const ATTRIBUTE_INCREASE_LEVELS: readonly number[] = [4, 8, 12, 16, 20];
 export const DEFAULT_ATTRIBUTE_CAP = 20;
 export const MIN_CHARACTER_LEVEL = 1;
 export const MAX_BUILDER_LEVEL = 20;
+
+export const LEVEL_XP_THRESHOLDS: Record<number, number> = Object.fromEntries(
+	Array.from({ length: MAX_BUILDER_LEVEL }, (_, idx) => {
+		const lv = idx + 1;
+		return [lv, (1000 * lv * (lv - 1)) / 2];
+	})
+);
+
+export function xpThresholdForLevel(level: number): number {
+	const lv = Math.max(MIN_CHARACTER_LEVEL, Math.trunc(level || 1));
+	if (lv in LEVEL_XP_THRESHOLDS) {
+		return LEVEL_XP_THRESHOLDS[lv];
+	}
+	return (1000 * lv * (lv - 1)) / 2;
+}
+
+export function calculateXpProgress(
+	level: number,
+	xpCurrent?: number | null
+): CharacterXpProgression {
+	const lv = Math.max(MIN_CHARACTER_LEVEL, Math.min(MAX_BUILDER_LEVEL, Math.trunc(level || 1)));
+	const currentLevelXp = xpThresholdForLevel(lv);
+	const isMaxLevel = lv >= MAX_BUILDER_LEVEL;
+	const nextLevel = isMaxLevel ? null : lv + 1;
+	const nextLevelXp = nextLevel === null ? null : xpThresholdForLevel(nextLevel);
+
+	const resolvedXp =
+		xpCurrent != null && !Number.isNaN(Number(xpCurrent))
+			? Math.max(0, Math.trunc(Number(xpCurrent)))
+			: currentLevelXp;
+
+	let eligibleLevel = lv;
+	if (!isMaxLevel) {
+		for (let candidate = lv + 1; candidate <= MAX_BUILDER_LEVEL; candidate += 1) {
+			if (resolvedXp >= xpThresholdForLevel(candidate)) {
+				eligibleLevel = candidate;
+			} else {
+				break;
+			}
+		}
+	}
+
+	const canLevelUp = nextLevelXp !== null && resolvedXp >= nextLevelXp;
+	const levelsAvailable = Math.max(0, eligibleLevel - lv);
+	const xpToNextLevel = nextLevelXp === null ? 0 : Math.max(0, nextLevelXp - resolvedXp);
+
+	let progressPercent = 100;
+	if (nextLevelXp !== null) {
+		const levelSpan = Math.max(1, nextLevelXp - currentLevelXp);
+		const earnedInLevel = Math.max(0, resolvedXp - currentLevelXp);
+		progressPercent = Math.min(100, Math.round((earnedInLevel / levelSpan) * 100));
+	}
+
+	return {
+		xp_current: resolvedXp,
+		current_level_xp: currentLevelXp,
+		next_level: nextLevel,
+		next_level_xp: nextLevelXp,
+		xp_to_next_level: xpToNextLevel,
+		progress_percent: progressPercent,
+		can_level_up: canLevelUp,
+		eligible_level: eligibleLevel,
+		levels_available: levelsAvailable,
+		is_max_level: isMaxLevel
+	};
+}
 
 export const SIZE_RANKS: Record<string, number> = {
 	fine: 0,
@@ -997,7 +1067,14 @@ export function classifyWeaponForWielder(
 }
 
 export function getWeaponAttackSummary(
-	weapon: { category: string; size?: string | null; damage?: string; damage_type?: string },
+	weapon: {
+		id?: number | string | null;
+		name?: string;
+		category: string;
+		size?: string | null;
+		damage?: string;
+		damage_type?: string;
+	},
 	sheet: ComputedCharacterSheet,
 	preferredSkill?: string | null
 ): WeaponAttackSummary {
@@ -1065,6 +1142,11 @@ export function getWeaponAttackSummary(
 	const chosenEntry = skillOptions.find((s) => s.skill_name === chosenSkill);
 	const isRangedWeapon = RANGED_WEAPON_CATEGORIES.has(cat);
 	const isMeleeWeapon = MELEE_WEAPON_CATEGORIES.has(cat);
+	const weaponItemKey = getEquipageItemKey({
+		id: weapon.id,
+		name: weapon.name ?? '',
+		category: weapon.category
+	});
 
 	let effectAttackBonus = 0;
 	let effectDamageBonus = 0;
@@ -1072,6 +1154,9 @@ export function getWeaponAttackSummary(
 
 	for (const eff of sheet.effects ?? []) {
 		if (!eff.active) continue;
+		if (eff.weapon_scoped) {
+			if (!eff.source_item_key || eff.source_item_key !== weaponItemKey) continue;
+		}
 		const val = eff.value || 0;
 		if (!val) continue;
 		if (
@@ -1120,16 +1205,125 @@ export function calculateCharacterSheet(
 	options?: {
 		race?: RaceOption | null;
 		cls?: ClassOption | null;
+		classesCatalog?: ClassOption[];
 		skillsCatalog?: SkillOption[];
 		technicksCatalog?: TechnickOption[];
 	}
 ): ComputedCharacterSheet {
-	const level = Math.min(
+	const fallbackLevel = Math.min(
 		MAX_BUILDER_LEVEL,
 		Math.max(MIN_CHARACTER_LEVEL, Math.trunc(buildData.level ?? 1))
 	);
 	const raceRules = parseRaceRules(options?.race);
-	const classRules = parseClassRules(options?.cls);
+
+	const classById = new Map<number, ClassOption>();
+	const classByName = new Map<string, ClassOption>();
+	const registerClassOpt = (opt: ClassOption | null | undefined) => {
+		if (!opt) return;
+		if (opt.id != null) classById.set(opt.id, opt);
+		if (opt.name) classByName.set(opt.name.trim().toLowerCase(), opt);
+	};
+	registerClassOpt(options?.cls);
+	for (const c of options?.classesCatalog ?? []) {
+		registerClassOpt(c);
+	}
+
+	interface ResolvedClassInternal {
+		class_id: number | null;
+		class_name: string | null;
+		level: number;
+		is_starting: boolean;
+		rules: ClassRules;
+		starting_technick_choice: string | null;
+		available_starting_technicks: string[];
+		bonus_technicks_pool: string[];
+		talent_slots: number;
+		talents_selected: number;
+		bonus_technick_slots: number;
+	}
+
+	const resolvedClasses: ResolvedClassInternal[] = [];
+	const rawClasses = Array.isArray(buildData.classes) ? buildData.classes : [];
+	if (rawClasses.length > 0) {
+		const seenKeys = new Map<string, number>();
+		for (let idx = 0; idx < rawClasses.length; idx += 1) {
+			const entry = rawClasses[idx];
+			if (!entry) continue;
+			const cid = entry.class_id != null ? Number(entry.class_id) : null;
+			const cname = entry.class_name?.trim() || null;
+			const clv = Math.max(1, Math.trunc(entry.level || 1));
+
+			const matched =
+				(cid != null ? classById.get(cid) : undefined) ??
+				(cname ? classByName.get(cname.toLowerCase()) : undefined) ??
+				(idx === 0 ? (options?.cls ?? undefined) : undefined);
+			const parsed = parseClassRules(matched);
+			const resolvedName = parsed.name ?? cname ?? `Class ${idx + 1}`;
+			const resolvedId = cid ?? matched?.id ?? null;
+			const dedupeKey =
+				resolvedId != null ? `id:${resolvedId}` : `name:${resolvedName.toLowerCase()}`;
+			const choiceStr = entry.starting_technick_choice
+				? entry.starting_technick_choice.replace(/\*+$/, '').trim() || null
+				: null;
+
+			const existingIdx = seenKeys.get(dedupeKey);
+			if (existingIdx != null) {
+				resolvedClasses[existingIdx].level += clv;
+				if (!resolvedClasses[existingIdx].starting_technick_choice && choiceStr) {
+					resolvedClasses[existingIdx].starting_technick_choice = choiceStr;
+				}
+			} else {
+				seenKeys.set(dedupeKey, resolvedClasses.length);
+				resolvedClasses.push({
+					class_id: resolvedId,
+					class_name: resolvedName,
+					level: clv,
+					is_starting: resolvedClasses.length === 0,
+					rules: parsed,
+					starting_technick_choice: choiceStr,
+					available_starting_technicks: [],
+					bonus_technicks_pool: [],
+					talent_slots: 0,
+					talents_selected: 0,
+					bonus_technick_slots: 0
+				});
+			}
+		}
+	}
+
+	if (resolvedClasses.length === 0) {
+		const primaryRules = parseClassRules(options?.cls);
+		resolvedClasses.push({
+			class_id: buildData.class_id ?? options?.cls?.id ?? null,
+			class_name: primaryRules.name ?? buildData.class_name ?? null,
+			level: fallbackLevel,
+			is_starting: true,
+			rules: primaryRules,
+			starting_technick_choice: null,
+			available_starting_technicks: [],
+			bonus_technicks_pool: [],
+			talent_slots: 0,
+			talents_selected: 0,
+			bonus_technick_slots: 0
+		});
+	}
+
+	let totalClassLevels = resolvedClasses.reduce((sum, c) => sum + c.level, 0);
+	if (totalClassLevels > MAX_BUILDER_LEVEL) {
+		let overflow = totalClassLevels - MAX_BUILDER_LEVEL;
+		for (let i = resolvedClasses.length - 1; i >= 0 && overflow > 0; i -= 1) {
+			const reducible = Math.max(0, resolvedClasses[i].level - 1);
+			const take = Math.min(reducible, overflow);
+			resolvedClasses[i].level -= take;
+			overflow -= take;
+		}
+		totalClassLevels = resolvedClasses.reduce((sum, c) => sum + c.level, 0);
+	}
+
+	const level = Math.min(MAX_BUILDER_LEVEL, Math.max(MIN_CHARACTER_LEVEL, totalClassLevels));
+	const startingClass = resolvedClasses[0];
+	const classRules = startingClass.rules;
+	const isMulticlass = resolvedClasses.length > 1;
 	const skillsCatalog =
 		options?.skillsCatalog && options.skillsCatalog.length > 0
 			? options.skillsCatalog
@@ -1250,6 +1444,58 @@ export function calculateCharacterSheet(
 	}
 
 	const startingTechnicks = [...classRules.starting_technicks];
+	const startingLower = new Set(startingTechnicks.map((t) => t.toLowerCase()));
+	const combinedBonusTechnicksPool: string[] = [];
+	const combinedBonusPoolLower = new Set<string>();
+
+	const addToBonusPool = (name: string, targetList: string[], includeInCombined: boolean) => {
+		const clean = name.replace(/\*+$/, '').trim();
+		if (!clean) return;
+		const low = clean.toLowerCase();
+		if (!targetList.some((x) => x.toLowerCase() === low)) {
+			targetList.push(clean);
+		}
+		if (includeInCombined && !combinedBonusPoolLower.has(low)) {
+			combinedBonusPoolLower.add(low);
+			combinedBonusTechnicksPool.push(clean);
+		}
+	};
+
+	for (let idx = 0; idx < resolvedClasses.length; idx += 1) {
+		const clsEntry = resolvedClasses[idx];
+		const cStarting = [...clsEntry.rules.starting_technicks];
+		const cHasBonusSlots = clsEntry.level >= 2;
+		const cBonusPool: string[] = [];
+		for (const bt of clsEntry.rules.bonus_technicks) {
+			addToBonusPool(bt, cBonusPool, cHasBonusSlots);
+		}
+
+		if (idx > 0) {
+			let chosenStart: string | null = null;
+			const reqChoice = clsEntry.starting_technick_choice;
+			if (reqChoice) {
+				const found = cStarting.find((st) => st.toLowerCase() === reqChoice.toLowerCase());
+				if (found) chosenStart = found;
+			}
+			if (!chosenStart && cStarting.length > 0) {
+				chosenStart = cStarting.find((st) => !startingLower.has(st.toLowerCase())) ?? cStarting[0];
+			}
+			clsEntry.starting_technick_choice = chosenStart;
+			if (chosenStart) {
+				startingTechnicks.push(chosenStart);
+				startingLower.add(chosenStart.toLowerCase());
+			}
+			for (const st of cStarting) {
+				if (!chosenStart || st.toLowerCase() !== chosenStart.toLowerCase()) {
+					addToBonusPool(st, cBonusPool, cHasBonusSlots);
+				}
+			}
+		}
+
+		clsEntry.available_starting_technicks = cStarting;
+		clsEntry.bonus_technicks_pool = cBonusPool;
+	}
+
 	const characterTechnicks = (buildData.character_technicks ?? []).map((t) =>
 		t.replace(/\*+$/, '').trim()
 	);
@@ -1264,10 +1510,34 @@ export function calculateCharacterSheet(
 	}
 
 	const characterTechnickSlots = Math.floor((level + 1) / 2) + raceRules.bonus_character_technicks;
-	const classBonusTechnickSlots = Math.floor(level / 2);
+	const classBonusTechnickSlots = resolvedClasses.reduce(
+		(sum, c) => sum + Math.floor(c.level / 2),
+		0
+	);
 
 	const selectedTalents = (buildData.talents ?? []).map((t) => t.trim()).filter(Boolean);
-	const talentSlots = Math.floor((level + 1) / 2);
+	const talentSlots = resolvedClasses.reduce((sum, c) => sum + Math.floor((c.level + 1) / 2), 0);
+
+	const combinedTalentTrees = resolvedClasses.flatMap((c) => c.rules.talent_trees);
+	const talentsByClass: ComputedClassTalentBudget[] = resolvedClasses.map((clsEntry) => {
+		const cTalentNames = new Set(
+			clsEntry.rules.talent_trees.flatMap((tree) =>
+				tree.talents.map((t) => t.name.trim().toLowerCase())
+			)
+		);
+		const cSelectedCount = selectedTalents.filter((t) => cTalentNames.has(t.toLowerCase())).length;
+		const cTalentSlots = Math.floor((clsEntry.level + 1) / 2);
+		clsEntry.talent_slots = cTalentSlots;
+		clsEntry.talents_selected = cSelectedCount;
+		clsEntry.bonus_technick_slots = Math.floor(clsEntry.level / 2);
+		return {
+			class_id: clsEntry.class_id,
+			class_name: clsEntry.class_name,
+			level: clsEntry.level,
+			slots_total: cTalentSlots,
+			selected_count: cSelectedCount
+		};
+	});
 
 	// Equipment & Armour
 	const inventoryItems: CharacterEquipmentItem[] = (buildData.equipment ?? []).map((item) => {
@@ -1350,13 +1620,23 @@ export function calculateCharacterSheet(
 	const rawActiveEffectIds = Array.isArray(buildData.play_state?.active_effect_ids)
 		? buildData.play_state.active_effect_ids.map((id) => String(id).trim()).filter(Boolean)
 		: [];
+	const eligibleEquippedItems: CharacterEquipmentItem[] = [];
+	if (equippedArmour) eligibleEquippedItems.push(equippedArmour);
+	if (equippedShield) eligibleEquippedItems.push(equippedShield);
+	for (const item of inventoryItems) {
+		if (!item.equipped) continue;
+		const cLow = item.category.toLowerCase();
+		if (cLow.includes('armour') || cLow.includes('armor') || cLow.includes('shield')) continue;
+		eligibleEquippedItems.push(item);
+	}
+
 	const effectEval = evaluateTechnickAndTalentEffects({
 		level,
 		allTechnicks,
 		selectedTalents,
 		technicksCatalog: options?.technicksCatalog,
-		talentTrees: classRules.talent_trees,
-		equippedItems: inventoryItems,
+		talentTrees: combinedTalentTrees,
+		equippedItems: eligibleEquippedItems,
 		knownSkillNames: skillsCatalog.map((s) => s.name),
 		intMod: attributeModifiers.int,
 		activeEffectIds: rawActiveEffectIds,
@@ -1387,25 +1667,39 @@ export function calculateCharacterSheet(
 		break_threshold: 0
 	};
 
+	const equipageHpBonus = effectEval.effects
+		.filter((e) => e.active && e.source_type === 'equipage' && e.target === 'hp')
+		.reduce((sum, e) => sum + (e.value || 0), 0);
+	const equipageMpBonus = effectEval.effects
+		.filter((e) => e.active && e.source_type === 'equipage' && e.target === 'mp')
+		.reduce((sum, e) => sum + (e.value || 0), 0);
+
 	const lv1Hp = Math.max(1, classRules.base_hp + vitMod);
 	const perLevelHp = Math.max(1, classRules.hp_per_level + vitMod);
+	let extraLevelHp = (startingClass.level - 1) * perLevelHp;
+	for (const mc of resolvedClasses.slice(1)) {
+		const mcHpPerLvl = Math.max(1, mc.rules.hp_per_level + vitMod);
+		extraLevelHp += mc.level * mcHpPerLvl;
+	}
 	const technickHpBonus = effectEval.totals.hp;
-	const computedMaxHp = lv1Hp + (level - 1) * perLevelHp + technickHpBonus + (misc.hp || 0);
+	const computedMaxHp = lv1Hp + extraLevelHp + technickHpBonus + (misc.hp || 0);
 	const maxHp =
 		buildData.is_quick_create && buildData.custom_max_hp != null
-			? Math.max(1, Math.trunc(buildData.custom_max_hp))
+			? Math.max(1, Math.trunc(buildData.custom_max_hp) + equipageHpBonus)
 			: computedMaxHp;
 
 	const lv1Mp = Math.max(0, classRules.base_mp + mndMod);
-	const perLevelMp = Math.max(0, classRules.mp_per_level + mndMod);
+	const perLevelMp = Math.max(1, classRules.mp_per_level + mndMod);
+	let extraLevelMp = (startingClass.level - 1) * perLevelMp;
+	for (const mc of resolvedClasses.slice(1)) {
+		const mcMpPerLvl = Math.max(1, mc.rules.mp_per_level + mndMod);
+		extraLevelMp += mc.level * mcMpPerLvl;
+	}
 	const technickMpBonus = effectEval.totals.mp;
-	const computedMaxMp = Math.max(
-		0,
-		lv1Mp + (level - 1) * perLevelMp + technickMpBonus + (misc.mp || 0)
-	);
+	const computedMaxMp = Math.max(0, lv1Mp + extraLevelMp + technickMpBonus + (misc.mp || 0));
 	const maxMp =
 		buildData.is_quick_create && buildData.custom_max_mp != null
-			? Math.max(0, Math.trunc(buildData.custom_max_mp))
+			? Math.max(0, Math.trunc(buildData.custom_max_mp) + equipageMpBonus)
 			: computedMaxMp;
 
 	const elvenHeritageChoice: DefenceKey =
@@ -1423,9 +1717,9 @@ export function calculateCharacterSheet(
 		raceRules.defence_bonuses.will +
 		(raceRules.has_elven_heritage && elvenHeritageChoice === 'will' ? 2 : 0);
 
-	const classRef = classRules.defence_bonuses.ref;
-	const classFort = classRules.defence_bonuses.fort;
-	const classWill = classRules.defence_bonuses.will;
+	const classRef = Math.max(...resolvedClasses.map((c) => c.rules.defence_bonuses.ref));
+	const classFort = Math.max(...resolvedClasses.map((c) => c.rules.defence_bonuses.fort));
+	const classWill = Math.max(...resolvedClasses.map((c) => c.rules.defence_bonuses.will));
 
 	const effectRef = effectEval.totals.ref;
 	const effectFort = effectEval.totals.fort;
@@ -1449,7 +1743,8 @@ export function calculateCharacterSheet(
 	const breakThreshold =
 		fortitudeDefence + effectEval.totals.break_threshold + (misc.break_threshold || 0);
 
-	const initDieSides = stepDownInitDie(classRules.init_die, effectEval.totals.init_die_steps);
+	const baseInitDie = Math.max(...resolvedClasses.map((c) => c.rules.init_die));
+	const initDieSides = stepDownInitDie(baseInitDie, effectEval.totals.init_die_steps);
 	const initDie =
 		buildData.is_quick_create && buildData.custom_init_bonus?.trim()
 			? buildData.custom_init_bonus.trim()
@@ -1488,7 +1783,9 @@ export function calculateCharacterSheet(
 	const focusedLower = new Set(focusedSkills.map((s) => s.toLowerCase()));
 
 	const eligibleClassSkillsLower = new Set(
-		[...classRules.class_skills, ...raceRules.racial_class_skills].map((s) => s.toLowerCase())
+		[...resolvedClasses.flatMap((c) => c.rules.class_skills), ...raceRules.racial_class_skills].map(
+			(s) => s.toLowerCase()
+		)
 	);
 
 	const hasBardEducated = effectEval.flags.untrained_lore;
@@ -1590,6 +1887,39 @@ export function calculateCharacterSheet(
 			`Selected ${selectedTalents.length} talent(s), exceeding limit of ${talentSlots}.`
 		);
 	}
+	if (isMulticlass) {
+		for (const tc of talentsByClass) {
+			if (tc.selected_count > tc.slots_total) {
+				warnings.push(
+					`Selected ${tc.selected_count} ${tc.class_name ?? 'Class'} talent(s), exceeding ${tc.class_name ?? 'Class'} limit of ${tc.slots_total}.`
+				);
+			}
+		}
+		if (options?.technicksCatalog && options.technicksCatalog.length > 0) {
+			const techByName = new Map(
+				options.technicksCatalog.map((t) => [t.name.trim().toLowerCase(), t])
+			);
+			for (const mc of resolvedClasses.slice(1)) {
+				const chosenSt = mc.starting_technick_choice;
+				if (!chosenSt) continue;
+				const matchedTech = techByName.get(chosenSt.toLowerCase());
+				if (matchedTech?.prerequisites && matchedTech.prerequisites.length > 0) {
+					const prereqRes = evaluatePrerequisites(matchedTech.prerequisites, {
+						level,
+						finalAttributes,
+						trainedSkills,
+						activeTechnicks: allTechnicks.filter((t) => t.toLowerCase() !== chosenSt.toLowerCase()),
+						selectedTalents
+					});
+					if (!prereqRes.met) {
+						warnings.push(
+							`Multiclass starting technick '${chosenSt}' (${mc.class_name ?? 'Class'}) does not meet prerequisites.`
+						);
+					}
+				}
+			}
+		}
+	}
 
 	const arcaneStudyCount = allTechCounts['arcane study'] ?? 0;
 	const bardicStudyCount = allTechCounts['bardic study'] ?? 0;
@@ -1682,11 +2012,31 @@ export function calculateCharacterSheet(
 		rawPlay.second_wind_used != null
 			? Math.min(secondWindUses, Math.max(0, Math.trunc(rawPlay.second_wind_used)))
 			: 0;
+	const progression = calculateXpProgress(level, rawPlay.xp_current);
+
+	const classesSummaryList: ComputedClassSummary[] = resolvedClasses.map((c) => ({
+		class_id: c.class_id,
+		class_name: c.class_name,
+		level: c.level,
+		is_starting: c.is_starting,
+		talent_slots: c.talent_slots,
+		talents_selected: c.talents_selected,
+		bonus_technick_slots: c.bonus_technick_slots,
+		starting_technick_choice: c.starting_technick_choice,
+		available_starting_technicks: c.available_starting_technicks,
+		bonus_technicks_pool: c.bonus_technicks_pool
+	}));
+	const classSummaryStr = isMulticlass
+		? classesSummaryList.map((c) => `${c.class_name ?? 'Class'} ${c.level}`).join(' / ')
+		: classRules.name;
 
 	return {
 		level,
 		race_name: raceRules.name,
 		class_name: classRules.name,
+		class_summary: classSummaryStr,
+		is_multiclass: isMulticlass,
+		classes: classesSummaryList,
 		attribute_method: method,
 		racial_attribute_choice: flexChoice,
 		elven_heritage_defence: elvenHeritageChoice,
@@ -1768,11 +2118,13 @@ export function calculateCharacterSheet(
 			character_selected: characterTechnicks,
 			class_bonus_slots_total: classBonusTechnickSlots,
 			class_bonus_selected: classBonusTechnicks,
+			bonus_pool: combinedBonusTechnicksPool,
 			all: allTechnicks
 		},
 		talents: {
 			slots_total: talentSlots,
-			selected: selectedTalents
+			selected: selectedTalents,
+			by_class: talentsByClass
 		},
 		effects: effectEval.effects,
 		spellbook: {
@@ -1797,6 +2149,7 @@ export function calculateCharacterSheet(
 			effective_acp: effectiveAcp
 		},
 		bio,
+		progression,
 		play_state: {
 			hp_current: hpCurrent,
 			mp_current: mpCurrent,
@@ -1804,6 +2157,7 @@ export function calculateCharacterSheet(
 			hero_points_current: heroPointsCurrent,
 			second_wind_used: secondWindUsed,
 			gold_current: goldCurrent,
+			xp_current: progression.xp_current,
 			active_effect_ids: rawActiveEffectIds
 		},
 		warnings
@@ -1823,6 +2177,16 @@ export function createDefaultBuildData(options?: {
 		race_name: firstRace?.name ?? null,
 		class_id: firstClass?.id ?? null,
 		class_name: firstClass?.name ?? null,
+		classes: firstClass
+			? [
+					{
+						class_id: firstClass.id,
+						class_name: firstClass.name,
+						level: 1,
+						starting_technick_choice: null
+					}
+				]
+			: [],
 		attribute_method: 'standard_array',
 		base_attributes: {
 			str: 16,
@@ -1878,6 +2242,7 @@ export function createDefaultBuildData(options?: {
 }
 
 const BUILDER_DATA_KEYS = [
+	'classes',
 	'attribute_method',
 	'base_attributes',
 	'racial_attribute_choice',
@@ -1924,15 +2289,50 @@ export function extractBuildDataFromRecord(
 	const rawBio = (raw.bio ?? {}) as Partial<CharacterBioData>;
 	const rawMisc = (raw.misc_modifiers ?? {}) as Partial<CharacterBuildData['misc_modifiers']>;
 	const rawPlay = (raw.play_state ?? {}) as Partial<CharacterBuildData['play_state']>;
+	const rawClasses = Array.isArray(raw.classes)
+		? (raw.classes as CharacterClassEntry[])
+				.filter((c) => c && typeof c === 'object')
+				.map((c) => ({
+					class_id: c.class_id != null ? Number(c.class_id) : null,
+					class_name: c.class_name ? String(c.class_name).trim() : null,
+					level: Math.max(1, Math.trunc(Number(c.level || 1))),
+					starting_technick_choice: c.starting_technick_choice
+						? String(c.starting_technick_choice).trim()
+						: null
+				}))
+		: [];
+	const resolvedClasses: CharacterClassEntry[] =
+		rawClasses.length > 0
+			? rawClasses
+			: record.class_id != null || record.class_name
+				? [
+						{
+							class_id: record.class_id,
+							class_name: record.class_name,
+							level: record.level || 1,
+							starting_technick_choice: null
+						}
+					]
+				: defaults.classes;
 
 	return {
 		...defaults,
 		name: record.name,
-		level: record.level || 1,
+		level:
+			resolvedClasses.length > 0
+				? Math.min(
+						MAX_BUILDER_LEVEL,
+						Math.max(
+							MIN_CHARACTER_LEVEL,
+							resolvedClasses.reduce((sum, c) => sum + c.level, 0)
+						)
+					)
+				: record.level || 1,
 		race_id: record.race_id,
 		race_name: record.race_name,
-		class_id: record.class_id,
-		class_name: record.class_name,
+		class_id: resolvedClasses[0]?.class_id ?? record.class_id,
+		class_name: resolvedClasses[0]?.class_name ?? record.class_name,
+		classes: resolvedClasses,
 		attribute_method:
 			raw.attribute_method === 'point_buy' ||
 			raw.attribute_method === 'rolling' ||
@@ -2005,15 +2405,23 @@ export function serializeBuildDataToPayload(
 	build: CharacterBuildData,
 	sheet: ComputedCharacterSheet
 ) {
+	const primaryClassId = sheet.classes[0]?.class_id ?? build.class_id;
+	const serializedClasses: CharacterClassEntry[] = sheet.classes.map((c) => ({
+		class_id: c.class_id,
+		class_name: c.class_name,
+		level: c.level,
+		starting_technick_choice: c.is_starting ? null : c.starting_technick_choice
+	}));
 	return {
 		name: build.name.trim() || 'Unnamed Adventurer',
 		level: sheet.level,
 		race_id: build.race_id,
-		class_id: build.class_id,
+		class_id: primaryClassId,
 		max_hp: sheet.stats.max_hp,
 		max_mp: sheet.stats.max_mp,
 		init_bonus: sheet.stats.init_die,
 		data: {
+			classes: serializedClasses,
 			attribute_method: build.attribute_method,
 			base_attributes: build.base_attributes,
 			attributes: sheet.attributes,

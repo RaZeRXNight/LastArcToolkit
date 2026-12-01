@@ -88,6 +88,7 @@ class CharacterCalculateRequest(BaseModel):
     race_name: str | None = None
     class_id: int | None = None
     class_name: str | None = None
+    classes: list[dict[str, Any]] | None = None
     attribute_method: str = "standard_array"
     base_attributes: dict[str, int] | None = None
     racial_attribute_choice: str | None = None
@@ -103,6 +104,7 @@ class CharacterCalculateRequest(BaseModel):
     performances: list[str] | None = None
     bio: dict[str, Any] | None = None
     play_state: dict[str, Any] | None = None
+    xp_current: int | None = None
     misc_modifiers: dict[str, int] | None = None
     data: dict[str, Any] | None = None
 
@@ -218,12 +220,25 @@ def calculate_character_endpoint(
 
     race_dict = race_to_dict(race_obj) if race_obj is not None else None
     class_dict = class_to_dict(class_obj) if class_obj is not None else None
+    class_dicts: list[dict[str, Any]] = [class_dict] if class_dict is not None else []
+    if payload.classes:
+        for entry in payload.classes:
+            if not isinstance(entry, dict):
+                continue
+            mc_obj = None
+            if entry.get("class_id") is not None:
+                mc_obj = get_class_by_id(session, int(entry["class_id"]))
+            elif entry.get("class_name"):
+                mc_obj = get_class_by_name(session, str(entry["class_name"]))
+            if mc_obj is not None:
+                class_dicts.append(class_to_dict(mc_obj))
     deferred_opts = get_character_builder_options(session, sections=["deferred"])
 
     return calculate_character_sheet(
         raw,
         race_dict=race_dict,
         class_dict=class_dict,
+        class_dicts=class_dicts,
         technicks_catalog=deferred_opts.get("technicks") or [],
     )
 

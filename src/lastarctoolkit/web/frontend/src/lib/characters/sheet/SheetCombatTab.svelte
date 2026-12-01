@@ -140,6 +140,7 @@
 				<button
 					type="button"
 					disabled={!canEdit}
+					aria-pressed={eff.active}
 					onclick={() => onToggleSituationalEffect(eff.id)}
 					title={canEdit
 						? `${eff.source_name}: click to ${eff.active ? 'deactivate' : 'activate'}`

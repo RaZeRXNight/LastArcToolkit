@@ -9,6 +9,7 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
+	import { cn } from '#lib/utils.js';
 
 	interface Props {
 		build: CharacterBuildData;
@@ -35,7 +36,7 @@
 			<Card.Description class="flex flex-wrap items-center gap-1.5 text-xs">
 				<span>{selectedRace?.name ?? 'No Race'}</span>
 				<span>·</span>
-				<span>{selectedClass?.name ?? 'No Class'}</span>
+				<span>{sheet.class_summary ?? selectedClass?.name ?? 'No Class'}</span>
 				<span>·</span>
 				<span class="font-mono">Init 1{sheet.stats.init_die}</span>
 			</Card.Description>
@@ -143,6 +144,46 @@
 						{sheet.stats.speed} sq · {sheet.stats.hero_points_max} HP/day
 					</span>
 				</div>
+			</div>
+
+			<Separator />
+
+			<!-- Experience Progress -->
+			<div class="flex flex-col gap-1.5 text-xs">
+				<div class="flex items-center justify-between gap-2">
+					<span class="text-muted-foreground">Experience</span>
+					<span
+						class={cn(
+							'font-mono font-semibold',
+							sheet.progression.can_level_up
+								? 'text-amber-600 dark:text-amber-400'
+								: 'text-foreground'
+						)}
+					>
+						{#if sheet.progression.next_level_xp !== null}
+							{sheet.progression.xp_current.toLocaleString()} / {sheet.progression.next_level_xp.toLocaleString()}
+							XP
+						{:else}
+							{sheet.progression.xp_current.toLocaleString()} XP · Max
+						{/if}
+					</span>
+				</div>
+				<div class="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+					<div
+						class={cn(
+							'h-full rounded-full transition-all',
+							sheet.progression.can_level_up ? 'bg-amber-500' : 'bg-amber-500/80'
+						)}
+						style:width={`${sheet.progression.progress_percent}%`}
+					></div>
+				</div>
+				{#if sheet.progression.can_level_up}
+					<div
+						class="rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+					>
+						Level Up ready → Lv {sheet.progression.eligible_level}
+					</div>
+				{/if}
 			</div>
 		</Card.Content>
 	</Card.Root>

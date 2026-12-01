@@ -3,6 +3,7 @@
 	import {
 		ATTRIBUTES,
 		calculateCharacterSheet,
+		calculateXpProgress,
 		extractBuildDataFromRecord,
 		getBreakGaugePenalties,
 		getWeaponAttackSummary,
@@ -79,6 +80,7 @@
 	let hpSheetOpen = $state(false);
 	let mpSheetOpen = $state(false);
 	let breakSheetOpen = $state(false);
+	let xpSheetOpen = $state(false);
 	let buyEquipmentSheetOpen = $state(false);
 
 	let compendiumSheetOpen = $state(false);
@@ -137,6 +139,7 @@
 			? calculateCharacterSheet(build, {
 					race: selectedRace,
 					cls: selectedClass,
+					classesCatalog: options.classes,
 					skillsCatalog: options.skills,
 					technicksCatalog: options.technicks
 				})
@@ -184,9 +187,27 @@
 	});
 
 	let resolvedTalents = $derived.by(() => {
-		if (!sheet || !selectedClass) return [];
-		const allTalents = (selectedClass.talent_trees ?? []).flatMap((tree) =>
-			tree.talents.map((t) => ({ ...t, treeName: tree.name }))
+		if (!sheet) return [];
+		const activeClassOpts =
+			sheet.classes.length > 0
+				? sheet.classes
+						.map(
+							(c) =>
+								options.classes.find((o) => o.id === c.class_id) ??
+								options.classes.find((o) => o.name === c.class_name) ??
+								null
+						)
+						.filter((o): o is NonNullable<typeof o> => o !== null)
+				: selectedClass
+					? [selectedClass]
+					: [];
+		const allTalents = activeClassOpts.flatMap((clsOpt) =>
+			(clsOpt.talent_trees ?? []).flatMap((tree) =>
+				tree.talents.map((t) => ({
+					...t,
+					treeName: sheet!.is_multiclass ? `${clsOpt.name} · ${tree.name}` : tree.name
+				}))
+			)
 		);
 		return sheet.talents.selected.map((name) => {
 			const matched = allTalents.find((t) => t.name.toLowerCase() === name.toLowerCase());
@@ -265,26 +286,39 @@
 		return getWeaponAttackSummary(weapon, sheet, weaponSkillOverrides[key]);
 	}
 
+	let persistInFlight = false;
+	let persistQueued = false;
+
 	async function persistSheetState() {
 		if (!character || !build || !sheet || !canEdit) return;
+		if (persistInFlight) {
+			persistQueued = true;
+			return;
+		}
+		persistInFlight = true;
 		saving = true;
 		errorMessage = null;
 		try {
-			const payload = build.is_quick_create
-				? {
-						data: {
-							...(character.data ?? {}),
-							equipment: sheet.equipment.items,
-							bio: sheet.bio,
-							play_state: sheet.play_state
+			do {
+				persistQueued = false;
+				if (!character || !build || !sheet) break;
+				const payload = build.is_quick_create
+					? {
+							data: {
+								...(character.data ?? {}),
+								equipment: sheet.equipment.items,
+								bio: sheet.bio,
+								play_state: sheet.play_state
+							}
 						}
-					}
-				: serializeBuildDataToPayload(build, sheet);
-			const updated = await updateCharacterFullApi(character.id, payload);
-			character = updated;
+					: serializeBuildDataToPayload(build, sheet);
+				const updated = await updateCharacterFullApi(character.id, payload);
+				character = updated;
+			} while (persistQueued);
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to save character sheet.';
 		} finally {
+			persistInFlight = false;
 			saving = false;
 		}
 	}
@@ -350,6 +384,32 @@
 	function setGold(value: number) {
 		if (!build || !sheet || !canEdit || Number.isNaN(value)) return;
 		build.play_state = { ...sheet.play_state, gold_current: Math.max(0, Math.trunc(value)) };
+		void persistSheetState();
+	}
+
+	function adjustXp(delta: number) {
+		if (!build || !sheet || !canEdit) return;
+		const wasReady = sheet.progression.can_level_up;
+		const prevEligible = sheet.progression.eligible_level;
+		const nextXp = Math.max(0, sheet.play_state.xp_current + delta);
+		const nextProg = calculateXpProgress(sheet.level, nextXp);
+		build.play_state = { ...sheet.play_state, xp_current: nextXp };
+		if (nextProg.can_level_up && (!wasReady || nextProg.eligible_level > prevEligible)) {
+			statusMessage = `Level Up ready! ${character?.name ?? 'Character'} has enough XP to reach Level ${nextProg.eligible_level}.`;
+		}
+		void persistSheetState();
+	}
+
+	function setExactXp(value: number) {
+		if (!build || !sheet || !canEdit || Number.isNaN(value)) return;
+		const wasReady = sheet.progression.can_level_up;
+		const prevEligible = sheet.progression.eligible_level;
+		const nextXp = Math.max(0, Math.trunc(value));
+		const nextProg = calculateXpProgress(sheet.level, nextXp);
+		build.play_state = { ...sheet.play_state, xp_current: nextXp };
+		if (nextProg.can_level_up && (!wasReady || nextProg.eligible_level > prevEligible)) {
+			statusMessage = `Level Up ready! ${character?.name ?? 'Character'} has enough XP to reach Level ${nextProg.eligible_level}.`;
+		}
 		void persistSheetState();
 	}
 
@@ -643,21 +703,25 @@
 						});
 					}
 				}}
-				onInspectClass={() => {
-					if (selectedClass) {
+				onInspectClass={(classId, className) => {
+					const targetClass =
+						(classId != null ? options.classes.find((c) => c.id === classId) : undefined) ??
+						(className ? options.classes.find((c) => c.name === className) : undefined) ??
+						selectedClass;
+					if (targetClass) {
 						openCompendiumEntry('classes', {
-							name: selectedClass.name,
-							description: selectedClass.description,
-							progression: selectedClass.progression,
-							class_skills: selectedClass.class_skills,
-							hit_points: selectedClass.hit_points,
-							mana_points: selectedClass.mana_points,
-							defence_bonuses: selectedClass.defence_bonuses,
-							initiative: selectedClass.initiative,
-							starting_technicks: selectedClass.starting_technicks,
-							bonus_technicks: selectedClass.bonus_technicks,
-							talent_trees: selectedClass.talent_trees,
-							starting_gold: selectedClass.starting_gold
+							name: targetClass.name,
+							description: targetClass.description,
+							progression: targetClass.progression,
+							class_skills: targetClass.class_skills,
+							hit_points: targetClass.hit_points,
+							mana_points: targetClass.mana_points,
+							defence_bonuses: targetClass.defence_bonuses,
+							initiative: targetClass.initiative,
+							starting_technicks: targetClass.starting_technicks,
+							bonus_technicks: targetClass.bonus_technicks,
+							talent_trees: targetClass.talent_trees,
+							starting_gold: targetClass.starting_gold
 						});
 					}
 				}}
@@ -668,6 +732,7 @@
 				onOpenHpSheet={() => (hpSheetOpen = true)}
 				onOpenMpSheet={() => (mpSheetOpen = true)}
 				onOpenBreakSheet={() => (breakSheetOpen = true)}
+				onOpenXpSheet={() => (xpSheetOpen = true)}
 			/>
 
 			<section
@@ -742,9 +807,11 @@
 		<SheetVitalsDrawers
 			{sheet}
 			{canEdit}
+			characterId={character.id}
 			bind:hpSheetOpen
 			bind:mpSheetOpen
 			bind:breakSheetOpen
+			bind:xpSheetOpen
 			onAdjustHp={adjustHp}
 			onSetExactHp={setExactHp}
 			onTriggerSecondWind={triggerSecondWind}
@@ -752,6 +819,8 @@
 			onAdjustMp={adjustMp}
 			onSetExactMp={setExactMp}
 			onSetBreakGauge={setBreakGauge}
+			onAdjustXp={adjustXp}
+			onSetExactXp={setExactXp}
 		/>
 
 		{#if canEdit}

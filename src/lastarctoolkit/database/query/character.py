@@ -10,7 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import Session, joinedload, object_session, selectinload
 
 from lastarctoolkit.database.models.book_models import (
     BaseClass,
@@ -55,6 +55,7 @@ from lastarctoolkit.shared.database_query import resolve_uuid as _resolve_uuid
 
 _BUILDER_DATA_KEYS = frozenset(
     {
+        "classes",
         "attribute_method",
         "base_attributes",
         "racial_attribute_choice",
@@ -265,6 +266,87 @@ def _has_builder_payload(extra_data: dict[str, Any]) -> bool:
     return any(k in extra_data for k in _BUILDER_DATA_KEYS)
 
 
+def _resolve_class_dicts_from_data(
+    session: Session | None,
+    extra_data: dict[str, Any],
+    primary_class_dict: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    resolved: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    seen_names: set[str] = set()
+
+    def _add(cd: dict[str, Any] | None) -> None:
+        if not cd:
+            return
+        cid = cd.get("id")
+        cname = str(cd.get("name") or "").strip().casefold()
+        if isinstance(cid, int) and cid in seen_ids:
+            return
+        if cname and cname in seen_names:
+            return
+        if isinstance(cid, int):
+            seen_ids.add(cid)
+        if cname:
+            seen_names.add(cname)
+        resolved.append(cd)
+
+    _add(primary_class_dict)
+    raw_classes = extra_data.get("classes")
+    if session is not None and isinstance(raw_classes, list):
+        for entry in raw_classes:
+            if not isinstance(entry, dict):
+                continue
+            cls_obj = None
+            raw_cid = entry.get("class_id")
+            if raw_cid is not None and not isinstance(raw_cid, bool):
+                try:
+                    cid = int(raw_cid)
+                    if cid not in seen_ids:
+                        cls_obj = get_class_by_id(session, cid)
+                except (TypeError, ValueError):
+                    cls_obj = None
+            if cls_obj is None and entry.get("class_name"):
+                cname = str(entry["class_name"]).strip()
+                if cname and cname.casefold() not in seen_names:
+                    cls_obj = get_class_by_name(session, cname)
+            if cls_obj is not None:
+                _add(class_to_dict(cls_obj))
+
+    return resolved
+
+
+def _sync_multiclass_fields(
+    session: Session,
+    extra_data: dict[str, Any],
+    *,
+    level: int,
+    class_id: int | None,
+) -> tuple[int, int | None]:
+    raw_classes = extra_data.get("classes")
+    if not isinstance(raw_classes, list) or len(raw_classes) == 0:
+        return level, class_id
+
+    valid_levels = [
+        max(1, int(entry.get("level", 1) or 1))
+        for entry in raw_classes
+        if isinstance(entry, dict)
+    ]
+    if valid_levels:
+        level = min(20, max(1, sum(valid_levels)))
+
+    first_entry = next((e for e in raw_classes if isinstance(e, dict)), None)
+    if first_entry is not None:
+        first_cid = first_entry.get("class_id")
+        if first_cid is not None:
+            class_id = _validate_class_id(session, first_cid)
+        elif first_entry.get("class_name"):
+            matched = get_class_by_name(session, str(first_entry["class_name"]))
+            if matched is not None:
+                class_id = matched.id
+
+    return level, class_id
+
+
 def _compute_sheet_for_character(
     session: Session,
     *,
@@ -279,12 +361,14 @@ def _compute_sheet_for_character(
     )
     race_dict = race_to_dict(race_obj) if race_obj is not None else None
     class_dict = class_to_dict(class_obj) if class_obj is not None else None
+    class_dicts = _resolve_class_dicts_from_data(session, extra_data, class_dict)
     deferred_opts = get_character_builder_options(session, sections=["deferred"])
 
     return calculate_character_sheet(
         {"level": level, **extra_data},
         race_dict=race_dict,
         class_dict=class_dict,
+        class_dicts=class_dicts,
         technicks_catalog=deferred_opts.get("technicks") or [],
     )
 
@@ -320,6 +404,10 @@ def create_character(
         )
         if matched_class is not None:
             class_id = matched_class.id
+
+    level, class_id = _sync_multiclass_fields(
+        session, extra_data, level=level, class_id=class_id
+    )
 
     max_hp = data.get("max_hp")
     max_mp = data.get("max_mp")
@@ -402,6 +490,16 @@ def update_character(
         target.data = dict(raw_extra) if isinstance(raw_extra, dict) else {}
 
     extra_data = dict(target.data or {})
+    if "data" in data and isinstance(extra_data.get("classes"), list) and extra_data["classes"]:
+        synced_level, synced_cid = _sync_multiclass_fields(
+            session,
+            extra_data,
+            level=target.level,
+            class_id=target.class_id,
+        )
+        target.level = synced_level
+        target.class_id = synced_cid
+
     is_builder_update = _has_builder_payload(extra_data) and any(
         k in data for k in ("data", "level", "race_id", "class_id")
     )
@@ -499,12 +597,32 @@ def character_to_dict(
         if character.base_class is not None
         else None
     )
+    def _safe_int(value: Any, fallback: int) -> int:
+        if value is None or isinstance(value, bool):
+            return fallback
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return fallback
+
     raw_data = dict(character.data) if character.data else {}
-    computed = calculate_character_sheet(
-        {"level": character.level, **raw_data},
-        race_dict=race_dict,
-        class_dict=class_dict,
+    class_dicts = _resolve_class_dicts_from_data(
+        object_session(character), raw_data, class_dict
     )
+    try:
+        computed = calculate_character_sheet(
+            {"level": character.level, **raw_data},
+            race_dict=race_dict,
+            class_dict=class_dict,
+            class_dicts=class_dicts,
+        )
+    except (TypeError, ValueError):
+        computed = calculate_character_sheet(
+            {"level": character.level},
+            race_dict=race_dict,
+            class_dict=class_dict,
+            class_dicts=class_dicts,
+        )
 
     if not _has_builder_payload(raw_data):
         play_map = (
@@ -512,25 +630,33 @@ def character_to_dict(
             if isinstance(raw_data.get("play_state"), dict)
             else {}
         )
+        equipage_hp_bonus = sum(
+            int(e.get("value") or 0)
+            for e in computed.get("effects") or []
+            if e.get("active")
+            and e.get("source_type") == "equipage"
+            and e.get("target") == "hp"
+        )
+        equipage_mp_bonus = sum(
+            int(e.get("value") or 0)
+            for e in computed.get("effects") or []
+            if e.get("active")
+            and e.get("source_type") == "equipage"
+            and e.get("target") == "mp"
+        )
         if character.max_hp is not None:
-            computed["stats"]["max_hp"] = character.max_hp
-            computed["stats"]["second_wind_heal"] = max(1, character.max_hp // 4)
+            adj_max_hp = max(1, character.max_hp + equipage_hp_bonus)
+            computed["stats"]["max_hp"] = adj_max_hp
+            computed["stats"]["second_wind_heal"] = max(1, adj_max_hp // 4)
             raw_hp_curr = play_map.get("hp_current", raw_data.get("hp_current"))
-            hp_curr = (
-                min(character.max_hp, max(0, int(raw_hp_curr)))
-                if raw_hp_curr is not None
-                else character.max_hp
-            )
+            hp_curr = min(adj_max_hp, max(0, _safe_int(raw_hp_curr, adj_max_hp)))
             computed["stats"]["hp_current"] = hp_curr
             computed["play_state"]["hp_current"] = hp_curr
         if character.max_mp is not None:
-            computed["stats"]["max_mp"] = character.max_mp
+            adj_max_mp = max(0, character.max_mp + equipage_mp_bonus)
+            computed["stats"]["max_mp"] = adj_max_mp
             raw_mp_curr = play_map.get("mp_current", raw_data.get("mp_current"))
-            mp_curr = (
-                min(character.max_mp, max(0, int(raw_mp_curr)))
-                if raw_mp_curr is not None
-                else character.max_mp
-            )
+            mp_curr = min(adj_max_mp, max(0, _safe_int(raw_mp_curr, adj_max_mp)))
             computed["stats"]["mp_current"] = mp_curr
             computed["play_state"]["mp_current"] = mp_curr
         if character.init_bonus:

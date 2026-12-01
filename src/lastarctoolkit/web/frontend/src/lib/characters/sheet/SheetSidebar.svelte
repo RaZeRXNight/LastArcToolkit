@@ -12,7 +12,7 @@
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { cn } from '#lib/utils.js';
 	import { resolve } from '$app/paths';
-	import { RefreshIcon, Settings02Icon } from '@hugeicons/core-free-icons';
+	import { RefreshIcon, Settings02Icon, SparklesIcon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 
 	export type SheetSection = 'combat' | 'equipment' | 'talents_technicks' | 'magick' | 'bio';
@@ -32,7 +32,7 @@
 		magickPerformancesCount: number;
 		onSelectSection: (section: SheetSection) => void;
 		onInspectRace: () => void;
-		onInspectClass: () => void;
+		onInspectClass: (classId?: number | null, className?: string | null) => void;
 		onTriggerFullRest: () => void;
 		onAdjustHp: (delta: number) => void;
 		onAdjustMp: (delta: number) => void;
@@ -40,6 +40,7 @@
 		onOpenHpSheet: () => void;
 		onOpenMpSheet: () => void;
 		onOpenBreakSheet: () => void;
+		onOpenXpSheet: () => void;
 	}
 
 	let {
@@ -64,7 +65,8 @@
 		onCycleHeroPoints,
 		onOpenHpSheet,
 		onOpenMpSheet,
-		onOpenBreakSheet
+		onOpenBreakSheet,
+		onOpenXpSheet
 	}: Props = $props();
 
 	let navItems = $derived([
@@ -91,28 +93,62 @@
 					Level {sheet.level}
 				</Badge>
 
-				{#if character.race_name || sheet.race_name}
+				{#if sheet.progression.can_level_up}
 					<button
 						type="button"
-						onclick={() => {
-							if (selectedRace) onInspectRace();
-						}}
-						class="inline-flex items-center rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted/80 hover:text-primary"
+						onclick={onOpenXpSheet}
+						class="inline-flex items-center gap-1 rounded-full border border-amber-500/60 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-600 transition-colors hover:bg-amber-500/25 dark:text-amber-400"
+						title={`Enough XP to reach Level ${sheet.progression.eligible_level}`}
 					>
-						{character.race_name ?? sheet.race_name}
+						<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} class="size-3" />
+						<span>Level Up!</span>
 					</button>
 				{/if}
 
-				{#if character.class_name || sheet.class_name}
-					<button
-						type="button"
-						onclick={() => {
-							if (selectedClass) onInspectClass();
-						}}
-						class="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted/80 hover:text-primary"
-					>
-						<span>{character.class_name ?? sheet.class_name}</span>
-					</button>
+				{#if character.race_name || sheet.race_name}
+					{#if selectedRace}
+						<button
+							type="button"
+							onclick={onInspectRace}
+							class="inline-flex items-center rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted/80 hover:text-primary"
+						>
+							{character.race_name ?? sheet.race_name}
+						</button>
+					{:else}
+						<span
+							class="inline-flex items-center rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-foreground"
+						>
+							{character.race_name ?? sheet.race_name}
+						</span>
+					{/if}
+				{/if}
+
+				{#if sheet.is_multiclass && sheet.classes.length > 1}
+					{#each sheet.classes as clsEntry, idx (`cls-${clsEntry.class_id ?? clsEntry.class_name}-${idx}`)}
+						<button
+							type="button"
+							onclick={() => onInspectClass(clsEntry.class_id, clsEntry.class_name)}
+							class="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted/80 hover:text-primary"
+						>
+							<span>{clsEntry.class_name} {clsEntry.level}</span>
+						</button>
+					{/each}
+				{:else if character.class_name || sheet.class_name}
+					{#if selectedClass}
+						<button
+							type="button"
+							onclick={() => onInspectClass(selectedClass.id, selectedClass.name)}
+							class="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-foreground transition-colors hover:bg-muted/80 hover:text-primary"
+						>
+							<span>{character.class_name ?? sheet.class_name}</span>
+						</button>
+					{:else}
+						<span
+							class="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-semibold text-foreground"
+						>
+							<span>{character.class_name ?? sheet.class_name}</span>
+						</span>
+					{/if}
 				{/if}
 
 				{#if !canEdit}
@@ -196,9 +232,21 @@
 			</div>
 
 			<div class="flex flex-col gap-2 pt-1">
-				{#if canEdit}
+				{#if canEdit && sheet.progression.can_level_up}
 					<Button
 						variant="default"
+						size="sm"
+						class="w-full justify-center rounded-xl bg-amber-500 font-semibold text-amber-950 hover:bg-amber-500/90"
+						href={resolve(`/characters/builder?id=${encodeURIComponent(character.id)}&level_up=1`)}
+					>
+						<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} data-icon="inline-start" />
+						<span>Level Up to Lv {sheet.progression.eligible_level}</span>
+					</Button>
+				{/if}
+
+				{#if canEdit}
+					<Button
+						variant={sheet.progression.can_level_up ? 'outline' : 'default'}
 						size="sm"
 						class="w-full justify-center rounded-xl font-semibold"
 						href={resolve(`/characters/builder?id=${encodeURIComponent(character.id)}`)}
@@ -336,6 +384,67 @@
 				</button>
 			</div>
 
+			<!-- Experience Points -->
+			<div class="flex flex-col gap-1.5">
+				<div class="flex items-center justify-between gap-2">
+					<button
+						type="button"
+						onclick={onOpenXpSheet}
+						class="text-left text-[11px] font-bold tracking-wider text-muted-foreground uppercase transition-colors hover:text-primary"
+					>
+						Experience
+					</button>
+
+					<button
+						type="button"
+						onclick={onOpenXpSheet}
+						class={cn(
+							'font-mono text-xs font-bold underline decoration-primary/40 underline-offset-4 hover:text-primary',
+							sheet.progression.can_level_up
+								? 'text-amber-600 dark:text-amber-400'
+								: 'text-foreground'
+						)}
+						title="Open Experience & Leveling tracker"
+					>
+						{#if sheet.progression.next_level_xp !== null}
+							{sheet.progression.xp_current.toLocaleString()} / {sheet.progression.next_level_xp.toLocaleString()}
+							XP
+						{:else}
+							{sheet.progression.xp_current.toLocaleString()} XP · Max
+						{/if}
+					</button>
+				</div>
+
+				<button
+					type="button"
+					onclick={onOpenXpSheet}
+					aria-label="Open Experience and Leveling sheet"
+					class="h-2 w-full overflow-hidden rounded-full bg-muted text-left"
+				>
+					<div
+						class={cn(
+							'h-full rounded-full transition-all',
+							sheet.progression.can_level_up ? 'bg-amber-500' : 'bg-amber-500/80'
+						)}
+						style:width={`${sheet.progression.progress_percent}%`}
+					></div>
+				</button>
+
+				{#if sheet.progression.can_level_up}
+					<button
+						type="button"
+						onclick={onOpenXpSheet}
+						class="flex items-center justify-between rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-left text-[11px] font-semibold text-amber-700 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
+					>
+						<span>Ready for Level {sheet.progression.eligible_level}</span>
+						<span class="font-mono text-[10px]">
+							+{sheet.progression.levels_available}
+							{sheet.progression.levels_available === 1 ? 'lv' : 'lvs'}
+						</span>
+					</button>
+				{/if}
+			</div>
+
 			<Separator />
 
 			<!-- Compact Defences, DR, Hero Points & Break Gauge Row -->
@@ -468,6 +577,7 @@
 				{@const isActive = activeSection === navItem.id}
 				<button
 					type="button"
+					aria-current={isActive ? 'page' : undefined}
 					onclick={() => onSelectSection(navItem.id)}
 					class={cn(
 						'flex w-full items-center rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold transition-colors',

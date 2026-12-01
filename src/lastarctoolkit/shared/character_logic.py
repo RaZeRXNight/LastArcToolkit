@@ -60,6 +60,82 @@ DEFAULT_ATTRIBUTE_CAP: int = 20
 MIN_CHARACTER_LEVEL: int = 1
 MAX_BUILDER_LEVEL: int = 20
 
+# Last Arc Character Advancement table (total cumulative XP required for each level)
+LEVEL_XP_THRESHOLDS: dict[int, int] = {
+    level: 1000 * level * (level - 1) // 2
+    for level in range(MIN_CHARACTER_LEVEL, MAX_BUILDER_LEVEL + 1)
+}
+
+
+def xp_threshold_for_level(level: int) -> int:
+    """Return the cumulative XP required to reach *level* (Last Arc advancement table)."""
+
+    lv = max(MIN_CHARACTER_LEVEL, int(level))
+    if lv in LEVEL_XP_THRESHOLDS:
+        return LEVEL_XP_THRESHOLDS[lv]
+    return 1000 * lv * (lv - 1) // 2
+
+
+def calculate_xp_progress(
+    level: int,
+    xp_current: Any = None,
+) -> dict[str, Any]:
+    """Compute XP progression, next level threshold, and level-up eligibility."""
+
+    lv = max(MIN_CHARACTER_LEVEL, min(MAX_BUILDER_LEVEL, int(level or 1)))
+    current_level_xp = xp_threshold_for_level(lv)
+    is_max_level = lv >= MAX_BUILDER_LEVEL
+    next_level = None if is_max_level else lv + 1
+    next_level_xp = (
+        None if next_level is None else xp_threshold_for_level(next_level)
+    )
+
+    if xp_current is None or isinstance(xp_current, bool) or xp_current == "":
+        resolved_xp = current_level_xp
+    else:
+        try:
+            resolved_xp = max(0, int(xp_current))
+        except (TypeError, ValueError):
+            resolved_xp = current_level_xp
+
+    eligible_level = lv
+    if not is_max_level:
+        for candidate in range(lv + 1, MAX_BUILDER_LEVEL + 1):
+            if resolved_xp >= xp_threshold_for_level(candidate):
+                eligible_level = candidate
+            else:
+                break
+
+    can_level_up = (
+        next_level_xp is not None and resolved_xp >= next_level_xp
+    )
+    levels_available = max(0, eligible_level - lv)
+    xp_to_next_level = (
+        0 if next_level_xp is None else max(0, next_level_xp - resolved_xp)
+    )
+
+    if next_level_xp is None:
+        progress_percent = 100
+    else:
+        level_span = max(1, next_level_xp - current_level_xp)
+        earned_in_level = max(0, resolved_xp - current_level_xp)
+        progress_percent = min(
+            100, round((earned_in_level / level_span) * 100)
+        )
+
+    return {
+        "xp_current": resolved_xp,
+        "current_level_xp": current_level_xp,
+        "next_level": next_level,
+        "next_level_xp": next_level_xp,
+        "xp_to_next_level": xp_to_next_level,
+        "progress_percent": progress_percent,
+        "can_level_up": can_level_up,
+        "eligible_level": eligible_level,
+        "levels_available": levels_available,
+        "is_max_level": is_max_level,
+    }
+
 INIT_DIE_STEPS: tuple[int, ...] = (3, 4, 6, 8, 10, 12)
 
 SIZE_RANKS: dict[str, int] = {
@@ -1119,6 +1195,12 @@ def get_weapon_attack_summary(
     chosen_entry = skill_by_name.get(chosen_skill, {})
     is_ranged_weapon = cat in RANGED_WEAPON_CATEGORIES
     is_melee_weapon = cat in MELEE_WEAPON_CATEGORIES
+    weapon_id = weapon.get("id")
+    weapon_item_key = (
+        f"id:{weapon_id}"
+        if weapon_id is not None and str(weapon_id).strip() != ""
+        else f"{cat}:{str(weapon.get('name') or '').strip().casefold()}"
+    )
 
     effect_attack_bonus = 0
     effect_damage_bonus = 0
@@ -1126,6 +1208,10 @@ def get_weapon_attack_summary(
     for eff in sheet.get("effects") or []:
         if not isinstance(eff, Mapping) or not eff.get("active"):
             continue
+        if eff.get("weapon_scoped"):
+            eff_item_key = str(eff.get("source_item_key") or "")
+            if not eff_item_key or eff_item_key != weapon_item_key:
+                continue
         val = int(eff.get("value") or 0)
         if not val:
             continue
@@ -1234,11 +1320,47 @@ def build_canonical_skills_catalog(
     return catalog
 
 
+def _build_class_lookup(
+    class_dict: Mapping[str, Any] | None = None,
+    class_dicts: Mapping[Any, Mapping[str, Any]] | Sequence[Mapping[str, Any]] | None = None,
+) -> tuple[dict[int, Mapping[str, Any]], dict[str, Mapping[str, Any]]]:
+    by_id: dict[int, Mapping[str, Any]] = {}
+    by_name: dict[str, Mapping[str, Any]] = {}
+
+    def _register(cd: Mapping[str, Any] | None) -> None:
+        if not isinstance(cd, Mapping):
+            return
+        cid = cd.get("id")
+        if cid is not None and not isinstance(cid, bool):
+            try:
+                by_id[int(cid)] = cd
+            except TypeError, ValueError:
+                pass
+        cname = str(cd.get("name") or "").strip()
+        if cname:
+            by_name[cname.casefold()] = cd
+
+    _register(class_dict)
+    if isinstance(class_dicts, Mapping):
+        for k, v in class_dicts.items():
+            _register(v)
+            if isinstance(k, int) and isinstance(v, Mapping):
+                by_id.setdefault(k, v)
+            elif isinstance(k, str) and k.strip() and isinstance(v, Mapping):
+                by_name.setdefault(k.strip().casefold(), v)
+    elif isinstance(class_dicts, Sequence) and not isinstance(class_dicts, (str, bytes)):
+        for v in class_dicts:
+            _register(v)
+
+    return by_id, by_name
+
+
 def calculate_character_sheet(
     build_data: Mapping[str, Any] | None,
     *,
     race_dict: Mapping[str, Any] | None = None,
     class_dict: Mapping[str, Any] | None = None,
+    class_dicts: Mapping[Any, Mapping[str, Any]] | Sequence[Mapping[str, Any]] | None = None,
     skills_catalog: Sequence[Mapping[str, Any]] | None = None,
     technicks_catalog: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -1257,13 +1379,131 @@ def calculate_character_sheet(
 
     raw_level = _pick("level", 1)
     try:
-        level = min(MAX_BUILDER_LEVEL, max(
-            MIN_CHARACTER_LEVEL, int(raw_level)))
+        fallback_level = min(
+            MAX_BUILDER_LEVEL, max(MIN_CHARACTER_LEVEL, int(raw_level))
+        )
     except TypeError, ValueError:
-        level = 1
+        fallback_level = 1
 
     race_rules = parse_race_rules(race_dict)
-    class_rules = parse_class_rules(class_dict)
+    class_by_id, class_by_name = _build_class_lookup(class_dict, class_dicts)
+
+    raw_classes = _pick("classes")
+    resolved_classes: list[dict[str, Any]] = []
+    if (
+        isinstance(raw_classes, Sequence)
+        and not isinstance(raw_classes, (str, bytes))
+        and len(raw_classes) > 0
+    ):
+        seen_keys: dict[str, int] = {}
+        for idx, item in enumerate(raw_classes):
+            if not isinstance(item, Mapping):
+                continue
+            raw_cid = item.get("class_id")
+            cid: int | None = None
+            if raw_cid is not None and not isinstance(raw_cid, bool):
+                try:
+                    cid = int(raw_cid)
+                except TypeError, ValueError:
+                    cid = None
+            cname = str(item.get("class_name") or "").strip() or None
+            try:
+                clv = max(1, int(item.get("level", 1) or 1))
+            except TypeError, ValueError:
+                clv = 1
+
+            matched_dict = (
+                class_by_id.get(cid)
+                if cid is not None and cid in class_by_id
+                else (
+                    class_by_name.get(cname.casefold())
+                    if cname and cname.casefold() in class_by_name
+                    else (class_dict if idx == 0 else None)
+                )
+            )
+            parsed = parse_class_rules(matched_dict)
+            resolved_name = parsed["name"] or cname or (f"Class {idx + 1}")
+            resolved_id = (
+                cid
+                if cid is not None
+                else (
+                    int(matched_dict["id"])
+                    if isinstance(matched_dict, Mapping)
+                    and matched_dict.get("id") is not None
+                    else None
+                )
+            )
+            dedupe_key = (
+                f"id:{resolved_id}"
+                if resolved_id is not None
+                else f"name:{resolved_name.casefold()}"
+            )
+            raw_choice = item.get("starting_technick_choice")
+            choice_str = (
+                str(raw_choice).rstrip("*").strip()
+                if raw_choice is not None and str(raw_choice).strip()
+                else None
+            )
+            if dedupe_key in seen_keys:
+                existing = resolved_classes[seen_keys[dedupe_key]]
+                existing["level"] += clv
+                if not existing["starting_technick_choice"] and choice_str:
+                    existing["starting_technick_choice"] = choice_str
+            else:
+                seen_keys[dedupe_key] = len(resolved_classes)
+                resolved_classes.append(
+                    {
+                        "class_id": resolved_id,
+                        "class_name": resolved_name,
+                        "level": clv,
+                        "is_starting": len(resolved_classes) == 0,
+                        "rules": parsed,
+                        "starting_technick_choice": choice_str,
+                    }
+                )
+
+    if not resolved_classes:
+        primary_rules = parse_class_rules(class_dict)
+        raw_cid = _pick("class_id")
+        resolved_cid: int | None = None
+        if raw_cid is not None and not isinstance(raw_cid, bool):
+            try:
+                resolved_cid = int(raw_cid)
+            except TypeError, ValueError:
+                resolved_cid = None
+        elif isinstance(class_dict, Mapping) and class_dict.get("id") is not None:
+            try:
+                resolved_cid = int(class_dict["id"])
+            except TypeError, ValueError:
+                resolved_cid = None
+        resolved_classes = [
+            {
+                "class_id": resolved_cid,
+                "class_name": primary_rules["name"] or _pick("class_name"),
+                "level": fallback_level,
+                "is_starting": True,
+                "rules": primary_rules,
+                "starting_technick_choice": None,
+            }
+        ]
+
+    # Clamp total character level to MAX_BUILDER_LEVEL while preserving class entries
+    total_class_levels = sum(int(c["level"]) for c in resolved_classes)
+    if total_class_levels > MAX_BUILDER_LEVEL:
+        overflow = total_class_levels - MAX_BUILDER_LEVEL
+        for entry in reversed(resolved_classes):
+            if overflow <= 0:
+                break
+            reducible = max(0, int(entry["level"]) - 1)
+            take = min(reducible, overflow)
+            entry["level"] -= take
+            overflow -= take
+        total_class_levels = sum(int(c["level"]) for c in resolved_classes)
+
+    level = min(MAX_BUILDER_LEVEL, max(MIN_CHARACTER_LEVEL, total_class_levels))
+    starting_class = resolved_classes[0]
+    class_rules = starting_class["rules"]
+    is_multiclass = len(resolved_classes) > 1
     canonical_skills = build_canonical_skills_catalog(skills_catalog)
 
     # 1. Attribute generation & base scores
@@ -1413,9 +1653,64 @@ def calculate_character_sheet(
         )
         if str(t).strip()
     ]
-    starting_technicks = list(class_rules["starting_technicks"])
-    all_technicks = [*starting_technicks, *
-                     character_technicks, *class_bonus_technicks]
+    starting_technicks: list[str] = list(class_rules["starting_technicks"])
+    starting_techs_lower = {t.casefold() for t in starting_technicks}
+    combined_bonus_technicks_pool: list[str] = []
+    combined_bonus_pool_lower: set[str] = set()
+
+    def _add_to_bonus_pool(
+        name: str, target_list: list[str], *, include_in_combined: bool
+    ) -> None:
+        clean = str(name).rstrip("*").strip()
+        if not clean:
+            return
+        if clean.casefold() not in {x.casefold() for x in target_list}:
+            target_list.append(clean)
+        if include_in_combined and clean.casefold() not in combined_bonus_pool_lower:
+            combined_bonus_pool_lower.add(clean.casefold())
+            combined_bonus_technicks_pool.append(clean)
+
+    for idx_cls, cls_entry in enumerate(resolved_classes):
+        c_rules = cls_entry["rules"]
+        c_starting = list(c_rules["starting_technicks"])
+        c_has_bonus_slots = int(cls_entry["level"]) >= 2
+        c_bonus_pool: list[str] = []
+        for bt in c_rules["bonus_technicks"]:
+            _add_to_bonus_pool(
+                bt, c_bonus_pool, include_in_combined=c_has_bonus_slots
+            )
+
+        if idx_cls > 0:
+            chosen_start: str | None = None
+            req_choice = cls_entry.get("starting_technick_choice")
+            if req_choice:
+                for st in c_starting:
+                    if st.casefold() == str(req_choice).casefold():
+                        chosen_start = st
+                        break
+            if chosen_start is None and c_starting:
+                for st in c_starting:
+                    if st.casefold() not in starting_techs_lower:
+                        chosen_start = st
+                        break
+                if chosen_start is None:
+                    chosen_start = c_starting[0]
+
+            cls_entry["starting_technick_choice"] = chosen_start
+            if chosen_start:
+                starting_technicks.append(chosen_start)
+                starting_techs_lower.add(chosen_start.casefold())
+            # Unchosen multiclass starting technicks become bonus technicks for that class
+            for st in c_starting:
+                if chosen_start is None or st.casefold() != chosen_start.casefold():
+                    _add_to_bonus_pool(
+                        st, c_bonus_pool, include_in_combined=c_has_bonus_slots
+                    )
+
+        cls_entry["available_starting_technicks"] = c_starting
+        cls_entry["bonus_technicks_pool"] = c_bonus_pool
+
+    all_technicks = [*starting_technicks, *character_technicks, *class_bonus_technicks]
     all_tech_counts: dict[str, int] = {}
     for t_name in all_technicks:
         t_key = t_name.casefold()
@@ -1424,7 +1719,7 @@ def calculate_character_sheet(
     character_technick_slots = ((level + 1) // 2) + int(
         race_rules["bonus_character_technicks"]
     )
-    class_bonus_technick_slots = level // 2
+    class_bonus_technick_slots = sum(int(c["level"]) // 2 for c in resolved_classes)
 
     raw_talents = _pick("talents") or _pick("selected_talents") or []
     selected_talents = [
@@ -1438,7 +1733,36 @@ def calculate_character_sheet(
         if str(t).strip()
     ]
     selected_talents_lower = {t.casefold() for t in selected_talents}
-    talent_slots = (level + 1) // 2
+    talent_slots = sum((int(c["level"]) + 1) // 2 for c in resolved_classes)
+
+    combined_talent_trees: list[dict[str, Any]] = []
+    talents_by_class: list[dict[str, Any]] = []
+    for cls_entry in resolved_classes:
+        c_rules = cls_entry["rules"]
+        c_trees = list(c_rules["talent_trees"])
+        combined_talent_trees.extend(c_trees)
+        c_talent_names = {
+            str(t.get("name") or "").strip().casefold()
+            for tree in c_trees
+            for t in (tree.get("talents") or [])
+            if str(t.get("name") or "").strip()
+        }
+        c_selected_count = sum(
+            1 for t_name in selected_talents if t_name.casefold() in c_talent_names
+        )
+        c_talent_slots = (int(cls_entry["level"]) + 1) // 2
+        cls_entry["talent_slots"] = c_talent_slots
+        cls_entry["talents_selected"] = c_selected_count
+        cls_entry["bonus_technick_slots"] = int(cls_entry["level"]) // 2
+        talents_by_class.append(
+            {
+                "class_id": cls_entry["class_id"],
+                "class_name": cls_entry["class_name"],
+                "level": int(cls_entry["level"]),
+                "slots_total": c_talent_slots,
+                "selected_count": c_selected_count,
+            }
+        )
 
     # 3. Equipment & Armour calculations
     raw_inventory = _pick("equipment") or _pick("inventory") or []
@@ -1557,13 +1881,26 @@ def calculate_character_sheet(
         )
         if str(eid).strip()
     ]
+    eligible_equipped_items: list[dict[str, Any]] = []
+    if equipped_armour is not None:
+        eligible_equipped_items.append(equipped_armour)
+    if equipped_shield is not None:
+        eligible_equipped_items.append(equipped_shield)
+    for item in inventory_items:
+        if not item.get("equipped"):
+            continue
+        c_low = str(item.get("category") or "").casefold()
+        if "armour" in c_low or "armor" in c_low or "shield" in c_low:
+            continue
+        eligible_equipped_items.append(item)
+
     effect_eval = evaluate_technick_and_talent_effects(
         level=level,
         all_technicks=all_technicks,
         selected_talents=selected_talents,
         technicks_catalog=technicks_catalog,
-        talent_trees=class_rules["talent_trees"],
-        equipped_items=inventory_items,
+        talent_trees=combined_talent_trees,
+        equipped_items=eligible_equipped_items,
         known_skill_names=[str(s["name"]) for s in canonical_skills],
         int_mod=attribute_modifiers["int"],
         active_effect_ids=active_effect_ids,
@@ -1602,14 +1939,21 @@ def calculate_character_sheet(
 
     lv1_hp = max(1, int(class_rules["base_hp"]) + vit_mod)
     per_lvl_hp = max(1, int(class_rules["hp_per_level"]) + vit_mod)
+    extra_level_hp = (int(starting_class["level"]) - 1) * per_lvl_hp
+    for mc in resolved_classes[1:]:
+        mc_hp_per_lvl = max(1, int(mc["rules"]["hp_per_level"]) + vit_mod)
+        extra_level_hp += int(mc["level"]) * mc_hp_per_lvl
     technick_hp = int(eff_totals["hp"])
-    computed_max_hp = lv1_hp + (level - 1) * per_lvl_hp + technick_hp + misc_hp
+    computed_max_hp = lv1_hp + extra_level_hp + technick_hp + misc_hp
 
     lv1_mp = max(0, int(class_rules["base_mp"]) + mnd_mod)
-    per_lvl_mp = max(0, int(class_rules["mp_per_level"]) + mnd_mod)
+    per_lvl_mp = max(1, int(class_rules["mp_per_level"]) + mnd_mod)
+    extra_level_mp = (int(starting_class["level"]) - 1) * per_lvl_mp
+    for mc in resolved_classes[1:]:
+        mc_mp_per_lvl = max(1, int(mc["rules"]["mp_per_level"]) + mnd_mod)
+        extra_level_mp += int(mc["level"]) * mc_mp_per_lvl
     technick_mp = int(eff_totals["mp"])
-    computed_max_mp = max(0, lv1_mp + (level - 1) *
-                          per_lvl_mp + technick_mp + misc_mp)
+    computed_max_mp = max(0, lv1_mp + extra_level_mp + technick_mp + misc_mp)
 
     # Half-Elven Elven Heritage (+2 to chosen defence)
     elven_heritage_choice = (
@@ -1628,9 +1972,9 @@ def calculate_character_sheet(
         2 if race_rules["has_elven_heritage"] and elven_heritage_choice == "will" else 0
     )
 
-    class_ref = int(class_rules["defence_bonuses"]["ref"])
-    class_fort = int(class_rules["defence_bonuses"]["fort"])
-    class_will = int(class_rules["defence_bonuses"]["will"])
+    class_ref = max(int(c["rules"]["defence_bonuses"]["ref"]) for c in resolved_classes)
+    class_fort = max(int(c["rules"]["defence_bonuses"]["fort"]) for c in resolved_classes)
+    class_will = max(int(c["rules"]["defence_bonuses"]["will"]) for c in resolved_classes)
 
     effect_ref = int(eff_totals["ref"])
     effect_fort = int(eff_totals["fort"])
@@ -1661,8 +2005,9 @@ def calculate_character_sheet(
         fortitude_defence + int(eff_totals["break_threshold"]) + misc_threshold
     )
 
+    base_init_die = max(int(c["rules"]["init_die"]) for c in resolved_classes)
     init_die_sides = step_down_init_die(
-        int(class_rules["init_die"]), int(eff_totals["init_die_steps"])
+        base_init_die, int(eff_totals["init_die_steps"])
     )
     init_die_str = f"d{init_die_sides}"
     hero_points_max = calculate_hero_points(level, has_heroic=False) + int(
@@ -1726,7 +2071,14 @@ def calculate_character_sheet(
 
     eligible_class_skills_lower = {
         s.casefold()
-        for s in [*class_rules["class_skills"], *race_rules["racial_class_skills"]]
+        for s in [
+            *(
+                sk_name
+                for c in resolved_classes
+                for sk_name in c["rules"]["class_skills"]
+            ),
+            *race_rules["racial_class_skills"],
+        ]
     }
 
     has_bard_educated = bool(eff_flags["untrained_lore"])
@@ -1858,6 +2210,40 @@ def calculate_character_sheet(
                 talent_slots
             }."
         )
+    if is_multiclass:
+        for tc in talents_by_class:
+            if tc["selected_count"] > tc["slots_total"]:
+                warnings.append(
+                    f"Selected {tc['selected_count']} {tc['class_name']} talent(s), "
+                    f"exceeding {tc['class_name']} limit of {tc['slots_total']}."
+                )
+        if technicks_catalog:
+            tech_by_name = {
+                str(t.get("name") or "").strip().casefold(): t
+                for t in technicks_catalog
+                if isinstance(t, Mapping) and str(t.get("name") or "").strip()
+            }
+            for mc in resolved_classes[1:]:
+                chosen_st = mc.get("starting_technick_choice")
+                if not chosen_st:
+                    continue
+                matched_tech = tech_by_name.get(str(chosen_st).casefold())
+                if matched_tech and matched_tech.get("prerequisites"):
+                    prereq_res = evaluate_prerequisites(
+                        matched_tech.get("prerequisites"),
+                        level=level,
+                        final_attributes=final_attributes,
+                        trained_skills=trained_skills_list,
+                        active_technicks=[
+                            t for t in all_technicks if t.casefold() != str(chosen_st).casefold()
+                        ],
+                        selected_talents=selected_talents,
+                    )
+                    if not prereq_res["met"]:
+                        warnings.append(
+                            f"Multiclass starting technick '{chosen_st}' ({mc['class_name']}) "
+                            f"does not meet prerequisites."
+                        )
 
     # 6. Spellbook & Performance capacity (Arcane Study & Bardic Study)
     arcane_study_count = all_tech_counts.get("arcane study", 0)
@@ -2012,11 +2398,39 @@ def calculate_character_sheet(
     raw_sw_used = play_map.get(
         "second_wind_used", _pick("second_wind_used", 0))
     second_wind_used = min(second_wind_uses, max(0, int(raw_sw_used or 0)))
+    raw_xp_curr = play_map.get("xp_current", _pick("xp_current"))
+    progression = calculate_xp_progress(level, raw_xp_curr)
+
+    classes_summary_list = [
+        {
+            "class_id": c["class_id"],
+            "class_name": c["class_name"],
+            "level": int(c["level"]),
+            "is_starting": bool(c["is_starting"]),
+            "talent_slots": int(c["talent_slots"]),
+            "talents_selected": int(c["talents_selected"]),
+            "bonus_technick_slots": int(c["bonus_technick_slots"]),
+            "starting_technick_choice": c["starting_technick_choice"],
+            "available_starting_technicks": list(c["available_starting_technicks"]),
+            "bonus_technicks_pool": list(c["bonus_technicks_pool"]),
+        }
+        for c in resolved_classes
+    ]
+    class_summary_str = (
+        " / ".join(
+            f"{c['class_name'] or 'Class'} {c['level']}" for c in classes_summary_list
+        )
+        if is_multiclass
+        else class_rules["name"]
+    )
 
     return {
         "level": level,
         "race_name": race_rules["name"],
         "class_name": class_rules["name"],
+        "class_summary": class_summary_str,
+        "is_multiclass": is_multiclass,
+        "classes": classes_summary_list,
         "attribute_method": generation_method,
         "racial_attribute_choice": flexible_attr_choice,
         "elven_heritage_defence": elven_heritage_choice,
@@ -2106,11 +2520,13 @@ def calculate_character_sheet(
             "character_selected": character_technicks,
             "class_bonus_slots_total": class_bonus_technick_slots,
             "class_bonus_selected": class_bonus_technicks,
+            "bonus_pool": combined_bonus_technicks_pool,
             "all": all_technicks,
         },
         "talents": {
             "slots_total": talent_slots,
             "selected": selected_talents,
+            "by_class": talents_by_class,
         },
         "effects": effect_eval["effects"],
         "spellbook": {
@@ -2135,6 +2551,7 @@ def calculate_character_sheet(
             "effective_acp": effective_acp,
         },
         "bio": bio,
+        "progression": progression,
         "play_state": {
             "hp_current": hp_current,
             "mp_current": mp_current,
@@ -2142,6 +2559,7 @@ def calculate_character_sheet(
             "hero_points_current": hero_points_current,
             "second_wind_used": second_wind_used,
             "gold_current": gold_current,
+            "xp_current": progression["xp_current"],
             "active_effect_ids": active_effect_ids,
         },
         "warnings": warnings,
@@ -2156,6 +2574,7 @@ __all__ = [
     "CANONICAL_SKILLS",
     "DEFAULT_ATTRIBUTE_CAP",
     "INIT_DIE_STEPS",
+    "LEVEL_XP_THRESHOLDS",
     "LORE_SUBSKILLS",
     "MAX_BUILDER_LEVEL",
     "MELEE_WEAPON_CATEGORIES",
@@ -2174,6 +2593,7 @@ __all__ = [
     "calculate_character_sheet",
     "calculate_hero_points",
     "calculate_point_buy_cost",
+    "calculate_xp_progress",
     "classify_weapon_for_wielder",
     "evaluate_prerequisites",
     "expand_class_skill_names",
@@ -2187,4 +2607,5 @@ __all__ = [
     "roll_attribute_pairs",
     "step_down_init_die",
     "validate_standard_array",
+    "xp_threshold_for_level",
 ]

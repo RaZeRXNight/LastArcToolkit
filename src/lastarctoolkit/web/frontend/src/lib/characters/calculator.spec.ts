@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+	LEVEL_XP_THRESHOLDS,
 	calculateAttributeModifier,
 	calculateCharacterSheet,
 	calculateHeroPoints,
 	calculatePointBuyCost,
+	calculateXpProgress,
 	classifyWeaponForWielder,
 	evaluatePrerequisites,
 	extractBuildDataFromRecord,
@@ -12,7 +14,8 @@ import {
 	rollAttributePairs,
 	serializeBuildDataToPayload,
 	stepDownInitDie,
-	validateStandardArray
+	validateStandardArray,
+	xpThresholdForLevel
 } from './calculator.js';
 import { previewEntryEffects } from './effects.js';
 import type { CharacterBuildData, CharacterFullRecord, ClassOption, RaceOption } from './types.js';
@@ -439,6 +442,7 @@ describe('Last Arc Character Calculator', () => {
 			race_name: 'Half-Elf',
 			class_id: 3,
 			class_name: 'Mage',
+			classes: [{ class_id: 3, class_name: 'Mage', level: 4, starting_technick_choice: null }],
 			attribute_method: 'point_buy',
 			base_attributes: { str: 8, vit: 12, agi: 12, int: 16, mnd: 14, chr: 10 },
 			rolled_pairs: [],
@@ -779,14 +783,354 @@ describe('Last Arc Character Calculator', () => {
 		expect(gorgetEff?.toggleable).toBe(true);
 		expect(gorgetEff?.active).toBe(false);
 
-		// Toggle Steel Gorget ON -> +5 DR applies
+		// Toggle Steel Gorget ON using its collision-safe ID -> +5 DR applies
 		const toggledSheet = calculateCharacterSheet({
 			level: 1,
 			attribute_method: 'manual',
 			base_attributes: { str: 10, vit: 10, agi: 10, int: 10, mnd: 10, chr: 10 },
 			equipment,
-			play_state: { active_effect_ids: ['equipage:steel-gorget:dr'] }
+			play_state: { active_effect_ids: [gorgetEff!.id] }
 		});
 		expect(toggledSheet.stats.damage_reduction).toBe(5);
+	});
+
+	it('handles clause-scoped conditionals, multi-immunities, MP costs, weapon-scoping, quick-create equipage HP/MP, and __proto__ preview safety', () => {
+		// 1. Prototype-safe preview dispatch
+		expect(previewEntryEffects({ sourceType: 'technick', name: '__proto__' })).toEqual([]);
+		expect(previewEntryEffects({ sourceType: 'talent', name: 'toString' })).toEqual([]);
+
+		// 2. Clause-scoped conditional + multi-immunity + MP cost non-false-positive + Second Wind healing vs uses
+		const sheet = calculateCharacterSheet(
+			{
+				level: 2,
+				attribute_method: 'manual',
+				base_attributes: { str: 12, vit: 10, agi: 12, int: 10, mnd: 10, chr: 10 },
+				character_technicks: ['Arcane Strike', 'Wind Recovery', 'Master Duelist'],
+				equipment: [
+					{
+						id: 501,
+						name: 'Runed Blade',
+						category: 'Swords',
+						size: 'Medium',
+						damage: '2d8',
+						cost_value: 500,
+						bulk_value: 1,
+						quantity: 1,
+						equipped: true,
+						description: 'You gain a +2 bonus to melee attack rolls and +2 bonus to melee damage.'
+					},
+					{
+						id: 502,
+						name: 'Iron Sword',
+						category: 'Swords',
+						size: 'Medium',
+						damage: '2d8',
+						cost_value: 50,
+						bulk_value: 1,
+						quantity: 1,
+						equipped: true,
+						description: 'A standard iron blade.'
+					},
+					{
+						id: 503,
+						name: 'Dragon Robes',
+						category: 'Mystic Armour',
+						cost_value: 900,
+						bulk_value: 1,
+						quantity: 1,
+						equipped: true,
+						description:
+							'You gain immunity to poison, sleep, and paralysis. While flanking, you gain +2 DR.'
+					}
+				]
+			},
+			{
+				technicksCatalog: [
+					{
+						id: 301,
+						source_id: 'b',
+						name: 'Arcane Strike',
+						description: 'Spend 5 MP to deal extra damage on your next hit.'
+					},
+					{
+						id: 302,
+						source_id: 'b',
+						name: 'Wind Recovery',
+						description: 'You gain +5 extra Second Wind healing.'
+					},
+					{
+						id: 303,
+						source_id: 'b',
+						name: 'Master Duelist',
+						description: 'You gain a +1 bonus to attack rolls and a +2 bonus to melee attack rolls.'
+					}
+				]
+			}
+		);
+
+		// Spend 5 MP must NOT create a Max MP bonus
+		expect(sheet.effects.some((e) => e.source_name === 'Arcane Strike' && e.target === 'mp')).toBe(
+			false
+		);
+		// Extra Second Wind healing must NOT increment uses
+		expect(sheet.stats.second_wind_uses).toBe(1);
+		// Dragon Robes: 3 passive immunities + 1 conditional DR
+		const robeImmunities = sheet.effects.filter(
+			(e) => e.source_name === 'Dragon Robes' && e.target === 'immunity'
+		);
+		expect(robeImmunities).toHaveLength(3);
+		expect(robeImmunities.every((e) => e.active && !e.toggleable)).toBe(true);
+		const robeDr = sheet.effects.find((e) => e.source_name === 'Dragon Robes' && e.target === 'dr');
+		expect(robeDr?.active).toBe(false);
+		expect(robeDr?.toggleable).toBe(true);
+
+		// Weapon-scoped bonuses: Runed Blade gets +2 melee atk +2 melee dmg (+ general +1 & +2 from Master Duelist = +5 atk)
+		// Iron Sword ONLY gets Master Duelist (+3 atk), NOT Runed Blade's +2
+		const runedAtk = getWeaponAttackSummary(
+			{ id: 501, name: 'Runed Blade', category: 'Swords', size: 'Medium', damage: '2d8' },
+			sheet
+		);
+		const ironAtk = getWeaponAttackSummary(
+			{ id: 502, name: 'Iron Sword', category: 'Swords', size: 'Medium', damage: '2d8' },
+			sheet
+		);
+		expect(runedAtk.effect_attack_bonus).toBe(5);
+		expect(runedAtk.effect_damage_bonus).toBe(2);
+		expect(ironAtk.effect_attack_bonus).toBe(3);
+		expect(ironAtk.effect_damage_bonus).toBe(0);
+
+		// Quick-create custom max HP/MP + equipped Blessed Ankh (+10 HP)
+		const quickSheet = calculateCharacterSheet({
+			level: 1,
+			is_quick_create: true,
+			custom_max_hp: 30,
+			custom_max_mp: 10,
+			equipment: [
+				{
+					name: 'Blessed Ankh',
+					category: 'Accessories',
+					cost_value: 200,
+					bulk_value: 0,
+					quantity: 1,
+					equipped: true,
+					description: 'Increases your maximum HP by +10.'
+				}
+			]
+		});
+		expect(quickSheet.stats.max_hp).toBe(40);
+		expect(quickSheet.stats.max_mp).toBe(10);
+	});
+
+	it('tracks XP thresholds, level-up readiness, and persists xp_current in play_state', () => {
+		expect(LEVEL_XP_THRESHOLDS[1]).toBe(0);
+		expect(LEVEL_XP_THRESHOLDS[2]).toBe(1000);
+		expect(LEVEL_XP_THRESHOLDS[3]).toBe(3000);
+		expect(LEVEL_XP_THRESHOLDS[4]).toBe(6000);
+		expect(LEVEL_XP_THRESHOLDS[5]).toBe(10000);
+		expect(LEVEL_XP_THRESHOLDS[10]).toBe(45000);
+		expect(xpThresholdForLevel(20)).toBe(190000);
+
+		const lv1Mid = calculateXpProgress(1, 500);
+		expect(lv1Mid.can_level_up).toBe(false);
+		expect(lv1Mid.progress_percent).toBe(50);
+		expect(lv1Mid.xp_to_next_level).toBe(500);
+
+		const lv1Ready = calculateXpProgress(1, 1000);
+		expect(lv1Ready.can_level_up).toBe(true);
+		expect(lv1Ready.eligible_level).toBe(2);
+		expect(lv1Ready.levels_available).toBe(1);
+		expect(lv1Ready.progress_percent).toBe(100);
+
+		const lv1Multi = calculateXpProgress(1, 6500);
+		expect(lv1Multi.can_level_up).toBe(true);
+		expect(lv1Multi.eligible_level).toBe(4);
+		expect(lv1Multi.levels_available).toBe(3);
+
+		const lv20Max = calculateXpProgress(20, 200000);
+		expect(lv20Max.is_max_level).toBe(true);
+		expect(lv20Max.can_level_up).toBe(false);
+		expect(lv20Max.next_level).toBeNull();
+
+		const sheet = calculateCharacterSheet({
+			level: 2,
+			play_state: { xp_current: 3200 }
+		});
+		expect(sheet.play_state.xp_current).toBe(3200);
+		expect(sheet.progression.can_level_up).toBe(true);
+		expect(sheet.progression.eligible_level).toBe(3);
+
+		const payload = serializeBuildDataToPayload(
+			{
+				name: 'Aerin',
+				level: 2,
+				race_id: null,
+				race_name: null,
+				class_id: null,
+				class_name: null,
+				attribute_method: 'standard_array',
+				base_attributes: { str: 16, vit: 14, agi: 12, int: 10, mnd: 10, chr: 8 },
+				rolled_pairs: [],
+				rolled_pool: [],
+				racial_attribute_choice: 'str',
+				elven_heritage_defence: 'will',
+				level_attribute_increases: {},
+				trained_skills: [],
+				focused_skills: [],
+				character_technicks: [],
+				class_bonus_technicks: [],
+				talents: [],
+				equipment: [],
+				starting_gold_override: null,
+				allow_uncommon_gear: false,
+				spells: [],
+				performances: [],
+				bonus_languages: [],
+				bio: {
+					ethos: '',
+					gender: '',
+					age: '',
+					height: '',
+					weight: '',
+					eye_colour: '',
+					skin_colour: '',
+					hair_colour: '',
+					deity: '',
+					background: '',
+					notes: '',
+					languages: ['Common']
+				},
+				misc_modifiers: { hp: 0, mp: 0, ref: 0, fort: 0, will: 0, break_threshold: 0 },
+				classes: [],
+				play_state: { xp_current: 3200 }
+			},
+			sheet
+		);
+		expect(payload.data.play_state.xp_current).toBe(3200);
+	});
+
+	it('computes Last Arc multiclassing rules accurately (HP/MP, non-stacking defences, higher init die, skills, technicks, talents)', () => {
+		const rogue: ClassOption = {
+			id: 10,
+			source_id: 'book-1',
+			name: 'Rogue',
+			hit_points: 'Rogues begin with 24+Vit. Every level gain 5+Vit.',
+			mana_points: 'Rogues begin with 6+Mnd. Every level gain 2+Mnd.',
+			defence_bonuses: '+1 Fort, +2 Ref.',
+			initiative: '1d6',
+			starting_gold: '750 gp',
+			class_skills: { trained: '8 + Int modifier', skills: ['Acrobatics', 'Deception', 'Stealth'] },
+			starting_technicks: ['Armour Proficiency (Light)', 'Weapon Finesse'],
+			bonus_technicks: ['Dodge', 'Skill Focus'],
+			talent_trees: [
+				{
+					name: 'Thief',
+					talents: [{ name: 'Quick Fingers', description: 'Sleight of hand.' }]
+				}
+			]
+		};
+		const ranger: ClassOption = {
+			id: 11,
+			source_id: 'book-1',
+			name: 'Ranger',
+			hit_points: 'Rangers begin with 30+Vit. Every level gain 6+Vit.',
+			mana_points: 'Rangers begin with 6+Mnd. Every level gain 2+Mnd.',
+			defence_bonuses: '+2 Fort, +1 Ref.',
+			initiative: '1d8',
+			starting_gold: '750 gp',
+			class_skills: { trained: '6 + Int modifier', skills: ['Perception', 'Survival', 'Ranged'] },
+			starting_technicks: ['Armour Proficiency (Light)', 'Point Blank Shot'],
+			bonus_technicks: ['Precise Shot', 'Rapid Shot'],
+			talent_trees: [
+				{
+					name: 'Scout',
+					talents: [{ name: 'Keen Eyes', description: 'Sharp vision.' }]
+				}
+			]
+		};
+
+		const sheet = calculateCharacterSheet(
+			{
+				level: 5,
+				attribute_method: 'manual',
+				base_attributes: { str: 10, vit: 12, agi: 14, int: 10, mnd: 10, chr: 10 },
+				classes: [
+					{ class_id: 10, class_name: 'Rogue', level: 3 },
+					{
+						class_id: 11,
+						class_name: 'Ranger',
+						level: 2,
+						starting_technick_choice: 'Point Blank Shot'
+					}
+				],
+				talents: ['Quick Fingers', 'Keen Eyes']
+			},
+			{ cls: rogue, classesCatalog: [rogue, ranger] }
+		);
+
+		expect(sheet.level).toBe(5);
+		expect(sheet.is_multiclass).toBe(true);
+		expect(sheet.class_summary).toBe('Rogue 3 / Ranger 2');
+		// HP: Rogue Lv1 (24+1=25) + 2*(5+1=6) + Ranger 2*(6+1=7) = 25 + 12 + 14 = 51
+		expect(sheet.stats.max_hp).toBe(51);
+		// MP: Rogue Lv1 (6+0=6) + 2*(2) + Ranger 2*(2) = 14
+		expect(sheet.stats.max_mp).toBe(14);
+		// Defences: max(+1 Fort/+2 Ref, +2 Fort/+1 Ref) -> +2 Fort, +2 Ref, 0 Will
+		expect(sheet.stats.defences.breakdown.class).toEqual({ ref: 2, fort: 2, will: 0 });
+		// Initiative: higher die size max(d6, d8) -> d8 (rulebook Rogue/Ranger example)
+		expect(sheet.stats.init_die).toBe('d8');
+		// Skills: Rogue base 8 + Int 0 = 8 slots; Survival from Ranger is now a class skill
+		expect(sheet.skills.slots_total).toBe(8);
+		expect(sheet.skills.list.find((s) => s.name === 'Survival')?.class_skill).toBe(true);
+		// Starting technicks: Rogue's 2 + chosen Point Blank Shot; unchosen Armour Proficiency (Light) added to bonus_pool
+		expect(sheet.technicks.starting).toContain('Point Blank Shot');
+		expect(sheet.technicks.bonus_pool).toContain('Armour Proficiency (Light)');
+		// Slots: Char technicks (Lv5 -> 3), Class bonus (Rogue 3//2=1 + Ranger 2//2=1 -> 2), Talents (Rogue 2 + Ranger 1 -> 3)
+		expect(sheet.technicks.character_slots_total).toBe(3);
+		expect(sheet.technicks.class_bonus_slots_total).toBe(2);
+		expect(sheet.talents.slots_total).toBe(3);
+		expect(sheet.talents.by_class).toHaveLength(2);
+		expect(sheet.talents.by_class[0].slots_total).toBe(2);
+		expect(sheet.talents.by_class[1].slots_total).toBe(1);
+
+		// Minimum 1 MP/level even with negative Mnd modifier & Lv 1 multiclass bonus pool gating
+		const lowMndSheet = calculateCharacterSheet(
+			{
+				level: 3,
+				attribute_method: 'manual',
+				base_attributes: { str: 10, vit: 10, agi: 14, int: 10, mnd: 6, chr: 10 },
+				classes: [
+					{ class_id: 10, class_name: 'Rogue', level: 2 },
+					{
+						class_id: 11,
+						class_name: 'Ranger',
+						level: 1,
+						starting_technick_choice: 'Point Blank Shot'
+					}
+				]
+			},
+			{
+				cls: rogue,
+				classesCatalog: [rogue, ranger],
+				technicksCatalog: [
+					{
+						id: 1,
+						source_id: 'book-1',
+						name: 'Point Blank Shot',
+						prerequisites: ['Agi 17']
+					}
+				]
+			}
+		);
+		// MP: Rogue Lv1 (6 + -2 = 4) + Rogue Lv2 (min 1) + Ranger Lv1 (min 1) = 6
+		expect(lowMndSheet.stats.max_mp).toBe(6);
+		// Ranger is Lv 1 (0 bonus technick slots), so Ranger's bonus technicks are not in bonus_pool
+		expect(lowMndSheet.technicks.bonus_pool).toContain('Dodge');
+		expect(lowMndSheet.technicks.bonus_pool).not.toContain('Precise Shot');
+		// Prerequisite warning for multiclass starting technick
+		expect(
+			lowMndSheet.warnings.some(
+				(w) => w.includes('Point Blank Shot') && w.includes('prerequisites')
+			)
+		).toBe(true);
 	});
 });

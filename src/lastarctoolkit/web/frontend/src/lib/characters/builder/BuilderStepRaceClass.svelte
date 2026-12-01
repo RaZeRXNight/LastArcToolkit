@@ -3,6 +3,7 @@
 		ATTRIBUTES,
 		ATTRIBUTE_ABBR,
 		ATTRIBUTE_NAMES,
+		evaluatePrerequisites,
 		parseClassRules,
 		parseRaceRules
 	} from '#lib/characters/calculator.js';
@@ -10,9 +11,11 @@
 		AttributeKey,
 		CharacterBuildData,
 		ClassOption,
+		ComputedCharacterSheet,
 		DefenceKey,
 		RaceOption,
-		RaceRules
+		RaceRules,
+		TechnickOption
 	} from '#lib/characters/types.js';
 	import type { CompendiumEntry, ElementType } from '#lib/compendium/types.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -21,30 +24,62 @@
 	import * as Field from '#lib/components/ui/field/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { cn } from '#lib/utils.js';
+	import { Cancel01Icon, MinusSignIcon, PlusSignIcon } from '@hugeicons/core-free-icons';
+	import { HugeiconsIcon } from '@hugeicons/svelte';
 
 	interface Props {
 		step: 2 | 3;
 		build: CharacterBuildData;
+		sheet: ComputedCharacterSheet;
 		races: RaceOption[];
 		classes: ClassOption[];
+		technicksCatalog: TechnickOption[];
 		selectedRace: RaceOption | null;
 		selectedClass: ClassOption | null;
 		raceRules: RaceRules;
 		onOpenCompendiumEntry: (type: ElementType, entry: CompendiumEntry) => void;
 		onInspectTechnick: (name: string) => void;
+		onSelectStartingClass: (cls: ClassOption) => void;
+		onAddMulticlass: (cls: ClassOption) => void;
+		onAdjustClassLevel: (index: number, delta: number) => void;
+		onRemoveMulticlass: (index: number) => void;
+		onSetMulticlassStartingTechnick: (index: number, technickName: string) => void;
 	}
 
 	let {
 		step,
 		build,
+		sheet,
 		races,
 		classes,
+		technicksCatalog,
 		selectedRace,
 		selectedClass,
 		raceRules,
 		onOpenCompendiumEntry,
-		onInspectTechnick
+		onInspectTechnick,
+		onSelectStartingClass,
+		onAddMulticlass,
+		onAdjustClassLevel,
+		onRemoveMulticlass,
+		onSetMulticlassStartingTechnick
 	}: Props = $props();
+
+	function checkMulticlassTechnickPrereq(techName: string): boolean {
+		const matched = technicksCatalog.find(
+			(t) => t.name.trim().toLowerCase() === techName.trim().toLowerCase()
+		);
+		if (!matched?.prerequisites || matched.prerequisites.length === 0) return true;
+		return evaluatePrerequisites(matched.prerequisites, {
+			level: sheet.level,
+			finalAttributes: sheet.attributes,
+			trainedSkills: sheet.skills.trained_skills,
+			activeTechnicks: sheet.technicks.all.filter(
+				(t) => t.toLowerCase() !== techName.trim().toLowerCase()
+			),
+			selectedTalents: sheet.talents.selected
+		}).met;
+	}
 </script>
 
 {#if step === 2}
@@ -194,6 +229,10 @@
 										onclick={() => {
 											build.race_id = race.id;
 											build.race_name = race.name;
+											const racialLangs = new Set(rRules.known_languages);
+											build.bonus_languages = build.bonus_languages.filter(
+												(lang) => !racialLangs.has(lang)
+											);
 										}}
 									>
 										{isSelected ? 'Selected' : 'Select'}
@@ -226,26 +265,159 @@
 {:else}
 	<Card.Root>
 		<Card.Header class="pb-2">
-			<Card.Title class="font-serif text-lg font-bold">Step 3: Choose Your Base Class</Card.Title>
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<Card.Title class="font-serif text-lg font-bold">
+					Step 3: Choose Your Class &amp; Multiclassing
+				</Card.Title>
+				<Badge variant="default" class="font-mono">
+					Total Lv {sheet.level} / 20
+				</Badge>
+			</div>
 			<Card.Description class="text-xs">
-				Your base class determines your Hit Points, Mana Points, Defence bonuses, Initiative die,
-				Starting Gold, Class Skills, Starting Technicks, and Talent Trees.
+				Your starting class determines Level 1 HP/MP, starting gold, base skill slots, and all
+				starting technicks. You can also multiclass by adding levels in additional base classes
+				(grants HP/MP per level, 1 chosen starting technick, trainable class skills, highest class
+				defence bonuses, higher initiative die, and class talents at odd class levels).
 			</Card.Description>
 		</Card.Header>
 
-		<Card.Content>
+		<Card.Content class="flex flex-col gap-3">
+			<!-- Active Class Allocation / Multiclass Strip -->
+			{#if sheet.classes.length > 0 && sheet.classes[0].class_name}
+				<div class="flex flex-col gap-2.5 rounded-xl border border-primary/40 bg-primary/5 p-3">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<span class="text-xs font-bold text-foreground">
+							Class Progression ({sheet.class_summary})
+						</span>
+						{#if sheet.is_multiclass}
+							<Badge variant="secondary" class="font-mono text-[10px]">
+								Multiclass · {sheet.classes.length} Classes
+							</Badge>
+						{/if}
+					</div>
+
+					<div class="flex flex-col gap-2">
+						{#each sheet.classes as clsEntry, idx (`${clsEntry.class_id ?? clsEntry.class_name}-${idx}`)}
+							<div
+								class="flex flex-col gap-2 rounded-lg border border-border/80 bg-background/80 p-2.5"
+							>
+								<div class="flex flex-wrap items-center justify-between gap-2">
+									<div class="flex flex-wrap items-center gap-1.5">
+										<Badge variant={idx === 0 ? 'default' : 'secondary'} class="text-[10px]">
+											{idx === 0 ? 'Starting Class' : 'Multiclass'}
+										</Badge>
+										<span class="font-serif text-sm font-bold text-foreground">
+											{clsEntry.class_name}
+										</span>
+										<span class="font-mono text-[11px] text-muted-foreground">
+											· {clsEntry.talent_slots}
+											{clsEntry.talent_slots === 1 ? 'Talent' : 'Talents'}
+											{#if clsEntry.bonus_technick_slots > 0}
+												· {clsEntry.bonus_technick_slots} Bonus
+												{clsEntry.bonus_technick_slots === 1 ? 'Technick' : 'Technicks'}
+											{/if}
+										</span>
+									</div>
+
+									<div class="flex items-center gap-1.5">
+										<Button
+											type="button"
+											variant="outline"
+											size="icon-xs"
+											disabled={clsEntry.level <= 1}
+											onclick={() => onAdjustClassLevel(idx, -1)}
+											aria-label={`Decrease ${clsEntry.class_name} level`}
+										>
+											<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
+										</Button>
+										<span class="w-10 text-center font-mono text-xs font-bold text-foreground">
+											Lv {clsEntry.level}
+										</span>
+										<Button
+											type="button"
+											variant="outline"
+											size="icon-xs"
+											disabled={sheet.level >= 20}
+											onclick={() => onAdjustClassLevel(idx, 1)}
+											aria-label={`Increase ${clsEntry.class_name} level`}
+										>
+											<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
+										</Button>
+
+										{#if idx > 0}
+											<Button
+												type="button"
+												variant="ghost"
+												size="icon-xs"
+												class="text-muted-foreground hover:text-destructive"
+												onclick={() => onRemoveMulticlass(idx)}
+												aria-label={`Remove ${clsEntry.class_name} multiclass`}
+											>
+												<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+											</Button>
+										{/if}
+									</div>
+								</div>
+
+								{#if idx > 0 && clsEntry.available_starting_technicks.length > 0}
+									<div class="flex flex-wrap items-center gap-2 border-t border-border/50 pt-2">
+										<span class="text-[11px] font-semibold text-muted-foreground">
+											Free Starting Technick (pick 1; others become Class Bonus Technicks):
+										</span>
+										<Select.Root
+											type="single"
+											value={clsEntry.starting_technick_choice ?? ''}
+											onValueChange={(v) => {
+												if (v) onSetMulticlassStartingTechnick(idx, v);
+											}}
+										>
+											<Select.Trigger class="h-7 w-56 bg-background text-xs">
+												<span class="truncate">
+													{clsEntry.starting_technick_choice ?? 'Choose 1 Starting Technick'}
+												</span>
+											</Select.Trigger>
+											<Select.Content>
+												<Select.Group>
+													{#each clsEntry.available_starting_technicks as st (st)}
+														{@const prereqMet = checkMulticlassTechnickPrereq(st)}
+														<Select.Item
+															value={st}
+															label={prereqMet ? st : `${st} (Prerequisites not met)`}
+															disabled={!prereqMet}
+														>
+															{prereqMet ? st : `${st} (Prerequisites not met)`}
+														</Select.Item>
+													{/each}
+												</Select.Group>
+											</Select.Content>
+										</Select.Root>
+									</div>
+								{/if}
+							</div>
+						{/each}
+					</div>
+				</div>
+			{/if}
+
 			<div
-				class="grid max-h-[calc(100dvh-var(--nav-height)-18rem)] min-h-64 grid-cols-1 gap-2.5 overflow-y-auto pr-1 md:grid-cols-2"
+				class="grid max-h-[calc(100dvh-var(--nav-height)-22rem)] min-h-64 grid-cols-1 gap-2.5 overflow-y-auto pr-1 md:grid-cols-2"
 			>
 				{#each classes as cls (cls.id)}
 					{@const cRules = parseClassRules(cls)}
-					{@const isSelected = selectedClass?.id === cls.id}
+					{@const classIdx = sheet.classes.findIndex(
+						(c) => c.class_id === cls.id || (c.class_name && c.class_name === cls.name)
+					)}
+					{@const isStarting = classIdx === 0 || (classIdx === -1 && selectedClass?.id === cls.id)}
+					{@const isMulticlassed = classIdx > 0}
+					{@const activeEntry = classIdx >= 0 ? sheet.classes[classIdx] : null}
 					<div
 						class={cn(
 							'flex flex-col justify-between gap-2 rounded-xl border p-3 text-left transition-colors',
-							isSelected
+							isStarting
 								? 'border-primary bg-primary/10 ring-1 ring-primary'
-								: 'border-border bg-card hover:bg-muted/40'
+								: isMulticlassed
+									? 'border-primary/60 bg-primary/5'
+									: 'border-border bg-card hover:bg-muted/40'
 						)}
 					>
 						<div class="flex flex-col gap-2">
@@ -271,28 +443,54 @@
 								>
 									{cls.name}
 								</button>
-								<div class="flex items-center gap-1">
+								<div class="flex flex-wrap items-center gap-1">
 									<Badge variant="secondary" class="font-mono text-[10px]">
 										Init d{cRules.init_die}
 									</Badge>
 									<Badge variant="outline" class="font-mono text-[10px]">
 										{cRules.starting_gold} gp
 									</Badge>
-									<Button
-										type="button"
-										variant={isSelected ? 'default' : 'outline'}
-										size="xs"
-										onclick={() => {
-											const classChanged = build.class_id !== cls.id;
-											build.class_id = cls.id;
-											build.class_name = cls.name;
-											if (classChanged) {
-												build.talents = [];
-											}
-										}}
-									>
-										{isSelected ? 'Selected' : 'Select'}
-									</Button>
+									{#if isStarting}
+										<Badge variant="default" class="h-6 px-2 font-mono text-[10px]">
+											Starting Lv {activeEntry?.level ?? sheet.level}
+										</Badge>
+									{:else if isMulticlassed}
+										<Badge variant="secondary" class="h-6 px-2 font-mono text-[10px]">
+											Multiclass Lv {activeEntry?.level ?? 1}
+										</Badge>
+										<Button
+											type="button"
+											variant="outline"
+											size="xs"
+											onclick={() => onSelectStartingClass(cls)}
+										>
+											Set Starting
+										</Button>
+									{:else}
+										<Button
+											type="button"
+											variant="outline"
+											size="xs"
+											onclick={() => onSelectStartingClass(cls)}
+										>
+											Set Starting
+										</Button>
+										{#if selectedClass}
+											<Button
+												type="button"
+												variant="secondary"
+												size="xs"
+												onclick={() => onAddMulticlass(cls)}
+											>
+												<HugeiconsIcon
+													icon={PlusSignIcon}
+													strokeWidth={2}
+													data-icon="inline-start"
+												/>
+												<span>Multiclass</span>
+											</Button>
+										{/if}
+									{/if}
 								</div>
 							</div>
 

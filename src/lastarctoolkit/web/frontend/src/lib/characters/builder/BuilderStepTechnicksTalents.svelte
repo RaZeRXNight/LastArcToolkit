@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { evaluatePrerequisites } from '#lib/characters/calculator.js';
+	import { evaluatePrerequisites, parseClassRules } from '#lib/characters/calculator.js';
 	import { previewEntryEffects } from '#lib/characters/effects.js';
 	import type {
 		ClassOption,
@@ -22,6 +22,7 @@
 		step: 7 | 8;
 		sheet: ComputedCharacterSheet;
 		selectedClass: ClassOption | null;
+		classesCatalog: ClassOption[];
 		classRules: ClassRules;
 		multiTakeTechnicks: Set<string>;
 		deferredLoading: boolean;
@@ -41,6 +42,7 @@
 		step,
 		sheet,
 		selectedClass,
+		classesCatalog,
 		classRules,
 		multiTakeTechnicks,
 		deferredLoading,
@@ -57,6 +59,34 @@
 	}: Props = $props();
 
 	let skillNames = $derived(sheet.skills.list.map((s) => s.name));
+
+	let talentSectionsByClass = $derived.by(() => {
+		if (!sheet.is_multiclass || sheet.classes.length <= 1) {
+			return [
+				{
+					className: selectedClass?.name ?? sheet.class_name ?? 'Class',
+					level: sheet.level,
+					slotsTotal: sheet.talents.slots_total,
+					selectedCount: sheet.talents.selected.length,
+					trees: classRules.talent_trees
+				}
+			];
+		}
+		return sheet.classes.map((clsEntry) => {
+			const matched =
+				classesCatalog.find((c) => c.id === clsEntry.class_id) ??
+				classesCatalog.find((c) => c.name === clsEntry.class_name) ??
+				null;
+			const parsed = parseClassRules(matched);
+			return {
+				className: clsEntry.class_name ?? parsed.name ?? 'Class',
+				level: clsEntry.level,
+				slotsTotal: clsEntry.talent_slots,
+				selectedCount: clsEntry.talents_selected,
+				trees: parsed.talent_trees
+			};
+		});
+	});
 </script>
 
 {#if step === 7}
@@ -100,7 +130,7 @@
 			<div class="flex flex-col gap-2 rounded-xl border border-border bg-muted/25 p-2.5 text-xs">
 				<div class="flex flex-wrap items-center gap-1">
 					<span class="font-bold text-muted-foreground">
-						Starting ({selectedClass?.name ?? 'Class'}):
+						Starting ({sheet.class_summary ?? selectedClass?.name ?? 'Class'}):
 					</span>
 					{#each sheet.technicks.starting as st (st)}
 						<button
@@ -138,7 +168,7 @@
 						{/each}
 					{/if}
 
-					{#if sheet.technicks.class_bonus_slots_total > 0}
+					{#if sheet.technicks.class_bonus_slots_total > 0 || sheet.technicks.class_bonus_selected.length > 0}
 						<span class="ml-2 font-bold text-foreground">
 							Class Bonus ({sheet.technicks.class_bonus_selected.length}/{sheet.technicks
 								.class_bonus_slots_total}):
@@ -340,114 +370,144 @@
 		<Card.Header class="pb-2">
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<Card.Title class="font-serif text-lg font-bold">
-					Step 8: Select Class Talents ({selectedClass?.name ?? 'Class'})
+					Step 8: Select Class Talents ({sheet.class_summary ?? selectedClass?.name ?? 'Class'})
 				</Card.Title>
-				<Badge
-					variant={sheet.talents.selected.length <= sheet.talents.slots_total
-						? 'default'
-						: 'destructive'}
-					class="font-mono"
-				>
-					Talents: {sheet.talents.selected.length} / {sheet.talents.slots_total}
-				</Badge>
+				<div class="flex flex-wrap items-center gap-1.5">
+					{#if sheet.is_multiclass}
+						{#each sheet.talents.by_class as tc (`tb-${tc.class_id ?? tc.class_name}`)}
+							<Badge
+								variant={tc.selected_count <= tc.slots_total ? 'secondary' : 'destructive'}
+								class="font-mono text-[10px]"
+							>
+								{tc.class_name}: {tc.selected_count}/{tc.slots_total}
+							</Badge>
+						{/each}
+					{/if}
+					<Badge
+						variant={sheet.talents.selected.length <= sheet.talents.slots_total
+							? 'default'
+							: 'destructive'}
+						class="font-mono"
+					>
+						Total: {sheet.talents.selected.length} / {sheet.talents.slots_total}
+					</Badge>
+				</div>
 			</div>
 			<Card.Description class="text-xs">
-				At 1st level (and every odd class level thereafter), select a talent from one of your
+				At 1st level (and every odd class level in each class), select a talent from one of that
 				class’s talent trees for which you meet the prerequisites.
 			</Card.Description>
 		</Card.Header>
 
 		<Card.Content>
 			<div
-				class="flex max-h-[calc(100dvh-var(--nav-height)-18rem)] min-h-64 flex-col gap-3 overflow-y-auto pr-1"
+				class="flex max-h-[calc(100dvh-var(--nav-height)-18rem)] min-h-64 flex-col gap-4 overflow-y-auto pr-1"
 			>
-				{#each classRules.talent_trees as tree (tree.name)}
-					<div class="flex flex-col gap-2 rounded-xl border border-border bg-muted/20 p-3">
-						<div class="flex flex-col gap-0.5">
-							<h3 class="font-serif text-sm font-bold text-foreground">
-								{tree.name} Talent Tree
-							</h3>
-							{#if tree.description}
-								<p class="text-[11px] text-muted-foreground">{tree.description}</p>
-							{/if}
-						</div>
-
-						<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-							{#each tree.talents as talent (talent.name)}
-								{@const isSelected = sheet.talents.selected.includes(talent.name)}
-								{@const prereq = evaluatePrerequisites(talent.prerequisites, {
-									level: sheet.level,
-									finalAttributes: sheet.attributes,
-									trainedSkills: sheet.skills.trained_skills,
-									activeTechnicks: sheet.technicks.all,
-									selectedTalents: sheet.talents.selected
-								})}
-								{@const previewEffects = previewEntryEffects({
-									sourceType: 'talent',
-									name: talent.name,
-									description: talent.description,
-									level: sheet.level,
-									intMod: sheet.attribute_modifiers.int,
-									knownSkillNames: skillNames
-								})}
-								<div
-									class={cn(
-										'flex flex-col justify-between gap-1.5 rounded-xl border p-2.5',
-										isSelected ? 'border-primary bg-primary/10' : 'border-border bg-background'
-									)}
+				{#each talentSectionsByClass as section (section.className)}
+					<div class="flex flex-col gap-3">
+						{#if sheet.is_multiclass}
+							<div class="flex items-center justify-between border-b border-border/70 pb-1">
+								<span class="font-serif text-sm font-bold text-foreground">
+									{section.className} (Lv {section.level})
+								</span>
+								<Badge
+									variant={section.selectedCount <= section.slotsTotal ? 'outline' : 'destructive'}
+									class="font-mono text-[10px]"
 								>
-									<div class="flex flex-col gap-1">
-										<div class="flex items-center justify-between gap-1.5">
-											<span class="text-xs font-bold text-foreground">{talent.name}</span>
-											<Button
-												type="button"
-												variant={isSelected ? 'default' : 'outline'}
-												size="xs"
-												disabled={!isSelected && !prereq.met}
-												onclick={() => onToggleTalent(talent.name)}
-											>
-												{isSelected ? 'Remove' : 'Select'}
-											</Button>
-										</div>
+									{section.selectedCount} / {section.slotsTotal} Talents
+								</Badge>
+							</div>
+						{/if}
 
-										{#if previewEffects.length > 0}
-											<div class="flex flex-wrap gap-1">
-												{#each previewEffects as eff (eff.id)}
-													<Badge
-														variant={eff.active ? 'default' : 'outline'}
-														class="h-4 px-1.5 font-mono text-[10px]"
-														title={eff.condition ?? 'Applies automatically to character sheet'}
-													>
-														{eff.active ? eff.label : `Situational: ${eff.label}`}
-													</Badge>
-												{/each}
-											</div>
-										{/if}
-
-										{#if (talent.prerequisites ?? []).length > 0}
-											<div class="flex flex-wrap gap-1">
-												{#each prereq.items as reqItem (reqItem.text)}
-													<Badge
-														variant={reqItem.met ? 'secondary' : 'outline'}
-														class={cn(
-															'h-4 px-1.5 text-[10px]',
-															!reqItem.met && 'border-destructive/50 text-destructive'
-														)}
-													>
-														{reqItem.met ? '✓' : '✗'}
-														{reqItem.text}
-													</Badge>
-												{/each}
-											</div>
-										{/if}
-
-										<p class="text-[11px] leading-snug text-muted-foreground">
-											{talent.description}
-										</p>
-									</div>
+						{#each section.trees as tree (`${section.className}-${tree.name}`)}
+							<div class="flex flex-col gap-2 rounded-xl border border-border bg-muted/20 p-3">
+								<div class="flex flex-col gap-0.5">
+									<h3 class="font-serif text-sm font-bold text-foreground">
+										{tree.name} Talent Tree
+									</h3>
+									{#if tree.description}
+										<p class="text-[11px] text-muted-foreground">{tree.description}</p>
+									{/if}
 								</div>
-							{/each}
-						</div>
+
+								<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+									{#each tree.talents as talent (talent.name)}
+										{@const isSelected = sheet.talents.selected.includes(talent.name)}
+										{@const prereq = evaluatePrerequisites(talent.prerequisites, {
+											level: sheet.level,
+											finalAttributes: sheet.attributes,
+											trainedSkills: sheet.skills.trained_skills,
+											activeTechnicks: sheet.technicks.all,
+											selectedTalents: sheet.talents.selected
+										})}
+										{@const previewEffects = previewEntryEffects({
+											sourceType: 'talent',
+											name: talent.name,
+											description: talent.description,
+											level: sheet.level,
+											intMod: sheet.attribute_modifiers.int,
+											knownSkillNames: skillNames
+										})}
+										<div
+											class={cn(
+												'flex flex-col justify-between gap-1.5 rounded-xl border p-2.5',
+												isSelected ? 'border-primary bg-primary/10' : 'border-border bg-background'
+											)}
+										>
+											<div class="flex flex-col gap-1">
+												<div class="flex items-center justify-between gap-1.5">
+													<span class="text-xs font-bold text-foreground">{talent.name}</span>
+													<Button
+														type="button"
+														variant={isSelected ? 'default' : 'outline'}
+														size="xs"
+														disabled={!isSelected && !prereq.met}
+														onclick={() => onToggleTalent(talent.name)}
+													>
+														{isSelected ? 'Remove' : 'Select'}
+													</Button>
+												</div>
+
+												{#if previewEffects.length > 0}
+													<div class="flex flex-wrap gap-1">
+														{#each previewEffects as eff (eff.id)}
+															<Badge
+																variant={eff.active ? 'default' : 'outline'}
+																class="h-4 px-1.5 font-mono text-[10px]"
+																title={eff.condition ?? 'Applies automatically to character sheet'}
+															>
+																{eff.active ? eff.label : `Situational: ${eff.label}`}
+															</Badge>
+														{/each}
+													</div>
+												{/if}
+
+												{#if (talent.prerequisites ?? []).length > 0}
+													<div class="flex flex-wrap gap-1">
+														{#each prereq.items as reqItem (reqItem.text)}
+															<Badge
+																variant={reqItem.met ? 'secondary' : 'outline'}
+																class={cn(
+																	'h-4 px-1.5 text-[10px]',
+																	!reqItem.met && 'border-destructive/50 text-destructive'
+																)}
+															>
+																{reqItem.met ? '✓' : '✗'}
+																{reqItem.text}
+															</Badge>
+														{/each}
+													</div>
+												{/if}
+
+												<p class="text-[11px] leading-snug text-muted-foreground">
+													{talent.description}
+												</p>
+											</div>
+										</div>
+									{/each}
+								</div>
+							</div>
+						{/each}
 					</div>
 				{/each}
 			</div>

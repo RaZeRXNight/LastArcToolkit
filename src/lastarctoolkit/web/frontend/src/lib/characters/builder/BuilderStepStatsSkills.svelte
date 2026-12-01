@@ -165,6 +165,12 @@
 									<span>+{bd.technick[defCard.key]}</span>
 								</div>
 							{/if}
+							{#if bd.misc[defCard.key] !== 0}
+								<div class="flex justify-between">
+									<span>Misc</span>
+									<span>{formatSignedModifier(bd.misc[defCard.key])}</span>
+								</div>
+							{/if}
 						</div>
 					</div>
 				{/each}

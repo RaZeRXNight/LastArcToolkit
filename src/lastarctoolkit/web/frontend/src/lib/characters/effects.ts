@@ -58,6 +58,8 @@ export interface CharacterEffect {
 	id: string;
 	source_type: EffectSourceType;
 	source_name: string;
+	source_item_key?: string | null;
+	weapon_scoped?: boolean;
 	target: EffectTarget;
 	operation: EffectOperation;
 	value: number;
@@ -163,26 +165,28 @@ const HP_SCALING_RE =
 const HP_INCREASE_RE =
 	/increases?\s+(?:your\s+)?max(?:imum)?\s+(?:hp|hit\s+points?)\s+by\s+([+-]?\d+)/i;
 const HP_FLAT_RE =
-	/([+-]?\d+)\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:hp|hit\s+points?)/i;
+	/(?:(?:gain|grants?|add[s]?)\s+(?:a\s+)?([+-]?\d+)\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:hp|hit\s+points?)|([+]\d+)\s+(?:additional\s+|extra\s+|bonus\s+|max(?:imum)?\s+)(?:hp|hit\s+points?))/i;
 const MP_SCALING_RE =
 	/([+-]?\d+)\s*\+\s*(?:your\s+)?(?:character\s+)?level\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:mp|mana\s+points?)/i;
 const MP_INCREASE_RE =
 	/increases?\s+(?:your\s+)?max(?:imum)?\s+(?:mp|mana\s+points?)\s+by\s+([+-]?\d+)/i;
 const MP_FLAT_RE =
-	/([+-]?\d+)\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:mp|mana\s+points?)/i;
+	/(?:(?:gain|grants?|add[s]?)\s+(?:a\s+)?([+-]?\d+)\s+(?:additional\s+|extra\s+|bonus\s+)?max(?:imum)?\s+(?:mp|mana\s+points?)|([+]\d+)\s+(?:additional\s+|extra\s+|bonus\s+)?max(?:imum)?\s+(?:mp|mana\s+points?))/i;
+const MP_COST_OR_TEMP_RE = /\b(?:spend|costs?|lose[sd]?|reduces?|temporary)\b/i;
 const BREAK_THRESHOLD_RE = /([+-]?\d+)\s+(?:bonus\s+)?(?:to\s+)?(?:your\s+)?break\s+threshold/i;
 const DR_RE = /([+-]?\d+)\s+(?:bonus\s+)?(?:to\s+)?(?:your\s+)?(?:dr|damage\s+reduction)\b/i;
 const IGNORE_DR_RE = /ignores?\s+\d+\s+(?:points?\s+of\s+)?(?:dr|damage\s+reduction)/i;
 const SPEED_INCREASE_VAL_RE =
 	/(?:increase[sd]?\s+(?:your\s+)?(?:base\s+|movement\s+)?speed\s+by\s+|(?:base\s+|movement\s+)?speed\s+(?:is\s+)?increase[sd]?\s+by\s+)([+-]?\d+)\s*squares?/i;
-const IMMUNITY_RE = /(?:you\s+gain\s+immunity\s+to|become\s+immune\s+to)\s+([^.;,]+)/gi;
+const IMMUNITY_RE = /(?:you\s+gain\s+immunity\s+to|become\s+immune\s+to)\s+([^.;]+)/gi;
 const RESISTANCE_RE = /you\s+gain\s+resistance\s+to\s+([^.;]+?)\s+damage/gi;
 const SENSE_RE = /you\s+gain\s+(Dark\s+Vision|Lifesense|Blindsense|Truespeech|hover)\b/gi;
 const SPEED_RE =
 	/(?:increase[sd]?\s+(?:your\s+)?(?:base\s+|movement\s+)?speed\s+by\s+|([+-]?\d+)\s+squares?\s+(?:bonus\s+)?(?:to\s+)?(?:your\s+)?(?:base\s+|movement\s+)?speed|([+-]?\d+)\s+(?:to\s+)?(?:your\s+)?(?:base\s+|movement\s+)?speed)/i;
 const INIT_STEP_RE =
 	/(?:step\s+down|improve[sd]?|decrease[sd]?)\s+(?:your\s+)?initiative(?:\s+die)?(?:\s+by\s+(\d+))?/i;
-const SECOND_WIND_RE = /(?:(\d+)\s+additional|([+-]?\d+)\s+extra|an\s+additional)\s+second\s+wind/i;
+const SECOND_WIND_RE =
+	/(?:(\d+)\s+additional|([+-]?\d+)\s+extra|an\s+additional)\s+second\s+wind(?!\s+(?:heal(?:ing)?|recovery))/i;
 const SECOND_WIND_HEAL_RE =
 	/([+-]?\d+)\s+(?:additional\s+|extra\s+|bonus\s+)?(?:hp\s+)?(?:to\s+)?(?:your\s+)?second\s+wind\s+(?:heal(?:ing)?|recovery)/i;
 const HERO_POINT_RE = /(?:(\d+)\s+additional|([+-]?\d+)\s+extra|an\s+additional)\s+hero\s+points?/i;
@@ -193,15 +197,26 @@ const MELEE_ATK_RE =
 const RANGED_ATK_RE =
 	/([+-]?\d+)\s+(?:bonus\s+)?(?:to|on)\s+(?:all\s+|any\s+)?ranged\s+attack(?:\s+rolls?|s)?/i;
 const GENERAL_ATK_RE =
-	/([+-]?\d+)\s+(?:bonus\s+)?(?:to|on)\s+(?:all\s+|any\s+)?(?:weapon\s+)?attack\s+rolls?/i;
+	/([+-]?\d+)\s+(?:bonus\s+)?(?:to|on)\s+(?:all\s+|any\s+)?(?<!melee\s)(?<!ranged\s)(?:weapon\s+)?attack\s+rolls?/i;
 const MELEE_DMG_RE =
 	/([+-]?\d+)\s+(?:bonus\s+)?(?:to|on)\s+(?:all\s+|any\s+)?melee\s+(?:weapon\s+)?damage(?:\s+rolls?)?/i;
 const RANGED_DMG_RE =
 	/([+-]?\d+)\s+(?:bonus\s+)?(?:to|on)\s+(?:all\s+|any\s+)?ranged\s+(?:weapon\s+)?damage(?:\s+rolls?)?/i;
 const GENERAL_DMG_RE =
-	/([+-]?\d+)\s+(?:bonus\s+)?(?:to|on)\s+(?:all\s+|any\s+)?weapon\s+damage(?:\s+rolls?)?/i;
+	/([+-]?\d+)\s+(?:bonus\s+)?(?:to|on)\s+(?:all\s+|any\s+)?(?<!melee\s)(?<!ranged\s)weapon\s+damage(?:\s+rolls?)?/i;
 const SKILL_BONUS_RE =
 	/([+-]?\d+)\s+(?:bonus\s+)?(?:to|on)\s+(?:all\s+)?([A-Za-z][A-Za-z0-9\s\-()/]{1,36}?)\s+(?:skill\s+)?checks?/gi;
+const SENTENCE_SPLIT_RE = /(?<=[.!?])\s+|\s*;\s*/;
+const WEAPON_CATEGORY_SET = new Set([
+	'axes',
+	'bludgeons',
+	'knives',
+	'polearms',
+	'swords',
+	'bows',
+	'crossbows',
+	'staves'
+]);
 
 function normalizeName(name: string): string {
 	return name.replace(/\*+$/, '').trim().toLowerCase();
@@ -215,15 +230,64 @@ function slug(value: string): string {
 		.replace(/^-+|-+$/g, '');
 }
 
+function shortHash(value: string): string {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < value.length; i++) {
+		h ^= value.charCodeAt(i);
+		h = Math.imul(h, 0x01000193) >>> 0;
+	}
+	return h.toString(16).padStart(8, '0');
+}
+
+export function getEquipageSourceKey(item: {
+	id?: number | string | null;
+	name: string;
+	category?: string | null;
+}): string {
+	if (item.id != null && String(item.id).trim() !== '') {
+		return `id-${item.id}`;
+	}
+	const name = item.name.trim();
+	const cat = (item.category ?? '').trim();
+	return `${slug(name)}-${shortHash(`${cat.toLowerCase()}|${name.toLowerCase()}`)}`;
+}
+
+export function getEquipageItemKey(item: {
+	id?: number | string | null;
+	name: string;
+	category?: string | null;
+}): string {
+	if (item.id != null && String(item.id).trim() !== '') {
+		return `id:${item.id}`;
+	}
+	return `${(item.category ?? '').trim().toLowerCase()}:${item.name.trim().toLowerCase()}`;
+}
+
 function signed(val: number): string {
 	return val >= 0 ? `+${val}` : String(val);
 }
 
-function makeEffect(params: Omit<CharacterEffect, 'id'>): CharacterEffect {
-	const skillPart = params.skill_name ? `:${slug(params.skill_name)}` : '';
+function splitImmunityList(raw: string): string[] {
+	const cleaned = raw.trim().replace(/\.$/, '');
+	if (!cleaned) return [];
+	if (/\bexcept\s+for\b/i.test(cleaned)) {
+		return [cleaned];
+	}
+	return cleaned
+		.split(/\s*,\s*(?:and\s+)?|\s+and\s+/i)
+		.map((p) => p.trim())
+		.filter(Boolean);
+}
+
+function makeEffect(
+	params: Omit<CharacterEffect, 'id'> & { sourceKey?: string | null }
+): CharacterEffect {
+	const { sourceKey, ...rest } = params;
+	const idSource = sourceKey || slug(rest.source_name);
+	const skillPart = rest.skill_name ? `:${slug(rest.skill_name)}` : '';
 	return {
-		id: `${params.source_type}:${slug(params.source_name)}:${params.target}${skillPart}`,
-		...params
+		id: `${rest.source_type}:${idSource}:${rest.target}${skillPart}`,
+		...rest
 	};
 }
 
@@ -549,7 +613,7 @@ export const TALENT_RULE_REGISTRY: Record<string, RuleHandler> = {
 			toggleable: false,
 			origin: 'rule_registry',
 			keywords: ['ranged', 'weapon_damage'],
-			label: 'Use higher Agi/Str for Ranged damage'
+			label: 'Use higher Agi/Str (min +1) for Ranged damage'
 		})
 	]
 };
@@ -566,118 +630,128 @@ export function extractEffectsFromDescription(params: {
 	level?: number;
 	count?: number;
 	knownSkillNames?: string[];
+	sourceKey?: string | null;
+	sourceItemKey?: string | null;
+	isWeaponSource?: boolean;
 }): CharacterEffect[] {
-	const text = `${params.description ?? ''} ${params.special ?? ''}`.trim();
-	if (!text) return [];
+	const fullText = `${params.description ?? ''} ${params.special ?? ''}`.trim();
+	if (!fullText) return [];
 
 	const level = params.level ?? 1;
 	const mult = Math.max(1, params.count ?? 1);
-	const conditionalTags = CONDITIONAL_PATTERNS.filter(([re]) => re.test(text)).map(
-		([, tag]) => tag
-	);
-	const isConditional = conditionalTags.length > 0;
-	const active = !isConditional;
-	const toggleable = isConditional;
-	const condition = isConditional ? 'situational / conditional effect' : null;
-	const kw = (...base: string[]) => (isConditional ? [...base, ...conditionalTags] : base);
-
+	const clauses = fullText
+		.split(SENTENCE_SPLIT_RE)
+		.map((c) => c.trim())
+		.filter(Boolean);
 	const effects: CharacterEffect[] = [];
+	const seenIds = new Set<string>();
+	const skillLookup = new Map<string, string>();
+	for (const s of params.knownSkillNames ?? []) {
+		skillLookup.set(s.toLowerCase(), s);
+	}
+	const titleCase = (s: string) => s.replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
 
-	// 1. Defences
-	const allDefMatch = text.match(ALL_DEFENCES_RE);
-	if (allDefMatch) {
-		const val = Number.parseInt(allDefMatch[1], 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'all_defences',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('defence:all', 'defence:ref', 'defence:fort', 'defence:will'),
-				label: `${signed(val)} All Defences`
-			})
+	const addEffect = (eff: CharacterEffect) => {
+		if (!seenIds.has(eff.id)) {
+			seenIds.add(eff.id);
+			effects.push(eff);
+		}
+	};
+
+	for (const text of clauses) {
+		const conditionalTags = CONDITIONAL_PATTERNS.filter(([re]) => re.test(text)).map(
+			([, tag]) => tag
 		);
-	} else {
-		const seenDefs = new Set<string>();
-		for (const m of text.matchAll(SPECIFIC_DEFENCE_RE)) {
-			const val = Number.parseInt(m[1], 10) * mult;
-			const rawDef = m[2].toLowerCase();
-			const target: EffectTarget = rawDef.startsWith('ref')
-				? 'ref'
-				: rawDef.startsWith('fort')
-					? 'fort'
-					: 'will';
-			const short = target === 'ref' ? 'Ref' : target === 'fort' ? 'Fort' : 'Will';
-			if (seenDefs.has(target)) continue;
-			seenDefs.add(target);
-			effects.push(
+		const isConditional = conditionalTags.length > 0;
+		const active = !isConditional;
+		const toggleable = isConditional;
+		const condition = isConditional ? 'situational / conditional effect' : null;
+		const kw = (...base: string[]) => (isConditional ? [...base, ...conditionalTags] : base);
+
+		// 1. Defences
+		const allDefMatch = text.match(ALL_DEFENCES_RE);
+		if (allDefMatch) {
+			const val = Number.parseInt(allDefMatch[1], 10) * mult;
+			addEffect(
 				makeEffect({
 					source_type: params.sourceType,
 					source_name: params.sourceName,
-					target,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					target: 'all_defences',
 					operation: 'add',
 					value: val,
 					active,
 					toggleable,
 					condition,
 					origin: 'keyword_extractor',
-					keywords: kw(`defence:${target}`),
-					label: `${signed(val)} ${short}`
+					keywords: kw('defence:all', 'defence:ref', 'defence:fort', 'defence:will'),
+					label: `${signed(val)} All Defences`
 				})
 			);
+		} else {
+			const seenDefs = new Set<string>();
+			for (const m of text.matchAll(SPECIFIC_DEFENCE_RE)) {
+				const val = Number.parseInt(m[1], 10) * mult;
+				const rawDef = m[2].toLowerCase();
+				const target: EffectTarget = rawDef.startsWith('ref')
+					? 'ref'
+					: rawDef.startsWith('fort')
+						? 'fort'
+						: 'will';
+				const short = target === 'ref' ? 'Ref' : target === 'fort' ? 'Fort' : 'Will';
+				if (seenDefs.has(target)) continue;
+				seenDefs.add(target);
+				addEffect(
+					makeEffect({
+						source_type: params.sourceType,
+						source_name: params.sourceName,
+						sourceKey: params.sourceKey,
+						source_item_key: params.sourceItemKey,
+						target,
+						operation: 'add',
+						value: val,
+						active,
+						toggleable,
+						condition,
+						origin: 'keyword_extractor',
+						keywords: kw(`defence:${target}`),
+						label: `${signed(val)} ${short}`
+					})
+				);
+			}
 		}
-	}
 
-	// 2. HP
-	const hpScale = text.match(HP_SCALING_RE);
-	const hpInc = !hpScale ? text.match(HP_INCREASE_RE) : null;
-	if (hpScale) {
-		const val = (Number.parseInt(hpScale[1], 10) + level) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'hp',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('hp', 'scaling_level'),
-				label: `${signed(val)} Max HP`
-			})
-		);
-	} else if (hpInc) {
-		const val = Number.parseInt(hpInc[1], 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'hp',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('hp'),
-				label: `${signed(val)} Max HP`
-			})
-		);
-	} else {
-		const hpFlat = text.match(HP_FLAT_RE);
-		if (hpFlat) {
-			const val = Number.parseInt(hpFlat[1], 10) * mult;
-			effects.push(
+		// 2. HP
+		const hpScale = text.match(HP_SCALING_RE);
+		const hpInc = !hpScale ? text.match(HP_INCREASE_RE) : null;
+		if (hpScale) {
+			const val = (Number.parseInt(hpScale[1], 10) + level) * mult;
+			addEffect(
 				makeEffect({
 					source_type: params.sourceType,
 					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					target: 'hp',
+					operation: 'add',
+					value: val,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('hp', 'scaling_level'),
+					label: `${signed(val)} Max HP`
+				})
+			);
+		} else if (hpInc) {
+			const val = Number.parseInt(hpInc[1], 10) * mult;
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
 					target: 'hp',
 					operation: 'add',
 					value: val,
@@ -689,54 +763,61 @@ export function extractEffectsFromDescription(params: {
 					label: `${signed(val)} Max HP`
 				})
 			);
+		} else if (!MP_COST_OR_TEMP_RE.test(text)) {
+			const hpFlat = text.match(HP_FLAT_RE);
+			const rawHp = hpFlat?.[1] ?? hpFlat?.[2];
+			if (rawHp != null) {
+				const val = Number.parseInt(rawHp, 10) * mult;
+				addEffect(
+					makeEffect({
+						source_type: params.sourceType,
+						source_name: params.sourceName,
+						sourceKey: params.sourceKey,
+						source_item_key: params.sourceItemKey,
+						target: 'hp',
+						operation: 'add',
+						value: val,
+						active,
+						toggleable,
+						condition,
+						origin: 'keyword_extractor',
+						keywords: kw('hp'),
+						label: `${signed(val)} Max HP`
+					})
+				);
+			}
 		}
-	}
 
-	// 3. MP
-	const mpScale = text.match(MP_SCALING_RE);
-	const mpInc = !mpScale ? text.match(MP_INCREASE_RE) : null;
-	if (mpScale) {
-		const val = (Number.parseInt(mpScale[1], 10) + level) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'mp',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('mp', 'scaling_level'),
-				label: `${signed(val)} Max MP`
-			})
-		);
-	} else if (mpInc) {
-		const val = Number.parseInt(mpInc[1], 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'mp',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('mp'),
-				label: `${signed(val)} Max MP`
-			})
-		);
-	} else {
-		const mpFlat = text.match(MP_FLAT_RE);
-		if (mpFlat) {
-			const val = Number.parseInt(mpFlat[1], 10) * mult;
-			effects.push(
+		// 3. MP (never treat flat MP costs or temporary MP as Max MP bonuses)
+		const mpScale = text.match(MP_SCALING_RE);
+		const mpInc = !mpScale ? text.match(MP_INCREASE_RE) : null;
+		if (mpScale) {
+			const val = (Number.parseInt(mpScale[1], 10) + level) * mult;
+			addEffect(
 				makeEffect({
 					source_type: params.sourceType,
 					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					target: 'mp',
+					operation: 'add',
+					value: val,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('mp', 'scaling_level'),
+					label: `${signed(val)} Max MP`
+				})
+			);
+		} else if (mpInc) {
+			const val = Number.parseInt(mpInc[1], 10) * mult;
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
 					target: 'mp',
 					operation: 'add',
 					value: val,
@@ -748,233 +829,276 @@ export function extractEffectsFromDescription(params: {
 					label: `${signed(val)} Max MP`
 				})
 			);
+		} else if (!MP_COST_OR_TEMP_RE.test(text)) {
+			const mpFlat = text.match(MP_FLAT_RE);
+			const rawMp = mpFlat?.[1] ?? mpFlat?.[2];
+			if (rawMp != null) {
+				const val = Number.parseInt(rawMp, 10) * mult;
+				addEffect(
+					makeEffect({
+						source_type: params.sourceType,
+						source_name: params.sourceName,
+						sourceKey: params.sourceKey,
+						source_item_key: params.sourceItemKey,
+						target: 'mp',
+						operation: 'add',
+						value: val,
+						active,
+						toggleable,
+						condition,
+						origin: 'keyword_extractor',
+						keywords: kw('mp'),
+						label: `${signed(val)} Max MP`
+					})
+				);
+			}
 		}
-	}
 
-	// 4. Break Threshold
-	const btMatch = text.match(BREAK_THRESHOLD_RE);
-	if (btMatch) {
-		const val = Number.parseInt(btMatch[1], 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'break_threshold',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('break_threshold'),
-				label: `${signed(val)} Break Threshold`
-			})
-		);
-	}
-
-	// 5. Damage Reduction (DR)
-	const drMatch = text.match(DR_RE);
-	if (drMatch && !IGNORE_DR_RE.test(text)) {
-		const val = Number.parseInt(drMatch[1], 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'dr',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('dr'),
-				label: `${signed(val)} DR`
-			})
-		);
-	}
-
-	// 6. Speed
-	const spdInc = text.match(SPEED_INCREASE_VAL_RE);
-	let spdVal: number | null = null;
-	if (spdInc) {
-		spdVal = Number.parseInt(spdInc[1], 10) * mult;
-	} else {
-		const spdM = text.match(SPEED_RE);
-		const rawV = spdM?.[1] ?? spdM?.[2];
-		if (rawV != null) {
-			spdVal = Number.parseInt(rawV, 10) * mult;
-		}
-	}
-	if (spdVal != null && spdVal !== 0) {
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'speed',
-				operation: 'add',
-				value: spdVal,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('speed'),
-				label: `${signed(spdVal)} sq Speed`
-			})
-		);
-	}
-
-	// 7. Initiative die
-	const initM = text.match(INIT_STEP_RE);
-	if (initM) {
-		const steps = Number.parseInt(initM[1] ?? '1', 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'init_die_steps',
-				operation: 'step_down',
-				value: steps,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('initiative'),
-				label: `Init Die -${steps} step${steps !== 1 ? 's' : ''}`
-			})
-		);
-	}
-
-	// 8. Second Wind, Hero Points, Bulk Limit
-	const swM = text.match(SECOND_WIND_RE);
-	if (swM) {
-		const val = Number.parseInt(swM[1] ?? swM[2] ?? '1', 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'second_wind_uses',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('second_wind'),
-				label: `${signed(val)} Second Wind`
-			})
-		);
-	}
-
-	const swHealM = text.match(SECOND_WIND_HEAL_RE);
-	if (swHealM) {
-		const val = Number.parseInt(swHealM[1], 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'second_wind_heal',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('second_wind', 'healing'),
-				label: `${signed(val)} Second Wind Heal`
-			})
-		);
-	}
-
-	const hptM = text.match(HERO_POINT_RE);
-	if (hptM) {
-		const val = Number.parseInt(hptM[1] ?? hptM[2] ?? '1', 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'hero_points',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('hero_points'),
-				label: `${signed(val)} Hero Point${Math.abs(val) !== 1 ? 's' : ''}`
-			})
-		);
-	}
-
-	const bulkM = text.match(BULK_LIMIT_RE);
-	if (bulkM) {
-		const val = Number.parseInt(bulkM[1], 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'bulk_limit',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('bulk_limit'),
-				label: `${signed(val)} Bulk Limit`
-			})
-		);
-	}
-
-	// 9. Combat Attack & Damage Rolls
-	let matchedSpecificAtk = false;
-	const mAtk = text.match(MELEE_ATK_RE);
-	if (mAtk) {
-		matchedSpecificAtk = true;
-		const val = Number.parseInt(mAtk[1], 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'melee_attack',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('attack', 'melee'),
-				label: `${signed(val)} Melee Atk`
-			})
-		);
-	}
-	const rAtk = text.match(RANGED_ATK_RE);
-	if (rAtk) {
-		matchedSpecificAtk = true;
-		const val = Number.parseInt(rAtk[1], 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'ranged_attack',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('attack', 'ranged'),
-				label: `${signed(val)} Ranged Atk`
-			})
-		);
-	}
-	if (!matchedSpecificAtk) {
-		const gAtk = text.match(GENERAL_ATK_RE);
-		if (gAtk) {
-			const val = Number.parseInt(gAtk[1], 10) * mult;
-			effects.push(
+		// 4. Break Threshold
+		const btMatch = text.match(BREAK_THRESHOLD_RE);
+		if (btMatch) {
+			const val = Number.parseInt(btMatch[1], 10) * mult;
+			addEffect(
 				makeEffect({
 					source_type: params.sourceType,
 					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					target: 'break_threshold',
+					operation: 'add',
+					value: val,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('break_threshold'),
+					label: `${signed(val)} Break Threshold`
+				})
+			);
+		}
+
+		// 5. Damage Reduction (DR)
+		const drMatch = text.match(DR_RE);
+		if (drMatch && !IGNORE_DR_RE.test(text)) {
+			const val = Number.parseInt(drMatch[1], 10) * mult;
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					target: 'dr',
+					operation: 'add',
+					value: val,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('dr'),
+					label: `${signed(val)} DR`
+				})
+			);
+		}
+
+		// 6. Speed
+		const spdInc = text.match(SPEED_INCREASE_VAL_RE);
+		let spdVal: number | null = null;
+		if (spdInc) {
+			spdVal = Number.parseInt(spdInc[1], 10) * mult;
+		} else {
+			const spdM = text.match(SPEED_RE);
+			const rawV = spdM?.[1] ?? spdM?.[2];
+			if (rawV != null) {
+				spdVal = Number.parseInt(rawV, 10) * mult;
+			}
+		}
+		if (spdVal != null && spdVal !== 0) {
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					target: 'speed',
+					operation: 'add',
+					value: spdVal,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('speed'),
+					label: `${signed(spdVal)} sq Speed`
+				})
+			);
+		}
+
+		// 7. Initiative die
+		const initM = text.match(INIT_STEP_RE);
+		if (initM) {
+			const steps = Number.parseInt(initM[1] ?? '1', 10) * mult;
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					target: 'init_die_steps',
+					operation: 'step_down',
+					value: steps,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('initiative'),
+					label: `Init Die -${steps} step${steps !== 1 ? 's' : ''}`
+				})
+			);
+		}
+
+		// 8. Second Wind, Hero Points, Bulk Limit
+		const swM = text.match(SECOND_WIND_RE);
+		if (swM) {
+			const val = Number.parseInt(swM[1] ?? swM[2] ?? '1', 10) * mult;
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					target: 'second_wind_uses',
+					operation: 'add',
+					value: val,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('second_wind'),
+					label: `${signed(val)} Second Wind`
+				})
+			);
+		}
+
+		const swHealM = text.match(SECOND_WIND_HEAL_RE);
+		if (swHealM) {
+			const val = Number.parseInt(swHealM[1], 10) * mult;
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					target: 'second_wind_heal',
+					operation: 'add',
+					value: val,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('second_wind', 'healing'),
+					label: `${signed(val)} Second Wind Heal`
+				})
+			);
+		}
+
+		const hptM = text.match(HERO_POINT_RE);
+		if (hptM) {
+			const val = Number.parseInt(hptM[1] ?? hptM[2] ?? '1', 10) * mult;
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					target: 'hero_points',
+					operation: 'add',
+					value: val,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('hero_points'),
+					label: `${signed(val)} Hero Point${Math.abs(val) !== 1 ? 's' : ''}`
+				})
+			);
+		}
+
+		const bulkM = text.match(BULK_LIMIT_RE);
+		if (bulkM) {
+			const val = Number.parseInt(bulkM[1], 10) * mult;
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					target: 'bulk_limit',
+					operation: 'add',
+					value: val,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('bulk_limit'),
+					label: `${signed(val)} Bulk Limit`
+				})
+			);
+		}
+
+		// 9. Combat Attack & Damage Rolls (general and specific evaluated independently & combine)
+		const mAtk = text.match(MELEE_ATK_RE);
+		if (mAtk) {
+			const val = Number.parseInt(mAtk[1], 10) * mult;
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					weapon_scoped: Boolean(params.isWeaponSource),
+					target: 'melee_attack',
+					operation: 'add',
+					value: val,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('attack', 'melee'),
+					label: `${signed(val)} Melee Atk`
+				})
+			);
+		}
+		const rAtk = text.match(RANGED_ATK_RE);
+		if (rAtk) {
+			const val = Number.parseInt(rAtk[1], 10) * mult;
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					weapon_scoped: Boolean(params.isWeaponSource),
+					target: 'ranged_attack',
+					operation: 'add',
+					value: val,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('attack', 'ranged'),
+					label: `${signed(val)} Ranged Atk`
+				})
+			);
+		}
+		const gAtk = text.match(GENERAL_ATK_RE);
+		if (gAtk) {
+			const val = Number.parseInt(gAtk[1], 10) * mult;
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					weapon_scoped: Boolean(params.isWeaponSource),
 					target: 'attack',
 					operation: 'add',
 					value: val,
@@ -987,57 +1111,61 @@ export function extractEffectsFromDescription(params: {
 				})
 			);
 		}
-	}
 
-	let matchedSpecificDmg = false;
-	const mDmg = text.match(MELEE_DMG_RE);
-	if (mDmg) {
-		matchedSpecificDmg = true;
-		const val = Number.parseInt(mDmg[1], 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'melee_damage',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('damage', 'melee'),
-				label: `${signed(val)} Melee Dmg`
-			})
-		);
-	}
-	const rDmg = text.match(RANGED_DMG_RE);
-	if (rDmg) {
-		matchedSpecificDmg = true;
-		const val = Number.parseInt(rDmg[1], 10) * mult;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'ranged_damage',
-				operation: 'add',
-				value: val,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('damage', 'ranged'),
-				label: `${signed(val)} Ranged Dmg`
-			})
-		);
-	}
-	if (!matchedSpecificDmg) {
-		const gDmg = text.match(GENERAL_DMG_RE);
-		if (gDmg) {
-			const val = Number.parseInt(gDmg[1], 10) * mult;
-			effects.push(
+		const mDmg = text.match(MELEE_DMG_RE);
+		if (mDmg) {
+			const val = Number.parseInt(mDmg[1], 10) * mult;
+			addEffect(
 				makeEffect({
 					source_type: params.sourceType,
 					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					weapon_scoped: Boolean(params.isWeaponSource),
+					target: 'melee_damage',
+					operation: 'add',
+					value: val,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('damage', 'melee'),
+					label: `${signed(val)} Melee Dmg`
+				})
+			);
+		}
+		const rDmg = text.match(RANGED_DMG_RE);
+		if (rDmg) {
+			const val = Number.parseInt(rDmg[1], 10) * mult;
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					weapon_scoped: Boolean(params.isWeaponSource),
+					target: 'ranged_damage',
+					operation: 'add',
+					value: val,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('damage', 'ranged'),
+					label: `${signed(val)} Ranged Dmg`
+				})
+			);
+		}
+		const gDmg = text.match(GENERAL_DMG_RE);
+		if (gDmg) {
+			const val = Number.parseInt(gDmg[1], 10) * mult;
+			addEffect(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					weapon_scoped: Boolean(params.isWeaponSource),
 					target: 'damage',
 					operation: 'add',
 					value: val,
@@ -1050,124 +1178,123 @@ export function extractEffectsFromDescription(params: {
 				})
 			);
 		}
-	}
 
-	// 10. Skill check bonuses
-	const skillLookup = new Map<string, string>();
-	for (const s of params.knownSkillNames ?? []) {
-		skillLookup.set(s.toLowerCase(), s);
-	}
-	const seenSkills = new Set<string>();
-	for (const sm of text.matchAll(SKILL_BONUS_RE)) {
-		const val = Number.parseInt(sm[1], 10) * mult;
-		const rawSkill = sm[2].trim();
-		const rawLow = rawSkill.toLowerCase();
-		let matchedSkill: string | null = skillLookup.get(rawLow) ?? null;
-		if (!matchedSkill) {
-			const spaceIdx = rawLow.indexOf(' ');
-			if (spaceIdx > 0) {
-				const prefix = rawLow.slice(0, spaceIdx);
-				const rest = rawLow.slice(spaceIdx + 1).trim();
-				if (prefix === 'lore' || prefix === 'perform') {
-					matchedSkill = skillLookup.get(`${prefix} (${rest})`) ?? null;
+		// 10. Skill check bonuses
+		for (const sm of text.matchAll(SKILL_BONUS_RE)) {
+			const val = Number.parseInt(sm[1], 10) * mult;
+			const rawSkill = sm[2].trim();
+			const rawLow = rawSkill.toLowerCase();
+			let matchedSkill: string | null = skillLookup.get(rawLow) ?? null;
+			if (!matchedSkill) {
+				const spaceIdx = rawLow.indexOf(' ');
+				if (spaceIdx > 0) {
+					const prefix = rawLow.slice(0, spaceIdx);
+					const rest = rawLow.slice(spaceIdx + 1).trim();
+					if (prefix === 'lore' || prefix === 'perform') {
+						matchedSkill = skillLookup.get(`${prefix} (${rest})`) ?? null;
+					}
 				}
 			}
-		}
-		if (!matchedSkill && (rawLow === 'lore' || rawLow === 'perform')) {
-			for (const kLow of skillLookup.keys()) {
-				if (kLow.startsWith(rawLow)) {
-					matchedSkill = rawLow === 'lore' ? 'Lore' : 'Perform';
-					break;
+			if (!matchedSkill && (rawLow === 'lore' || rawLow === 'perform')) {
+				for (const kLow of skillLookup.keys()) {
+					if (kLow.startsWith(rawLow)) {
+						matchedSkill = rawLow === 'lore' ? 'Lore' : 'Perform';
+						break;
+					}
 				}
 			}
+			if (matchedSkill) {
+				addEffect(
+					makeEffect({
+						source_type: params.sourceType,
+						source_name: params.sourceName,
+						sourceKey: params.sourceKey,
+						source_item_key: params.sourceItemKey,
+						target: 'skill',
+						operation: 'add',
+						value: val,
+						skill_name: matchedSkill,
+						active,
+						toggleable,
+						condition,
+						origin: 'keyword_extractor',
+						keywords: kw(`skill:${matchedSkill}`),
+						label: `${signed(val)} ${matchedSkill}`
+					})
+				);
+			}
 		}
-		if (matchedSkill && !seenSkills.has(matchedSkill.toLowerCase())) {
-			seenSkills.add(matchedSkill.toLowerCase());
-			effects.push(
+
+		// 11. Immunities (full comma/and list), Resistances & Special Senses
+		for (const imm of text.matchAll(IMMUNITY_RE)) {
+			for (const immVal of splitImmunityList(imm[1])) {
+				addEffect(
+					makeEffect({
+						source_type: params.sourceType,
+						source_name: params.sourceName,
+						sourceKey: params.sourceKey,
+						source_item_key: params.sourceItemKey,
+						target: 'immunity',
+						operation: 'flag',
+						value: 1,
+						skill_name: immVal,
+						active,
+						toggleable,
+						condition,
+						origin: 'keyword_extractor',
+						keywords: kw('immunity', `immunity:${slug(immVal)}`),
+						label: `Immune: ${titleCase(immVal)}`
+					})
+				);
+			}
+		}
+
+		for (const res of text.matchAll(RESISTANCE_RE)) {
+			const resVal = res[1].trim().replace(/\.$/, '');
+			if (resVal) {
+				addEffect(
+					makeEffect({
+						source_type: params.sourceType,
+						source_name: params.sourceName,
+						sourceKey: params.sourceKey,
+						source_item_key: params.sourceItemKey,
+						target: 'resistance',
+						operation: 'flag',
+						value: 1,
+						skill_name: resVal,
+						active,
+						toggleable,
+						condition,
+						origin: 'keyword_extractor',
+						keywords: kw('resistance', `resistance:${slug(resVal)}`),
+						label: `Resist: ${titleCase(resVal)}`
+					})
+				);
+			}
+		}
+
+		for (const sn of text.matchAll(SENSE_RE)) {
+			const rawSense = sn[1].trim();
+			const senseLabel = rawSense === rawSense.toLowerCase() ? titleCase(rawSense) : rawSense;
+			addEffect(
 				makeEffect({
 					source_type: params.sourceType,
 					source_name: params.sourceName,
-					target: 'skill',
-					operation: 'add',
-					value: val,
-					skill_name: matchedSkill,
-					active,
-					toggleable,
-					condition,
-					origin: 'keyword_extractor',
-					keywords: kw(`skill:${matchedSkill}`),
-					label: `${signed(val)} ${matchedSkill}`
-				})
-			);
-		}
-	}
-
-	// 11. Immunities, Resistances & Special Senses
-	const titleCase = (s: string) => s.replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
-
-	for (const imm of text.matchAll(IMMUNITY_RE)) {
-		const immVal = imm[1].trim().replace(/\.$/, '');
-		if (immVal) {
-			effects.push(
-				makeEffect({
-					source_type: params.sourceType,
-					source_name: params.sourceName,
-					target: 'immunity',
+					sourceKey: params.sourceKey,
+					source_item_key: params.sourceItemKey,
+					target: 'sense',
 					operation: 'flag',
 					value: 1,
-					skill_name: immVal,
+					skill_name: senseLabel,
 					active,
 					toggleable,
 					condition,
 					origin: 'keyword_extractor',
-					keywords: kw('immunity', `immunity:${slug(immVal)}`),
-					label: `Immune: ${titleCase(immVal)}`
+					keywords: kw('sense', `sense:${slug(senseLabel)}`),
+					label: senseLabel
 				})
 			);
 		}
-	}
-
-	for (const res of text.matchAll(RESISTANCE_RE)) {
-		const resVal = res[1].trim().replace(/\.$/, '');
-		if (resVal) {
-			effects.push(
-				makeEffect({
-					source_type: params.sourceType,
-					source_name: params.sourceName,
-					target: 'resistance',
-					operation: 'flag',
-					value: 1,
-					skill_name: resVal,
-					active,
-					toggleable,
-					condition,
-					origin: 'keyword_extractor',
-					keywords: kw('resistance', `resistance:${slug(resVal)}`),
-					label: `Resist: ${titleCase(resVal)}`
-				})
-			);
-		}
-	}
-
-	for (const sn of text.matchAll(SENSE_RE)) {
-		const rawSense = sn[1].trim();
-		const senseLabel = rawSense === rawSense.toLowerCase() ? titleCase(rawSense) : rawSense;
-		effects.push(
-			makeEffect({
-				source_type: params.sourceType,
-				source_name: params.sourceName,
-				target: 'sense',
-				operation: 'flag',
-				value: 1,
-				skill_name: senseLabel,
-				active,
-				toggleable,
-				condition,
-				origin: 'keyword_extractor',
-				keywords: kw('sense', `sense:${slug(senseLabel)}`),
-				label: senseLabel
-			})
-		);
 	}
 
 	return effects;
@@ -1194,10 +1321,10 @@ export function previewEntryEffects(params: {
 		has_slow_and_steady: false
 	};
 
-	if (params.sourceType === 'technick' && TECHNICK_RULE_REGISTRY[key]) {
+	if (params.sourceType === 'technick' && Object.hasOwn(TECHNICK_RULE_REGISTRY, key)) {
 		return TECHNICK_RULE_REGISTRY[key](ctx, display, 1);
 	}
-	if (params.sourceType === 'talent' && TALENT_RULE_REGISTRY[key]) {
+	if (params.sourceType === 'talent' && Object.hasOwn(TALENT_RULE_REGISTRY, key)) {
 		return TALENT_RULE_REGISTRY[key](ctx, display, 1);
 	}
 	return extractEffectsFromDescription({
@@ -1276,9 +1403,8 @@ export function evaluateTechnickAndTalentEffects(params: {
 	// Technicks
 	for (const [key, count] of Object.entries(techCounts)) {
 		const display = techDisplayNames[key];
-		const handler = TECHNICK_RULE_REGISTRY[key];
-		if (handler) {
-			effects.push(...handler(ctx, display, count));
+		if (Object.hasOwn(TECHNICK_RULE_REGISTRY, key)) {
+			effects.push(...TECHNICK_RULE_REGISTRY[key](ctx, display, count));
 		} else {
 			const entry = techCatalogMap.get(key);
 			if (entry) {
@@ -1306,9 +1432,8 @@ export function evaluateTechnickAndTalentEffects(params: {
 		if (seenTalents.has(key)) continue;
 		seenTalents.add(key);
 
-		const handler = TALENT_RULE_REGISTRY[key];
-		if (handler) {
-			effects.push(...handler(ctx, clean, 1));
+		if (Object.hasOwn(TALENT_RULE_REGISTRY, key)) {
+			effects.push(...TALENT_RULE_REGISTRY[key](ctx, clean, 1));
 		} else {
 			const entry = talentCatalogMap.get(key);
 			if (entry) {
@@ -1332,9 +1457,10 @@ export function evaluateTechnickAndTalentEffects(params: {
 		if (!eqItem.equipped) continue;
 		const eqName = eqItem.name.trim();
 		if (!eqName) continue;
-		const eqKey = eqName.toLowerCase();
-		if (seenEquipage.has(eqKey)) continue;
-		seenEquipage.add(eqKey);
+		const eqSourceKey = getEquipageSourceKey(eqItem);
+		if (seenEquipage.has(eqSourceKey)) continue;
+		seenEquipage.add(eqSourceKey);
+		const eqCat = (eqItem.category ?? '').trim().toLowerCase();
 		effects.push(
 			...extractEffectsFromDescription({
 				sourceType: 'equipage',
@@ -1343,7 +1469,10 @@ export function evaluateTechnickAndTalentEffects(params: {
 				special: eqItem.effect,
 				level: params.level,
 				count: 1,
-				knownSkillNames: params.knownSkillNames
+				knownSkillNames: params.knownSkillNames,
+				sourceKey: eqSourceKey,
+				sourceItemKey: getEquipageItemKey(eqItem),
+				isWeaponSource: WEAPON_CATEGORY_SET.has(eqCat)
 			})
 		);
 	}

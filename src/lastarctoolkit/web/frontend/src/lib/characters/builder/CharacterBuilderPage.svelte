@@ -22,6 +22,7 @@
 		STANDARD_ARRAY,
 		calculateAttributeModifier,
 		calculateCharacterSheet,
+		calculateXpProgress,
 		createDefaultBuildData,
 		evaluatePrerequisites,
 		extractBuildDataFromRecord,
@@ -31,7 +32,8 @@
 		parseCostValue,
 		parseRaceRules,
 		rollAttributePairs,
-		serializeBuildDataToPayload
+		serializeBuildDataToPayload,
+		xpThresholdForLevel
 	} from '#lib/characters/calculator.js';
 	import CompendiumEntrySheet, {
 		resolveEquipageCompendiumEntry,
@@ -190,6 +192,7 @@
 		calculateCharacterSheet(build, {
 			race: selectedRace,
 			cls: selectedClass,
+			classesCatalog: options.classes,
 			skillsCatalog: options.skills,
 			technicksCatalog: options.technicks
 		})
@@ -238,7 +241,7 @@
 	});
 
 	let filteredClassBonusTechnicks = $derived.by(() => {
-		const bonusSet = new Set(classRules.bonus_technicks.map((b) => b.toLowerCase()));
+		const bonusSet = new Set(sheet.technicks.bonus_pool.map((b) => b.toLowerCase()));
 		const q = technickSearch.trim().toLowerCase();
 		return options.technicks.filter((t) => {
 			const baseName = t.name.toLowerCase();
@@ -622,10 +625,221 @@
 		}
 	}
 
+	function setTotalLevel(rawLevel: number) {
+		if (Number.isNaN(rawLevel)) return;
+		const nextTotal = Math.min(20, Math.max(1, Math.trunc(rawLevel)));
+		if (build.classes.length <= 1) {
+			build.level = nextTotal;
+			if (build.classes.length === 1) {
+				build.classes = [{ ...build.classes[0], level: nextTotal }];
+			} else if (build.class_id != null || build.class_name) {
+				build.classes = [
+					{
+						class_id: build.class_id,
+						class_name: build.class_name,
+						level: nextTotal,
+						starting_technick_choice: null
+					}
+				];
+			}
+			return;
+		}
+		const currentTotal = build.classes.reduce((sum, c) => sum + c.level, 0);
+		let diff = nextTotal - currentTotal;
+		const updated = build.classes.map((c) => ({ ...c }));
+		if (diff > 0) {
+			updated[updated.length - 1].level += diff;
+		} else if (diff < 0) {
+			let toRemove = -diff;
+			for (let i = updated.length - 1; i >= 0 && toRemove > 0; i -= 1) {
+				const reducible = Math.max(0, updated[i].level - 1);
+				const take = Math.min(reducible, toRemove);
+				updated[i].level -= take;
+				toRemove -= take;
+			}
+		}
+		build.classes = updated;
+		build.level = updated.reduce((sum, c) => sum + c.level, 0);
+	}
+
+	function pruneInvalidClassSelections(nextClasses: CharacterBuildData['classes']) {
+		const activeOpts = nextClasses
+			.map(
+				(c) =>
+					options.classes.find((o) => o.id === c.class_id) ??
+					options.classes.find((o) => o.name === c.class_name) ??
+					null
+			)
+			.filter((o): o is NonNullable<typeof o> => o !== null);
+		const validTalents = new Set(
+			activeOpts.flatMap((o) =>
+				(o.talent_trees ?? []).flatMap((tree) => tree.talents.map((t) => t.name.toLowerCase()))
+			)
+		);
+		build.talents = build.talents.filter((t) => validTalents.has(t.toLowerCase()));
+
+		const bonusList = activeOpts.flatMap((opt, i) => {
+			const rules = parseClassRules(opt);
+			const items = rules.bonus_technicks.map((b) => b.toLowerCase());
+			if (i > 0) {
+				items.push(...rules.starting_technicks.map((st) => st.toLowerCase()));
+			}
+			return items;
+		});
+		const bonusSet = new Set(bonusList);
+		const hasWeaponProf = bonusList.some((b) => b.startsWith('weapon proficiency'));
+		build.class_bonus_technicks = build.class_bonus_technicks.filter((t) => {
+			const base = t.replace(/\*+$/, '').trim().toLowerCase();
+			return bonusSet.has(base) || (hasWeaponProf && base === 'weapon proficiency');
+		});
+	}
+
+	function selectStartingClass(cls: (typeof options.classes)[number]) {
+		const existingIdx = build.classes.findIndex(
+			(c) => c.class_id === cls.id || (c.class_name && c.class_name === cls.name)
+		);
+		let nextClasses: CharacterBuildData['classes'];
+		if (existingIdx === 0) {
+			return;
+		} else if (existingIdx > 0) {
+			const promoted = { ...build.classes[existingIdx], starting_technick_choice: null };
+			nextClasses = [promoted, ...build.classes.filter((_, idx) => idx !== existingIdx)];
+		} else if (build.classes.length > 0) {
+			nextClasses = [
+				{
+					class_id: cls.id,
+					class_name: cls.name,
+					level: build.classes[0].level,
+					starting_technick_choice: null
+				},
+				...build.classes.slice(1)
+			];
+		} else {
+			nextClasses = [
+				{
+					class_id: cls.id,
+					class_name: cls.name,
+					level: Math.max(1, build.level),
+					starting_technick_choice: null
+				}
+			];
+		}
+		build.classes = nextClasses;
+		build.class_id = nextClasses[0].class_id;
+		build.class_name = nextClasses[0].class_name;
+		build.level = nextClasses.reduce((sum, c) => sum + c.level, 0);
+		pruneInvalidClassSelections(nextClasses);
+	}
+
+	function addMulticlass(cls: (typeof options.classes)[number]) {
+		if (
+			build.classes.some(
+				(c) => c.class_id === cls.id || (c.class_name && c.class_name === cls.name)
+			)
+		) {
+			return;
+		}
+		const baseList =
+			build.classes.length > 0
+				? build.classes.map((c) => ({ ...c }))
+				: build.class_id != null || build.class_name
+					? [
+							{
+								class_id: build.class_id,
+								class_name: build.class_name,
+								level: Math.max(1, build.level),
+								starting_technick_choice: null
+							}
+						]
+					: [];
+
+		if (baseList.length === 0) {
+			selectStartingClass(cls);
+			return;
+		}
+
+		const currentTotal = baseList.reduce((sum, c) => sum + c.level, 0);
+		if (currentTotal >= 20) {
+			// Borrow 1 level from the highest-level class > 1 so multiclassing works at Lv 20
+			const donor = baseList.find((c) => c.level > 1);
+			if (!donor) return;
+			donor.level -= 1;
+		}
+
+		const nextClasses = [
+			...baseList,
+			{
+				class_id: cls.id,
+				class_name: cls.name,
+				level: 1,
+				starting_technick_choice: null
+			}
+		];
+		build.classes = nextClasses;
+		build.class_id = nextClasses[0].class_id;
+		build.class_name = nextClasses[0].class_name;
+		build.level = nextClasses.reduce((sum, c) => sum + c.level, 0);
+	}
+
+	function adjustClassLevel(index: number, delta: number) {
+		if (index < 0 || index >= build.classes.length) return;
+		const currentTotal = build.classes.reduce((sum, c) => sum + c.level, 0);
+		const target = build.classes[index];
+		if (delta > 0 && currentTotal >= 20) return;
+		if (delta < 0 && target.level <= 1) return;
+		const nextClasses = build.classes.map((c, idx) =>
+			idx === index ? { ...c, level: c.level + delta } : c
+		);
+		build.classes = nextClasses;
+		build.level = nextClasses.reduce((sum, c) => sum + c.level, 0);
+	}
+
+	function removeMulticlass(index: number) {
+		if (index <= 0 || index >= build.classes.length) return;
+		const nextClasses = build.classes.filter((_, idx) => idx !== index);
+		build.classes = nextClasses;
+		build.class_id = nextClasses[0]?.class_id ?? null;
+		build.class_name = nextClasses[0]?.class_name ?? null;
+		build.level = Math.max(
+			1,
+			nextClasses.reduce((sum, c) => sum + c.level, 0)
+		);
+		pruneInvalidClassSelections(nextClasses);
+	}
+
+	function setMulticlassStartingTechnick(index: number, technickName: string) {
+		if (index <= 0 || index >= build.classes.length) return;
+		build.classes = build.classes.map((c, idx) =>
+			idx === index ? { ...c, starting_technick_choice: technickName } : c
+		);
+	}
+
+	function setBuilderXp(rawValue: number) {
+		if (Number.isNaN(rawValue)) return;
+		const clamped = Math.max(0, Math.trunc(rawValue));
+		build.play_state = {
+			...(build.play_state ?? {}),
+			xp_current: clamped
+		};
+	}
+
+	function syncXpToLevel() {
+		setBuilderXp(xpThresholdForLevel(build.level));
+	}
+
+	function applyLevelUp() {
+		if (!sheet.progression.can_level_up) return;
+		const targetLevel = sheet.progression.eligible_level;
+		setTotalLevel(targetLevel);
+		currentStep = 3;
+		statusMessage = `Advanced to Level ${targetLevel}! Choose which class to advance or multiclass into below, then review your HP/MP, attribute increases, technicks, and talents.`;
+	}
+
 	async function loadBuilderData(
 		charId: string | null,
 		campId: string | null,
-		preserveInProgress = false
+		preserveInProgress = false,
+		autoLevelUp = false
 	) {
 		const version = ++optionsLoadVersion;
 		loading = true;
@@ -668,10 +882,24 @@
 					return;
 				}
 				editingCharacterId = existing.id;
-				build = extractBuildDataFromRecord(existing, {
+				const extracted = extractBuildDataFromRecord(existing, {
 					races,
 					classes
 				});
+				if (autoLevelUp) {
+					const prog = calculateXpProgress(extracted.level, extracted.play_state?.xp_current);
+					if (prog.can_level_up) {
+						const delta = prog.eligible_level - extracted.level;
+						extracted.level = prog.eligible_level;
+						if (extracted.classes.length > 0 && delta > 0) {
+							extracted.classes = extracted.classes.map((c, idx) =>
+								idx === extracted.classes.length - 1 ? { ...c, level: c.level + delta } : c
+							);
+						}
+						statusMessage = `Advanced to Level ${prog.eligible_level}! You can adjust class levels or multiclass in Step 3, then review your updated HP/MP, attribute increases, technicks, and talents before saving.`;
+					}
+				}
+				build = extracted;
 				if (!campId && existing.campaigns && existing.campaigns.length > 0) {
 					selectedCampaignId = existing.campaigns[0].campaign_id;
 				}
@@ -758,16 +986,25 @@
 		const params = new URLSearchParams(window.location.search);
 		const charId = params.get('id');
 		const campId = params.get('campaign_id');
+		const autoLevelUp = params.get('level_up') === '1';
 		if (!preserveInProgress) {
-			const stepParam = Number.parseInt(params.get('step') ?? '1', 10);
-			if (stepParam >= 1 && stepParam <= 10) {
+			const rawStep = params.get('step');
+			const stepParam = Number.parseInt(rawStep ?? '1', 10);
+			if (rawStep && stepParam >= 1 && stepParam <= 10) {
 				currentStep = stepParam;
+			} else if (autoLevelUp) {
+				currentStep = 3;
 			}
 			if (campId) {
 				selectedCampaignId = campId;
 			}
 		}
-		void loadBuilderData(charId, selectedCampaignId || campId, preserveInProgress && !charId);
+		void loadBuilderData(
+			charId,
+			selectedCampaignId || campId,
+			preserveInProgress && !charId,
+			autoLevelUp
+		);
 	});
 </script>
 
@@ -794,10 +1031,21 @@
 						{#if selectedRace}
 							<Badge variant="secondary">{selectedRace.name}</Badge>
 						{/if}
-						{#if selectedClass}
-							<Badge variant="secondary">{selectedClass.name}</Badge>
+						{#if sheet.class_summary || selectedClass}
+							<Badge variant="secondary">{sheet.class_summary ?? selectedClass?.name}</Badge>
 						{/if}
 						<Badge variant="outline" class="font-mono">Lv {sheet.level}</Badge>
+						{#if sheet.progression.can_level_up}
+							<button
+								type="button"
+								onclick={applyLevelUp}
+								class="inline-flex items-center gap-1 rounded-full border border-amber-500/60 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
+								title="Click to advance character level to match current XP"
+							>
+								<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} class="size-3" />
+								<span>Level Up → Lv {sheet.progression.eligible_level}</span>
+							</button>
+						{/if}
 					</div>
 					<h1 class="font-serif text-xl font-bold tracking-tight sm:text-2xl">
 						{BUILDER_STEPS[currentStep - 1].title}
@@ -905,7 +1153,7 @@
 											variant="outline"
 											size="icon-sm"
 											disabled={build.level <= 1}
-											onclick={() => (build.level = Math.max(1, build.level - 1))}
+											onclick={() => setTotalLevel(build.level - 1)}
 											aria-label="Decrease level"
 										>
 											<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
@@ -916,24 +1164,92 @@
 											min="1"
 											max="20"
 											class="w-24 text-center font-mono font-bold"
-											bind:value={build.level}
+											value={build.level}
+											onchange={(e) =>
+												setTotalLevel(
+													Number.parseInt((e.currentTarget as HTMLInputElement).value, 10)
+												)}
 										/>
 										<Button
 											type="button"
 											variant="outline"
 											size="icon-sm"
 											disabled={build.level >= 20}
-											onclick={() => (build.level = Math.min(20, build.level + 1))}
+											onclick={() => setTotalLevel(build.level + 1)}
 											aria-label="Increase level"
 										>
 											<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
 										</Button>
 										<span class="text-xs text-muted-foreground">
-											{build.level === 1
-												? 'Standard 1st-level creation'
-												: `Includes Lv ${build.level} HP/MP, talents & technicks`}
+											{#if sheet.is_multiclass}
+												{sheet.class_summary} ·
+												<button
+													type="button"
+													onclick={() => (currentStep = 3)}
+													class="font-semibold text-primary hover:underline"
+												>
+													Edit split
+												</button>
+											{:else if build.level === 1}
+												Standard 1st-level creation
+											{:else}
+												Includes Lv {build.level} HP/MP, talents &amp; technicks
+											{/if}
 										</span>
 									</div>
+								</Field.Field>
+
+								<Field.Field>
+									<Field.FieldLabel for="builder-char-xp">Experience Points (XP)</Field.FieldLabel>
+									<div class="flex flex-wrap items-center gap-2">
+										<Input
+											id="builder-char-xp"
+											type="number"
+											min="0"
+											class="w-36 font-mono font-bold"
+											value={sheet.progression.xp_current}
+											onchange={(e) =>
+												setBuilderXp(
+													Number.parseInt((e.currentTarget as HTMLInputElement).value, 10)
+												)}
+										/>
+										{#if sheet.progression.can_level_up}
+											<Button
+												type="button"
+												size="sm"
+												class="bg-amber-500 font-semibold text-amber-950 hover:bg-amber-500/90"
+												onclick={applyLevelUp}
+											>
+												<HugeiconsIcon
+													icon={SparklesIcon}
+													strokeWidth={2}
+													data-icon="inline-start"
+												/>
+												<span>Level Up → Lv {sheet.progression.eligible_level}</span>
+											</Button>
+										{:else if sheet.progression.xp_current < sheet.progression.current_level_xp}
+											<Button type="button" variant="outline" size="sm" onclick={syncXpToLevel}>
+												<span>
+													Sync to Lv {build.level} ({sheet.progression.current_level_xp.toLocaleString()}
+													XP)
+												</span>
+											</Button>
+										{/if}
+									</div>
+									<span class="text-xs text-muted-foreground">
+										{#if sheet.progression.is_max_level}
+											Lv 20 maximum threshold ({sheet.progression.current_level_xp.toLocaleString()} XP).
+										{:else if sheet.progression.can_level_up}
+											<strong class="text-amber-600 dark:text-amber-400">
+												Surpassed Lv {sheet.progression.next_level} threshold ({sheet.progression.next_level_xp?.toLocaleString()}
+												XP)!
+											</strong>
+										{:else}
+											Lv {build.level} base: {sheet.progression.current_level_xp.toLocaleString()} XP
+											· Next (Lv {sheet.progression.next_level}): {sheet.progression.next_level_xp?.toLocaleString()}
+											XP ({sheet.progression.xp_to_next_level.toLocaleString()} XP remaining)
+										{/if}
+									</span>
 								</Field.Field>
 
 								{#if campaigns.length > 0}
@@ -1280,13 +1596,20 @@
 					<BuilderStepRaceClass
 						step={currentStep}
 						{build}
+						{sheet}
 						races={options.races}
 						classes={options.classes}
+						technicksCatalog={options.technicks}
 						{selectedRace}
 						{selectedClass}
 						{raceRules}
 						onOpenCompendiumEntry={openCompendiumEntry}
 						onInspectTechnick={inspectTechnick}
+						onSelectStartingClass={selectStartingClass}
+						onAddMulticlass={addMulticlass}
+						onAdjustClassLevel={adjustClassLevel}
+						onRemoveMulticlass={removeMulticlass}
+						onSetMulticlassStartingTechnick={setMulticlassStartingTechnick}
 					/>
 
 					<!-- STEP 4: ASSIGN ATTRIBUTES -->
@@ -1567,6 +1890,7 @@
 						step={currentStep}
 						{sheet}
 						{selectedClass}
+						classesCatalog={options.classes}
 						{classRules}
 						multiTakeTechnicks={MULTI_TAKE_TECHNICKS}
 						{deferredLoading}

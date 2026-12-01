@@ -97,6 +97,37 @@
 		onTogglePerformance,
 		onToggleBonusLanguage
 	}: Props = $props();
+
+	const EQUIPAGE_PAGE_STEP = 80;
+	let visibleEquipageLimit = $state(EQUIPAGE_PAGE_STEP);
+
+	let hasSpellsTab = $derived(sheet.spellbook.arcane_study_count > 0 || build.spells.length > 0);
+	let hasPerformancesTab = $derived(
+		sheet.spellbook.bardic_study_count > 0 || build.performances.length > 0
+	);
+	let effectiveEquipTab = $derived<'shop' | 'spells' | 'performances'>(
+		equipSectionTab === 'spells' && !hasSpellsTab
+			? 'shop'
+			: equipSectionTab === 'performances' && !hasPerformancesTab
+				? 'shop'
+				: equipSectionTab
+	);
+	let nonRacialBonusLanguageCount = $derived(
+		build.bonus_languages.filter((lang) => !raceRules.known_languages.includes(lang)).length
+	);
+
+	$effect(() => {
+		void equipSearch;
+		void equipCategory;
+		void build.allow_uncommon_gear;
+		visibleEquipageLimit = EQUIPAGE_PAGE_STEP;
+	});
+
+	$effect(() => {
+		if (effectiveEquipTab !== equipSectionTab) {
+			equipSectionTab = effectiveEquipTab;
+		}
+	});
 </script>
 
 {#if step === 9}
@@ -216,7 +247,7 @@
 
 			<!-- Section Tabs: Equipage Shop / Spells / Performances -->
 			<Tabs.Root
-				value={equipSectionTab}
+				value={effectiveEquipTab}
 				onValueChange={(v) => {
 					if (v === 'shop' || v === 'spells' || v === 'performances') {
 						equipSectionTab = v;
@@ -228,7 +259,7 @@
 						<HugeiconsIcon icon={Shield01Icon} strokeWidth={2} class="size-3.5" />
 						<span>Equipage Catalog ({filteredEquipage.length})</span>
 					</Tabs.Trigger>
-					{#if sheet.spellbook.arcane_study_count > 0 || build.spells.length > 0}
+					{#if hasSpellsTab}
 						<Tabs.Trigger value="spells">
 							<HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} class="size-3.5" />
 							<span>
@@ -236,7 +267,7 @@
 							</span>
 						</Tabs.Trigger>
 					{/if}
-					{#if sheet.spellbook.bardic_study_count > 0 || build.performances.length > 0}
+					{#if hasPerformancesTab}
 						<Tabs.Trigger value="performances">
 							<HugeiconsIcon icon={MusicNote01Icon} strokeWidth={2} class="size-3.5" />
 							<span>
@@ -294,7 +325,7 @@
 						<div
 							class="grid max-h-[calc(100dvh-var(--nav-height)-25rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
 						>
-							{#each filteredEquipage.slice(0, 80) as item (`${item.category}:${item.name}`)}
+							{#each filteredEquipage.slice(0, visibleEquipageLimit) as item (`${item.category}:${item.name}`)}
 								{@const wpnClass = classifyWeaponForWielder(item, sheet.stats.size)}
 								{@const eqEffects = previewEntryEffects({
 									sourceType: 'equipage',
@@ -380,145 +411,162 @@
 									</div>
 								</div>
 							{/each}
+							{#if filteredEquipage.length > visibleEquipageLimit}
+								<div class="col-span-full flex justify-center pt-1">
+									<Button
+										type="button"
+										variant="outline"
+										size="sm"
+										onclick={() => (visibleEquipageLimit += EQUIPAGE_PAGE_STEP)}
+									>
+										Load More ({filteredEquipage.length - visibleEquipageLimit} remaining)
+									</Button>
+								</div>
+							{/if}
 						</div>
 					{/if}
 				</Tabs.Content>
 
-				<Tabs.Content value="spells" class="flex flex-col gap-2.5 pt-2">
-					<div class="flex flex-wrap items-center justify-between gap-2">
-						<div class="flex flex-wrap items-center gap-2">
-							<p class="text-xs text-muted-foreground">
-								Arcane Study allows up to <strong class="font-mono text-foreground"
-									>{sheet.spellbook.max_spells_known}</strong
-								>
-								spells (1 + Int mod per Arcane Study).
-							</p>
-							{#if build.spells.length > sheet.spellbook.max_spells_known}
-								<Badge variant="destructive" class="font-mono text-[10px]">
-									Over limit ({build.spells.length}/{sheet.spellbook.max_spells_known})
-								</Badge>
-							{/if}
+				{#if hasSpellsTab}
+					<Tabs.Content value="spells" class="flex flex-col gap-2.5 pt-2">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<div class="flex flex-wrap items-center gap-2">
+								<p class="text-xs text-muted-foreground">
+									Arcane Study allows up to <strong class="font-mono text-foreground"
+										>{sheet.spellbook.max_spells_known}</strong
+									>
+									spells (1 + Int mod per Arcane Study).
+								</p>
+								{#if build.spells.length > sheet.spellbook.max_spells_known}
+									<Badge variant="destructive" class="font-mono text-[10px]">
+										Over limit ({build.spells.length}/{sheet.spellbook.max_spells_known})
+									</Badge>
+								{/if}
+							</div>
+							<InputGroup.Root class="max-w-xs flex-1">
+								<InputGroup.Addon align="inline-start">
+									<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+								</InputGroup.Addon>
+								<InputGroup.Input
+									type="search"
+									placeholder="Search spells..."
+									bind:value={spellSearch}
+								/>
+							</InputGroup.Root>
 						</div>
-						<InputGroup.Root class="max-w-xs flex-1">
-							<InputGroup.Addon align="inline-start">
-								<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
-							</InputGroup.Addon>
-							<InputGroup.Input
-								type="search"
-								placeholder="Search spells..."
-								bind:value={spellSearch}
-							/>
-						</InputGroup.Root>
-					</div>
-					<div
-						class="grid max-h-[calc(100dvh-var(--nav-height)-25rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
-					>
-						{#each filteredSpells as spell (spell.id)}
-							{@const isLearned = build.spells.includes(spell.name)}
-							<div
-								class={cn(
-									'flex items-center justify-between gap-2 rounded-xl border p-2.5',
-									isLearned ? 'border-primary bg-primary/10' : 'border-border bg-card'
-								)}
-							>
-								<div class="flex min-w-0 flex-col">
-									<div class="flex items-center gap-1.5">
+						<div
+							class="grid max-h-[calc(100dvh-var(--nav-height)-25rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+						>
+							{#each filteredSpells as spell (spell.id)}
+								{@const isLearned = build.spells.includes(spell.name)}
+								<div
+									class={cn(
+										'flex items-center justify-between gap-2 rounded-xl border p-2.5',
+										isLearned ? 'border-primary bg-primary/10' : 'border-border bg-card'
+									)}
+								>
+									<div class="flex min-w-0 flex-col">
+										<div class="flex items-center gap-1.5">
+											<button
+												type="button"
+												onclick={() => onInspectMagick(spell)}
+												class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+											>
+												{spell.name}
+											</button>
+											{#if spell.school}
+												<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+													{spell.school}
+												</Badge>
+											{/if}
+											{#if spell.mp_cost != null}
+												<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
+													{spell.mp_cost} MP
+												</Badge>
+											{/if}
+										</div>
+										<span class="line-clamp-1 text-[11px] text-muted-foreground">
+											{spell.description ?? ''}
+										</span>
+									</div>
+									<Button
+										type="button"
+										variant={isLearned ? 'default' : 'outline'}
+										size="xs"
+										onclick={() => onToggleSpell(spell.name)}
+									>
+										{isLearned ? 'Learned' : 'Learn'}
+									</Button>
+								</div>
+							{/each}
+						</div>
+					</Tabs.Content>
+				{/if}
+
+				{#if hasPerformancesTab}
+					<Tabs.Content value="performances" class="flex flex-col gap-2.5 pt-2">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<div class="flex flex-wrap items-center gap-2">
+								<p class="text-xs text-muted-foreground">
+									Bardic Study allows up to <strong class="font-mono text-foreground"
+										>{sheet.spellbook.max_performances_known}</strong
+									>
+									performances (1 + Int mod per Bardic Study).
+								</p>
+								{#if build.performances.length > sheet.spellbook.max_performances_known}
+									<Badge variant="destructive" class="font-mono text-[10px]">
+										Over limit ({build.performances.length}/{sheet.spellbook
+											.max_performances_known})
+									</Badge>
+								{/if}
+							</div>
+							<InputGroup.Root class="max-w-xs flex-1">
+								<InputGroup.Addon align="inline-start">
+									<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+								</InputGroup.Addon>
+								<InputGroup.Input
+									type="search"
+									placeholder="Search performances..."
+									bind:value={perfSearch}
+								/>
+							</InputGroup.Root>
+						</div>
+						<div
+							class="grid max-h-[calc(100dvh-var(--nav-height)-25rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+						>
+							{#each filteredPerformances as perf (perf.id)}
+								{@const isLearned = build.performances.includes(perf.name)}
+								<div
+									class={cn(
+										'flex items-center justify-between gap-2 rounded-xl border p-2.5',
+										isLearned ? 'border-primary bg-primary/10' : 'border-border bg-card'
+									)}
+								>
+									<div class="flex min-w-0 flex-col">
 										<button
 											type="button"
-											onclick={() => onInspectMagick(spell)}
+											onclick={() => onInspectPerformance(perf)}
 											class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
 										>
-											{spell.name}
+											{perf.name}
 										</button>
-										{#if spell.school}
-											<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
-												{spell.school}
-											</Badge>
-										{/if}
-										{#if spell.mp_cost != null}
-											<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
-												{spell.mp_cost} MP
-											</Badge>
-										{/if}
+										<span class="line-clamp-1 text-[11px] text-muted-foreground">
+											{perf.description ?? ''}
+										</span>
 									</div>
-									<span class="line-clamp-1 text-[11px] text-muted-foreground">
-										{spell.description ?? ''}
-									</span>
-								</div>
-								<Button
-									type="button"
-									variant={isLearned ? 'default' : 'outline'}
-									size="xs"
-									onclick={() => onToggleSpell(spell.name)}
-								>
-									{isLearned ? 'Learned' : 'Learn'}
-								</Button>
-							</div>
-						{/each}
-					</div>
-				</Tabs.Content>
-
-				<Tabs.Content value="performances" class="flex flex-col gap-2.5 pt-2">
-					<div class="flex flex-wrap items-center justify-between gap-2">
-						<div class="flex flex-wrap items-center gap-2">
-							<p class="text-xs text-muted-foreground">
-								Bardic Study allows up to <strong class="font-mono text-foreground"
-									>{sheet.spellbook.max_performances_known}</strong
-								>
-								performances (1 + Int mod per Bardic Study).
-							</p>
-							{#if build.performances.length > sheet.spellbook.max_performances_known}
-								<Badge variant="destructive" class="font-mono text-[10px]">
-									Over limit ({build.performances.length}/{sheet.spellbook.max_performances_known})
-								</Badge>
-							{/if}
-						</div>
-						<InputGroup.Root class="max-w-xs flex-1">
-							<InputGroup.Addon align="inline-start">
-								<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
-							</InputGroup.Addon>
-							<InputGroup.Input
-								type="search"
-								placeholder="Search performances..."
-								bind:value={perfSearch}
-							/>
-						</InputGroup.Root>
-					</div>
-					<div
-						class="grid max-h-[calc(100dvh-var(--nav-height)-25rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
-					>
-						{#each filteredPerformances as perf (perf.id)}
-							{@const isLearned = build.performances.includes(perf.name)}
-							<div
-								class={cn(
-									'flex items-center justify-between gap-2 rounded-xl border p-2.5',
-									isLearned ? 'border-primary bg-primary/10' : 'border-border bg-card'
-								)}
-							>
-								<div class="flex min-w-0 flex-col">
-									<button
+									<Button
 										type="button"
-										onclick={() => onInspectPerformance(perf)}
-										class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+										variant={isLearned ? 'default' : 'outline'}
+										size="xs"
+										onclick={() => onTogglePerformance(perf.name)}
 									>
-										{perf.name}
-									</button>
-									<span class="line-clamp-1 text-[11px] text-muted-foreground">
-										{perf.description ?? ''}
-									</span>
+										{isLearned ? 'Learned' : 'Learn'}
+									</Button>
 								</div>
-								<Button
-									type="button"
-									variant={isLearned ? 'default' : 'outline'}
-									size="xs"
-									onclick={() => onTogglePerformance(perf.name)}
-								>
-									{isLearned ? 'Learned' : 'Learn'}
-								</Button>
-							</div>
-						{/each}
-					</div>
-				</Tabs.Content>
+							{/each}
+						</div>
+					</Tabs.Content>
+				{/if}
 			</Tabs.Root>
 		</Card.Content>
 	</Card.Root>
@@ -620,7 +668,7 @@
 				<div class="flex flex-wrap items-center justify-between gap-2">
 					<span class="text-xs font-bold uppercase">Known Languages</span>
 					<Badge variant="secondary" class="font-mono text-xs">
-						Bonus Languages (Int + Linguist): {build.bonus_languages.length} / {sheet.bio
+						Bonus Languages (Int + Linguist): {nonRacialBonusLanguageCount} / {sheet.bio
 							.bonus_language_slots ?? 0}
 					</Badge>
 				</div>

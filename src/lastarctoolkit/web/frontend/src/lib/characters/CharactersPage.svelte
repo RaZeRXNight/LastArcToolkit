@@ -567,13 +567,25 @@
 										</a>
 									</Card.Title>
 									<Badge variant="default" class="font-mono">Lv {char.level}</Badge>
+									{#if sheet.progression.can_level_up}
+										<a
+											href={resolve(
+												`/characters/builder?id=${encodeURIComponent(char.id)}&level_up=1`
+											)}
+											class="inline-flex items-center gap-1 rounded-full border border-amber-500/60 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
+											title={`Enough XP to reach Level ${sheet.progression.eligible_level}`}
+										>
+											<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} class="size-3" />
+											<span>Level Up!</span>
+										</a>
+									{/if}
 									{#if char.race_name}
 										<Badge variant="secondary">{char.race_name}</Badge>
 									{/if}
-									{#if char.class_name}
+									{#if sheet.class_summary || char.class_name}
 										<Badge variant="outline">
 											<HugeiconsIcon icon={CrownIcon} strokeWidth={2} data-icon="inline-start" />
-											{char.class_name}
+											{sheet.class_summary ?? char.class_name}
 										</Badge>
 									{/if}
 								</div>

@@ -10,9 +10,12 @@ from lastarctoolkit.database.query.character import (
     get_character_builder_options,
 )
 from lastarctoolkit.shared.character_logic import (
+    LEVEL_XP_THRESHOLDS,
     calculate_character_sheet,
+    calculate_xp_progress,
     classify_weapon_for_wielder,
     get_weapon_attack_summary,
+    xp_threshold_for_level,
 )
 from lastarctoolkit.shared.effects_engine import preview_entry_effects
 from lastarctoolkit.web.backend.app import create_app
@@ -452,6 +455,10 @@ def test_equipped_equipage_bonuses_meld_into_character_sheet() -> None:
     assert lore_arcane["breakdown"]["technick_bonus"] == 2
     assert geared["stats"]["damage_reduction"] == 0
 
+    gorget_eff = next(e for e in geared["effects"] if e["source_name"] == "Steel Gorget")
+    assert gorget_eff["toggleable"] is True
+    assert gorget_eff["active"] is False
+
     toggled = calculate_character_sheet(
         {
             "level": 1,
@@ -465,7 +472,388 @@ def test_equipped_equipage_bonuses_meld_into_character_sheet() -> None:
                 "chr": 10,
             },
             "equipment": equipment,
-            "play_state": {"active_effect_ids": ["equipage:steel-gorget:dr"]},
+            "play_state": {"active_effect_ids": [gorget_eff["id"]]},
         }
     )
     assert toggled["stats"]["damage_reduction"] == 5
+
+
+def test_review_fixes_clause_conditionals_immunities_mp_cost_and_weapon_scoping() -> None:
+    sheet = calculate_character_sheet(
+        {
+            "level": 2,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 12,
+                "vit": 10,
+                "agi": 12,
+                "int": 10,
+                "mnd": 10,
+                "chr": 10,
+            },
+            "character_technicks": ["Arcane Strike", "Wind Recovery", "Master Duelist"],
+            "equipment": [
+                {
+                    "id": 501,
+                    "name": "Runed Blade",
+                    "category": "Swords",
+                    "size": "Medium",
+                    "damage": "2d8",
+                    "quantity": 1,
+                    "equipped": True,
+                    "description": "You gain a +2 bonus to melee attack rolls and +2 bonus to melee damage.",
+                },
+                {
+                    "id": 502,
+                    "name": "Iron Sword",
+                    "category": "Swords",
+                    "size": "Medium",
+                    "damage": "2d8",
+                    "quantity": 1,
+                    "equipped": True,
+                    "description": "A standard iron blade.",
+                },
+                {
+                    "id": 503,
+                    "name": "Dragon Robes",
+                    "category": "Mystic Armour",
+                    "quantity": 1,
+                    "equipped": True,
+                    "description": "You gain immunity to poison, sleep, and paralysis. While flanking, you gain +2 DR.",
+                },
+            ],
+        },
+        technicks_catalog=[
+            {
+                "name": "Arcane Strike",
+                "description": "Spend 5 MP to deal extra damage on your next hit.",
+            },
+            {
+                "name": "Wind Recovery",
+                "description": "You gain +5 extra Second Wind healing.",
+            },
+            {
+                "name": "Master Duelist",
+                "description": "You gain a +1 bonus to attack rolls and a +2 bonus to melee attack rolls.",
+            },
+        ],
+    )
+
+    assert not any(
+        e["source_name"] == "Arcane Strike" and e["target"] == "mp"
+        for e in sheet["effects"]
+    )
+    assert sheet["stats"]["second_wind_uses"] == 1
+    robe_immunities = [
+        e
+        for e in sheet["effects"]
+        if e["source_name"] == "Dragon Robes" and e["target"] == "immunity"
+    ]
+    assert len(robe_immunities) == 3
+    assert all(e["active"] and not e["toggleable"] for e in robe_immunities)
+    robe_dr = next(
+        e
+        for e in sheet["effects"]
+        if e["source_name"] == "Dragon Robes" and e["target"] == "dr"
+    )
+    assert robe_dr["active"] is False
+    assert robe_dr["toggleable"] is True
+
+    runed_atk = get_weapon_attack_summary(
+        {"id": 501, "name": "Runed Blade", "category": "Swords", "size": "Medium", "damage": "2d8"},
+        sheet,
+    )
+    iron_atk = get_weapon_attack_summary(
+        {"id": 502, "name": "Iron Sword", "category": "Swords", "size": "Medium", "damage": "2d8"},
+        sheet,
+    )
+    assert runed_atk["effect_attack_bonus"] == 5
+    assert runed_atk["effect_damage_bonus"] == 2
+    assert iron_atk["effect_attack_bonus"] == 3
+    assert iron_atk["effect_damage_bonus"] == 0
+
+
+def test_xp_progression_thresholds_and_level_up_detection() -> None:
+    assert LEVEL_XP_THRESHOLDS[1] == 0
+    assert LEVEL_XP_THRESHOLDS[2] == 1000
+    assert LEVEL_XP_THRESHOLDS[3] == 3000
+    assert LEVEL_XP_THRESHOLDS[4] == 6000
+    assert LEVEL_XP_THRESHOLDS[5] == 10000
+    assert LEVEL_XP_THRESHOLDS[10] == 45000
+    assert LEVEL_XP_THRESHOLDS[20] == 190000
+    assert xp_threshold_for_level(20) == 190000
+
+    # Default XP for a level 3 character starts at level 3 base (3,000)
+    lv3_default = calculate_xp_progress(3)
+    assert lv3_default["xp_current"] == 3000
+    assert lv3_default["current_level_xp"] == 3000
+    assert lv3_default["next_level"] == 4
+    assert lv3_default["next_level_xp"] == 6000
+    assert lv3_default["xp_to_next_level"] == 3000
+    assert lv3_default["progress_percent"] == 0
+    assert lv3_default["can_level_up"] is False
+    assert lv3_default["eligible_level"] == 3
+    assert lv3_default["levels_available"] == 0
+
+    # Mid-level progress
+    lv1_mid = calculate_xp_progress(1, 500)
+    assert lv1_mid["progress_percent"] == 50
+    assert lv1_mid["xp_to_next_level"] == 500
+    assert lv1_mid["can_level_up"] is False
+
+    # Surpassing single threshold
+    lv1_ready = calculate_xp_progress(1, 1000)
+    assert lv1_ready["can_level_up"] is True
+    assert lv1_ready["eligible_level"] == 2
+    assert lv1_ready["levels_available"] == 1
+    assert lv1_ready["xp_to_next_level"] == 0
+    assert lv1_ready["progress_percent"] == 100
+
+    # Surpassing multiple thresholds
+    lv1_multi = calculate_xp_progress(1, 6500)
+    assert lv1_multi["can_level_up"] is True
+    assert lv1_multi["eligible_level"] == 4
+    assert lv1_multi["levels_available"] == 3
+
+    # Max level (Lv 20)
+    lv20 = calculate_xp_progress(20, 200000)
+    assert lv20["is_max_level"] is True
+    assert lv20["next_level"] is None
+    assert lv20["next_level_xp"] is None
+    assert lv20["can_level_up"] is False
+    assert lv20["progress_percent"] == 100
+
+    # Sheet integration
+    sheet = calculate_character_sheet(
+        {"level": 1, "play_state": {"xp_current": 1250}}
+    )
+    assert sheet["play_state"]["xp_current"] == 1250
+    assert sheet["progression"]["can_level_up"] is True
+    assert sheet["progression"]["eligible_level"] == 2
+
+
+def test_xp_tracking_persists_via_characters_api() -> None:
+    configure_database("sqlite://")
+    init_db()
+    clear_character_builder_options_cache()
+    app = create_app()
+    client = TestClient(app)
+
+    sign_up = client.post(
+        "/v1/api/auth/sign-up/email",
+        json={
+            "name": "XP Tester",
+            "email": "xp.tester@example.com",
+            "password": "secure-password-123",
+        },
+    )
+    assert sign_up.status_code in (200, 201)
+
+    created = client.post(
+        "/v1/api/characters",
+        json={
+            "name": "Kael",
+            "level": 1,
+            "data": {"play_state": {"xp_current": 400}},
+        },
+    )
+    assert created.status_code == 201
+    char = created.json()
+    assert char["computed"]["play_state"]["xp_current"] == 400
+    assert char["computed"]["progression"]["can_level_up"] is False
+    assert char["computed"]["progression"]["xp_to_next_level"] == 600
+
+    # Award XP past the Lv 2 threshold (1,000 XP)
+    patched = client.patch(
+        f"/v1/api/characters/{char['id']}",
+        json={"data": {"play_state": {"xp_current": 1200}}},
+    )
+    assert patched.status_code == 200
+    updated = patched.json()
+    assert updated["computed"]["play_state"]["xp_current"] == 1200
+    assert updated["computed"]["progression"]["can_level_up"] is True
+    assert updated["computed"]["progression"]["eligible_level"] == 2
+    assert updated["computed"]["progression"]["levels_available"] == 1
+
+    # Level up to Lv 2 while keeping 1,200 XP
+    leveled = client.patch(
+        f"/v1/api/characters/{char['id']}",
+        json={
+            "level": 2,
+            "data": {"play_state": {"xp_current": 1200}},
+        },
+    )
+    assert leveled.status_code == 200
+    lv2 = leveled.json()
+    assert lv2["level"] == 2
+    assert lv2["computed"]["progression"]["can_level_up"] is False
+    assert lv2["computed"]["progression"]["next_level"] == 3
+    assert lv2["computed"]["progression"]["next_level_xp"] == 3000
+    assert lv2["computed"]["progression"]["xp_to_next_level"] == 1800
+
+
+def test_multiclassing_last_arc_rules() -> None:
+    warrior = {
+        "id": 1,
+        "name": "Warrior",
+        "hit_points": "Warriors begin play at 1st level with 30+Vit. At every level thereafter, gain 6+Vit.",
+        "mana_points": "Warriors begin play at 1st level with 6+Mnd. At every level thereafter, gain 2+Mnd.",
+        "defence_bonuses": "+2 Fortitude, +1 Will.",
+        "initiative": "1d8",
+        "starting_gold": "1,000 gp",
+        "class_skills": {
+            "trained": "6 + Int modifier",
+            "skills": ["1-Handed", "2-Handed", "Athletics", "Ride"],
+        },
+        "starting_technicks": [
+            "Armour Proficiency (Light)",
+            "Armour Proficiency (Heavy)",
+            "Weapon Proficiency (Swords)",
+        ],
+        "bonus_technicks": ["Power Attack", "Toughness"],
+        "talent_trees": [
+            {
+                "name": "Fighter",
+                "talents": [
+                    {"name": "Weapon Specialization", "description": "Focus on arms."},
+                    {"name": "Battle Stance", "description": "Steady stance."},
+                ],
+            }
+        ],
+    }
+    initiate = {
+        "id": 2,
+        "name": "Initiate",
+        "hit_points": "Initiates begin play at 1st level with 18+Vit. At every level thereafter, gain 4+Vit.",
+        "mana_points": "Initiates begin play at 1st level with 12+Mnd. At every level thereafter, gain 3+Mnd.",
+        "defence_bonuses": "+1 Fortitude, +2 Will.",
+        "initiative": "1d10",
+        "starting_gold": "500 gp",
+        "class_skills": {
+            "trained": "4 + Int modifier",
+            "skills": ["Lore (Mystic)", "Medicine", "Spellcraft"],
+        },
+        "starting_technicks": ["Armour Proficiency (Mystic)", "Arcane Study"],
+        "bonus_technicks": ["Channel", "MP Up"],
+        "talent_trees": [
+            {
+                "name": "Cleric",
+                "talents": [
+                    {"name": "Divine Grace", "description": "Blessing."},
+                    {"name": "Healing Light", "description": "Mend wounds."},
+                ],
+            }
+        ],
+    }
+
+    # Eldin: Warrior 4 / Initiate 3 -> Character Level 7
+    sheet = calculate_character_sheet(
+        {
+            "level": 7,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 14,
+                "vit": 12,  # +1
+                "agi": 10,  # +0
+                "int": 12,  # +1
+                "mnd": 14,  # +2
+                "chr": 10,  # +0
+            },
+            "classes": [
+                {"class_id": 1, "class_name": "Warrior", "level": 4},
+                {
+                    "class_id": 2,
+                    "class_name": "Initiate",
+                    "level": 3,
+                    "starting_technick_choice": "Arcane Study",
+                },
+            ],
+            "talents": ["Weapon Specialization", "Battle Stance", "Divine Grace"],
+        },
+        class_dict=warrior,
+        class_dicts=[warrior, initiate],
+    )
+
+    assert sheet["level"] == 7
+    assert sheet["is_multiclass"] is True
+    assert sheet["class_summary"] == "Warrior 4 / Initiate 3"
+
+    # HP: Warrior Lv1 (30+1=31) + 3*(6+1=7) + Initiate 3*(4+1=5) = 31 + 21 + 15 = 67
+    assert sheet["stats"]["max_hp"] == 67
+    # MP: Warrior Lv1 (6+2=8) + 3*(2+2=4) + Initiate 3*(3+2=5) = 8 + 12 + 15 = 35
+    assert sheet["stats"]["max_mp"] == 35
+
+    # Defences: max(Warrior +2 Fort/+1 Will, Initiate +1 Fort/+2 Will) -> Ref 0, Fort +2, Will +2
+    assert sheet["stats"]["defences"]["breakdown"]["class"] == {
+        "ref": 0,
+        "fort": 2,
+        "will": 2,
+    }
+
+    # Initiative: higher die size max(d8, d10) -> d10
+    assert sheet["stats"]["init_die"] == "d10"
+
+    # Skills: Starting class slots only (Warrior 6 + Int 1 = 7), but Initiate's Medicine is now a class skill
+    assert sheet["skills"]["slots_total"] == 7
+    med_skill = next(s for s in sheet["skills"]["list"] if s["name"] == "Medicine")
+    assert med_skill["class_skill"] is True
+
+    # Starting Technicks: all 3 Warrior starting + 1 chosen Initiate ("Arcane Study")
+    assert "Arcane Study" in sheet["technicks"]["starting"]
+    assert "Armour Proficiency (Mystic)" not in sheet["technicks"]["starting"]
+    # Unchosen Initiate starting technick becomes a Class Bonus Technick
+    assert "Armour Proficiency (Mystic)" in sheet["technicks"]["bonus_pool"]
+
+    # Character Technicks: odd character levels (1, 3, 5, 7) -> 4
+    assert sheet["technicks"]["character_slots_total"] == 4
+    # Class Bonus Technicks: Warrior Lv4 (2) + Initiate Lv3 (1) -> 3
+    assert sheet["technicks"]["class_bonus_slots_total"] == 3
+    # Talents: Warrior Lv4 (odd 1,3 -> 2) + Initiate Lv3 (odd 1,3 -> 2) -> 4
+    assert sheet["talents"]["slots_total"] == 4
+    assert sheet["talents"]["by_class"][0]["selected_count"] == 2
+    assert sheet["talents"]["by_class"][1]["selected_count"] == 1
+
+    # Rulebook check: minimum 1 MP/level even with negative Mnd modifier, Lv 1 multiclass bonus pool gating,
+    # and multiclass starting technick prerequisite validation
+    kress = calculate_character_sheet(
+        {
+            "level": 3,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 14,
+                "vit": 10,
+                "agi": 10,
+                "int": 10,
+                "mnd": 6,  # -2 modifier -> Warrior 2 + (-2) = 0 -> min 1 MP/level!
+                "chr": 10,
+            },
+            "classes": [
+                {"class_id": 1, "class_name": "Warrior", "level": 2},
+                {
+                    "class_id": 2,
+                    "class_name": "Initiate",
+                    "level": 1,
+                    "starting_technick_choice": "Arcane Study",
+                },
+            ],
+        },
+        class_dict=warrior,
+        class_dicts=[warrior, initiate],
+        technicks_catalog=[
+            {"name": "Arcane Study", "prerequisites": ["Mnd 13"]},
+            {"name": "Armour Proficiency (Mystic)", "prerequisites": []},
+        ],
+    )
+    # MP: Warrior Lv1 (6 + -2 = 4) + Warrior Lv2 (max(1, 2 + -2) = 1) + Initiate Lv1 (max(1, 3 + -2) = 1) = 6
+    assert kress["stats"]["max_mp"] == 6
+    # Warrior Lv2 has 1 bonus technick slot; Initiate Lv1 has 0 -> Initiate's bonus/unchosen technicks are NOT in bonus_pool yet
+    assert kress["technicks"]["class_bonus_slots_total"] == 1
+    assert "Power Attack" in kress["technicks"]["bonus_pool"]
+    assert "Channel" not in kress["technicks"]["bonus_pool"]
+    assert "Armour Proficiency (Mystic)" not in kress["technicks"]["bonus_pool"]
+    # Talents: Warrior Lv2 (1) + Initiate Lv1 (1) = 2
+    assert kress["talents"]["slots_total"] == 2
+    # Prerequisite warning for Arcane Study (requires Mnd 13, Kress has Mnd 6)
+    assert any(
+        "Arcane Study" in w and "prerequisites" in w for w in kress["warnings"]
+    )

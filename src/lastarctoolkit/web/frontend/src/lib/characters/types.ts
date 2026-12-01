@@ -247,13 +247,55 @@ export interface CharacterPlayState {
 	hero_points_current: number;
 	second_wind_used: number;
 	gold_current: number;
+	xp_current: number;
 	active_effect_ids?: string[];
+}
+
+export interface CharacterXpProgression {
+	xp_current: number;
+	current_level_xp: number;
+	next_level: number | null;
+	next_level_xp: number | null;
+	xp_to_next_level: number;
+	progress_percent: number;
+	can_level_up: boolean;
+	eligible_level: number;
+	levels_available: number;
+	is_max_level: boolean;
 }
 
 export interface RolledAttributePair {
 	base: number;
 	first: number;
 	second: number;
+}
+
+export interface CharacterClassEntry {
+	class_id: number | null;
+	class_name: string | null;
+	level: number;
+	starting_technick_choice?: string | null;
+}
+
+export interface ComputedClassSummary {
+	class_id: number | null;
+	class_name: string | null;
+	level: number;
+	is_starting: boolean;
+	talent_slots: number;
+	talents_selected: number;
+	bonus_technick_slots: number;
+	starting_technick_choice: string | null;
+	available_starting_technicks: string[];
+	bonus_technicks_pool: string[];
+}
+
+export interface ComputedClassTalentBudget {
+	class_id: number | null;
+	class_name: string | null;
+	level: number;
+	slots_total: number;
+	selected_count: number;
 }
 
 export interface CharacterBuildData {
@@ -263,6 +305,7 @@ export interface CharacterBuildData {
 	race_name: string | null;
 	class_id: number | null;
 	class_name: string | null;
+	classes: CharacterClassEntry[];
 	attribute_method: AttributeMethod;
 	base_attributes: Record<AttributeKey, number>;
 	rolled_pairs: RolledAttributePair[];
@@ -340,6 +383,9 @@ export interface ComputedCharacterSheet {
 	level: number;
 	race_name: string | null;
 	class_name: string | null;
+	class_summary: string | null;
+	is_multiclass: boolean;
+	classes: ComputedClassSummary[];
 	attribute_method: AttributeMethod;
 	racial_attribute_choice: AttributeKey;
 	elven_heritage_defence: DefenceKey;
@@ -419,11 +465,13 @@ export interface ComputedCharacterSheet {
 		character_selected: string[];
 		class_bonus_slots_total: number;
 		class_bonus_selected: string[];
+		bonus_pool: string[];
 		all: string[];
 	};
 	talents: {
 		slots_total: number;
 		selected: string[];
+		by_class: ComputedClassTalentBudget[];
 	};
 	effects: CharacterEffect[];
 	spellbook: {
@@ -448,6 +496,7 @@ export interface ComputedCharacterSheet {
 		effective_acp: number;
 	};
 	bio: CharacterBioData;
+	progression: CharacterXpProgression;
 	play_state: CharacterPlayState;
 	warnings: string[];
 }
