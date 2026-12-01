@@ -14,6 +14,7 @@ from lastarctoolkit.shared.character_logic import (
     classify_weapon_for_wielder,
     get_weapon_attack_summary,
 )
+from lastarctoolkit.shared.effects_engine import preview_entry_effects
 from lastarctoolkit.web.backend.app import create_app
 
 
@@ -266,3 +267,77 @@ def test_technick_and_talent_effects_framework_keyword_extraction() -> None:
     ambush = next(e for e in sheet["effects"] if e["source_name"] == "Ambush Guard")
     assert ambush["active"] is False
     assert "conditional:while" in ambush["keywords"]
+
+
+def test_toggleable_situational_effects_and_weapon_bonuses() -> None:
+    technicks_catalog = [
+        {
+            "name": "Acrobatic Strike",
+            "description": (
+                "You gain a +2 bonus to any melee attacks made against a target that you successfully juked past."
+            ),
+        },
+        {
+            "name": "Pack Mule",
+            "description": "You gain a +4 bonus to your carrying capacity and +5 to Second Wind healing.",
+        },
+        {
+            "name": "Deadly Aim",
+            "description": "You gain a +3 bonus to ranged weapon damage rolls.",
+        },
+    ]
+
+    base_build = {
+        "level": 2,
+        "attribute_method": "manual",
+        "base_attributes": {
+            "str": 12,
+            "vit": 10,
+            "agi": 14,
+            "int": 14,
+            "mnd": 10,
+            "chr": 10,
+        },
+        "character_technicks": [
+            "Acrobatic Strike",
+            "Pack Mule",
+            "Deadly Aim",
+            "Arcane Study",
+        ],
+    }
+
+    inactive_sheet = calculate_character_sheet(
+        base_build, technicks_catalog=technicks_catalog
+    )
+    acro = next(
+        e for e in inactive_sheet["effects"] if e["source_name"] == "Acrobatic Strike"
+    )
+    assert acro["id"] == "technick:acrobatic-strike:melee_attack"
+    assert acro["toggleable"] is True
+    assert acro["active"] is False
+    assert inactive_sheet["equipment"]["bulk_limit"] == 10
+    assert any(e["source_name"] == "Arcane Study" for e in inactive_sheet["effects"])
+
+    sword = {"category": "Swords", "size": "Medium", "damage": "2d8"}
+    bow = {"category": "Bows", "size": "Medium", "damage": "2d6"}
+    sword_inactive = get_weapon_attack_summary(sword, inactive_sheet)
+    bow_summary = get_weapon_attack_summary(bow, inactive_sheet)
+    assert sword_inactive["effect_attack_bonus"] == 0
+    assert bow_summary["effect_damage_bonus"] == 3
+
+    active_sheet = calculate_character_sheet(
+        {
+            **base_build,
+            "play_state": {
+                "active_effect_ids": ["technick:acrobatic-strike:melee_attack"]
+            },
+        },
+        technicks_catalog=technicks_catalog,
+    )
+    sword_active = get_weapon_attack_summary(sword, active_sheet)
+    assert sword_active["effect_attack_bonus"] == 2
+    assert sword_active["attack_mod"] == sword_inactive["attack_mod"] + 2
+    assert "Acrobatic Strike: +2 Melee Atk" in sword_active["applied_weapon_effects"]
+
+    preview = preview_entry_effects(source_type="technick", name="HP Up", level=4)
+    assert preview[0]["label"] == "+9 Max HP"

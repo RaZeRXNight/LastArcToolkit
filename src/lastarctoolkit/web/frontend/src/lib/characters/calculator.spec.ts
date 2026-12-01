@@ -14,6 +14,7 @@ import {
 	stepDownInitDie,
 	validateStandardArray
 } from './calculator.js';
+import { previewEntryEffects } from './effects.js';
 import type { CharacterBuildData, CharacterFullRecord, ClassOption, RaceOption } from './types.js';
 
 describe('Last Arc Character Calculator', () => {
@@ -602,5 +603,75 @@ describe('Last Arc Character Calculator', () => {
 		expect(ambushEff).toBeDefined();
 		expect(ambushEff?.active).toBe(false);
 		expect(ambushEff?.keywords).toContain('conditional:while');
+	});
+
+	it('toggles situational effects via play_state.active_effect_ids and applies combat/utility effects', () => {
+		const technicksCatalog = [
+			{
+				id: 201,
+				source_id: 'book-1',
+				name: 'Acrobatic Strike',
+				description:
+					'You gain a +2 bonus to any melee attacks made against a target that you successfully juked past.'
+			},
+			{
+				id: 202,
+				source_id: 'book-1',
+				name: 'Pack Mule',
+				description: 'You gain a +4 bonus to your carrying capacity and +5 to Second Wind healing.'
+			},
+			{
+				id: 203,
+				source_id: 'book-1',
+				name: 'Deadly Aim',
+				description: 'You gain a +3 bonus to ranged weapon damage rolls.'
+			}
+		];
+
+		const baseBuild = {
+			level: 2,
+			attribute_method: 'manual' as const,
+			base_attributes: { str: 12, vit: 10, agi: 14, int: 14, mnd: 10, chr: 10 },
+			character_technicks: ['Acrobatic Strike', 'Pack Mule', 'Deadly Aim', 'Arcane Study']
+		};
+
+		const inactiveSheet = calculateCharacterSheet(baseBuild, { technicksCatalog });
+		const acrobaticEff = inactiveSheet.effects.find((e) => e.source_name === 'Acrobatic Strike');
+		expect(acrobaticEff?.id).toBe('technick:acrobatic-strike:melee_attack');
+		expect(acrobaticEff?.toggleable).toBe(true);
+		expect(acrobaticEff?.active).toBe(false);
+
+		// Utility effects applied passively
+		expect(inactiveSheet.equipment.bulk_limit).toBe(10); // 5 + Str(+1) + Pack Mule(+4)
+		expect(inactiveSheet.effects.some((e) => e.source_name === 'Arcane Study')).toBe(true);
+
+		// Sword attack before activating Acrobatic Strike
+		const sword = { category: 'Swords', size: 'Medium', damage: '2d8' };
+		const bow = { category: 'Bows', size: 'Medium', damage: '2d6' };
+		const swordInactive = getWeaponAttackSummary(sword, inactiveSheet);
+		const bowSummary = getWeaponAttackSummary(bow, inactiveSheet);
+		expect(swordInactive.effect_attack_bonus).toBe(0);
+		expect(bowSummary.effect_damage_bonus).toBe(3);
+
+		// Toggle Acrobatic Strike ON via play_state.active_effect_ids
+		const activeSheet = calculateCharacterSheet(
+			{
+				...baseBuild,
+				play_state: { active_effect_ids: ['technick:acrobatic-strike:melee_attack'] }
+			},
+			{ technicksCatalog }
+		);
+		const swordActive = getWeaponAttackSummary(sword, activeSheet);
+		expect(swordActive.effect_attack_bonus).toBe(2);
+		expect(swordActive.attack_mod).toBe(swordInactive.attack_mod + 2);
+		expect(swordActive.applied_weapon_effects).toContain('Acrobatic Strike: +2 Melee Atk');
+
+		// Preview helper returns expected badges before selection
+		const preview = previewEntryEffects({
+			sourceType: 'technick',
+			name: 'HP Up',
+			level: 4
+		});
+		expect(preview[0]?.label).toBe('+9 Max HP');
 	});
 });
