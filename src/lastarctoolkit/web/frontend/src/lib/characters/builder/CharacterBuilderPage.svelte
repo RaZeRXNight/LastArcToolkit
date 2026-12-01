@@ -38,6 +38,7 @@
 		resolveSkillCompendiumEntry,
 		resolveTechnickCompendiumEntry
 	} from '#lib/characters/CompendiumEntrySheet.svelte';
+	import { previewEntryEffects } from '#lib/characters/effects.js';
 	import {
 		createCharacterFullApi,
 		fetchCharacterById,
@@ -1912,7 +1913,7 @@
 											)} Vit)
 										{/if}
 										{#if sheet.stats.technick_hp_bonus > 0}
-											+ {sheet.stats.technick_hp_bonus} (HP Up)
+											+ {sheet.stats.technick_hp_bonus} (Effects)
 										{/if}
 									</p>
 									<div class="mt-auto border-t border-border/50 pt-2 text-xs text-muted-foreground">
@@ -1943,7 +1944,7 @@
 											)} Mnd)
 										{/if}
 										{#if sheet.stats.technick_mp_bonus > 0}
-											+ {sheet.stats.technick_mp_bonus} (MP Up)
+											+ {sheet.stats.technick_mp_bonus} (Effects)
 										{/if}
 									</p>
 									<div class="mt-auto border-t border-border/50 pt-2 text-xs text-muted-foreground">
@@ -2473,6 +2474,15 @@
 											(t) => t.toLowerCase() === tech.name.toLowerCase()
 										)}
 										{@const canTakeMulti = MULTI_TAKE_TECHNICKS.has(tech.name.toLowerCase())}
+										{@const previewEffects = previewEntryEffects({
+											sourceType: 'technick',
+											name: tech.name,
+											description: tech.description,
+											special: tech.special,
+											level: sheet.level,
+											intMod: sheet.attribute_modifiers.int,
+											knownSkillNames: sheet.skills.list.map((s) => s.name)
+										})}
 										<div
 											class={cn(
 												'flex flex-col justify-between gap-2 rounded-xl border p-2.5',
@@ -2521,6 +2531,20 @@
 														</Button>
 													</div>
 												</div>
+
+												{#if previewEffects.length > 0}
+													<div class="flex flex-wrap gap-1">
+														{#each previewEffects as eff (eff.id)}
+															<Badge
+																variant={eff.active ? 'default' : 'outline'}
+																class="h-4 px-1.5 font-mono text-[10px]"
+																title={eff.condition ?? 'Applies automatically to character sheet'}
+															>
+																{eff.active ? eff.label : `Situational: ${eff.label}`}
+															</Badge>
+														{/each}
+													</div>
+												{/if}
 
 												{#if (tech.prerequisites ?? []).length > 0}
 													<div class="flex flex-wrap gap-1">
@@ -2603,6 +2627,14 @@
 													activeTechnicks: sheet.technicks.all,
 													selectedTalents: sheet.talents.selected
 												})}
+												{@const previewEffects = previewEntryEffects({
+													sourceType: 'talent',
+													name: talent.name,
+													description: talent.description,
+													level: sheet.level,
+													intMod: sheet.attribute_modifiers.int,
+													knownSkillNames: sheet.skills.list.map((s) => s.name)
+												})}
 												<div
 													class={cn(
 														'flex flex-col justify-between gap-1.5 rounded-xl border p-2.5',
@@ -2624,6 +2656,21 @@
 																{isSelected ? 'Remove' : 'Select'}
 															</Button>
 														</div>
+
+														{#if previewEffects.length > 0}
+															<div class="flex flex-wrap gap-1">
+																{#each previewEffects as eff (eff.id)}
+																	<Badge
+																		variant={eff.active ? 'default' : 'outline'}
+																		class="h-4 px-1.5 font-mono text-[10px]"
+																		title={eff.condition ??
+																			'Applies automatically to character sheet'}
+																	>
+																		{eff.active ? eff.label : `Situational: ${eff.label}`}
+																	</Badge>
+																{/each}
+															</div>
+														{/if}
 
 														{#if (talent.prerequisites ?? []).length > 0}
 															<div class="flex flex-wrap gap-1">
