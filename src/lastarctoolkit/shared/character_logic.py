@@ -311,7 +311,7 @@ def normalize_attribute_key(raw: str | None) -> str | None:
     return ATTRIBUTE_ALIASES.get(cleaned)
 
 
-def calculate_attribute_modifier(score: int | float | None) -> int:
+def calculate_attribute_modifier(score: float | None) -> int:
     """Calculate a Last Arc attribute modifier from an attribute score (always rounding down).
 
     Matches the rulebook table:
@@ -918,7 +918,7 @@ def evaluate_prerequisites(
     return {"met": all_met, "items": items}
 
 
-def parse_bulk_value(raw_bulk: str | float | int | None) -> float:
+def parse_bulk_value(raw_bulk: str | float | None) -> float:
     """Parse an Equipage bulk string (e.g. `'Takes up 1 bulk'`, `'Light bulk (1/10)'`, `'2'`) into float bulk."""
 
     if raw_bulk is None:
@@ -939,7 +939,7 @@ def parse_bulk_value(raw_bulk: str | float | int | None) -> float:
     return float(num_match.group(1)) if num_match else 0.0
 
 
-def parse_cost_value(raw_cost: str | float | int | None) -> int:
+def parse_cost_value(raw_cost: str | float | None) -> int:
     """Parse an Equipage cost string (e.g. `'3,700'`, `'50 gp'`) into integer gold pieces."""
 
     if raw_cost is None:
@@ -1117,16 +1117,57 @@ def get_weapon_attack_summary(
         damage_mod = str_mod
 
     chosen_entry = skill_by_name.get(chosen_skill, {})
+    is_ranged_weapon = cat in RANGED_WEAPON_CATEGORIES
+    is_melee_weapon = cat in MELEE_WEAPON_CATEGORIES
+
+    effect_attack_bonus = 0
+    effect_damage_bonus = 0
+    applied_weapon_effects: list[str] = []
+    for eff in sheet.get("effects") or []:
+        if not isinstance(eff, Mapping) or not eff.get("active"):
+            continue
+        val = int(eff.get("value") or 0)
+        if not val:
+            continue
+        target = str(eff.get("target") or "")
+        if (
+            target == "attack"
+            or (target == "melee_attack" and is_melee_weapon)
+            or (target == "ranged_attack" and is_ranged_weapon)
+        ):
+            effect_attack_bonus += val
+            applied_weapon_effects.append(
+                f"{eff.get('source_name', '')}: {eff.get('label', '')}".strip(": ")
+            )
+        elif (
+            target == "damage"
+            or (target == "melee_damage" and is_melee_weapon)
+            or (target == "ranged_damage" and is_ranged_weapon)
+        ):
+            effect_damage_bonus += val
+            applied_weapon_effects.append(
+                f"{eff.get('source_name', '')}: {eff.get('label', '')}".strip(": ")
+            )
+
+    if effect_attack_bonus:
+        skill_options = [
+            {**opt, "attack_mod": int(opt["attack_mod"]) + effect_attack_bonus}
+            for opt in skill_options
+        ]
+
     return {
         "skill_name": chosen_skill,
-        "attack_mod": int(chosen_entry.get("modifier", 0)),
-        "damage_mod": damage_mod,
+        "attack_mod": int(chosen_entry.get("modifier", 0)) + effect_attack_bonus,
+        "damage_mod": damage_mod + effect_damage_bonus,
         "is_light": classification["is_light"],
         "must_use_light_skill": classification["must_use_light_skill"],
         "can_be_thrown": classification["can_be_thrown"],
         "finesse_applied": finesse_applied,
         "allowed_skills": allowed_skills,
         "skill_options": skill_options,
+        "effect_attack_bonus": effect_attack_bonus,
+        "effect_damage_bonus": effect_damage_bonus,
+        "applied_weapon_effects": applied_weapon_effects,
     }
 
 
@@ -1503,6 +1544,19 @@ def calculate_character_sheet(
         str(t.get("name") or "").strip().casefold() == "slow and steady"
         for t in race_rules["traits"]
     )
+    raw_play_early = _pick("play_state") or {}
+    play_early_map = raw_play_early if isinstance(raw_play_early, Mapping) else {}
+    raw_active_ids = play_early_map.get("active_effect_ids") or []
+    active_effect_ids = [
+        str(eid).strip()
+        for eid in (
+            raw_active_ids
+            if isinstance(raw_active_ids, Iterable)
+            and not isinstance(raw_active_ids, (str, bytes))
+            else []
+        )
+        if str(eid).strip()
+    ]
     effect_eval = evaluate_technick_and_talent_effects(
         level=level,
         all_technicks=all_technicks,
@@ -1510,6 +1564,8 @@ def calculate_character_sheet(
         technicks_catalog=technicks_catalog,
         talent_trees=class_rules["talent_trees"],
         known_skill_names=[str(s["name"]) for s in canonical_skills],
+        int_mod=attribute_modifiers["int"],
+        active_effect_ids=active_effect_ids,
         unarmed_without_shield=(not equipped_weapons and not equipped_shield),
         proficient_in_equipped_armour=bool(
             equipped_armour and is_proficient_in_equipped_armour
@@ -1616,8 +1672,10 @@ def calculate_character_sheet(
         str(t.get("name") or "").strip().casefold() == "resilient"
         for t in race_rules["traits"]
     )
-    second_wind_heal = max(1, computed_max_hp // 4) + (
-        (5 + (level // 2)) if has_orc_resilient else 0
+    second_wind_heal = (
+        max(1, computed_max_hp // 4)
+        + ((5 + (level // 2)) if has_orc_resilient else 0)
+        + int(eff_totals["second_wind_heal"])
     )
     second_wind_uses = 1 + int(eff_totals["second_wind_uses"])
     effective_speed = max(
@@ -1864,7 +1922,7 @@ def calculate_character_sheet(
         sum(item["bulk_value"] * item["quantity"] for item in inventory_items),
         2,
     )
-    bulk_limit = max(1, 5 + str_mod)
+    bulk_limit = max(1, 5 + str_mod + int(eff_totals["bulk_limit"]))
 
     # 8. Languages & Bio
     linguist_count = all_tech_counts.get("linguist", 0)
@@ -2076,6 +2134,7 @@ def calculate_character_sheet(
             "hero_points_current": hero_points_current,
             "second_wind_used": second_wind_used,
             "gold_current": gold_current,
+            "active_effect_ids": active_effect_ids,
         },
         "warnings": warnings,
     }

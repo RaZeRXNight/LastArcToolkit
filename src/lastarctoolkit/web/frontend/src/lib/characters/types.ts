@@ -47,6 +47,9 @@ export interface WeaponAttackSummary {
 	finesse_applied: boolean;
 	allowed_skills: string[];
 	skill_options: WeaponSkillOption[];
+	effect_attack_bonus?: number;
+	effect_damage_bonus?: number;
+	applied_weapon_effects?: string[];
 }
 
 export interface RaceRules {
@@ -244,6 +247,7 @@ export interface CharacterPlayState {
 	hero_points_current: number;
 	second_wind_used: number;
 	gold_current: number;
+	active_effect_ids?: string[];
 }
 
 export interface RolledAttributePair {

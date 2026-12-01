@@ -1063,16 +1063,55 @@ export function getWeaponAttackSummary(
 	}
 
 	const chosenEntry = skillOptions.find((s) => s.skill_name === chosenSkill);
+	const isRangedWeapon = RANGED_WEAPON_CATEGORIES.has(cat);
+	const isMeleeWeapon = MELEE_WEAPON_CATEGORIES.has(cat);
+
+	let effectAttackBonus = 0;
+	let effectDamageBonus = 0;
+	const appliedWeaponEffects: string[] = [];
+
+	for (const eff of sheet.effects ?? []) {
+		if (!eff.active) continue;
+		const val = eff.value || 0;
+		if (!val) continue;
+		if (
+			eff.target === 'attack' ||
+			(eff.target === 'melee_attack' && isMeleeWeapon) ||
+			(eff.target === 'ranged_attack' && isRangedWeapon)
+		) {
+			effectAttackBonus += val;
+			appliedWeaponEffects.push(`${eff.source_name}: ${eff.label}`);
+		} else if (
+			eff.target === 'damage' ||
+			(eff.target === 'melee_damage' && isMeleeWeapon) ||
+			(eff.target === 'ranged_damage' && isRangedWeapon)
+		) {
+			effectDamageBonus += val;
+			appliedWeaponEffects.push(`${eff.source_name}: ${eff.label}`);
+		}
+	}
+
+	const adjustedSkillOptions =
+		effectAttackBonus !== 0
+			? skillOptions.map((opt) => ({
+					...opt,
+					attack_mod: opt.attack_mod + effectAttackBonus
+				}))
+			: skillOptions;
+
 	return {
 		skill_name: chosenSkill,
-		attack_mod: chosenEntry?.attack_mod ?? 0,
-		damage_mod: damageMod,
+		attack_mod: (chosenEntry?.attack_mod ?? 0) + effectAttackBonus,
+		damage_mod: damageMod + effectDamageBonus,
 		is_light: classification.is_light,
 		must_use_light_skill: classification.must_use_light_skill,
 		can_be_thrown: classification.can_be_thrown,
 		finesse_applied: finesseApplied,
 		allowed_skills: classification.allowed_skills,
-		skill_options: skillOptions
+		skill_options: adjustedSkillOptions,
+		effect_attack_bonus: effectAttackBonus,
+		effect_damage_bonus: effectDamageBonus,
+		applied_weapon_effects: appliedWeaponEffects
 	};
 }
 
@@ -1308,6 +1347,9 @@ export function calculateCharacterSheet(
 	const hasSlowAndSteady = raceRules.traits.some(
 		(t) => t.name.trim().toLowerCase() === 'slow and steady'
 	);
+	const rawActiveEffectIds = Array.isArray(buildData.play_state?.active_effect_ids)
+		? buildData.play_state.active_effect_ids.map((id) => String(id).trim()).filter(Boolean)
+		: [];
 	const effectEval = evaluateTechnickAndTalentEffects({
 		level,
 		allTechnicks,
@@ -1315,6 +1357,8 @@ export function calculateCharacterSheet(
 		technicksCatalog: options?.technicksCatalog,
 		talentTrees: classRules.talent_trees,
 		knownSkillNames: skillsCatalog.map((s) => s.name),
+		intMod: attributeModifiers.int,
+		activeEffectIds: rawActiveEffectIds,
 		unarmedWithoutShield: equippedWeapons.length === 0 && !equippedShield,
 		proficientInEquippedArmour: Boolean(equippedArmour && isProficientInArmour),
 		equippedArmourCategory: equippedArmour?.category ?? '',
@@ -1413,7 +1457,9 @@ export function calculateCharacterSheet(
 
 	const hasOrcResilient = raceRules.traits.some((t) => t.name.trim().toLowerCase() === 'resilient');
 	const secondWindHeal =
-		Math.max(1, Math.floor(maxHp / 4)) + (hasOrcResilient ? 5 + Math.floor(level / 2) : 0);
+		Math.max(1, Math.floor(maxHp / 4)) +
+		(hasOrcResilient ? 5 + Math.floor(level / 2) : 0) +
+		effectEval.totals.second_wind_heal;
 	const secondWindUses = 1 + effectEval.totals.second_wind_uses;
 	const baseSpeed = Math.max(1, raceRules.base_speed + effectEval.totals.speed);
 
@@ -1573,7 +1619,7 @@ export function calculateCharacterSheet(
 		Math.round(
 			inventoryItems.reduce((acc, item) => acc + item.bulk_value * item.quantity, 0) * 100
 		) / 100;
-	const bulkLimit = Math.max(1, 5 + strMod);
+	const bulkLimit = Math.max(1, 5 + strMod + effectEval.totals.bulk_limit);
 
 	const linguistCount = allTechCounts['linguist'] ?? 0;
 	const bonusLanguageSlots = Math.max(0, intMod) + linguistCount * Math.max(1, 1 + intMod);
@@ -1746,7 +1792,8 @@ export function calculateCharacterSheet(
 			break_gauge: breakGauge,
 			hero_points_current: heroPointsCurrent,
 			second_wind_used: secondWindUsed,
-			gold_current: goldCurrent
+			gold_current: goldCurrent,
+			active_effect_ids: rawActiveEffectIds
 		},
 		warnings
 	};
