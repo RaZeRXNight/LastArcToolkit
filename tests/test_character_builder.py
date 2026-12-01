@@ -341,3 +341,131 @@ def test_toggleable_situational_effects_and_weapon_bonuses() -> None:
 
     preview = preview_entry_effects(source_type="technick", name="HP Up", level=4)
     assert preview[0]["label"] == "+9 Max HP"
+
+
+def test_equipped_equipage_bonuses_meld_into_character_sheet() -> None:
+    equipment = [
+        {
+            "name": "Blessed Ankh",
+            "category": "Accessories",
+            "cost": "200",
+            "quantity": 1,
+            "equipped": True,
+            "description": "Increases your maximum HP by +10.",
+        },
+        {
+            "name": "Talisman of Wisdom",
+            "category": "Accessories",
+            "cost": "500",
+            "quantity": 1,
+            "equipped": True,
+            "description": "Increases your maximum MP by +15.",
+        },
+        {
+            "name": "Battle Harness",
+            "category": "Accessories",
+            "cost": "200",
+            "quantity": 1,
+            "equipped": True,
+            "description": "You gain a +2 bonus to your Break Threshold.",
+        },
+        {
+            "name": "Scholar's Specs",
+            "category": "Accessories",
+            "cost": "400",
+            "quantity": 1,
+            "equipped": True,
+            "description": "You gain a +2 bonus to Lore checks.",
+        },
+        {
+            "name": "Seven-League Boots",
+            "category": "Accessories",
+            "cost": "800",
+            "quantity": 1,
+            "equipped": True,
+            "description": "Your movement speed is increased by 2 squares.",
+        },
+        {
+            "name": "Silver Spectacles",
+            "category": "Accessories",
+            "cost": "400",
+            "quantity": 1,
+            "equipped": True,
+            "description": "You gain Dark Vision.",
+        },
+        {
+            "name": "Steel Gorget",
+            "category": "Accessories",
+            "cost": "300",
+            "quantity": 1,
+            "equipped": True,
+            "description": "While at or below 1/4 your maximum HP, you gain 5 DR.",
+        },
+        {
+            "name": "Unequipped Ankh",
+            "category": "Accessories",
+            "cost": "200",
+            "quantity": 1,
+            "equipped": False,
+            "description": "Increases your maximum HP by +10.",
+        },
+    ]
+
+    base = calculate_character_sheet(
+        {
+            "level": 1,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 10,
+                "vit": 10,
+                "agi": 10,
+                "int": 10,
+                "mnd": 10,
+                "chr": 10,
+            },
+        }
+    )
+    geared = calculate_character_sheet(
+        {
+            "level": 1,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 10,
+                "vit": 10,
+                "agi": 10,
+                "int": 10,
+                "mnd": 10,
+                "chr": 10,
+            },
+            "equipment": equipment,
+        }
+    )
+
+    assert geared["stats"]["max_hp"] == base["stats"]["max_hp"] + 10
+    assert geared["stats"]["max_mp"] == base["stats"]["max_mp"] + 15
+    assert geared["stats"]["break_threshold"] == base["stats"]["break_threshold"] + 2
+    assert geared["stats"]["speed"] == base["stats"]["speed"] + 2
+    assert "Dark Vision" in geared["stats"]["special_senses"]
+    lore_arcane = next(
+        s for s in geared["skills"]["list"] if s["name"] == "Lore (Arcane)"
+    )
+    assert lore_arcane["breakdown"]["technick_bonus"] == 2
+    assert geared["stats"]["damage_reduction"] == 0
+
+    toggled = calculate_character_sheet(
+        {
+            "level": 1,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 10,
+                "vit": 10,
+                "agi": 10,
+                "int": 10,
+                "mnd": 10,
+                "chr": 10,
+            },
+            "equipment": equipment,
+            "play_state": {"active_effect_ids": ["equipage:steel-gorget:dr"]},
+        }
+    )
+    assert toggled["stats"]["damage_reduction"] == 5

@@ -674,4 +674,119 @@ describe('Last Arc Character Calculator', () => {
 		});
 		expect(preview[0]?.label).toBe('+9 Max HP');
 	});
+
+	it('melds equipped Equipage bonuses (Blessed Ankh, Talisman of Wisdom, Seven-League Boots, etc.) into sheet stats', () => {
+		const equipment = [
+			{
+				name: 'Blessed Ankh',
+				category: 'Accessories',
+				cost_value: 200,
+				bulk_value: 0,
+				quantity: 1,
+				equipped: true,
+				description:
+					'These old charms are oft given to soldiers by their loved ones. Increases your maximum HP by +10.'
+			},
+			{
+				name: 'Talisman of Wisdom',
+				category: 'Accessories',
+				cost_value: 500,
+				bulk_value: 0,
+				quantity: 1,
+				equipped: true,
+				description: 'A magickal talisman of great power. Increases your maximum MP by +15.'
+			},
+			{
+				name: 'Battle Harness',
+				category: 'Accessories',
+				cost_value: 200,
+				bulk_value: 0,
+				quantity: 1,
+				equipped: true,
+				description: 'You gain a +2 bonus to your Break Threshold.'
+			},
+			{
+				name: "Scholar's Specs",
+				category: 'Accessories',
+				cost_value: 400,
+				bulk_value: 0,
+				quantity: 1,
+				equipped: true,
+				description: 'You gain a +2 bonus to Lore checks.'
+			},
+			{
+				name: 'Seven-League Boots',
+				category: 'Accessories',
+				cost_value: 800,
+				bulk_value: 0,
+				quantity: 1,
+				equipped: true,
+				description: 'Your movement speed is increased by 2 squares.'
+			},
+			{
+				name: 'Silver Spectacles',
+				category: 'Accessories',
+				cost_value: 400,
+				bulk_value: 0,
+				quantity: 1,
+				equipped: true,
+				description: 'You gain Dark Vision.'
+			},
+			{
+				name: 'Steel Gorget',
+				category: 'Accessories',
+				cost_value: 300,
+				bulk_value: 0,
+				quantity: 1,
+				equipped: true,
+				description: 'While at or below 1/4 your maximum HP, you gain 5 DR.'
+			},
+			{
+				name: 'Unequipped Ankh',
+				category: 'Accessories',
+				cost_value: 200,
+				bulk_value: 0,
+				quantity: 1,
+				equipped: false,
+				description: 'Increases your maximum HP by +10.'
+			}
+		];
+
+		const baseSheet = calculateCharacterSheet({
+			level: 1,
+			attribute_method: 'manual',
+			base_attributes: { str: 10, vit: 10, agi: 10, int: 10, mnd: 10, chr: 10 }
+		});
+		const gearedSheet = calculateCharacterSheet({
+			level: 1,
+			attribute_method: 'manual',
+			base_attributes: { str: 10, vit: 10, agi: 10, int: 10, mnd: 10, chr: 10 },
+			equipment
+		});
+
+		expect(gearedSheet.stats.max_hp).toBe(baseSheet.stats.max_hp + 10);
+		expect(gearedSheet.stats.max_mp).toBe(baseSheet.stats.max_mp + 15);
+		expect(gearedSheet.stats.break_threshold).toBe(baseSheet.stats.break_threshold + 2);
+		expect(gearedSheet.stats.speed).toBe(baseSheet.stats.speed + 2);
+		expect(gearedSheet.stats.special_senses).toContain('Dark Vision');
+
+		const loreArcane = gearedSheet.skills.list.find((s) => s.name === 'Lore (Arcane)');
+		expect(loreArcane?.breakdown.technick_bonus).toBe(2);
+
+		// Steel Gorget is conditional -> inactive until toggled ON
+		expect(gearedSheet.stats.damage_reduction).toBe(0);
+		const gorgetEff = gearedSheet.effects.find((e) => e.source_name === 'Steel Gorget');
+		expect(gorgetEff?.toggleable).toBe(true);
+		expect(gorgetEff?.active).toBe(false);
+
+		// Toggle Steel Gorget ON -> +5 DR applies
+		const toggledSheet = calculateCharacterSheet({
+			level: 1,
+			attribute_method: 'manual',
+			base_attributes: { str: 10, vit: 10, agi: 10, int: 10, mnd: 10, chr: 10 },
+			equipment,
+			play_state: { active_effect_ids: ['equipage:steel-gorget:dr'] }
+		});
+		expect(toggledSheet.stats.damage_reduction).toBe(5);
+	});
 });

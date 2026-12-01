@@ -25,7 +25,14 @@ _CONDITIONAL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\bwhen\s+you\b", re.IGNORECASE), "conditional:when"),
     (re.compile(r"\bwhile\b", re.IGNORECASE), "conditional:while"),
     (re.compile(r"\bif\s+you\b", re.IGNORECASE), "conditional:if"),
-    (re.compile(r"\bagainst\s+(?:a|an|any|the)\b", re.IGNORECASE), "conditional:against"),
+    (
+        re.compile(
+            r"\bagainst\s+(?:a|an|any|the|poison|spells?|ranged|melee|attacks?|white|black|red|blue|green|dark|holy|fire|cold|electric)\b",
+            re.IGNORECASE,
+        ),
+        "conditional:against",
+    ),
+    (re.compile(r"\bmade\s+to\s+cast\b", re.IGNORECASE), "conditional:spell_school"),
     (re.compile(r"\bon\s+your\s+turn\b", re.IGNORECASE), "conditional:turn"),
     (re.compile(r"\bonce\s+per\b", re.IGNORECASE), "conditional:once_per"),
     (re.compile(r"\byou\s+may\b", re.IGNORECASE), "conditional:optional"),
@@ -41,7 +48,7 @@ _CONDITIONAL_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 _ALL_DEFENCES_RE = re.compile(
-    r"([+-]?\d+)\s+(?:bonus\s+)?(?:to\s+)?(?:all|every)\s+defen[cs]es?",
+    r"([+-]?\d+)\s+(?:bonus\s+)?(?:to\s+)?(?:all|every)(?:\s+of)?(?:\s+your)?\s+defen[cs]es?",
     re.IGNORECASE,
 )
 _SPECIFIC_DEFENCE_RE = re.compile(
@@ -52,12 +59,20 @@ _HP_SCALING_RE = re.compile(
     r"([+-]?\d+)\s*\+\s*(?:your\s+)?(?:character\s+)?level\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:hp|hit\s+points?)",
     re.IGNORECASE,
 )
+_HP_INCREASE_RE = re.compile(
+    r"increases?\s+(?:your\s+)?max(?:imum)?\s+(?:hp|hit\s+points?)\s+by\s+([+-]?\d+)",
+    re.IGNORECASE,
+)
 _HP_FLAT_RE = re.compile(
     r"([+-]?\d+)\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:hp|hit\s+points?)",
     re.IGNORECASE,
 )
 _MP_SCALING_RE = re.compile(
     r"([+-]?\d+)\s*\+\s*(?:your\s+)?(?:character\s+)?level\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:mp|mana\s+points?)",
+    re.IGNORECASE,
+)
+_MP_INCREASE_RE = re.compile(
+    r"increases?\s+(?:your\s+)?max(?:imum)?\s+(?:mp|mana\s+points?)\s+by\s+([+-]?\d+)",
     re.IGNORECASE,
 )
 _MP_FLAT_RE = re.compile(
@@ -77,7 +92,19 @@ _IGNORE_DR_RE = re.compile(
     re.IGNORECASE,
 )
 _SPEED_INCREASE_VAL_RE = re.compile(
-    r"(?:increase[sd]?\s+(?:your\s+)?(?:base\s+|movement\s+)?speed\s+by\s+|(?:base\s+|movement\s+)?speed\s+increase[sd]?\s+by\s+)([+-]?\d+)\s*squares?",
+    r"(?:increase[sd]?\s+(?:your\s+)?(?:base\s+|movement\s+)?speed\s+by\s+|(?:base\s+|movement\s+)?speed\s+(?:is\s+)?increase[sd]?\s+by\s+)([+-]?\d+)\s*squares?",
+    re.IGNORECASE,
+)
+_IMMUNITY_RE = re.compile(
+    r"(?:you\s+gain\s+immunity\s+to|become\s+immune\s+to)\s+([^.;,]+)",
+    re.IGNORECASE,
+)
+_RESISTANCE_RE = re.compile(
+    r"you\s+gain\s+resistance\s+to\s+([^.;]+?)\s+damage",
+    re.IGNORECASE,
+)
+_SENSE_RE = re.compile(
+    r"you\s+gain\s+(Dark\s+Vision|Lifesense|Blindsense|Truespeech|hover)\b",
     re.IGNORECASE,
 )
 _SPEED_RE = re.compile(
@@ -638,8 +665,9 @@ def extract_effects_from_description(
                 )
             )
 
-    # 2. HP (scaling or flat)
+    # 2. HP (scaling, increase phrasing, or flat)
     hp_scale = _HP_SCALING_RE.search(text)
+    hp_inc = _HP_INCREASE_RE.search(text) if not hp_scale else None
     if hp_scale:
         val = (int(hp_scale.group(1)) + level) * mult
         effects.append(
@@ -654,6 +682,23 @@ def extract_effects_from_description(
                 condition=condition_note,
                 origin="keyword_extractor",
                 keywords=_kw("hp", "scaling_level"),
+                label=f"{_signed(val)} Max HP",
+            )
+        )
+    elif hp_inc:
+        val = int(hp_inc.group(1)) * mult
+        effects.append(
+            _make_effect(
+                source_type=source_type,
+                source_name=source_name,
+                target="hp",
+                operation="add",
+                value=val,
+                active=active,
+                toggleable=toggleable,
+                condition=condition_note,
+                origin="keyword_extractor",
+                keywords=_kw("hp"),
                 label=f"{_signed(val)} Max HP",
             )
         )
@@ -677,8 +722,9 @@ def extract_effects_from_description(
                 )
             )
 
-    # 3. MP (scaling or flat)
+    # 3. MP (scaling, increase phrasing, or flat)
     mp_scale = _MP_SCALING_RE.search(text)
+    mp_inc = _MP_INCREASE_RE.search(text) if not mp_scale else None
     if mp_scale:
         val = (int(mp_scale.group(1)) + level) * mult
         effects.append(
@@ -693,6 +739,23 @@ def extract_effects_from_description(
                 condition=condition_note,
                 origin="keyword_extractor",
                 keywords=_kw("mp", "scaling_level"),
+                label=f"{_signed(val)} Max MP",
+            )
+        )
+    elif mp_inc:
+        val = int(mp_inc.group(1)) * mult
+        effects.append(
+            _make_effect(
+                source_type=source_type,
+                source_name=source_name,
+                target="mp",
+                operation="add",
+                value=val,
+                active=active,
+                toggleable=toggleable,
+                condition=condition_note,
+                origin="keyword_extractor",
+                keywords=_kw("mp"),
                 label=f"{_signed(val)} Max MP",
             )
         )
@@ -1011,16 +1074,23 @@ def extract_effects_from_description(
         if raw_low in skill_lookup:
             matched_skill = skill_lookup[raw_low]
         else:
-            for k_low, canonical in skill_lookup.items():
-                if raw_low == k_low or (
-                    raw_low in {"lore", "perform"} and k_low.startswith(raw_low)
-                ):
-                    matched_skill = (
-                        raw_skill.title()
-                        if raw_low in {"lore", "perform"}
-                        else canonical
-                    )
-                    break
+            # Handle unparenthesized sub-skills like "Perform Dance" -> "Perform (Dance)"
+            parts = raw_low.split(None, 1)
+            if len(parts) == 2 and parts[0] in {"lore", "perform"}:
+                paren_candidate = f"{parts[0]} ({parts[1]})"
+                if paren_candidate in skill_lookup:
+                    matched_skill = skill_lookup[paren_candidate]
+            if not matched_skill:
+                for k_low, canonical in skill_lookup.items():
+                    if raw_low == k_low or (
+                        raw_low in {"lore", "perform"} and k_low.startswith(raw_low)
+                    ):
+                        matched_skill = (
+                            raw_skill.title()
+                            if raw_low in {"lore", "perform"}
+                            else canonical
+                        )
+                        break
         if matched_skill and matched_skill.casefold() not in seen_skills:
             seen_skills.add(matched_skill.casefold())
             effects.append(
@@ -1039,6 +1109,67 @@ def extract_effects_from_description(
                     label=f"{_signed(val)} {matched_skill}",
                 )
             )
+
+    # 11. Immunities, Resistances & Special Senses (Equipage / Relics / Traits)
+    for imm in _IMMUNITY_RE.finditer(text):
+        imm_val = imm.group(1).strip().rstrip(".")
+        if imm_val:
+            effects.append(
+                _make_effect(
+                    source_type=source_type,
+                    source_name=source_name,
+                    target="immunity",
+                    operation="flag",
+                    value=1,
+                    skill_name=imm_val,
+                    active=active,
+                    toggleable=toggleable,
+                    condition=condition_note,
+                    origin="keyword_extractor",
+                    keywords=_kw("immunity", f"immunity:{_slug(imm_val)}"),
+                    label=f"Immune: {imm_val.title()}",
+                )
+            )
+
+    for res in _RESISTANCE_RE.finditer(text):
+        res_val = res.group(1).strip().rstrip(".")
+        if res_val:
+            effects.append(
+                _make_effect(
+                    source_type=source_type,
+                    source_name=source_name,
+                    target="resistance",
+                    operation="flag",
+                    value=1,
+                    skill_name=res_val,
+                    active=active,
+                    toggleable=toggleable,
+                    condition=condition_note,
+                    origin="keyword_extractor",
+                    keywords=_kw("resistance", f"resistance:{_slug(res_val)}"),
+                    label=f"Resist: {res_val.title()}",
+                )
+            )
+
+    for sn in _SENSE_RE.finditer(text):
+        sense_val = sn.group(1).strip()
+        sense_label = sense_val.title() if sense_val.islower() else sense_val
+        effects.append(
+            _make_effect(
+                source_type=source_type,
+                source_name=source_name,
+                target="sense",
+                operation="flag",
+                value=1,
+                skill_name=sense_label,
+                active=active,
+                toggleable=toggleable,
+                condition=condition_note,
+                origin="keyword_extractor",
+                keywords=_kw("sense", f"sense:{_slug(sense_label)}"),
+                label=sense_label,
+            )
+        )
 
     return effects
 
@@ -1092,6 +1223,7 @@ def evaluate_technick_and_talent_effects(
     selected_talents: Iterable[str],
     technicks_catalog: Iterable[Mapping[str, Any]] | None = None,
     talent_trees: Iterable[Mapping[str, Any]] | None = None,
+    equipped_items: Iterable[Mapping[str, Any]] | None = None,
     known_skill_names: Iterable[str] = (),
     int_mod: int = 0,
     active_effect_ids: Iterable[str] = (),
@@ -1192,6 +1324,30 @@ def evaluate_technick_and_talent_effects(
                     )
                 )
 
+    # Evaluate Equipped Equipage (Layer 2 keyword extraction on description + effect)
+    seen_equipage: set[str] = set()
+    for eq_item in equipped_items or []:
+        if not isinstance(eq_item, Mapping) or not eq_item.get("equipped"):
+            continue
+        eq_name = str(eq_item.get("name") or "").strip()
+        if not eq_name:
+            continue
+        eq_key = eq_name.casefold()
+        if eq_key in seen_equipage:
+            continue
+        seen_equipage.add(eq_key)
+        effects.extend(
+            extract_effects_from_description(
+                source_type="equipage",
+                source_name=eq_name,
+                description=str(eq_item.get("description") or ""),
+                special=str(eq_item.get("effect") or ""),
+                level=level,
+                count=1,
+                known_skill_names=known_skill_names,
+            )
+        )
+
     # Apply live player toggles for situational / conditional effects
     for eff in effects:
         if eff.get("toggleable") and eff["id"] in active_id_set:
@@ -1228,6 +1384,7 @@ def evaluate_technick_and_talent_effects(
         "skill_bonuses": {},
         "technick_skill_bonuses": {},
         "talent_skill_bonuses": {},
+        "senses": [],
     }
     flags: dict[str, bool] = {
         "weapon_finesse": False,
@@ -1246,6 +1403,10 @@ def evaluate_technick_and_talent_effects(
             totals["ref"] += val
             totals["fort"] += val
             totals["will"] += val
+        elif target == "sense" and eff.get("skill_name"):
+            s_label = str(eff["skill_name"])
+            if s_label not in totals["senses"]:
+                totals["senses"].append(s_label)
         elif target == "skill" and eff.get("skill_name"):
             s_key = str(eff["skill_name"]).casefold()
             totals["skill_bonuses"][s_key] = totals["skill_bonuses"].get(s_key, 0) + val

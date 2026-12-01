@@ -10,9 +10,9 @@
  *    them live in combat.
  */
 
-import type { ClassOption, TechnickOption } from './types.js';
+import type { CharacterEquipmentItem, ClassOption, TechnickOption } from './types.js';
 
-export type EffectSourceType = 'technick' | 'talent';
+export type EffectSourceType = 'technick' | 'talent' | 'equipage';
 export type EffectOrigin = 'rule_registry' | 'keyword_extractor';
 export type EffectOperation = 'add' | 'step_down' | 'flag';
 
@@ -46,6 +46,9 @@ export type EffectTarget =
 	| 'damage'
 	| 'melee_damage'
 	| 'ranged_damage'
+	| 'immunity'
+	| 'resistance'
+	| 'sense'
 	| 'weapon_finesse'
 	| 'unarmed_agi'
 	| 'untrained_lore'
@@ -98,6 +101,7 @@ export interface EffectTotals {
 	skill_bonuses: Record<string, number>;
 	technick_skill_bonuses: Record<string, number>;
 	talent_skill_bonuses: Record<string, number>;
+	senses: string[];
 }
 
 export interface EffectFlags {
@@ -134,7 +138,11 @@ const CONDITIONAL_PATTERNS: Array<[RegExp, string]> = [
 	[/\bwhen\s+you\b/i, 'conditional:when'],
 	[/\bwhile\b/i, 'conditional:while'],
 	[/\bif\s+you\b/i, 'conditional:if'],
-	[/\bagainst\s+(?:a|an|any|the)\b/i, 'conditional:against'],
+	[
+		/\bagainst\s+(?:a|an|any|the|poison|spells?|ranged|melee|attacks?|white|black|red|blue|green|dark|holy|fire|cold|electric)\b/i,
+		'conditional:against'
+	],
+	[/\bmade\s+to\s+cast\b/i, 'conditional:spell_school'],
 	[/\bon\s+your\s+turn\b/i, 'conditional:turn'],
 	[/\bonce\s+per\b/i, 'conditional:once_per'],
 	[/\byou\s+may\b/i, 'conditional:optional'],
@@ -146,22 +154,30 @@ const CONDITIONAL_PATTERNS: Array<[RegExp, string]> = [
 	[/\bspend\s+\d+\s*(?:mp|hero\s+point)/i, 'conditional:cost']
 ];
 
-const ALL_DEFENCES_RE = /([+-]?\d+)\s+(?:bonus\s+)?(?:to\s+)?(?:all|every)\s+defen[cs]es?/i;
+const ALL_DEFENCES_RE =
+	/([+-]?\d+)\s+(?:bonus\s+)?(?:to\s+)?(?:all|every)(?:\s+of)?(?:\s+your)?\s+defen[cs]es?/i;
 const SPECIFIC_DEFENCE_RE =
 	/([+-]?\d+)\s+(?:(?:deflection|dodge|armour|armor|insight|morale|untyped|permanent)\s+)?(?:bonus\s+)?(?:to\s+)?(?:your\s+)?(ref(?:lex)?|fort(?:itude)?|will)(?:\s+defen[cs]e)?/gi;
 const HP_SCALING_RE =
 	/([+-]?\d+)\s*\+\s*(?:your\s+)?(?:character\s+)?level\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:hp|hit\s+points?)/i;
+const HP_INCREASE_RE =
+	/increases?\s+(?:your\s+)?max(?:imum)?\s+(?:hp|hit\s+points?)\s+by\s+([+-]?\d+)/i;
 const HP_FLAT_RE =
 	/([+-]?\d+)\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:hp|hit\s+points?)/i;
 const MP_SCALING_RE =
 	/([+-]?\d+)\s*\+\s*(?:your\s+)?(?:character\s+)?level\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:mp|mana\s+points?)/i;
+const MP_INCREASE_RE =
+	/increases?\s+(?:your\s+)?max(?:imum)?\s+(?:mp|mana\s+points?)\s+by\s+([+-]?\d+)/i;
 const MP_FLAT_RE =
 	/([+-]?\d+)\s+(?:additional\s+|extra\s+|bonus\s+)?(?:max(?:imum)?\s+)?(?:mp|mana\s+points?)/i;
 const BREAK_THRESHOLD_RE = /([+-]?\d+)\s+(?:bonus\s+)?(?:to\s+)?(?:your\s+)?break\s+threshold/i;
 const DR_RE = /([+-]?\d+)\s+(?:bonus\s+)?(?:to\s+)?(?:your\s+)?(?:dr|damage\s+reduction)\b/i;
 const IGNORE_DR_RE = /ignores?\s+\d+\s+(?:points?\s+of\s+)?(?:dr|damage\s+reduction)/i;
 const SPEED_INCREASE_VAL_RE =
-	/(?:increase[sd]?\s+(?:your\s+)?(?:base\s+|movement\s+)?speed\s+by\s+|(?:base\s+|movement\s+)?speed\s+increase[sd]?\s+by\s+)([+-]?\d+)\s*squares?/i;
+	/(?:increase[sd]?\s+(?:your\s+)?(?:base\s+|movement\s+)?speed\s+by\s+|(?:base\s+|movement\s+)?speed\s+(?:is\s+)?increase[sd]?\s+by\s+)([+-]?\d+)\s*squares?/i;
+const IMMUNITY_RE = /(?:you\s+gain\s+immunity\s+to|become\s+immune\s+to)\s+([^.;,]+)/gi;
+const RESISTANCE_RE = /you\s+gain\s+resistance\s+to\s+([^.;]+?)\s+damage/gi;
+const SENSE_RE = /you\s+gain\s+(Dark\s+Vision|Lifesense|Blindsense|Truespeech|hover)\b/gi;
 const SPEED_RE =
 	/(?:increase[sd]?\s+(?:your\s+)?(?:base\s+|movement\s+)?speed\s+by\s+|([+-]?\d+)\s+squares?\s+(?:bonus\s+)?(?:to\s+)?(?:your\s+)?(?:base\s+|movement\s+)?speed|([+-]?\d+)\s+(?:to\s+)?(?:your\s+)?(?:base\s+|movement\s+)?speed)/i;
 const INIT_STEP_RE =
@@ -619,6 +635,7 @@ export function extractEffectsFromDescription(params: {
 
 	// 2. HP
 	const hpScale = text.match(HP_SCALING_RE);
+	const hpInc = !hpScale ? text.match(HP_INCREASE_RE) : null;
 	if (hpScale) {
 		const val = (Number.parseInt(hpScale[1], 10) + level) * mult;
 		effects.push(
@@ -633,6 +650,23 @@ export function extractEffectsFromDescription(params: {
 				condition,
 				origin: 'keyword_extractor',
 				keywords: kw('hp', 'scaling_level'),
+				label: `${signed(val)} Max HP`
+			})
+		);
+	} else if (hpInc) {
+		const val = Number.parseInt(hpInc[1], 10) * mult;
+		effects.push(
+			makeEffect({
+				source_type: params.sourceType,
+				source_name: params.sourceName,
+				target: 'hp',
+				operation: 'add',
+				value: val,
+				active,
+				toggleable,
+				condition,
+				origin: 'keyword_extractor',
+				keywords: kw('hp'),
 				label: `${signed(val)} Max HP`
 			})
 		);
@@ -660,6 +694,7 @@ export function extractEffectsFromDescription(params: {
 
 	// 3. MP
 	const mpScale = text.match(MP_SCALING_RE);
+	const mpInc = !mpScale ? text.match(MP_INCREASE_RE) : null;
 	if (mpScale) {
 		const val = (Number.parseInt(mpScale[1], 10) + level) * mult;
 		effects.push(
@@ -674,6 +709,23 @@ export function extractEffectsFromDescription(params: {
 				condition,
 				origin: 'keyword_extractor',
 				keywords: kw('mp', 'scaling_level'),
+				label: `${signed(val)} Max MP`
+			})
+		);
+	} else if (mpInc) {
+		const val = Number.parseInt(mpInc[1], 10) * mult;
+		effects.push(
+			makeEffect({
+				source_type: params.sourceType,
+				source_name: params.sourceName,
+				target: 'mp',
+				operation: 'add',
+				value: val,
+				active,
+				toggleable,
+				condition,
+				origin: 'keyword_extractor',
+				keywords: kw('mp'),
 				label: `${signed(val)} Max MP`
 			})
 		);
@@ -1011,6 +1063,16 @@ export function extractEffectsFromDescription(params: {
 		const rawSkill = sm[2].trim();
 		const rawLow = rawSkill.toLowerCase();
 		let matchedSkill: string | null = skillLookup.get(rawLow) ?? null;
+		if (!matchedSkill) {
+			const spaceIdx = rawLow.indexOf(' ');
+			if (spaceIdx > 0) {
+				const prefix = rawLow.slice(0, spaceIdx);
+				const rest = rawLow.slice(spaceIdx + 1).trim();
+				if (prefix === 'lore' || prefix === 'perform') {
+					matchedSkill = skillLookup.get(`${prefix} (${rest})`) ?? null;
+				}
+			}
+		}
 		if (!matchedSkill && (rawLow === 'lore' || rawLow === 'perform')) {
 			for (const kLow of skillLookup.keys()) {
 				if (kLow.startsWith(rawLow)) {
@@ -1038,6 +1100,74 @@ export function extractEffectsFromDescription(params: {
 				})
 			);
 		}
+	}
+
+	// 11. Immunities, Resistances & Special Senses
+	const titleCase = (s: string) => s.replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+
+	for (const imm of text.matchAll(IMMUNITY_RE)) {
+		const immVal = imm[1].trim().replace(/\.$/, '');
+		if (immVal) {
+			effects.push(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					target: 'immunity',
+					operation: 'flag',
+					value: 1,
+					skill_name: immVal,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('immunity', `immunity:${slug(immVal)}`),
+					label: `Immune: ${titleCase(immVal)}`
+				})
+			);
+		}
+	}
+
+	for (const res of text.matchAll(RESISTANCE_RE)) {
+		const resVal = res[1].trim().replace(/\.$/, '');
+		if (resVal) {
+			effects.push(
+				makeEffect({
+					source_type: params.sourceType,
+					source_name: params.sourceName,
+					target: 'resistance',
+					operation: 'flag',
+					value: 1,
+					skill_name: resVal,
+					active,
+					toggleable,
+					condition,
+					origin: 'keyword_extractor',
+					keywords: kw('resistance', `resistance:${slug(resVal)}`),
+					label: `Resist: ${titleCase(resVal)}`
+				})
+			);
+		}
+	}
+
+	for (const sn of text.matchAll(SENSE_RE)) {
+		const rawSense = sn[1].trim();
+		const senseLabel = rawSense === rawSense.toLowerCase() ? titleCase(rawSense) : rawSense;
+		effects.push(
+			makeEffect({
+				source_type: params.sourceType,
+				source_name: params.sourceName,
+				target: 'sense',
+				operation: 'flag',
+				value: 1,
+				skill_name: senseLabel,
+				active,
+				toggleable,
+				condition,
+				origin: 'keyword_extractor',
+				keywords: kw('sense', `sense:${slug(senseLabel)}`),
+				label: senseLabel
+			})
+		);
 	}
 
 	return effects;
@@ -1091,6 +1221,7 @@ export function evaluateTechnickAndTalentEffects(params: {
 	selectedTalents: string[];
 	technicksCatalog?: TechnickOption[];
 	talentTrees?: ClassOption['talent_trees'];
+	equippedItems?: CharacterEquipmentItem[];
 	knownSkillNames?: string[];
 	intMod?: number;
 	activeEffectIds?: string[];
@@ -1195,6 +1326,28 @@ export function evaluateTechnickAndTalentEffects(params: {
 		}
 	}
 
+	// Equipped Equipage (Layer 2 keyword extraction on description + effect)
+	const seenEquipage = new Set<string>();
+	for (const eqItem of params.equippedItems ?? []) {
+		if (!eqItem.equipped) continue;
+		const eqName = eqItem.name.trim();
+		if (!eqName) continue;
+		const eqKey = eqName.toLowerCase();
+		if (seenEquipage.has(eqKey)) continue;
+		seenEquipage.add(eqKey);
+		effects.push(
+			...extractEffectsFromDescription({
+				sourceType: 'equipage',
+				sourceName: eqName,
+				description: eqItem.description,
+				special: eqItem.effect,
+				level: params.level,
+				count: 1,
+				knownSkillNames: params.knownSkillNames
+			})
+		);
+	}
+
 	// Apply live player toggles for situational / conditional effects
 	for (const eff of effects) {
 		if (eff.toggleable && activeIdSet.has(eff.id)) {
@@ -1232,7 +1385,8 @@ export function evaluateTechnickAndTalentEffects(params: {
 		ranged_damage: 0,
 		skill_bonuses: {},
 		technick_skill_bonuses: {},
-		talent_skill_bonuses: {}
+		talent_skill_bonuses: {},
+		senses: []
 	};
 
 	const flags: EffectFlags = {
@@ -1251,6 +1405,11 @@ export function evaluateTechnickAndTalentEffects(params: {
 				totals.ref += val;
 				totals.fort += val;
 				totals.will += val;
+				break;
+			case 'sense':
+				if (eff.skill_name && !totals.senses.includes(eff.skill_name)) {
+					totals.senses.push(eff.skill_name);
+				}
 				break;
 			case 'hp':
 				totals.hp += val;

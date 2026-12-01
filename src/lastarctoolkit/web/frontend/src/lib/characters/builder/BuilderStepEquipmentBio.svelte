@@ -4,6 +4,7 @@
 		ETHOS_SUGGESTIONS,
 		KNOWN_WORLD_LANGUAGES
 	} from '#lib/characters/calculator.js';
+	import { previewEntryEffects } from '#lib/characters/effects.js';
 	import type {
 		CharacterBuildData,
 		CharacterEquipmentItem,
@@ -295,6 +296,14 @@
 						>
 							{#each filteredEquipage.slice(0, 80) as item (`${item.category}:${item.name}`)}
 								{@const wpnClass = classifyWeaponForWielder(item, sheet.stats.size)}
+								{@const eqEffects = previewEntryEffects({
+									sourceType: 'equipage',
+									name: item.name,
+									description: item.description,
+									special: item.effect,
+									level: sheet.level,
+									knownSkillNames: sheet.skills.list.map((s) => s.name)
+								})}
 								<div
 									class="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-2.5"
 								>
@@ -353,6 +362,15 @@
 													+{item.reflex_bonus} Ref / DR {item.damage_reduction ?? 0}
 												</Badge>
 											{/if}
+											{#each eqEffects as eff (eff.id)}
+												<Badge
+													variant={eff.active ? 'default' : 'outline'}
+													class="h-4 px-1.5 font-mono text-[10px]"
+													title={eff.condition ?? 'Applies while equipped'}
+												>
+													{eff.active ? eff.label : `Situational: ${eff.label}`}
+												</Badge>
+											{/each}
 										</div>
 										{#if item.description}
 											<p class="line-clamp-1 text-[11px] text-muted-foreground">

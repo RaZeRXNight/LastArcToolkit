@@ -1356,6 +1356,7 @@ export function calculateCharacterSheet(
 		selectedTalents,
 		technicksCatalog: options?.technicksCatalog,
 		talentTrees: classRules.talent_trees,
+		equippedItems: inventoryItems,
 		knownSkillNames: skillsCatalog.map((s) => s.name),
 		intMod: attributeModifiers.int,
 		activeEffectIds: rawActiveEffectIds,
@@ -1462,6 +1463,16 @@ export function calculateCharacterSheet(
 		effectEval.totals.second_wind_heal;
 	const secondWindUses = 1 + effectEval.totals.second_wind_uses;
 	const baseSpeed = Math.max(1, raceRules.base_speed + effectEval.totals.speed);
+	const baseSenseParts = (raceRules.special_senses ?? '')
+		.split(',')
+		.map((s) => s.trim())
+		.filter((s) => s && s.toLowerCase() !== 'none');
+	for (const extraSense of effectEval.totals.senses) {
+		if (!baseSenseParts.includes(extraSense)) {
+			baseSenseParts.push(extraSense);
+		}
+	}
+	const mergedSpecialSenses = baseSenseParts.length > 0 ? baseSenseParts.join(', ') : 'None';
 
 	// Skills
 	const skillFocusCount = allTechCounts['skill focus'] ?? 0;
@@ -1734,7 +1745,7 @@ export function calculateCharacterSheet(
 			init_die_sides: initDieSides,
 			speed: baseSpeed,
 			size: raceRules.size,
-			special_senses: raceRules.special_senses,
+			special_senses: mergedSpecialSenses,
 			hero_points_max: heroPointsMax,
 			hero_points_current: heroPointsCurrent,
 			second_wind_heal: secondWindHeal,

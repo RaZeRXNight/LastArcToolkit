@@ -1563,6 +1563,7 @@ def calculate_character_sheet(
         selected_talents=selected_talents,
         technicks_catalog=technicks_catalog,
         talent_trees=class_rules["talent_trees"],
+        equipped_items=inventory_items,
         known_skill_names=[str(s["name"]) for s in canonical_skills],
         int_mod=attribute_modifiers["int"],
         active_effect_ids=active_effect_ids,
@@ -1680,6 +1681,13 @@ def calculate_character_sheet(
     second_wind_uses = 1 + int(eff_totals["second_wind_uses"])
     effective_speed = max(
         1, int(race_rules["base_speed"]) + int(eff_totals["speed"]))
+
+    base_senses = str(race_rules["special_senses"] or "").strip()
+    sense_parts = [s.strip() for s in base_senses.split(",") if s.strip() and s.strip().lower() != "none"]
+    for extra_sense in eff_totals.get("senses") or []:
+        if extra_sense not in sense_parts:
+            sense_parts.append(extra_sense)
+    merged_special_senses = ", ".join(sense_parts) if sense_parts else "None"
 
     # 5. Step 6 Skills Calculation
     skill_focus_count = all_tech_counts.get("skill focus", 0)
@@ -2075,7 +2083,7 @@ def calculate_character_sheet(
             "init_die_sides": init_die_sides,
             "speed": effective_speed,
             "size": race_rules["size"],
-            "special_senses": race_rules["special_senses"],
+            "special_senses": merged_special_senses,
             "hero_points_max": hero_points_max,
             "hero_points_current": hero_points_current,
             "second_wind_heal": second_wind_heal,
