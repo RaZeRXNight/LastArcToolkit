@@ -1,0 +1,456 @@
+<script lang="ts">
+	import { evaluatePrerequisites } from '#lib/characters/calculator.js';
+	import { previewEntryEffects } from '#lib/characters/effects.js';
+	import type {
+		ClassOption,
+		ClassRules,
+		ComputedCharacterSheet,
+		TechnickOption
+	} from '#lib/characters/types.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import * as InputGroup from '#lib/components/ui/input-group/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import * as Tabs from '#lib/components/ui/tabs/index.js';
+	import { Toggle } from '#lib/components/ui/toggle/index.js';
+	import { cn } from '#lib/utils.js';
+	import { PlusSignIcon, Search01Icon } from '@hugeicons/core-free-icons';
+	import { HugeiconsIcon } from '@hugeicons/svelte';
+
+	interface Props {
+		step: 7 | 8;
+		sheet: ComputedCharacterSheet;
+		selectedClass: ClassOption | null;
+		classRules: ClassRules;
+		multiTakeTechnicks: Set<string>;
+		deferredLoading: boolean;
+		totalTechnicksCount: number;
+		filteredCharacterTechnicks: TechnickOption[];
+		filteredClassBonusTechnicks: TechnickOption[];
+		technickTab: 'character' | 'class_bonus';
+		technickSearch: string;
+		technickOnlyMet: boolean;
+		onInspectTechnick: (techOrName: TechnickOption | string) => void;
+		onAddTechnick: (name: string, pool: 'character' | 'class_bonus') => void;
+		onRemoveTechnickAt: (index: number, pool: 'character' | 'class_bonus') => void;
+		onToggleTalent: (talentName: string) => void;
+	}
+
+	let {
+		step,
+		sheet,
+		selectedClass,
+		classRules,
+		multiTakeTechnicks,
+		deferredLoading,
+		totalTechnicksCount,
+		filteredCharacterTechnicks,
+		filteredClassBonusTechnicks,
+		technickTab = $bindable<'character' | 'class_bonus'>('character'),
+		technickSearch = $bindable(''),
+		technickOnlyMet = $bindable(false),
+		onInspectTechnick,
+		onAddTechnick,
+		onRemoveTechnickAt,
+		onToggleTalent
+	}: Props = $props();
+
+	let skillNames = $derived(sheet.skills.list.map((s) => s.name));
+</script>
+
+{#if step === 7}
+	<Card.Root>
+		<Card.Header class="pb-2">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<Card.Title class="font-serif text-lg font-bold">Step 7: Select Technicks</Card.Title>
+				<div class="flex flex-wrap items-center gap-1.5">
+					<Badge
+						variant={sheet.technicks.character_selected.length <=
+						sheet.technicks.character_slots_total
+							? 'default'
+							: 'destructive'}
+						class="font-mono"
+					>
+						Character: {sheet.technicks.character_selected.length} / {sheet.technicks
+							.character_slots_total}
+					</Badge>
+					{#if sheet.technicks.class_bonus_slots_total > 0}
+						<Badge
+							variant={sheet.technicks.class_bonus_selected.length <=
+							sheet.technicks.class_bonus_slots_total
+								? 'secondary'
+								: 'destructive'}
+							class="font-mono"
+						>
+							Class Bonus: {sheet.technicks.class_bonus_selected.length} / {sheet.technicks
+								.class_bonus_slots_total}
+						</Badge>
+					{/if}
+				</div>
+			</div>
+			<Card.Description class="text-xs">
+				Lv 1 begins with 1 character technick (humans gain +1 from Versatile), +1 character technick
+				every odd level, and +1 class bonus technick every even level.
+			</Card.Description>
+		</Card.Header>
+
+		<Card.Content class="flex flex-col gap-3">
+			<!-- Compact Starting & Selected Technicks Strip -->
+			<div class="flex flex-col gap-2 rounded-xl border border-border bg-muted/25 p-2.5 text-xs">
+				<div class="flex flex-wrap items-center gap-1">
+					<span class="font-bold text-muted-foreground">
+						Starting ({selectedClass?.name ?? 'Class'}):
+					</span>
+					{#each sheet.technicks.starting as st (st)}
+						<button
+							type="button"
+							onclick={() => onInspectTechnick(st)}
+							class="rounded-md border border-border bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-secondary-foreground transition-opacity hover:opacity-85"
+						>
+							{st}
+						</button>
+					{/each}
+				</div>
+
+				<div class="flex flex-wrap items-center gap-1">
+					<span class="font-bold text-foreground">
+						Character ({sheet.technicks.character_selected.length}/{sheet.technicks
+							.character_slots_total}):
+					</span>
+					{#if sheet.technicks.character_selected.length === 0}
+						<span class="text-muted-foreground">None selected</span>
+					{:else}
+						{#each sheet.technicks.character_selected as ct, idx (`ct-${idx}-${ct}`)}
+							<Badge variant="default" class="h-5 gap-1 px-1.5 text-[10px]">
+								<button type="button" onclick={() => onInspectTechnick(ct)} class="hover:underline">
+									{ct}
+								</button>
+								<button
+									type="button"
+									onclick={() => onRemoveTechnickAt(idx, 'character')}
+									class="ml-0.5 hover:opacity-80"
+									aria-label={`Remove ${ct}`}
+								>
+									×
+								</button>
+							</Badge>
+						{/each}
+					{/if}
+
+					{#if sheet.technicks.class_bonus_slots_total > 0}
+						<span class="ml-2 font-bold text-foreground">
+							Class Bonus ({sheet.technicks.class_bonus_selected.length}/{sheet.technicks
+								.class_bonus_slots_total}):
+						</span>
+						{#if sheet.technicks.class_bonus_selected.length === 0}
+							<span class="text-muted-foreground">None</span>
+						{:else}
+							{#each sheet.technicks.class_bonus_selected as bt, idx (`bt-${idx}-${bt}`)}
+								<Badge variant="secondary" class="h-5 gap-1 px-1.5 text-[10px]">
+									<button
+										type="button"
+										onclick={() => onInspectTechnick(bt)}
+										class="hover:underline"
+									>
+										{bt}
+									</button>
+									<button
+										type="button"
+										onclick={() => onRemoveTechnickAt(idx, 'class_bonus')}
+										class="ml-0.5 hover:opacity-80"
+										aria-label={`Remove ${bt}`}
+									>
+										×
+									</button>
+								</Badge>
+							{/each}
+						{/if}
+					{/if}
+				</div>
+			</div>
+
+			<!-- Technick Pool Tabs & Search -->
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				{#if sheet.technicks.class_bonus_slots_total > 0}
+					<Tabs.Root
+						value={technickTab}
+						onValueChange={(v) => {
+							if (v === 'character' || v === 'class_bonus') technickTab = v;
+						}}
+					>
+						<Tabs.List>
+							<Tabs.Trigger value="character">Character Technicks (Any)</Tabs.Trigger>
+							<Tabs.Trigger value="class_bonus">
+								{selectedClass?.name ?? 'Class'} Bonus Technicks
+							</Tabs.Trigger>
+						</Tabs.List>
+					</Tabs.Root>
+				{/if}
+
+				<div class="flex flex-1 flex-wrap items-center justify-end gap-2">
+					<InputGroup.Root class="max-w-xs flex-1">
+						<InputGroup.Addon align="inline-start">
+							<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+						</InputGroup.Addon>
+						<InputGroup.Input
+							type="search"
+							placeholder="Search technicks..."
+							bind:value={technickSearch}
+							aria-label="Search technicks"
+						/>
+					</InputGroup.Root>
+
+					<Toggle
+						variant="outline"
+						size="sm"
+						pressed={technickOnlyMet}
+						onPressedChange={(v) => (technickOnlyMet = v)}
+					>
+						<span>Prerequisites Met Only</span>
+					</Toggle>
+				</div>
+			</div>
+
+			{#if deferredLoading && totalTechnicksCount === 0}
+				<div class="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
+					<Spinner class="size-5 text-primary" />
+					<span>Loading technicks catalog...</span>
+				</div>
+			{:else}
+				{@const activeTechList =
+					technickTab === 'class_bonus' && sheet.technicks.class_bonus_slots_total > 0
+						? filteredClassBonusTechnicks
+						: filteredCharacterTechnicks}
+				<div
+					class="grid max-h-[calc(100dvh-var(--nav-height)-24rem)] min-h-60 grid-cols-1 gap-2.5 overflow-y-auto pr-1 sm:grid-cols-2"
+				>
+					{#each activeTechList as tech (tech.id)}
+						{@const prereq = evaluatePrerequisites(tech.prerequisites, {
+							level: sheet.level,
+							finalAttributes: sheet.attributes,
+							trainedSkills: sheet.skills.trained_skills,
+							activeTechnicks: sheet.technicks.all,
+							selectedTalents: sheet.talents.selected
+						})}
+						{@const isAlreadyTaken = sheet.technicks.all.some(
+							(t) => t.toLowerCase() === tech.name.toLowerCase()
+						)}
+						{@const canTakeMulti = multiTakeTechnicks.has(tech.name.toLowerCase())}
+						{@const previewEffects = previewEntryEffects({
+							sourceType: 'technick',
+							name: tech.name,
+							description: tech.description,
+							special: tech.special,
+							level: sheet.level,
+							intMod: sheet.attribute_modifiers.int,
+							knownSkillNames: skillNames
+						})}
+						<div
+							class={cn(
+								'flex flex-col justify-between gap-2 rounded-xl border p-2.5',
+								isAlreadyTaken ? 'border-primary bg-primary/10' : 'border-border bg-card'
+							)}
+						>
+							<div class="flex flex-col gap-1">
+								<div class="flex flex-wrap items-center justify-between gap-1.5">
+									<button
+										type="button"
+										onclick={() => onInspectTechnick(tech)}
+										class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+									>
+										{tech.name}
+									</button>
+									<div class="flex items-center gap-1">
+										{#if isAlreadyTaken}
+											<Badge variant="default" class="h-4 px-1.5 text-[10px]">Active</Badge>
+										{/if}
+										<Button
+											type="button"
+											variant={isAlreadyTaken && !canTakeMulti ? 'secondary' : 'outline'}
+											size="xs"
+											disabled={!prereq.met || (isAlreadyTaken && !canTakeMulti)}
+											onclick={() =>
+												onAddTechnick(
+													tech.name,
+													technickTab === 'class_bonus' &&
+														sheet.technicks.class_bonus_slots_total > 0
+														? 'class_bonus'
+														: 'character'
+												)}
+										>
+											<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} data-icon="inline-start" />
+											<span>
+												{isAlreadyTaken ? (canTakeMulti ? 'Take Again' : 'Selected') : 'Select'}
+											</span>
+										</Button>
+									</div>
+								</div>
+
+								{#if previewEffects.length > 0}
+									<div class="flex flex-wrap gap-1">
+										{#each previewEffects as eff (eff.id)}
+											<Badge
+												variant={eff.active ? 'default' : 'outline'}
+												class="h-4 px-1.5 font-mono text-[10px]"
+												title={eff.condition ?? 'Applies automatically to character sheet'}
+											>
+												{eff.active ? eff.label : `Situational: ${eff.label}`}
+											</Badge>
+										{/each}
+									</div>
+								{/if}
+
+								{#if (tech.prerequisites ?? []).length > 0}
+									<div class="flex flex-wrap gap-1">
+										{#each prereq.items as reqItem (reqItem.text)}
+											<Badge
+												variant={reqItem.met ? 'secondary' : 'outline'}
+												class={cn(
+													'h-4 px-1.5 text-[10px]',
+													!reqItem.met && 'border-destructive/50 text-destructive'
+												)}
+											>
+												{reqItem.met ? '✓' : '✗'}
+												{reqItem.text}
+											</Badge>
+										{/each}
+									</div>
+								{/if}
+
+								{#if tech.description}
+									<p class="text-[11px] leading-snug text-muted-foreground">
+										{tech.description}
+									</p>
+								{/if}
+								{#if tech.special}
+									<p class="text-[10px] text-muted-foreground italic">
+										Special: {tech.special}
+									</p>
+								{/if}
+							</div>
+						</div>
+					{/each}
+				</div>
+			{/if}
+		</Card.Content>
+	</Card.Root>
+{:else}
+	<Card.Root>
+		<Card.Header class="pb-2">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<Card.Title class="font-serif text-lg font-bold">
+					Step 8: Select Class Talents ({selectedClass?.name ?? 'Class'})
+				</Card.Title>
+				<Badge
+					variant={sheet.talents.selected.length <= sheet.talents.slots_total
+						? 'default'
+						: 'destructive'}
+					class="font-mono"
+				>
+					Talents: {sheet.talents.selected.length} / {sheet.talents.slots_total}
+				</Badge>
+			</div>
+			<Card.Description class="text-xs">
+				At 1st level (and every odd class level thereafter), select a talent from one of your
+				class’s talent trees for which you meet the prerequisites.
+			</Card.Description>
+		</Card.Header>
+
+		<Card.Content>
+			<div
+				class="flex max-h-[calc(100dvh-var(--nav-height)-18rem)] min-h-64 flex-col gap-3 overflow-y-auto pr-1"
+			>
+				{#each classRules.talent_trees as tree (tree.name)}
+					<div class="flex flex-col gap-2 rounded-xl border border-border bg-muted/20 p-3">
+						<div class="flex flex-col gap-0.5">
+							<h3 class="font-serif text-sm font-bold text-foreground">
+								{tree.name} Talent Tree
+							</h3>
+							{#if tree.description}
+								<p class="text-[11px] text-muted-foreground">{tree.description}</p>
+							{/if}
+						</div>
+
+						<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+							{#each tree.talents as talent (talent.name)}
+								{@const isSelected = sheet.talents.selected.includes(talent.name)}
+								{@const prereq = evaluatePrerequisites(talent.prerequisites, {
+									level: sheet.level,
+									finalAttributes: sheet.attributes,
+									trainedSkills: sheet.skills.trained_skills,
+									activeTechnicks: sheet.technicks.all,
+									selectedTalents: sheet.talents.selected
+								})}
+								{@const previewEffects = previewEntryEffects({
+									sourceType: 'talent',
+									name: talent.name,
+									description: talent.description,
+									level: sheet.level,
+									intMod: sheet.attribute_modifiers.int,
+									knownSkillNames: skillNames
+								})}
+								<div
+									class={cn(
+										'flex flex-col justify-between gap-1.5 rounded-xl border p-2.5',
+										isSelected ? 'border-primary bg-primary/10' : 'border-border bg-background'
+									)}
+								>
+									<div class="flex flex-col gap-1">
+										<div class="flex items-center justify-between gap-1.5">
+											<span class="text-xs font-bold text-foreground">{talent.name}</span>
+											<Button
+												type="button"
+												variant={isSelected ? 'default' : 'outline'}
+												size="xs"
+												disabled={!isSelected && !prereq.met}
+												onclick={() => onToggleTalent(talent.name)}
+											>
+												{isSelected ? 'Remove' : 'Select'}
+											</Button>
+										</div>
+
+										{#if previewEffects.length > 0}
+											<div class="flex flex-wrap gap-1">
+												{#each previewEffects as eff (eff.id)}
+													<Badge
+														variant={eff.active ? 'default' : 'outline'}
+														class="h-4 px-1.5 font-mono text-[10px]"
+														title={eff.condition ?? 'Applies automatically to character sheet'}
+													>
+														{eff.active ? eff.label : `Situational: ${eff.label}`}
+													</Badge>
+												{/each}
+											</div>
+										{/if}
+
+										{#if (talent.prerequisites ?? []).length > 0}
+											<div class="flex flex-wrap gap-1">
+												{#each prereq.items as reqItem (reqItem.text)}
+													<Badge
+														variant={reqItem.met ? 'secondary' : 'outline'}
+														class={cn(
+															'h-4 px-1.5 text-[10px]',
+															!reqItem.met && 'border-destructive/50 text-destructive'
+														)}
+													>
+														{reqItem.met ? '✓' : '✗'}
+														{reqItem.text}
+													</Badge>
+												{/each}
+											</div>
+										{/if}
+
+										<p class="text-[11px] leading-snug text-muted-foreground">
+											{talent.description}
+										</p>
+									</div>
+								</div>
+							{/each}
+						</div>
+					</div>
+				{/each}
+			</div>
+		</Card.Content>
+	</Card.Root>
+{/if}

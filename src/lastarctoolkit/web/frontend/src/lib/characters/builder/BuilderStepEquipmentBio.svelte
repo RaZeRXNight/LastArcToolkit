@@ -1,0 +1,642 @@
+<script lang="ts">
+	import {
+		classifyWeaponForWielder,
+		ETHOS_SUGGESTIONS,
+		KNOWN_WORLD_LANGUAGES
+	} from '#lib/characters/calculator.js';
+	import type {
+		CharacterBuildData,
+		CharacterEquipmentItem,
+		ClassOption,
+		ClassRules,
+		ComputedCharacterSheet,
+		EquipageOption,
+		MagickOption,
+		PerformanceOption,
+		RaceRules
+	} from '#lib/characters/types.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import * as Field from '#lib/components/ui/field/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import * as InputGroup from '#lib/components/ui/input-group/index.js';
+	import * as Select from '#lib/components/ui/select/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import * as Tabs from '#lib/components/ui/tabs/index.js';
+	import { Textarea } from '#lib/components/ui/textarea/index.js';
+	import { Toggle } from '#lib/components/ui/toggle/index.js';
+	import { cn } from '#lib/utils.js';
+	import {
+		AlertCircleIcon,
+		MagicWand01Icon,
+		MinusSignIcon,
+		MusicNote01Icon,
+		PlusSignIcon,
+		Search01Icon,
+		Shield01Icon
+	} from '@hugeicons/core-free-icons';
+	import { HugeiconsIcon } from '@hugeicons/svelte';
+
+	interface Props {
+		step: 9 | 10;
+		build: CharacterBuildData;
+		sheet: ComputedCharacterSheet;
+		selectedClass: ClassOption | null;
+		classRules: ClassRules;
+		raceRules: RaceRules;
+		deferredLoading: boolean;
+		totalEquipageCount: number;
+		equipCategories: string[];
+		filteredEquipage: EquipageOption[];
+		filteredSpells: MagickOption[];
+		filteredPerformances: PerformanceOption[];
+		equipSectionTab: 'shop' | 'spells' | 'performances';
+		equipSearch: string;
+		equipCategory: string;
+		spellSearch: string;
+		perfSearch: string;
+		onInspectEquipage: (item: CharacterEquipmentItem | EquipageOption) => void;
+		onInspectMagick: (spell: MagickOption) => void;
+		onInspectPerformance: (perf: PerformanceOption) => void;
+		onAddEquipmentItem: (item: EquipageOption) => void;
+		onUpdateEquipmentQuantity: (index: number, delta: number) => void;
+		onToggleEquipmentEquipped: (index: number) => void;
+		onToggleSpell: (name: string) => void;
+		onTogglePerformance: (name: string) => void;
+		onToggleBonusLanguage: (lang: string) => void;
+	}
+
+	let {
+		step,
+		build,
+		sheet,
+		selectedClass,
+		classRules,
+		raceRules,
+		deferredLoading,
+		totalEquipageCount,
+		equipCategories,
+		filteredEquipage,
+		filteredSpells,
+		filteredPerformances,
+		equipSectionTab = $bindable<'shop' | 'spells' | 'performances'>('shop'),
+		equipSearch = $bindable(''),
+		equipCategory = $bindable('all'),
+		spellSearch = $bindable(''),
+		perfSearch = $bindable(''),
+		onInspectEquipage,
+		onInspectMagick,
+		onInspectPerformance,
+		onAddEquipmentItem,
+		onUpdateEquipmentQuantity,
+		onToggleEquipmentEquipped,
+		onToggleSpell,
+		onTogglePerformance,
+		onToggleBonusLanguage
+	}: Props = $props();
+</script>
+
+{#if step === 9}
+	<Card.Root>
+		<Card.Header class="pb-2">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<Card.Title class="font-serif text-lg font-bold">
+					Step 9: Purchase Starting Equipment &amp; Repertoire
+				</Card.Title>
+				<div class="flex flex-wrap items-center gap-1.5 font-mono">
+					<Badge variant={sheet.equipment.gold_remaining >= 0 ? 'default' : 'destructive'}>
+						{sheet.equipment.gold_remaining} / {sheet.equipment.starting_gold} gp remaining
+					</Badge>
+					<Badge variant="outline">
+						Bulk {sheet.equipment.bulk_total} / {sheet.equipment.bulk_limit}
+					</Badge>
+				</div>
+			</div>
+			<Card.Description class="text-xs">
+				Starting gold: {classRules.starting_gold} gp ({selectedClass?.name ?? 'Class'}). Level 1
+				characters are restricted to Common gear unless unlocked.
+			</Card.Description>
+		</Card.Header>
+
+		<Card.Content class="flex flex-col gap-3">
+			<!-- Current Inventory & Equipped Loadout -->
+			<div class="flex flex-col gap-2 rounded-xl border border-border bg-muted/25 p-2.5">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<span class="text-xs font-bold text-foreground">
+						Purchased Gear &amp; Loadout ({sheet.equipment.items.length} items)
+					</span>
+					<Toggle
+						variant="outline"
+						size="sm"
+						pressed={build.allow_uncommon_gear}
+						onPressedChange={(v) => (build.allow_uncommon_gear = v)}
+					>
+						<span class="text-xs">
+							{build.allow_uncommon_gear ? 'All Availabilities' : 'Lv 1 Common Only'}
+						</span>
+					</Toggle>
+				</div>
+
+				{#if sheet.equipment.items.length === 0}
+					<p class="text-[11px] text-muted-foreground">
+						No equipment purchased yet. Browse weapons, armour, shields, and gear below.
+					</p>
+				{:else}
+					<div class="grid max-h-28 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
+						{#each sheet.equipment.items as item, idx (`inv-${item.category}-${item.name}`)}
+							<div
+								class="flex items-center justify-between gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5"
+							>
+								<div class="flex min-w-0 flex-col">
+									<div class="flex flex-wrap items-center gap-1">
+										<button
+											type="button"
+											onclick={() => onInspectEquipage(item)}
+											class="truncate text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+										>
+											{item.name}
+										</button>
+										<Badge variant="outline" class="h-4 px-1 text-[9px]">
+											{item.category}
+										</Badge>
+									</div>
+									<span class="font-mono text-[10px] text-muted-foreground">
+										{item.cost_value * item.quantity} gp
+										{#if item.damage}
+											· {item.damage}
+										{/if}
+										{#if item.reflex_bonus}
+											· +{item.reflex_bonus} Ref
+										{/if}
+										{#if item.damage_reduction}
+											· DR {item.damage_reduction}
+										{/if}
+									</span>
+								</div>
+
+								<div class="flex shrink-0 items-center gap-1">
+									<Button
+										type="button"
+										variant={item.equipped ? 'default' : 'outline'}
+										size="xs"
+										onclick={() => onToggleEquipmentEquipped(idx)}
+									>
+										{item.equipped ? 'Equipped' : 'Equip'}
+									</Button>
+									<Button
+										type="button"
+										variant="ghost"
+										size="icon-xs"
+										onclick={() => onUpdateEquipmentQuantity(idx, -1)}
+										aria-label="Decrease quantity"
+									>
+										<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
+									</Button>
+									<span class="w-4 text-center font-mono text-xs font-bold">
+										{item.quantity}
+									</span>
+									<Button
+										type="button"
+										variant="ghost"
+										size="icon-xs"
+										onclick={() => onUpdateEquipmentQuantity(idx, 1)}
+										aria-label="Increase quantity"
+									>
+										<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
+									</Button>
+								</div>
+							</div>
+						{/each}
+					</div>
+				{/if}
+			</div>
+
+			<!-- Section Tabs: Equipage Shop / Spells / Performances -->
+			<Tabs.Root
+				value={equipSectionTab}
+				onValueChange={(v) => {
+					if (v === 'shop' || v === 'spells' || v === 'performances') {
+						equipSectionTab = v;
+					}
+				}}
+			>
+				<Tabs.List>
+					<Tabs.Trigger value="shop">
+						<HugeiconsIcon icon={Shield01Icon} strokeWidth={2} class="size-3.5" />
+						<span>Equipage Catalog ({filteredEquipage.length})</span>
+					</Tabs.Trigger>
+					{#if sheet.spellbook.arcane_study_count > 0 || build.spells.length > 0}
+						<Tabs.Trigger value="spells">
+							<HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} class="size-3.5" />
+							<span>
+								Known Spells ({build.spells.length}/{sheet.spellbook.max_spells_known})
+							</span>
+						</Tabs.Trigger>
+					{/if}
+					{#if sheet.spellbook.bardic_study_count > 0 || build.performances.length > 0}
+						<Tabs.Trigger value="performances">
+							<HugeiconsIcon icon={MusicNote01Icon} strokeWidth={2} class="size-3.5" />
+							<span>
+								Performances ({build.performances.length}/{sheet.spellbook.max_performances_known})
+							</span>
+						</Tabs.Trigger>
+					{/if}
+				</Tabs.List>
+
+				<Tabs.Content value="shop" class="flex flex-col gap-2.5 pt-2">
+					<div class="grid grid-cols-1 gap-2 sm:grid-cols-12">
+						<div class="sm:col-span-7">
+							<InputGroup.Root class="w-full">
+								<InputGroup.Addon align="inline-start">
+									<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+								</InputGroup.Addon>
+								<InputGroup.Input
+									type="search"
+									placeholder="Search weapons, armour, shields, potions, packs..."
+									bind:value={equipSearch}
+									aria-label="Search equipage"
+								/>
+							</InputGroup.Root>
+						</div>
+
+						<div class="sm:col-span-5">
+							<Select.Root
+								type="single"
+								value={equipCategory}
+								onValueChange={(v) => (equipCategory = v || 'all')}
+							>
+								<Select.Trigger class="w-full" aria-label="Filter equipment category">
+									<span class="truncate">
+										{equipCategory === 'all' ? 'All Categories' : equipCategory}
+									</span>
+								</Select.Trigger>
+								<Select.Content>
+									<Select.Group>
+										<Select.Item value="all" label="All Categories">All Categories</Select.Item>
+										{#each equipCategories as cat (cat)}
+											<Select.Item value={cat} label={cat}>{cat}</Select.Item>
+										{/each}
+									</Select.Group>
+								</Select.Content>
+							</Select.Root>
+						</div>
+					</div>
+
+					{#if deferredLoading && totalEquipageCount === 0}
+						<div class="flex items-center justify-center gap-2 py-12 text-xs text-muted-foreground">
+							<Spinner class="size-5 text-primary" />
+							<span>Loading equipage catalog...</span>
+						</div>
+					{:else}
+						<div
+							class="grid max-h-[calc(100dvh-var(--nav-height)-25rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+						>
+							{#each filteredEquipage.slice(0, 80) as item (`${item.category}:${item.name}`)}
+								{@const wpnClass = classifyWeaponForWielder(item, sheet.stats.size)}
+								<div
+									class="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-2.5"
+								>
+									<div class="flex flex-col gap-1">
+										<div class="flex items-center justify-between gap-1.5">
+											<button
+												type="button"
+												onclick={() => onInspectEquipage(item)}
+												class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+											>
+												{item.name}
+											</button>
+											<Button
+												type="button"
+												variant="outline"
+												size="xs"
+												onclick={() => onAddEquipmentItem(item)}
+											>
+												<HugeiconsIcon
+													icon={PlusSignIcon}
+													strokeWidth={2}
+													data-icon="inline-start"
+												/>
+												<span class="font-mono">Buy ({item.cost_value} gp)</span>
+											</Button>
+										</div>
+										<div class="flex flex-wrap gap-1 text-[10px]">
+											<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+												{item.category}
+											</Badge>
+											{#if item.size}
+												<Badge variant="outline" class="h-4 px-1.5 text-[10px]">{item.size}</Badge>
+											{/if}
+											{#if wpnClass.is_light}
+												<Badge
+													variant="secondary"
+													class="h-4 px-1.5 text-[10px]"
+													title="Light weapon (1/10 Bulk, throwable, compatible with Weapon Finesse)"
+												>
+													Light · 1/10 Bulk
+												</Badge>
+											{/if}
+											{#if item.availability}
+												<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+													{item.availability}
+												</Badge>
+											{/if}
+											{#if item.damage}
+												<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
+													{item.damage}
+													{item.damage_type ?? ''}
+												</Badge>
+											{/if}
+											{#if item.reflex_bonus}
+												<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
+													+{item.reflex_bonus} Ref / DR {item.damage_reduction ?? 0}
+												</Badge>
+											{/if}
+										</div>
+										{#if item.description}
+											<p class="line-clamp-1 text-[11px] text-muted-foreground">
+												{item.description}
+											</p>
+										{/if}
+									</div>
+								</div>
+							{/each}
+						</div>
+					{/if}
+				</Tabs.Content>
+
+				<Tabs.Content value="spells" class="flex flex-col gap-2.5 pt-2">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<div class="flex flex-wrap items-center gap-2">
+							<p class="text-xs text-muted-foreground">
+								Arcane Study allows up to <strong class="font-mono text-foreground"
+									>{sheet.spellbook.max_spells_known}</strong
+								>
+								spells (1 + Int mod per Arcane Study).
+							</p>
+							{#if build.spells.length > sheet.spellbook.max_spells_known}
+								<Badge variant="destructive" class="font-mono text-[10px]">
+									Over limit ({build.spells.length}/{sheet.spellbook.max_spells_known})
+								</Badge>
+							{/if}
+						</div>
+						<InputGroup.Root class="max-w-xs flex-1">
+							<InputGroup.Addon align="inline-start">
+								<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+							</InputGroup.Addon>
+							<InputGroup.Input
+								type="search"
+								placeholder="Search spells..."
+								bind:value={spellSearch}
+							/>
+						</InputGroup.Root>
+					</div>
+					<div
+						class="grid max-h-[calc(100dvh-var(--nav-height)-25rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+					>
+						{#each filteredSpells as spell (spell.id)}
+							{@const isLearned = build.spells.includes(spell.name)}
+							<div
+								class={cn(
+									'flex items-center justify-between gap-2 rounded-xl border p-2.5',
+									isLearned ? 'border-primary bg-primary/10' : 'border-border bg-card'
+								)}
+							>
+								<div class="flex min-w-0 flex-col">
+									<div class="flex items-center gap-1.5">
+										<button
+											type="button"
+											onclick={() => onInspectMagick(spell)}
+											class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+										>
+											{spell.name}
+										</button>
+										{#if spell.school}
+											<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+												{spell.school}
+											</Badge>
+										{/if}
+										{#if spell.mp_cost != null}
+											<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
+												{spell.mp_cost} MP
+											</Badge>
+										{/if}
+									</div>
+									<span class="line-clamp-1 text-[11px] text-muted-foreground">
+										{spell.description ?? ''}
+									</span>
+								</div>
+								<Button
+									type="button"
+									variant={isLearned ? 'default' : 'outline'}
+									size="xs"
+									onclick={() => onToggleSpell(spell.name)}
+								>
+									{isLearned ? 'Learned' : 'Learn'}
+								</Button>
+							</div>
+						{/each}
+					</div>
+				</Tabs.Content>
+
+				<Tabs.Content value="performances" class="flex flex-col gap-2.5 pt-2">
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<div class="flex flex-wrap items-center gap-2">
+							<p class="text-xs text-muted-foreground">
+								Bardic Study allows up to <strong class="font-mono text-foreground"
+									>{sheet.spellbook.max_performances_known}</strong
+								>
+								performances (1 + Int mod per Bardic Study).
+							</p>
+							{#if build.performances.length > sheet.spellbook.max_performances_known}
+								<Badge variant="destructive" class="font-mono text-[10px]">
+									Over limit ({build.performances.length}/{sheet.spellbook.max_performances_known})
+								</Badge>
+							{/if}
+						</div>
+						<InputGroup.Root class="max-w-xs flex-1">
+							<InputGroup.Addon align="inline-start">
+								<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+							</InputGroup.Addon>
+							<InputGroup.Input
+								type="search"
+								placeholder="Search performances..."
+								bind:value={perfSearch}
+							/>
+						</InputGroup.Root>
+					</div>
+					<div
+						class="grid max-h-[calc(100dvh-var(--nav-height)-25rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+					>
+						{#each filteredPerformances as perf (perf.id)}
+							{@const isLearned = build.performances.includes(perf.name)}
+							<div
+								class={cn(
+									'flex items-center justify-between gap-2 rounded-xl border p-2.5',
+									isLearned ? 'border-primary bg-primary/10' : 'border-border bg-card'
+								)}
+							>
+								<div class="flex min-w-0 flex-col">
+									<button
+										type="button"
+										onclick={() => onInspectPerformance(perf)}
+										class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+									>
+										{perf.name}
+									</button>
+									<span class="line-clamp-1 text-[11px] text-muted-foreground">
+										{perf.description ?? ''}
+									</span>
+								</div>
+								<Button
+									type="button"
+									variant={isLearned ? 'default' : 'outline'}
+									size="xs"
+									onclick={() => onTogglePerformance(perf.name)}
+								>
+									{isLearned ? 'Learned' : 'Learn'}
+								</Button>
+							</div>
+						{/each}
+					</div>
+				</Tabs.Content>
+			</Tabs.Root>
+		</Card.Content>
+	</Card.Root>
+{:else}
+	<Card.Root>
+		<Card.Header>
+			<Card.Title class="font-serif text-xl font-bold">Step 10: Finishing Touches</Card.Title>
+			<Card.Description>
+				Give your character an ethos appropriate to their morals and values, name your character,
+				select bonus languages, and detail their appearance and background.
+			</Card.Description>
+		</Card.Header>
+
+		<Card.Content class="flex flex-col gap-6">
+			{#if sheet.warnings.length > 0}
+				<Alert.Root>
+					<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+					<Alert.Title>Character Sheet Review</Alert.Title>
+					<Alert.Description>
+						<ul class="list-disc pl-4 text-xs">
+							{#each sheet.warnings as warn (warn)}
+								<li>{warn}</li>
+							{/each}
+						</ul>
+					</Alert.Description>
+				</Alert.Root>
+			{/if}
+
+			<Field.FieldGroup class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+				<Field.Field>
+					<Field.FieldLabel for="finish-char-name">Character Name *</Field.FieldLabel>
+					<Input
+						id="finish-char-name"
+						type="text"
+						placeholder="e.g. Ramza Beoulve"
+						required
+						bind:value={build.name}
+					/>
+				</Field.Field>
+
+				<Field.Field>
+					<Field.FieldLabel for="finish-char-ethos">Ethos (Morals &amp; Values)</Field.FieldLabel>
+					<Input
+						id="finish-char-ethos"
+						type="text"
+						placeholder="e.g. Honour & Duty"
+						bind:value={build.bio.ethos}
+					/>
+					<div class="flex flex-wrap gap-1 pt-1">
+						{#each ETHOS_SUGGESTIONS as suggestion (suggestion)}
+							<button
+								type="button"
+								onclick={() => (build.bio.ethos = suggestion)}
+								class="rounded-md bg-muted px-2 py-0.5 text-[10px] text-muted-foreground hover:bg-primary/15 hover:text-primary"
+							>
+								{suggestion}
+							</button>
+						{/each}
+					</div>
+				</Field.Field>
+			</Field.FieldGroup>
+
+			<Field.FieldGroup class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+				<Field.Field>
+					<Field.FieldLabel for="bio-gender">Gender</Field.FieldLabel>
+					<Input id="bio-gender" type="text" bind:value={build.bio.gender} />
+				</Field.Field>
+				<Field.Field>
+					<Field.FieldLabel for="bio-age">Age</Field.FieldLabel>
+					<Input id="bio-age" type="text" bind:value={build.bio.age} />
+				</Field.Field>
+				<Field.Field>
+					<Field.FieldLabel for="bio-height">Height</Field.FieldLabel>
+					<Input id="bio-height" type="text" bind:value={build.bio.height} />
+				</Field.Field>
+				<Field.Field>
+					<Field.FieldLabel for="bio-weight">Weight</Field.FieldLabel>
+					<Input id="bio-weight" type="text" bind:value={build.bio.weight} />
+				</Field.Field>
+				<Field.Field>
+					<Field.FieldLabel for="bio-eyes">Eye Colour</Field.FieldLabel>
+					<Input id="bio-eyes" type="text" bind:value={build.bio.eye_colour} />
+				</Field.Field>
+				<Field.Field>
+					<Field.FieldLabel for="bio-skin">Skin Colour</Field.FieldLabel>
+					<Input id="bio-skin" type="text" bind:value={build.bio.skin_colour} />
+				</Field.Field>
+				<Field.Field>
+					<Field.FieldLabel for="bio-hair">Hair Colour</Field.FieldLabel>
+					<Input id="bio-hair" type="text" bind:value={build.bio.hair_colour} />
+				</Field.Field>
+				<Field.Field>
+					<Field.FieldLabel for="bio-deity">Deity / Patron</Field.FieldLabel>
+					<Input id="bio-deity" type="text" bind:value={build.bio.deity} />
+				</Field.Field>
+			</Field.FieldGroup>
+
+			<div class="flex flex-col gap-2 rounded-2xl border border-border bg-muted/25 p-4">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<span class="text-xs font-bold uppercase">Known Languages</span>
+					<Badge variant="secondary" class="font-mono text-xs">
+						Bonus Languages (Int + Linguist): {build.bonus_languages.length} / {sheet.bio
+							.bonus_language_slots ?? 0}
+					</Badge>
+				</div>
+				<div class="flex flex-wrap gap-1.5">
+					{#each KNOWN_WORLD_LANGUAGES as lang (lang)}
+						{@const isRacial = raceRules.known_languages.includes(lang)}
+						{@const isPicked = build.bonus_languages.includes(lang)}
+						<Button
+							type="button"
+							variant={isRacial || isPicked ? 'default' : 'outline'}
+							size="xs"
+							disabled={isRacial}
+							onclick={() => onToggleBonusLanguage(lang)}
+						>
+							{lang}
+							{isRacial ? '(Racial)' : ''}
+						</Button>
+					{/each}
+				</div>
+			</div>
+
+			<Field.FieldGroup class="grid grid-cols-1 gap-4">
+				<Field.Field>
+					<Field.FieldLabel for="bio-background">
+						Background, Personality &amp; Notes
+					</Field.FieldLabel>
+					<Textarea
+						id="bio-background"
+						rows={4}
+						placeholder="Detail your character's history, allegiances, and goals..."
+						bind:value={build.bio.background}
+					/>
+				</Field.Field>
+			</Field.FieldGroup>
+		</Card.Content>
+	</Card.Root>
+{/if}
