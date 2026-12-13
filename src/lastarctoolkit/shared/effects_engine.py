@@ -80,7 +80,11 @@ _MP_FLAT_RE = re.compile(
     re.IGNORECASE,
 )
 _MP_COST_OR_TEMP_RE = re.compile(
-    r"\b(?:spend|costs?|lose[sd]?|reduces?|temporary)\b",
+    r"\b(?:spend|costs?|lose[sd]?|reduces?|temporar(?:y|ily))\b",
+    re.IGNORECASE,
+)
+_SUBCLAUSE_SPLIT_RE = re.compile(
+    r"(?:\s*,\s*(?:and\s+)?|\s+(?:and|but)\s+)",
     re.IGNORECASE,
 )
 _BREAK_THRESHOLD_RE = re.compile(
@@ -100,7 +104,7 @@ _SPEED_INCREASE_VAL_RE = re.compile(
     re.IGNORECASE,
 )
 _IMMUNITY_RE = re.compile(
-    r"(?:you\s+gain\s+immunity\s+to|become\s+immune\s+to)\s+([^.;]+)",
+    r"(?:you\s+gain\s+immunity\s+to|become\s+immune\s+to)\s+(.+?)(?=(?:\s*,\s*|\s+)and\s+(?:you\s+)?(?:gain|gains|grant|grants|receive|receives|get|gets|have|has|are|become|becomes|can|may|increase|increases|add|adds|deal|deals|take|takes|suffer|suffers|recover|recovers|reduce|reduces|ignore|ignores|step|steps|improve|improves)\b|,\s*(?:you\s+)?(?:gain|gains|grant|grants|receive|receives|get|gets|have|has|are|become|becomes|can|may|increase|increases|add|adds)\b|[.;]|$)",
     re.IGNORECASE,
 )
 _RESISTANCE_RE = re.compile(
@@ -207,6 +211,17 @@ def _equipage_item_key(item: Mapping[str, Any]) -> str:
 
 def _signed(val: int) -> str:
     return f"+{val}" if val >= 0 else str(val)
+
+
+def _grant_has_cost_or_temp(text: str, start: int, end: int) -> bool:
+    """Return True if cost or temporary wording applies to the sub-clause containing [start, end)."""
+    clause_start = 0
+    for sep in _SUBCLAUSE_SPLIT_RE.finditer(text):
+        if sep.start() >= start:
+            subclause = text[clause_start : max(sep.start(), end)]
+            return bool(_MP_COST_OR_TEMP_RE.search(subclause))
+        clause_start = sep.end()
+    return bool(_MP_COST_OR_TEMP_RE.search(text[clause_start:]))
 
 
 def _split_immunity_list(raw: str) -> list[str]:
@@ -670,13 +685,38 @@ def extract_effects_from_description(
     clauses = [c.strip() for c in _SENTENCE_SPLIT_RE.split(full_text) if c.strip()]
     effects: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
+    seen_signatures: set[tuple[Any, ...]] = set()
     mult = max(1, count)
     skill_lookup = {s.casefold(): s for s in known_skill_names}
 
     def _add(eff: dict[str, Any]) -> None:
-        if eff["id"] not in seen_ids:
-            seen_ids.add(eff["id"])
-            effects.append(eff)
+        base_id = eff["id"]
+        kw_key = tuple(sorted(eff.get("keywords") or ()))
+        sig = (
+            base_id,
+            eff.get("operation"),
+            eff.get("value"),
+            bool(eff.get("toggleable")),
+            eff.get("condition") or "",
+            bool(eff.get("weapon_scoped")),
+            kw_key,
+        )
+        if sig in seen_signatures:
+            return
+        seen_signatures.add(sig)
+        eff_id = base_id
+        if eff_id in seen_ids:
+            grant_repr = (
+                f"{eff.get('operation')}|{eff.get('value')}|"
+                f"{1 if eff.get('toggleable') else 0}|"
+                f"{eff.get('condition') or ''}|"
+                f"{1 if eff.get('weapon_scoped') else 0}|"
+                f"{','.join(kw_key)}"
+            )
+            eff_id = f"{base_id}:{_short_hash(grant_repr)}"
+            eff = {**eff, "id": eff_id}
+        seen_ids.add(eff_id)
+        effects.append(eff)
 
     for text in clauses:
         conditional_tags = _detect_conditional_tags(text)
@@ -849,9 +889,11 @@ def extract_effects_from_description(
                     label=f"{_signed(val)} Max MP",
                 )
             )
-        elif not _MP_COST_OR_TEMP_RE.search(text):
+        else:
             mp_flat = _MP_FLAT_RE.search(text)
-            if mp_flat:
+            if mp_flat and not _grant_has_cost_or_temp(
+                text, mp_flat.start(), mp_flat.end()
+            ):
                 raw_val = mp_flat.group(1) or mp_flat.group(2)
                 if raw_val is not None:
                     val = int(raw_val) * mult

@@ -17,7 +17,10 @@ from lastarctoolkit.shared.character_logic import (
     get_weapon_attack_summary,
     xp_threshold_for_level,
 )
-from lastarctoolkit.shared.effects_engine import preview_entry_effects
+from lastarctoolkit.shared.effects_engine import (
+    _equipage_source_key,
+    preview_entry_effects,
+)
 from lastarctoolkit.web.backend.app import create_app
 
 
@@ -857,3 +860,282 @@ def test_multiclassing_last_arc_rules() -> None:
     assert any(
         "Arcane Study" in w and "prerequisites" in w for w in kress["warnings"]
     )
+
+
+def test_review_fixes_character_and_effects_parity() -> None:
+    import pytest
+
+    from lastarctoolkit.database.query.auth import create_user_with_password
+    from lastarctoolkit.database.query.book import create_book
+    from lastarctoolkit.database.query.character import (
+        character_to_dict,
+        create_character,
+        update_character,
+    )
+    from lastarctoolkit.database.query.class_ import create_class
+
+    # 1. Shared non-ASCII Ward emoji equipage source key (matches frontend getEquipageSourceKey)
+    assert _equipage_source_key({"name": "Ward 🛡", "category": "Accessories"}) == "ward-200231ee"
+
+    # 2. Reject > 20 distinct classes before stat calculation
+    with pytest.raises(ValueError, match="distinct classes"):
+        calculate_character_sheet(
+            {
+                "level": 20,
+                "classes": [
+                    {"class_id": idx + 1, "class_name": f"Class {idx + 1}", "level": 1}
+                    for idx in range(21)
+                ],
+            }
+        )
+
+    # 3. US-spelling "Heavy Armor" selected as equipped_armour and secondary armor excluded
+    armor_sheet = calculate_character_sheet(
+        {
+            "level": 2,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 12,
+                "vit": 10,
+                "agi": 12,
+                "int": 10,
+                "mnd": 10,
+                "chr": 10,
+            },
+            "equipment": [
+                {
+                    "id": 601,
+                    "name": "Aegis Plate",
+                    "category": "Heavy Armor",
+                    "reflex_bonus": "+1",
+                    "damage_reduction": "4",
+                    "quantity": 1,
+                    "equipped": True,
+                    "description": "You gain +2 to Fortitude Defence.",
+                },
+                {
+                    "id": 602,
+                    "name": "Backup Mail",
+                    "category": "Light Armor",
+                    "reflex_bonus": "+2",
+                    "damage_reduction": "1",
+                    "quantity": 1,
+                    "equipped": True,
+                    "description": "You gain +3 to Will Defence.",
+                },
+            ],
+        }
+    )
+    assert armor_sheet["equipment"]["equipped_armour"]["name"] == "Aegis Plate"
+    assert any(
+        e["source_name"] == "Aegis Plate" and e["target"] == "fort"
+        for e in armor_sheet["effects"]
+    )
+    assert not any(e["source_name"] == "Backup Mail" for e in armor_sheet["effects"])
+
+    # 4. Per-class bonus technick pool & capacity assignment validation
+    cls_a = {"id": 21, "name": "Blade", "bonus_technicks": ["Power Attack", "Cleave"]}
+    cls_b = {"id": 22, "name": "Sage", "bonus_technicks": ["MP Up", "Spell Focus"]}
+    bad_pool = calculate_character_sheet(
+        {
+            "level": 4,
+            "classes": [
+                {"class_id": 21, "class_name": "Blade", "level": 2},
+                {"class_id": 22, "class_name": "Sage", "level": 2},
+            ],
+            "class_bonus_technicks": ["Power Attack", "Cleave"],
+        },
+        class_dict=cls_a,
+        class_dicts=[cls_a, cls_b],
+    )
+    assert bad_pool["technicks"]["class_bonus_slots_total"] == 2
+    assert any("each class's bonus technick pool" in w for w in bad_pool["warnings"])
+
+    ok_pool = calculate_character_sheet(
+        {
+            "level": 4,
+            "classes": [
+                {"class_id": 21, "class_name": "Blade", "level": 2},
+                {"class_id": 22, "class_name": "Sage", "level": 2},
+            ],
+            "class_bonus_technicks": ["Power Attack", "MP Up"],
+        },
+        class_dict=cls_a,
+        class_dicts=[cls_a, cls_b],
+    )
+    assert not any("each class's bonus technick pool" in w for w in ok_pool["warnings"])
+
+    # 5. Effects engine: distinct passive + conditional grants, immunity stopping before grant, Max MP grant + spend clause
+    effects = preview_entry_effects(
+        source_type="equipage",
+        name="Ward 🛡",
+        description=(
+            "You gain +1 to Reflex Defence. While flanking, you gain +2 to Reflex Defence. "
+            "You gain immunity to Poison and Blind and you gain +2 DR. "
+            "You gain +5 Max MP, and you may spend 2 MP to reroll."
+        ),
+    )
+    ref_effects = [e for e in effects if e["target"] == "ref"]
+    assert len(ref_effects) == 2
+    assert len({e["id"] for e in ref_effects}) == 2
+    assert any(e["active"] and not e["toggleable"] and e["value"] == 1 for e in ref_effects)
+    assert any(not e["active"] and e["toggleable"] and e["value"] == 2 for e in ref_effects)
+
+    imm_effects = [e for e in effects if e["target"] == "immunity"]
+    assert [e["skill_name"].lower() for e in imm_effects] == ["poison", "blind"]
+    assert any(e["target"] == "dr" and e["value"] == 2 for e in effects)
+    assert any(e["target"] == "mp" and e["value"] == 5 for e in effects)
+
+    spend_only = preview_entry_effects(
+        source_type="technick",
+        name="Mana Burn",
+        description="Spend 4 MP to deal fire damage.",
+    )
+    assert not any(e["target"] == "mp" for e in spend_only)
+
+    # 6. DB & API checks: same-name classes from two books, PATCH scalar guard, quick-create equipment HP, /calculate validation
+    configure_database("sqlite://")
+    init_db()
+    clear_character_builder_options_cache()
+
+    with get_session() as session:
+        user = create_user_with_password(
+            session, email="review@example.com", password="secret-password"
+        )
+        book1 = create_book(session, name="Core Book")
+        book2 = create_book(session, name="Supplement Book")
+        c1 = create_class(
+            session,
+            book1,
+            {
+                "name": "Warrior",
+                "hit_points": "Warriors begin play at 1st level with 30+Vit. At every level thereafter, gain 6+Vit.",
+                "mana_points": "Warriors begin play at 1st level with 6+Mnd. At every level thereafter, gain 2+Mnd.",
+            },
+        )
+        c2 = create_class(
+            session,
+            book2,
+            {
+                "name": "Warrior",
+                "hit_points": "Warriors begin play at 1st level with 20+Vit. At every level thereafter, gain 10+Vit.",
+                "mana_points": "Warriors begin play at 1st level with 6+Mnd. At every level thereafter, gain 2+Mnd.",
+            },
+        )
+        session.flush()
+
+        # Quick-create character with data.equipment preserves custom max_hp + equipage_hp_bonus
+        quick = create_character(
+            session,
+            user,
+            {
+                "name": "Quick Hero",
+                "level": 2,
+                "max_hp": 45,
+                "max_mp": 12,
+                "data": {
+                    "equipment": [
+                        {
+                            "name": "Blessed Ankh",
+                            "category": "Accessories",
+                            "quantity": 1,
+                            "equipped": True,
+                            "description": "You gain +5 Max HP.",
+                        }
+                    ]
+                },
+            },
+        )
+        session.flush()
+        quick_dict = character_to_dict(quick, viewer_user_id=user.id)
+        assert quick_dict["computed"]["stats"]["max_hp"] == 50
+
+        # Scalar-only update works on record without data.classes
+        update_character(session, quick, {"level": 3})
+        assert quick.level == 3
+
+        # Multiclass character with two same-name classes from distinct books keeps both by ID
+        mc_char = create_character(
+            session,
+            user,
+            {
+                "name": "Dual Warrior",
+                "level": 3,
+                "class_id": c1.id,
+                "data": {
+                    "attribute_method": "manual",
+                    "base_attributes": {
+                        "str": 10,
+                        "vit": 10,
+                        "agi": 10,
+                        "int": 10,
+                        "mnd": 10,
+                        "chr": 10,
+                    },
+                    "classes": [
+                        {"class_id": c1.id, "class_name": "Warrior", "level": 2},
+                        {"class_id": c2.id, "class_name": "Warrior", "level": 1},
+                    ],
+                },
+            },
+        )
+        session.flush()
+        mc_dict = character_to_dict(mc_char, viewer_user_id=user.id)
+        assert len(mc_dict["computed"]["classes"]) == 2
+        # Lv1 c1 (30) + Lv2 c1 (6) + Lv1 c2 (10) = 46 (proves c2's distinct rules matched by ID!)
+        assert mc_dict["computed"]["stats"]["max_hp"] == 46
+
+        # Scalar-only level or class_id patch rejected when data.classes exists
+        with pytest.raises(ValueError, match="data.classes"):
+            update_character(session, mc_char, {"level": 5})
+        with pytest.raises(ValueError, match="data.classes"):
+            update_character(session, mc_char, {"class_id": c2.id})
+        session.commit()
+        c1_id, c2_id = c1.id, c2.id
+
+    app = create_app()
+    client = TestClient(app)
+
+    # /calculate rejects invalid multiclass IDs with HTTP 400
+    for bad_id in ("abc", {"nested": 1}, True):
+        resp = client.post(
+            "/v1/api/characters/calculate",
+            json={"level": 2, "classes": [{"class_id": bad_id, "level": 2}]},
+        )
+        assert resp.status_code == 400
+
+    # /calculate preserves requested class_id on multiclass rule dicts so same-name classes resolve by ID
+    calc_resp = client.post(
+        "/v1/api/characters/calculate",
+        json={
+            "level": 3,
+            "class_id": c1_id,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 10,
+                "vit": 10,
+                "agi": 10,
+                "int": 10,
+                "mnd": 10,
+                "chr": 10,
+            },
+            "classes": [
+                {"class_id": c1_id, "class_name": "Warrior", "level": 2},
+                {"class_id": c2_id, "class_name": "Warrior", "level": 1},
+            ],
+        },
+    )
+    assert calc_resp.status_code == 200
+    assert calc_resp.json()["stats"]["max_hp"] == 46
+
+    # /calculate rejects >20 distinct classes with HTTP 400
+    too_many_resp = client.post(
+        "/v1/api/characters/calculate",
+        json={
+            "level": 20,
+            "classes": [
+                {"class_name": f"Class {idx}", "level": 1} for idx in range(21)
+            ],
+        },
+    )
+    assert too_many_resp.status_code == 400

@@ -66,8 +66,6 @@ _BUILDER_DATA_KEYS = frozenset(
         "character_technicks",
         "class_bonus_technicks",
         "talents",
-        "equipment",
-        "inventory",
         "spells",
         "performances",
         "misc_modifiers",
@@ -266,6 +264,16 @@ def _has_builder_payload(extra_data: dict[str, Any]) -> bool:
     return any(k in extra_data for k in _BUILDER_DATA_KEYS)
 
 
+def class_to_rule_dict(base_class: BaseClass) -> dict[str, Any]:
+    """Serialize a :class:`BaseClass` with its ORM ``id`` and ``source_id`` for sheet calculations."""
+
+    return {
+        "id": base_class.id,
+        "source_id": str(base_class.source_id),
+        **class_to_dict(base_class),
+    }
+
+
 def _resolve_class_dicts_from_data(
     session: Session | None,
     extra_data: dict[str, Any],
@@ -273,21 +281,25 @@ def _resolve_class_dicts_from_data(
 ) -> list[dict[str, Any]]:
     resolved: list[dict[str, Any]] = []
     seen_ids: set[int] = set()
-    seen_names: set[str] = set()
+    seen_names: set[tuple[str | None, str]] = set()
 
     def _add(cd: dict[str, Any] | None) -> None:
         if not cd:
             return
         cid = cd.get("id")
-        cname = str(cd.get("name") or "").strip().casefold()
-        if isinstance(cid, int) and cid in seen_ids:
-            return
-        if cname and cname in seen_names:
-            return
-        if isinstance(cid, int):
+        if isinstance(cid, int) and not isinstance(cid, bool):
+            if cid in seen_ids:
+                return
             seen_ids.add(cid)
+            resolved.append(cd)
+            return
+        cname = str(cd.get("name") or "").strip().casefold()
+        source_id = str(cd["source_id"]) if cd.get("source_id") is not None else None
+        name_key = (source_id, cname)
+        if cname and name_key in seen_names:
+            return
         if cname:
-            seen_names.add(cname)
+            seen_names.add(name_key)
         resolved.append(cd)
 
     _add(primary_class_dict)
@@ -301,16 +313,18 @@ def _resolve_class_dicts_from_data(
             if raw_cid is not None and not isinstance(raw_cid, bool):
                 try:
                     cid = int(raw_cid)
-                    if cid not in seen_ids:
-                        cls_obj = get_class_by_id(session, cid)
                 except (TypeError, ValueError):
-                    cls_obj = None
+                    cid = None
+                if cid is not None:
+                    if cid in seen_ids:
+                        continue
+                    cls_obj = get_class_by_id(session, cid)
             if cls_obj is None and entry.get("class_name"):
                 cname = str(entry["class_name"]).strip()
-                if cname and cname.casefold() not in seen_names:
+                if cname:
                     cls_obj = get_class_by_name(session, cname)
             if cls_obj is not None:
-                _add(class_to_dict(cls_obj))
+                _add(class_to_rule_dict(cls_obj))
 
     return resolved
 
@@ -360,7 +374,7 @@ def _compute_sheet_for_character(
         get_class_by_id(session, class_id) if class_id is not None else None
     )
     race_dict = race_to_dict(race_obj) if race_obj is not None else None
-    class_dict = class_to_dict(class_obj) if class_obj is not None else None
+    class_dict = class_to_rule_dict(class_obj) if class_obj is not None else None
     class_dicts = _resolve_class_dicts_from_data(session, extra_data, class_dict)
     deferred_opts = get_character_builder_options(session, sections=["deferred"])
 
@@ -470,19 +484,37 @@ def update_character(
     if target is None:
         raise ValueError("Character not found.")
 
+    existing_extra = dict(target.data or {})
+    existing_classes = existing_extra.get("classes")
+    has_existing_classes = (
+        isinstance(existing_classes, list) and len(existing_classes) > 0
+    )
+    scalar_level_requested = "level" in data and data["level"] is not None
+    scalar_class_requested = "class_id" in data
+
+    if (
+        (scalar_level_requested or scalar_class_requested)
+        and has_existing_classes
+        and "data" not in data
+    ):
+        raise ValueError(
+            "Cannot update 'level' or 'class_id' on a character with 'data.classes' "
+            "without providing a matching 'data.classes' replacement."
+        )
+
     if "name" in data:
         new_name = str(data["name"]).strip()
         if not new_name:
             raise ValueError("Character 'name' must not be empty.")
         target.name = new_name
 
-    if "level" in data and data["level"] is not None:
+    if scalar_level_requested:
         target.level = max(1, int(data["level"]))
 
     if "race_id" in data:
         target.race_id = _validate_race_id(session, data["race_id"])
 
-    if "class_id" in data:
+    if scalar_class_requested:
         target.class_id = _validate_class_id(session, data["class_id"])
 
     if "data" in data:
@@ -593,7 +625,7 @@ def character_to_dict(
         race_to_dict(character.race) if character.race is not None else None
     )
     class_dict = (
-        class_to_dict(character.base_class)
+        class_to_rule_dict(character.base_class)
         if character.base_class is not None
         else None
     )

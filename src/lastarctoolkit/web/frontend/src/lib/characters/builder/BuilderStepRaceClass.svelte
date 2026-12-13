@@ -4,6 +4,7 @@
 		ATTRIBUTE_ABBR,
 		ATTRIBUTE_NAMES,
 		evaluatePrerequisites,
+		matchesClassEntry,
 		parseClassRules,
 		parseRaceRules
 	} from '#lib/characters/calculator.js';
@@ -404,9 +405,7 @@
 			>
 				{#each classes as cls (cls.id)}
 					{@const cRules = parseClassRules(cls)}
-					{@const classIdx = sheet.classes.findIndex(
-						(c) => c.class_id === cls.id || (c.class_name && c.class_name === cls.name)
-					)}
+					{@const classIdx = sheet.classes.findIndex((c) => matchesClassEntry(c, cls))}
 					{@const isStarting = classIdx === 0 || (classIdx === -1 && selectedClass?.id === cls.id)}
 					{@const isMulticlassed = classIdx > 0}
 					{@const activeEntry = classIdx >= 0 ? sheet.classes[classIdx] : null}

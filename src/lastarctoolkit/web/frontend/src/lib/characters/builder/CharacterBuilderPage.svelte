@@ -27,6 +27,7 @@
 		evaluatePrerequisites,
 		extractBuildDataFromRecord,
 		formatSignedModifier,
+		matchesClassEntry,
 		parseBulkValue,
 		parseClassRules,
 		parseCostValue,
@@ -609,7 +610,53 @@
 				build.race_id = races[0].id;
 				build.race_name = races[0].name;
 			}
-			if (
+			if (build.classes.length > 0) {
+				const reconciled = build.classes
+					.map((entry) => {
+						const matched = classes.find((c) => matchesClassEntry(entry, c));
+						if (!matched) return null;
+						return {
+							...entry,
+							class_id: matched.id,
+							class_name: matched.name
+						};
+					})
+					.filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+				if (reconciled.length > 0) {
+					build.classes = reconciled;
+					build.class_id = reconciled[0].class_id;
+					build.class_name = reconciled[0].class_name;
+					build.level = Math.min(
+						20,
+						Math.max(
+							1,
+							reconciled.reduce((sum, c) => sum + c.level, 0)
+						)
+					);
+					pruneInvalidClassSelections(reconciled);
+				} else if (classes.length > 0) {
+					const fallbackLevel = Math.min(20, Math.max(1, build.level || 1));
+					const fallbackClasses = [
+						{
+							class_id: classes[0].id,
+							class_name: classes[0].name,
+							level: fallbackLevel,
+							starting_technick_choice: null
+						}
+					];
+					build.classes = fallbackClasses;
+					build.class_id = classes[0].id;
+					build.class_name = classes[0].name;
+					build.level = fallbackLevel;
+					pruneInvalidClassSelections(fallbackClasses);
+				} else {
+					build.classes = [];
+					build.class_id = null;
+					build.class_name = null;
+					pruneInvalidClassSelections([]);
+				}
+			} else if (
 				build.class_id != null &&
 				!classes.some((c) => c.id === build.class_id) &&
 				classes.length > 0
@@ -664,12 +711,7 @@
 
 	function pruneInvalidClassSelections(nextClasses: CharacterBuildData['classes']) {
 		const activeOpts = nextClasses
-			.map(
-				(c) =>
-					options.classes.find((o) => o.id === c.class_id) ??
-					options.classes.find((o) => o.name === c.class_name) ??
-					null
-			)
+			.map((c) => options.classes.find((o) => matchesClassEntry(c, o)) ?? null)
 			.filter((o): o is NonNullable<typeof o> => o !== null);
 		const validTalents = new Set(
 			activeOpts.flatMap((o) =>
@@ -695,9 +737,7 @@
 	}
 
 	function selectStartingClass(cls: (typeof options.classes)[number]) {
-		const existingIdx = build.classes.findIndex(
-			(c) => c.class_id === cls.id || (c.class_name && c.class_name === cls.name)
-		);
+		const existingIdx = build.classes.findIndex((c) => matchesClassEntry(c, cls));
 		let nextClasses: CharacterBuildData['classes'];
 		if (existingIdx === 0) {
 			return;
@@ -732,11 +772,7 @@
 	}
 
 	function addMulticlass(cls: (typeof options.classes)[number]) {
-		if (
-			build.classes.some(
-				(c) => c.class_id === cls.id || (c.class_name && c.class_name === cls.name)
-			)
-		) {
+		if (build.classes.some((c) => matchesClassEntry(c, cls))) {
 			return;
 		}
 		const baseList =

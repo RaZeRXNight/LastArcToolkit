@@ -172,13 +172,15 @@ const MP_INCREASE_RE =
 	/increases?\s+(?:your\s+)?max(?:imum)?\s+(?:mp|mana\s+points?)\s+by\s+([+-]?\d+)/i;
 const MP_FLAT_RE =
 	/(?:(?:gain|grants?|add[s]?)\s+(?:a\s+)?([+-]?\d+)\s+(?:additional\s+|extra\s+|bonus\s+)?max(?:imum)?\s+(?:mp|mana\s+points?)|([+]\d+)\s+(?:additional\s+|extra\s+|bonus\s+)?max(?:imum)?\s+(?:mp|mana\s+points?))/i;
-const MP_COST_OR_TEMP_RE = /\b(?:spend|costs?|lose[sd]?|reduces?|temporary)\b/i;
+const MP_COST_OR_TEMP_RE = /\b(?:spend|costs?|lose[sd]?|reduces?|temporar(?:y|ily))\b/i;
+const SUBCLAUSE_SPLIT_RE = /(?:\s*,\s*(?:and\s+)?|\s+(?:and|but)\s+)/gi;
 const BREAK_THRESHOLD_RE = /([+-]?\d+)\s+(?:bonus\s+)?(?:to\s+)?(?:your\s+)?break\s+threshold/i;
 const DR_RE = /([+-]?\d+)\s+(?:bonus\s+)?(?:to\s+)?(?:your\s+)?(?:dr|damage\s+reduction)\b/i;
 const IGNORE_DR_RE = /ignores?\s+\d+\s+(?:points?\s+of\s+)?(?:dr|damage\s+reduction)/i;
 const SPEED_INCREASE_VAL_RE =
 	/(?:increase[sd]?\s+(?:your\s+)?(?:base\s+|movement\s+)?speed\s+by\s+|(?:base\s+|movement\s+)?speed\s+(?:is\s+)?increase[sd]?\s+by\s+)([+-]?\d+)\s*squares?/i;
-const IMMUNITY_RE = /(?:you\s+gain\s+immunity\s+to|become\s+immune\s+to)\s+([^.;]+)/gi;
+const IMMUNITY_RE =
+	/(?:you\s+gain\s+immunity\s+to|become\s+immune\s+to)\s+(.+?)(?=(?:\s*,\s*|\s+)and\s+(?:you\s+)?(?:gain|gains|grant|grants|receive|receives|get|gets|have|has|are|become|becomes|can|may|increase|increases|add|adds|deal|deals|take|takes|suffer|suffers|recover|recovers|reduce|reduces|ignore|ignores|step|steps|improve|improves)\b|,\s*(?:you\s+)?(?:gain|gains|grant|grants|receive|receives|get|gets|have|has|are|become|becomes|can|may|increase|increases|add|adds)\b|[.;]|$)/gi;
 const RESISTANCE_RE = /you\s+gain\s+resistance\s+to\s+([^.;]+?)\s+damage/gi;
 const SENSE_RE = /you\s+gain\s+(Dark\s+Vision|Lifesense|Blindsense|Truespeech|hover)\b/gi;
 const SPEED_RE =
@@ -232,8 +234,9 @@ function slug(value: string): string {
 
 function shortHash(value: string): string {
 	let h = 0x811c9dc5;
-	for (let i = 0; i < value.length; i++) {
-		h ^= value.charCodeAt(i);
+	for (const ch of value) {
+		const cp = ch.codePointAt(0) ?? 0;
+		h ^= cp;
 		h = Math.imul(h, 0x01000193) >>> 0;
 	}
 	return h.toString(16).padStart(8, '0');
@@ -265,6 +268,19 @@ export function getEquipageItemKey(item: {
 
 function signed(val: number): string {
 	return val >= 0 ? `+${val}` : String(val);
+}
+
+function grantHasCostOrTemp(text: string, start: number, end: number): boolean {
+	let clauseStart = 0;
+	for (const sep of text.matchAll(SUBCLAUSE_SPLIT_RE)) {
+		const sepStart = sep.index ?? 0;
+		if (sepStart >= start) {
+			const subclause = text.slice(clauseStart, Math.max(sepStart, end));
+			return MP_COST_OR_TEMP_RE.test(subclause);
+		}
+		clauseStart = sepStart + sep[0].length;
+	}
+	return MP_COST_OR_TEMP_RE.test(text.slice(clauseStart));
 }
 
 function splitImmunityList(raw: string): string[] {
@@ -645,6 +661,7 @@ export function extractEffectsFromDescription(params: {
 		.filter(Boolean);
 	const effects: CharacterEffect[] = [];
 	const seenIds = new Set<string>();
+	const seenSignatures = new Set<string>();
 	const skillLookup = new Map<string, string>();
 	for (const s of params.knownSkillNames ?? []) {
 		skillLookup.set(s.toLowerCase(), s);
@@ -652,10 +669,22 @@ export function extractEffectsFromDescription(params: {
 	const titleCase = (s: string) => s.replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
 
 	const addEffect = (eff: CharacterEffect) => {
-		if (!seenIds.has(eff.id)) {
-			seenIds.add(eff.id);
-			effects.push(eff);
+		const baseId = eff.id;
+		const kwKey = [...(eff.keywords ?? [])].sort().join(',');
+		const grantRepr = `${eff.operation}|${eff.value}|${eff.toggleable ? 1 : 0}|${eff.condition ?? ''}|${eff.weapon_scoped ? 1 : 0}|${kwKey}`;
+		const sig = `${baseId}||${grantRepr}`;
+		if (seenSignatures.has(sig)) {
+			return;
 		}
+		seenSignatures.add(sig);
+		let effId = baseId;
+		let nextEff = eff;
+		if (seenIds.has(effId)) {
+			effId = `${baseId}:${shortHash(grantRepr)}`;
+			nextEff = { ...eff, id: effId };
+		}
+		seenIds.add(effId);
+		effects.push(nextEff);
 	};
 
 	for (const text of clauses) {
@@ -829,10 +858,14 @@ export function extractEffectsFromDescription(params: {
 					label: `${signed(val)} Max MP`
 				})
 			);
-		} else if (!MP_COST_OR_TEMP_RE.test(text)) {
-			const mpFlat = text.match(MP_FLAT_RE);
+		} else {
+			const mpFlat = MP_FLAT_RE.exec(text);
 			const rawMp = mpFlat?.[1] ?? mpFlat?.[2];
-			if (rawMp != null) {
+			if (
+				mpFlat &&
+				rawMp != null &&
+				!grantHasCostOrTemp(text, mpFlat.index, mpFlat.index + mpFlat[0].length)
+			) {
 				const val = Number.parseInt(rawMp, 10) * mult;
 				addEffect(
 					makeEffect({

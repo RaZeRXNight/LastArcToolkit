@@ -7,17 +7,19 @@ import {
 	calculatePointBuyCost,
 	calculateXpProgress,
 	classifyWeaponForWielder,
+	createDefaultBuildData,
 	evaluatePrerequisites,
 	extractBuildDataFromRecord,
 	getBreakGaugePenalties,
 	getWeaponAttackSummary,
+	matchesClassEntry,
 	rollAttributePairs,
 	serializeBuildDataToPayload,
 	stepDownInitDie,
 	validateStandardArray,
 	xpThresholdForLevel
 } from './calculator.js';
-import { previewEntryEffects } from './effects.js';
+import { getEquipageSourceKey, previewEntryEffects } from './effects.js';
 import type { CharacterBuildData, CharacterFullRecord, ClassOption, RaceOption } from './types.js';
 
 describe('Last Arc Character Calculator', () => {
@@ -442,7 +444,15 @@ describe('Last Arc Character Calculator', () => {
 			race_name: 'Half-Elf',
 			class_id: 3,
 			class_name: 'Mage',
-			classes: [{ class_id: 3, class_name: 'Mage', level: 4, starting_technick_choice: null }],
+			classes: [
+				{ class_id: 3, class_name: 'Mage', level: 3, starting_technick_choice: null },
+				{
+					class_id: 1,
+					class_name: 'Warrior',
+					level: 1,
+					starting_technick_choice: 'Armour Proficiency (Heavy)'
+				}
+			],
 			attribute_method: 'point_buy',
 			base_attributes: { str: 8, vit: 12, agi: 12, int: 16, mnd: 14, chr: 10 },
 			rolled_pairs: [],
@@ -520,6 +530,15 @@ describe('Last Arc Character Calculator', () => {
 		const restored = extractBuildDataFromRecord(simulatedRecord);
 		expect(restored.name).toBe('Lyra Vance');
 		expect(restored.level).toBe(4);
+		expect(restored.classes).toEqual([
+			{ class_id: 3, class_name: 'Mage', level: 3, starting_technick_choice: null },
+			{
+				class_id: 1,
+				class_name: 'Warrior',
+				level: 1,
+				starting_technick_choice: 'Armour Proficiency (Heavy)'
+			}
+		]);
 		expect(restored.attribute_method).toBe('point_buy');
 		expect(restored.base_attributes).toEqual(originalBuild.base_attributes);
 		expect(restored.racial_attribute_choice).toBe('int');
@@ -1131,6 +1150,174 @@ describe('Last Arc Character Calculator', () => {
 			lowMndSheet.warnings.some(
 				(w) => w.includes('Point Blank Shot') && w.includes('prerequisites')
 			)
+		).toBe(true);
+	});
+
+	it('covers review fixes: >20 classes rejection, Armor US spelling, per-class bonus technick capacity, effects engine edge cases, Ward emoji hash, classless restore, quick-create equipment, and class ID matching', () => {
+		// 1. Shared non-ASCII Ward emoji equipage source key (matches Python _equipage_source_key)
+		expect(getEquipageSourceKey({ name: 'Ward 🛡', category: 'Accessories' })).toBe('ward-200231ee');
+
+		// 2. Reject > 20 distinct classes before calculating stats
+		const twentyOneClasses = Array.from({ length: 21 }, (_, idx) => ({
+			class_id: idx + 1,
+			class_name: `Class ${idx + 1}`,
+			level: 1
+		}));
+		expect(() => calculateCharacterSheet({ level: 20, classes: twentyOneClasses })).toThrow(
+			/distinct classes/i
+		);
+
+		// 3. US-spelling "Heavy Armor" selected as equipped_armour and effects applied while second armor excluded
+		const armorSheet = calculateCharacterSheet({
+			level: 2,
+			attribute_method: 'manual',
+			base_attributes: { str: 12, vit: 10, agi: 12, int: 10, mnd: 10, chr: 10 },
+			equipment: [
+				{
+					id: 601,
+					name: 'Aegis Plate',
+					category: 'Heavy Armor',
+					cost_value: 500,
+					bulk_value: 4,
+					reflex_bonus: '+1',
+					damage_reduction: '4',
+					quantity: 1,
+					equipped: true,
+					description: 'You gain +2 to Fortitude Defence.'
+				},
+				{
+					id: 602,
+					name: 'Backup Mail',
+					category: 'Light Armor',
+					cost_value: 150,
+					bulk_value: 2,
+					reflex_bonus: '+2',
+					damage_reduction: '1',
+					quantity: 1,
+					equipped: true,
+					description: 'You gain +3 to Will Defence.'
+				}
+			]
+		});
+		expect(armorSheet.equipment.equipped_armour?.name).toBe('Aegis Plate');
+		expect(
+			armorSheet.effects.some((e) => e.source_name === 'Aegis Plate' && e.target === 'fort')
+		).toBe(true);
+		expect(armorSheet.effects.some((e) => e.source_name === 'Backup Mail')).toBe(false);
+
+		// 4. Per-class bonus technick pool & capacity assignment validation
+		const clsA: ClassOption = {
+			id: 21,
+			source_id: 'b1',
+			name: 'Blade',
+			bonus_technicks: ['Power Attack', 'Cleave']
+		};
+		const clsB: ClassOption = {
+			id: 22,
+			source_id: 'b1',
+			name: 'Sage',
+			bonus_technicks: ['MP Up', 'Spell Focus']
+		};
+		const badPoolSheet = calculateCharacterSheet(
+			{
+				level: 4,
+				classes: [
+					{ class_id: 21, class_name: 'Blade', level: 2 },
+					{ class_id: 22, class_name: 'Sage', level: 2 }
+				],
+				class_bonus_technicks: ['Power Attack', 'Cleave']
+			},
+			{ cls: clsA, classesCatalog: [clsA, clsB] }
+		);
+		expect(badPoolSheet.technicks.class_bonus_slots_total).toBe(2);
+		expect(badPoolSheet.warnings.some((w) => w.includes("each class's bonus technick pool"))).toBe(
+			true
+		);
+
+		const okPoolSheet = calculateCharacterSheet(
+			{
+				level: 4,
+				classes: [
+					{ class_id: 21, class_name: 'Blade', level: 2 },
+					{ class_id: 22, class_name: 'Sage', level: 2 }
+				],
+				class_bonus_technicks: ['Power Attack', 'MP Up']
+			},
+			{ cls: clsA, classesCatalog: [clsA, clsB] }
+		);
+		expect(okPoolSheet.warnings.some((w) => w.includes("each class's bonus technick pool"))).toBe(
+			false
+		);
+
+		// 5. Effects engine: passive + conditional same stat get distinct stable IDs; immunity stops before following grant; Max MP grant + separate spend clause
+		const effectsList = previewEntryEffects({
+			sourceType: 'equipage',
+			name: 'Ward 🛡',
+			description:
+				'You gain +1 to Reflex Defence. While flanking, you gain +2 to Reflex Defence. You gain immunity to Poison and Blind and you gain +2 DR. You gain +5 Max MP, and you may spend 2 MP to reroll.'
+		});
+		const refEffects = effectsList.filter((e) => e.target === 'ref');
+		expect(refEffects).toHaveLength(2);
+		expect(new Set(refEffects.map((e) => e.id)).size).toBe(2);
+		expect(refEffects.some((e) => e.active && !e.toggleable && e.value === 1)).toBe(true);
+		expect(refEffects.some((e) => !e.active && e.toggleable && e.value === 2)).toBe(true);
+
+		const immEffects = effectsList.filter((e) => e.target === 'immunity');
+		expect(immEffects.map((e) => e.skill_name?.toLowerCase())).toEqual(['poison', 'blind']);
+		expect(effectsList.some((e) => e.target === 'dr' && e.value === 2)).toBe(true);
+		expect(effectsList.some((e) => e.target === 'mp' && e.value === 5)).toBe(true);
+
+		const spendOnly = previewEntryEffects({
+			sourceType: 'technick',
+			name: 'Mana Burn',
+			description: 'Spend 4 MP to deal fire damage.'
+		});
+		expect(spendOnly.some((e) => e.target === 'mp')).toBe(false);
+
+		// 6. Classless saved record restores empty classes and keeps saved level; new build keeps default first class
+		const newDefaults = createDefaultBuildData({ classes: [clsA] });
+		expect(newDefaults.classes).toHaveLength(1);
+
+		const classlessRecord: CharacterFullRecord = {
+			id: 'char-classless',
+			user_id: 'user-1',
+			name: 'Wanderer',
+			level: 5,
+			race_id: null,
+			race_name: null,
+			class_id: null,
+			class_name: null,
+			max_hp: 40,
+			max_mp: 10,
+			init_bonus: 'd8',
+			data: {
+				equipment: [
+					{
+						name: 'Blessed Ankh',
+						category: 'Accessories',
+						quantity: 1,
+						equipped: true,
+						description: 'You gain +5 Max HP.'
+					}
+				]
+			},
+			created_at: '2026-01-01T00:00:00Z',
+			updated_at: '2026-01-01T00:00:00Z'
+		};
+		const restoredClassless = extractBuildDataFromRecord(classlessRecord, { classes: [clsA] });
+		expect(restoredClassless.classes).toEqual([]);
+		expect(restoredClassless.level).toBe(5);
+		expect(restoredClassless.is_quick_create).toBe(true);
+
+		// 7. Class identity matcher keeps distinct IDs with same name separate
+		expect(
+			matchesClassEntry({ class_id: 1, class_name: 'Warrior' }, { id: 2, name: 'Warrior' })
+		).toBe(false);
+		expect(
+			matchesClassEntry({ class_id: 2, class_name: 'Warrior' }, { id: 2, name: 'Warrior' })
+		).toBe(true);
+		expect(
+			matchesClassEntry({ class_id: null, class_name: 'Warrior' }, { id: 2, name: 'Warrior' })
 		).toBe(true);
 	});
 });

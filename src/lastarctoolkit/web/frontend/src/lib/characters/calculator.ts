@@ -1308,6 +1308,12 @@ export function calculateCharacterSheet(
 		});
 	}
 
+	if (resolvedClasses.length > MAX_BUILDER_LEVEL) {
+		throw new Error(
+			`Character build has ${resolvedClasses.length} distinct classes, exceeding the maximum level cap of ${MAX_BUILDER_LEVEL}.`
+		);
+	}
+
 	let totalClassLevels = resolvedClasses.reduce((sum, c) => sum + c.level, 0);
 	if (totalClassLevels > MAX_BUILDER_LEVEL) {
 		let overflow = totalClassLevels - MAX_BUILDER_LEVEL;
@@ -1474,8 +1480,12 @@ export function calculateCharacterSheet(
 			let chosenStart: string | null = null;
 			const reqChoice = clsEntry.starting_technick_choice;
 			if (reqChoice) {
-				const found = cStarting.find((st) => st.toLowerCase() === reqChoice.toLowerCase());
-				if (found) chosenStart = found;
+				if (cStarting.length === 0) {
+					chosenStart = reqChoice;
+				} else {
+					const found = cStarting.find((st) => st.toLowerCase() === reqChoice.toLowerCase());
+					if (found) chosenStart = found;
+				}
 			}
 			if (!chosenStart && cStarting.length > 0) {
 				chosenStart = cStarting.find((st) => !startingLower.has(st.toLowerCase())) ?? cStarting[0];
@@ -1556,6 +1566,10 @@ export function calculateCharacterSheet(
 		};
 	});
 
+	const isArmourCategory = (catLow: string): boolean =>
+		catLow.includes('armour') || catLow.includes('armor');
+	const isShieldCategory = (catLow: string): boolean => catLow.includes('shield');
+
 	let equippedArmour: CharacterEquipmentItem | null = null;
 	let equippedShield: CharacterEquipmentItem | null = null;
 	const equippedWeapons: CharacterEquipmentItem[] = [];
@@ -1563,9 +1577,9 @@ export function calculateCharacterSheet(
 	for (const item of inventoryItems) {
 		if (!item.equipped) continue;
 		const catLow = item.category.toLowerCase();
-		if (catLow.includes('armour') && !equippedArmour) {
+		if (isArmourCategory(catLow) && !equippedArmour) {
 			equippedArmour = item;
-		} else if (catLow.includes('shield') && !equippedShield) {
+		} else if (isShieldCategory(catLow) && !equippedShield) {
 			equippedShield = item;
 		} else if (
 			['axes', 'bludgeons', 'knives', 'polearms', 'swords', 'bows', 'crossbows', 'staves'].includes(
@@ -1626,7 +1640,7 @@ export function calculateCharacterSheet(
 	for (const item of inventoryItems) {
 		if (!item.equipped) continue;
 		const cLow = item.category.toLowerCase();
-		if (cLow.includes('armour') || cLow.includes('armor') || cLow.includes('shield')) continue;
+		if (isArmourCategory(cLow) || isShieldCategory(cLow)) continue;
 		eligibleEquippedItems.push(item);
 	}
 
@@ -1881,6 +1895,65 @@ export function calculateCharacterSheet(
 		warnings.push(
 			`Selected ${classBonusTechnicks.length} class bonus technick(s), exceeding limit of ${classBonusTechnickSlots}.`
 		);
+	} else if (classBonusTechnicks.length > 0) {
+		// Verify each selected bonus technick can be assigned to a class pool
+		// that grants it, respecting each class's floor(level / 2) capacity.
+		const slotPools: Set<string>[] = [];
+		for (const clsEntry of resolvedClasses) {
+			const cap = Math.floor(clsEntry.level / 2);
+			if (cap <= 0) continue;
+			const poolNorms = new Set(
+				clsEntry.bonus_technicks_pool
+					.map((p) => p.replace(/\*+$/, '').trim().toLowerCase())
+					.filter(Boolean)
+			);
+			for (let s = 0; s < cap; s += 1) {
+				slotPools.push(poolNorms);
+			}
+		}
+
+		const poolAccepts = (pool: Set<string>, pickNorm: string): boolean => {
+			if (pool.size === 0) return true;
+			if (pool.has(pickNorm)) return true;
+			if (pickNorm === 'weapon proficiency') {
+				for (const p of pool) {
+					if (p.startsWith('weapon proficiency')) return true;
+				}
+			}
+			if (pickNorm.startsWith('weapon proficiency') && pool.has('weapon proficiency')) {
+				return true;
+			}
+			return false;
+		};
+
+		const pickNorms = classBonusTechnicks.map((t) => t.replace(/\*+$/, '').trim().toLowerCase());
+		const slotOwner = new Array<number>(slotPools.length).fill(-1);
+
+		const tryMatch = (pickIdx: number, visited: Set<number>): boolean => {
+			const pNorm = pickNorms[pickIdx];
+			for (let sIdx = 0; sIdx < slotPools.length; sIdx += 1) {
+				if (visited.has(sIdx) || !poolAccepts(slotPools[sIdx], pNorm)) continue;
+				visited.add(sIdx);
+				if (slotOwner[sIdx] === -1 || tryMatch(slotOwner[sIdx], visited)) {
+					slotOwner[sIdx] = pickIdx;
+					return true;
+				}
+			}
+			return false;
+		};
+
+		let unassignable = false;
+		for (let idxPick = 0; idxPick < pickNorms.length; idxPick += 1) {
+			if (!tryMatch(idxPick, new Set<number>())) {
+				unassignable = true;
+				break;
+			}
+		}
+		if (unassignable) {
+			warnings.push(
+				"Selected class bonus technick(s) cannot be assigned within each class's bonus technick pool and level capacity."
+			);
+		}
 	}
 	if (selectedTalents.length > talentSlots) {
 		warnings.push(
@@ -2241,6 +2314,18 @@ export function createDefaultBuildData(options?: {
 	};
 }
 
+export function matchesClassEntry(
+	entry: { class_id?: number | null; class_name?: string | null },
+	cls: { id?: number | null; name?: string | null }
+): boolean {
+	if (entry.class_id != null && cls.id != null) {
+		return entry.class_id === cls.id;
+	}
+	const entryName = entry.class_name?.trim().toLowerCase() ?? '';
+	const clsName = cls.name?.trim().toLowerCase() ?? '';
+	return Boolean(entryName && clsName && entryName === clsName);
+}
+
 const BUILDER_DATA_KEYS = [
 	'classes',
 	'attribute_method',
@@ -2253,8 +2338,6 @@ const BUILDER_DATA_KEYS = [
 	'character_technicks',
 	'class_bonus_technicks',
 	'talents',
-	'equipment',
-	'inventory',
 	'spells',
 	'performances',
 	'misc_modifiers'
@@ -2313,7 +2396,7 @@ export function extractBuildDataFromRecord(
 							starting_technick_choice: null
 						}
 					]
-				: defaults.classes;
+				: [];
 
 	return {
 		...defaults,

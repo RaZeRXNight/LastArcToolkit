@@ -1487,6 +1487,13 @@ def calculate_character_sheet(
             }
         ]
 
+    # Reject builds with more distinct classes than MAX_BUILDER_LEVEL
+    if len(resolved_classes) > MAX_BUILDER_LEVEL:
+        raise ValueError(
+            f"Character build has {len(resolved_classes)} distinct classes, "
+            f"exceeding the maximum level cap of {MAX_BUILDER_LEVEL}."
+        )
+
     # Clamp total character level to MAX_BUILDER_LEVEL while preserving class entries
     total_class_levels = sum(int(c["level"]) for c in resolved_classes)
     if total_class_levels > MAX_BUILDER_LEVEL:
@@ -1684,10 +1691,13 @@ def calculate_character_sheet(
             chosen_start: str | None = None
             req_choice = cls_entry.get("starting_technick_choice")
             if req_choice:
-                for st in c_starting:
-                    if st.casefold() == str(req_choice).casefold():
-                        chosen_start = st
-                        break
+                if not c_starting:
+                    chosen_start = str(req_choice)
+                else:
+                    for st in c_starting:
+                        if st.casefold() == str(req_choice).casefold():
+                            chosen_start = st
+                            break
             if chosen_start is None and c_starting:
                 for st in c_starting:
                     if st.casefold() not in starting_techs_lower:
@@ -1797,6 +1807,12 @@ def calculate_character_sheet(
                     }
                 )
 
+    def _is_armour_category(cat_low: str) -> bool:
+        return "armour" in cat_low or "armor" in cat_low
+
+    def _is_shield_category(cat_low: str) -> bool:
+        return "shield" in cat_low
+
     equipped_armour: dict[str, Any] | None = None
     equipped_shield: dict[str, Any] | None = None
     equipped_weapons: list[dict[str, Any]] = []
@@ -1805,9 +1821,9 @@ def calculate_character_sheet(
         if not item.get("equipped"):
             continue
         cat_low = item["category"].casefold()
-        if "armour" in cat_low and equipped_armour is None:
+        if _is_armour_category(cat_low) and equipped_armour is None:
             equipped_armour = item
-        elif "shield" in cat_low and equipped_shield is None:
+        elif _is_shield_category(cat_low) and equipped_shield is None:
             equipped_shield = item
         elif cat_low in {
             "axes",
@@ -1890,7 +1906,7 @@ def calculate_character_sheet(
         if not item.get("equipped"):
             continue
         c_low = str(item.get("category") or "").casefold()
-        if "armour" in c_low or "armor" in c_low or "shield" in c_low:
+        if _is_armour_category(c_low) or _is_shield_category(c_low):
             continue
         eligible_equipped_items.append(item)
 
@@ -2204,6 +2220,61 @@ def calculate_character_sheet(
                 len(class_bonus_technicks)
             } class bonus technick(s), exceeding limit of {class_bonus_technick_slots}."
         )
+    elif class_bonus_technicks:
+        # Verify each selected bonus technick can be assigned to a class pool
+        # that grants it, respecting each class's floor(level / 2) capacity.
+        slot_pools: list[set[str]] = []
+        for cls_entry in resolved_classes:
+            cap = int(cls_entry["level"]) // 2
+            if cap <= 0:
+                continue
+            pool_norms = {
+                str(p).rstrip("*").strip().casefold()
+                for p in (cls_entry.get("bonus_technicks_pool") or [])
+                if str(p).strip()
+            }
+            for _ in range(cap):
+                slot_pools.append(pool_norms)
+
+        def _pool_accepts(pool: set[str], pick_norm: str) -> bool:
+            if not pool:
+                return True
+            if pick_norm in pool:
+                return True
+            if pick_norm == "weapon proficiency" and any(
+                p.startswith("weapon proficiency") for p in pool
+            ):
+                return True
+            if pick_norm.startswith("weapon proficiency") and "weapon proficiency" in pool:
+                return True
+            return False
+
+        pick_norms = [
+            str(t).rstrip("*").strip().casefold() for t in class_bonus_technicks
+        ]
+        slot_owner: list[int] = [-1] * len(slot_pools)
+
+        def _try_match(pick_idx: int, visited: set[int]) -> bool:
+            p_norm = pick_norms[pick_idx]
+            for s_idx, pool in enumerate(slot_pools):
+                if s_idx in visited or not _pool_accepts(pool, p_norm):
+                    continue
+                visited.add(s_idx)
+                if slot_owner[s_idx] == -1 or _try_match(slot_owner[s_idx], visited):
+                    slot_owner[s_idx] = pick_idx
+                    return True
+            return False
+
+        unassignable = False
+        for idx_pick in range(len(pick_norms)):
+            if not _try_match(idx_pick, set()):
+                unassignable = True
+                break
+        if unassignable:
+            warnings.append(
+                "Selected class bonus technick(s) cannot be assigned within each "
+                "class's bonus technick pool and level capacity."
+            )
     if len(selected_talents) > talent_slots:
         warnings.append(
             f"Selected {len(selected_talents)} talent(s), exceeding limit of {

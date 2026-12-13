@@ -15,6 +15,7 @@ from lastarctoolkit.database.query.campaign import (
 )
 from lastarctoolkit.database.query.character import (
     character_to_dict,
+    class_to_rule_dict,
     create_character,
     delete_character,
     get_character_builder_options,
@@ -219,28 +220,46 @@ def calculate_character_endpoint(
         class_obj = get_class_by_name(session, payload.class_name)
 
     race_dict = race_to_dict(race_obj) if race_obj is not None else None
-    class_dict = class_to_dict(class_obj) if class_obj is not None else None
+    class_dict = class_to_rule_dict(class_obj) if class_obj is not None else None
     class_dicts: list[dict[str, Any]] = [class_dict] if class_dict is not None else []
     if payload.classes:
         for entry in payload.classes:
             if not isinstance(entry, dict):
                 continue
             mc_obj = None
-            if entry.get("class_id") is not None:
-                mc_obj = get_class_by_id(session, int(entry["class_id"]))
+            raw_cid = entry.get("class_id")
+            if raw_cid is not None:
+                if isinstance(raw_cid, bool) or not isinstance(raw_cid, (int, str)):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Invalid class_id in classes entry: {raw_cid!r}.",
+                    )
+                try:
+                    cid = int(raw_cid)
+                except (TypeError, ValueError) as exc:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Invalid class_id in classes entry: {raw_cid!r}.",
+                    ) from exc
+                mc_obj = get_class_by_id(session, cid)
+                if mc_obj is not None:
+                    class_dicts.append(class_to_rule_dict(mc_obj))
             elif entry.get("class_name"):
                 mc_obj = get_class_by_name(session, str(entry["class_name"]))
-            if mc_obj is not None:
-                class_dicts.append(class_to_dict(mc_obj))
+                if mc_obj is not None:
+                    class_dicts.append(class_to_dict(mc_obj))
     deferred_opts = get_character_builder_options(session, sections=["deferred"])
 
-    return calculate_character_sheet(
-        raw,
-        race_dict=race_dict,
-        class_dict=class_dict,
-        class_dicts=class_dicts,
-        technicks_catalog=deferred_opts.get("technicks") or [],
-    )
+    try:
+        return calculate_character_sheet(
+            raw,
+            race_dict=race_dict,
+            class_dict=class_dict,
+            class_dicts=class_dicts,
+            technicks_catalog=deferred_opts.get("technicks") or [],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/roll-attributes")

@@ -236,7 +236,11 @@
 					<Button
 						variant="default"
 						size="sm"
-						class="w-full justify-center rounded-xl bg-amber-500 font-semibold text-amber-950 hover:bg-amber-500/90"
+						disabled={saving}
+						class={cn(
+							'w-full justify-center rounded-xl bg-amber-500 font-semibold text-amber-950 hover:bg-amber-500/90',
+							saving && 'pointer-events-none opacity-50'
+						)}
 						href={resolve(`/characters/builder?id=${encodeURIComponent(character.id)}&level_up=1`)}
 					>
 						<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} data-icon="inline-start" />
@@ -248,7 +252,11 @@
 					<Button
 						variant={sheet.progression.can_level_up ? 'outline' : 'default'}
 						size="sm"
-						class="w-full justify-center rounded-xl font-semibold"
+						disabled={saving}
+						class={cn(
+							'w-full justify-center rounded-xl font-semibold',
+							saving && 'pointer-events-none opacity-50'
+						)}
 						href={resolve(`/characters/builder?id=${encodeURIComponent(character.id)}`)}
 					>
 						<HugeiconsIcon icon={Settings02Icon} strokeWidth={2} data-icon="inline-start" />
