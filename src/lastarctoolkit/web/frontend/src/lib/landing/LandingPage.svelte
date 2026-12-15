@@ -21,7 +21,6 @@
 	import { cn } from '#lib/utils.js';
 	import {
 		ArrowRight01Icon,
-		Award01Icon,
 		BookOpen01Icon,
 		CheckmarkCircle02Icon,
 		Compass01Icon,
@@ -915,9 +914,9 @@
 				<div class="flex flex-wrap items-center gap-2">
 					<Badge variant="default">
 						<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} data-icon="inline-start" />
-						Future Feature
+						10-Step Character Creator
 					</Badge>
-					<Badge variant="outline">Character Creator &amp; Living Sheets</Badge>
+					<Badge variant="outline">Character Builder &amp; Living Sheets</Badge>
 				</div>
 
 				<div class="flex flex-col gap-3">
@@ -928,9 +927,9 @@
 						Guided Character Builder, from first calling to High Arcana
 					</h2>
 					<p class="text-sm leading-relaxed text-muted-foreground sm:text-base">
-						Coming next to Last Arc Nexus: a step-by-step character creator and interactive sheet
-						modeled directly on the core rulebook. Build heroes in minutes with automatic attribute
-						adjustments, defence math, talent tree validation, and spellbook tracking.
+						Step-by-step character creator and interactive sheet modeled directly on the Last Arc
+						core rulebook. Build heroes in minutes with automatic attribute adjustments, defence
+						math, talent tree validation, and spellbook tracking.
 					</p>
 				</div>
 
@@ -951,13 +950,14 @@
 				</div>
 
 				<div class="flex flex-wrap items-center gap-3 pt-2">
-					<Button variant="outline" href={resolve('/compendium?type=classes')}>
-						<HugeiconsIcon icon={CrownIcon} strokeWidth={2} data-icon="inline-start" />
-						<span>Explore Base Classes</span>
+					<Button href={resolve('/characters/builder')}>
+						<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} data-icon="inline-start" />
+						<span>Launch Character Builder</span>
+						<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} data-icon="inline-end" />
 					</Button>
-					<Button variant="ghost" href={resolve('/compendium?type=races')}>
-						<HugeiconsIcon icon={Award01Icon} strokeWidth={2} data-icon="inline-start" />
-						<span>View Playable Races</span>
+					<Button variant="outline" href={resolve('/characters')}>
+						<HugeiconsIcon icon={CrownIcon} strokeWidth={2} data-icon="inline-start" />
+						<span>View Characters</span>
 					</Button>
 				</div>
 			</div>
@@ -1202,11 +1202,11 @@
 						class="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-4"
 					>
 						<span class="text-xs text-muted-foreground">
-							Need to track party levels right now? Register heroes directly inside any Campaign.
+							Build a hero from Level 1 to 20 and bind your sheet directly to any Campaign.
 						</span>
-						<Button variant="outline" size="xs" href={resolve('/campaigns')}>
-							<HugeiconsIcon icon={UserGroupIcon} strokeWidth={2} data-icon="inline-start" />
-							Manage Campaign Roster
+						<Button size="xs" href={resolve('/characters/builder')}>
+							<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} data-icon="inline-start" />
+							Open Character Builder
 						</Button>
 					</Card.Footer>
 				</Card.Root>

@@ -120,7 +120,7 @@ def list_campaigns_endpoint(
     return {
         "count": len(campaigns),
         "results": [
-            campaign_to_dict(c, include_details=True) for c in campaigns
+            campaign_to_dict(c, include_details=True, viewer_user_id=user.id) for c in campaigns
         ],
     }
 
@@ -147,7 +147,7 @@ def create_campaign_endpoint(
         session.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return campaign_to_dict(campaign, include_details=True)
+    return campaign_to_dict(campaign, include_details=True, viewer_user_id=user.id)
 
 
 @router.get("/campaigns/{campaign_id}")
@@ -168,7 +168,7 @@ def get_campaign_endpoint(
             detail="You do not have permission to view this campaign.",
         )
 
-    return campaign_to_dict(campaign, include_details=True)
+    return campaign_to_dict(campaign, include_details=True, viewer_user_id=user.id)
 
 
 @router.patch("/campaigns/{campaign_id}")
@@ -200,7 +200,7 @@ def update_campaign_endpoint(
         session.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return campaign_to_dict(updated, include_details=True)
+    return campaign_to_dict(updated, include_details=True, viewer_user_id=user.id)
 
 
 @router.delete("/campaigns/{campaign_id}")
@@ -250,7 +250,7 @@ def update_campaign_sources_endpoint(
         session.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return campaign_to_dict(campaign, include_details=True)
+    return campaign_to_dict(campaign, include_details=True, viewer_user_id=user.id)
 
 
 @router.post("/campaigns/{campaign_id}/characters")
@@ -297,7 +297,7 @@ def upsert_campaign_character_endpoint(
         session.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return campaign_to_dict(campaign, include_details=True)
+    return campaign_to_dict(campaign, include_details=True, viewer_user_id=user.id)
 
 
 @router.delete("/campaigns/{campaign_id}/characters/{character_id}")
@@ -329,7 +329,7 @@ def remove_campaign_character_endpoint(
             detail="Character is not part of this campaign.",
         )
     session.commit()
-    return campaign_to_dict(campaign, include_details=True)
+    return campaign_to_dict(campaign, include_details=True, viewer_user_id=user.id)
 
 
 @router.post("/campaigns/{campaign_id}/encounters")
@@ -398,7 +398,7 @@ def attach_or_create_campaign_encounter_endpoint(
         session.rollback()
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    return campaign_to_dict(campaign, include_details=True)
+    return campaign_to_dict(campaign, include_details=True, viewer_user_id=user.id)
 
 
 @router.delete("/campaigns/{campaign_id}/encounters/{encounter_id}")
@@ -426,7 +426,7 @@ def detach_campaign_encounter_endpoint(
             detail="Encounter is not linked to this campaign.",
         )
     session.commit()
-    return campaign_to_dict(campaign, include_details=True)
+    return campaign_to_dict(campaign, include_details=True, viewer_user_id=user.id)
 
 
 __all__ = [

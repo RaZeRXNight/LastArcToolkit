@@ -67,9 +67,7 @@ def get_optional_session(
     token = _extract_session_token(request)
     if not token:
         return None
-    auth_session = get_session_by_token(session, token)
-    session.commit()
-    return auth_session
+    return get_session_by_token(session, token, prune_expired=False)
 
 
 OptionalSessionDep = Annotated[

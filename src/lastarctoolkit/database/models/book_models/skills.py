@@ -31,7 +31,7 @@ class Skill(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source_id: Mapped[UUID] = mapped_column(
-        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+        ForeignKey("books.uuid", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
     attribute: Mapped[str | None] = mapped_column(String(64), default="")
@@ -67,7 +67,7 @@ class SkillAction(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     skill_id: Mapped[int] = mapped_column(
-        ForeignKey("skills.id", ondelete="CASCADE"), index=True
+        ForeignKey("skills.id", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
     trained_only: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -90,7 +90,7 @@ class MonsterSkill(Base):
         ForeignKey("monsters.id", ondelete="CASCADE"), primary_key=True
     )
     skill_id: Mapped[int] = mapped_column(
-        ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True
+        ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     source_id: Mapped[UUID] = mapped_column(
         ForeignKey("books.uuid", ondelete="CASCADE"), index=True

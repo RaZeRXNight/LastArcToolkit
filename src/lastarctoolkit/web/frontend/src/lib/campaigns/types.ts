@@ -1,4 +1,5 @@
 import { authFetch } from '#lib/auth/client.svelte.js';
+import type { CharacterCampaignSummary, ComputedCharacterSheet } from '#lib/characters/types.js';
 
 export interface CharacterRecord {
 	id: string;
@@ -13,6 +14,9 @@ export interface CharacterRecord {
 	max_mp: number | null;
 	init_bonus: string | null;
 	data: Record<string, unknown>;
+	computed?: ComputedCharacterSheet;
+	campaigns?: CharacterCampaignSummary[];
+	can_edit?: boolean;
 	created_at: string | null;
 	updated_at: string | null;
 }

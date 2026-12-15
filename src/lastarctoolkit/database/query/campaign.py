@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from lastarctoolkit.database.models.book_models import Book
 from lastarctoolkit.database.models.web_models import (
@@ -24,7 +24,7 @@ from lastarctoolkit.database.query.character import (
     character_to_dict,
     get_character_by_id,
 )
-from lastarctoolkit.shared.encounter_logic import resolve_uuid as _resolve_uuid
+from lastarctoolkit.shared.database_query import resolve_uuid as _resolve_uuid
 
 
 def get_campaign_by_id(
@@ -101,6 +101,24 @@ def list_campaigns(
 
     stmt = (
         select(Campaign)
+        .options(
+            joinedload(Campaign.creator),
+            selectinload(Campaign.campaign_sources).joinedload(
+                CampaignSource.book
+            ),
+            selectinload(Campaign.campaign_characters)
+            .joinedload(CampaignCharacter.character)
+            .joinedload(Character.race),
+            selectinload(Campaign.campaign_characters)
+            .joinedload(CampaignCharacter.character)
+            .joinedload(Character.base_class),
+            selectinload(Campaign.campaign_encounters)
+            .joinedload(CampaignEncounter.encounter)
+            .joinedload(Encounter.state),
+            selectinload(Campaign.campaign_encounters)
+            .joinedload(CampaignEncounter.encounter)
+            .selectinload(Encounter.encounter_monsters),
+        )
         .where(or_(*conditions))
         .order_by(Campaign.created_at.desc(), Campaign.name.asc())
     )
@@ -162,12 +180,12 @@ def set_campaign_sources(
             else:
                 enabled_book_ids.add(_resolve_uuid(item))
 
+        all_books = get_books(session)
+        known_book_ids = {b.uuid for b in all_books}
         for book_uuid in enabled_book_ids:
-            if get_book_by_id(session, book_uuid) is None:
+            if book_uuid not in known_book_ids:
                 raise ValueError(f"Book '{book_uuid}' not found.")
 
-        all_books = get_books(session)
-        known_book_ids = {b.uuid for b in all_books} | enabled_book_ids
         for book_uuid in known_book_ids:
             is_enabled = book_uuid in enabled_book_ids
             if book_uuid in existing_by_book:
@@ -450,6 +468,7 @@ def campaign_to_dict(
     campaign: Campaign,
     *,
     include_details: bool = True,
+    viewer_user_id: UUID | str | None = None,
 ) -> dict[str, Any]:
     """Serialize a :class:`Campaign` into a dictionary."""
 
@@ -487,7 +506,9 @@ def campaign_to_dict(
                 "user_id": str(cc.user_id),
                 "active": bool(cc.active),
                 "character": (
-                    character_to_dict(cc.character)
+                    character_to_dict(
+                        cc.character, viewer_user_id=viewer_user_id
+                    )
                     if cc.character is not None
                     else None
                 ),

@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, contains_eager, selectinload
 
 from lastarctoolkit.database.models.book_models import (
     Book,
@@ -213,7 +213,7 @@ def get_magick_by_name(
     stmt = select(Magick).where(func.lower(Magick.name) == name.casefold())
     if source_id is not None:
         stmt = stmt.where(Magick.source_id == source_id)
-    return session.scalar(stmt)
+    return session.scalar(stmt.order_by(Magick.id.asc()))
 
 
 _MAGICK_SORT_COLUMNS: dict[str, Any] = {
@@ -253,8 +253,13 @@ def get_magicks(
 ) -> list[Magick]:
     """Return :class:`Magick` records matching the supplied filters."""
 
-    stmt = select(Magick).outerjoin(
-        MagickSchool, Magick.school_id == MagickSchool.id
+    stmt = (
+        select(Magick)
+        .outerjoin(MagickSchool, Magick.school_id == MagickSchool.id)
+        .options(
+            contains_eager(Magick.school),
+            selectinload(Magick.dc_effects),
+        )
     )
     stmt = apply_query_options(
         stmt,

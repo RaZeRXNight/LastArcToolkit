@@ -5,6 +5,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { DOT_FRAMES, LOADING_DOTS_INTERVAL_MS } from '#lib/constants.js';
 	import { cn } from '#lib/utils.js';
+	import type { Snippet } from 'svelte';
 	import {
 		getEntryKey,
 		type ClassEntry,
@@ -25,10 +26,20 @@
 		entries: CompendiumEntry[];
 		selectedKey: string | null;
 		loading?: boolean;
+		class?: string;
+		cardAction?: Snippet<[CompendiumEntry]>;
 		onSelectEntry: (entry: CompendiumEntry) => void;
 	}
 
-	let { activeType, entries, selectedKey, loading = false, onSelectEntry }: Props = $props();
+	let {
+		activeType,
+		entries,
+		selectedKey,
+		loading = false,
+		class: className,
+		cardAction,
+		onSelectEntry
+	}: Props = $props();
 
 	let viewportRef = $state<HTMLElement | null>(null);
 
@@ -83,7 +94,10 @@
 {/snippet}
 
 <div
-	class="relative flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 flex-col overflow-hidden rounded-2xl"
+	class={cn(
+		'relative flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 flex-col overflow-hidden rounded-2xl',
+		className
+	)}
 >
 	<ScrollArea.Root bind:viewportRef orientation="vertical" class="min-h-0 flex-1 pe-3">
 		<div class="grid grid-cols-1 gap-4 p-0.5 sm:grid-cols-2" aria-busy={loading}>
@@ -242,6 +256,15 @@
 							{@render entrySummary(entry)}
 						</p>
 					</Card.Content>
+					{#if cardAction}
+						<Card.Footer
+							class="flex items-center justify-end px-4 pt-2 pb-0"
+							onclick={(e) => e.stopPropagation()}
+							onkeydown={(e) => e.stopPropagation()}
+						>
+							{@render cardAction(entry)}
+						</Card.Footer>
+					{/if}
 				</Card.Root>
 			{/each}
 		</div>

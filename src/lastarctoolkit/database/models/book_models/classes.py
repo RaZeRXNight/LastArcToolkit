@@ -34,7 +34,7 @@ class BaseClass(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source_id: Mapped[UUID] = mapped_column(
-        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+        ForeignKey("books.uuid", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text, default="")
@@ -97,7 +97,7 @@ class ClassSkill(Base):
         ForeignKey("base_classes.id", ondelete="CASCADE"), primary_key=True
     )
     skill_id: Mapped[int] = mapped_column(
-        ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True
+        ForeignKey("skills.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     trained: Mapped[str | None] = mapped_column(Text, default="")
 
@@ -113,7 +113,7 @@ class ClassTalentTree(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     class_id: Mapped[int] = mapped_column(
-        ForeignKey("base_classes.id", ondelete="CASCADE"), index=True
+        ForeignKey("base_classes.id", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text, default="")
@@ -135,7 +135,7 @@ class ClassTalent(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     tree_id: Mapped[int] = mapped_column(
-        ForeignKey("class_talent_trees.id", ondelete="CASCADE"), index=True
+        ForeignKey("class_talent_trees.id", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text, default="")
@@ -160,7 +160,7 @@ class ClassTechnick(Base):
         ForeignKey("base_classes.id", ondelete="CASCADE"), primary_key=True
     )
     technick_id: Mapped[int] = mapped_column(
-        ForeignKey("technicks.id", ondelete="CASCADE"), primary_key=True
+        ForeignKey("technicks.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     grant_type: Mapped[str] = mapped_column(String(32), primary_key=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)

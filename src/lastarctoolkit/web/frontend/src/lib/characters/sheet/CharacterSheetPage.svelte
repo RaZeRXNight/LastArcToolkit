@@ -1,0 +1,840 @@
+<script lang="ts">
+	import { authState } from '#lib/auth/client.svelte.js';
+	import {
+		ATTRIBUTES,
+		calculateCharacterSheet,
+		calculateXpProgress,
+		extractBuildDataFromRecord,
+		getBreakGaugePenalties,
+		getWeaponAttackSummary,
+		parseBulkValue,
+		parseCostValue,
+		serializeBuildDataToPayload
+	} from '#lib/characters/calculator.js';
+	import CompendiumEntrySheet, {
+		resolveEquipageCompendiumEntry,
+		resolveMagickCompendiumEntry,
+		resolvePerformanceCompendiumEntry,
+		resolveSkillCompendiumEntry,
+		resolveTechnickCompendiumEntry
+	} from '#lib/characters/CompendiumEntrySheet.svelte';
+	import BuyEquipmentSheet from '#lib/characters/sheet/BuyEquipmentSheet.svelte';
+	import SheetBioTab from '#lib/characters/sheet/SheetBioTab.svelte';
+	import SheetCombatTab from '#lib/characters/sheet/SheetCombatTab.svelte';
+	import SheetEquipageTab from '#lib/characters/sheet/SheetEquipageTab.svelte';
+	import SheetMagickTab from '#lib/characters/sheet/SheetMagickTab.svelte';
+	import SheetSidebar, { type SheetSection } from '#lib/characters/sheet/SheetSidebar.svelte';
+	import SheetTalentsTechnicksTab from '#lib/characters/sheet/SheetTalentsTechnicksTab.svelte';
+	import SheetVitalsDrawers from '#lib/characters/sheet/SheetVitalsDrawers.svelte';
+	import {
+		fetchCharacterById,
+		fetchCharacterOptionsSection,
+		updateCharacterFullApi,
+		type CharacterBuildData,
+		type CharacterBuilderOptions,
+		type CharacterEquipmentItem,
+		type CharacterFullRecord,
+		type ComputedSkillEntry,
+		type MagickOption,
+		type PerformanceOption
+	} from '#lib/characters/types.js';
+	import type { CompendiumEntry, ElementType, EquipageEntry } from '#lib/compendium/types.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import * as Empty from '#lib/components/ui/empty/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { cn } from '#lib/utils.js';
+	import { resolve } from '$app/paths';
+	import {
+		AlertCircleIcon,
+		CheckmarkCircle02Icon,
+		Login01Icon,
+		UserIcon
+	} from '@hugeicons/core-free-icons';
+	import { HugeiconsIcon } from '@hugeicons/svelte';
+
+	let character = $state.raw<CharacterFullRecord | null>(null);
+	let options = $state.raw<CharacterBuilderOptions>({
+		races: [],
+		classes: [],
+		skills: [],
+		technicks: [],
+		magick: [],
+		performances: [],
+		equipage: []
+	});
+
+	let build = $state<CharacterBuildData | null>(null);
+	let canEdit = $state(false);
+
+	let loading = $state(true);
+	let saving = $state(false);
+	let errorMessage = $state<string | null>(null);
+	let statusMessage = $state<string | null>(null);
+
+	let skillsTrainedOnlyFilter = $state(false);
+	let activeSection = $state<SheetSection>('combat');
+	let weaponSkillOverrides = $state<Record<string, string>>({});
+
+	let hpSheetOpen = $state(false);
+	let mpSheetOpen = $state(false);
+	let breakSheetOpen = $state(false);
+	let xpSheetOpen = $state(false);
+	let buyEquipmentSheetOpen = $state(false);
+
+	let compendiumSheetOpen = $state(false);
+	let compendiumSheetType = $state<ElementType | null>(null);
+	let compendiumSheetEntry = $state.raw<CompendiumEntry | null>(null);
+
+	function openCompendiumEntry(type: ElementType, entry: CompendiumEntry) {
+		compendiumSheetType = type;
+		compendiumSheetEntry = entry;
+		compendiumSheetOpen = true;
+	}
+
+	function inspectSkill(skillOrName: ComputedSkillEntry | string) {
+		openCompendiumEntry('skills', resolveSkillCompendiumEntry(skillOrName, options));
+	}
+
+	function inspectTechnick(
+		techOrName: { name: string; description?: string; special?: string } | string
+	) {
+		openCompendiumEntry('technicks', resolveTechnickCompendiumEntry(techOrName, options));
+	}
+
+	function inspectEquipage(item: CharacterEquipmentItem) {
+		openCompendiumEntry('equipage', resolveEquipageCompendiumEntry(item, options));
+	}
+
+	function inspectMagick(
+		spellOrName: MagickOption | { name: string; description?: string } | string
+	) {
+		openCompendiumEntry('magick', resolveMagickCompendiumEntry(spellOrName, options));
+	}
+
+	function inspectPerformance(
+		perfOrName: PerformanceOption | { name: string; description?: string } | string
+	) {
+		openCompendiumEntry('performances', resolvePerformanceCompendiumEntry(perfOrName, options));
+	}
+
+	let selectedRace = $derived(
+		build
+			? (options.races.find((r) => r.id === build!.race_id) ??
+					options.races.find((r) => r.name === build!.race_name) ??
+					null)
+			: null
+	);
+	let selectedClass = $derived(
+		build
+			? (options.classes.find((c) => c.id === build!.class_id) ??
+					options.classes.find((c) => c.name === build!.class_name) ??
+					null)
+			: null
+	);
+
+	let sheet = $derived(
+		build
+			? calculateCharacterSheet(build, {
+					race: selectedRace,
+					cls: selectedClass,
+					classesCatalog: options.classes,
+					skillsCatalog: options.skills,
+					technicksCatalog: options.technicks
+				})
+			: null
+	);
+
+	let effectsBySource = $derived.by(() => {
+		const map: Record<string, NonNullable<typeof sheet>['effects']> = {};
+		for (const eff of sheet?.effects ?? []) {
+			const key = `${eff.source_type}:${eff.source_name.toLowerCase()}`;
+			(map[key] ??= []).push(eff);
+		}
+		return map;
+	});
+
+	let toggleableEffects = $derived((sheet?.effects ?? []).filter((e) => e.toggleable));
+
+	let maxAttributeScore = $derived.by(() => {
+		if (!sheet) return 0;
+		return Math.max(...ATTRIBUTES.map((k) => sheet!.attributes[k]));
+	});
+
+	let breakPenalties = $derived(getBreakGaugePenalties(sheet?.play_state.break_gauge ?? 0));
+
+	let effectiveSpeed = $derived.by(() => {
+		if (!sheet) return 6;
+		if (breakPenalties.is_broken) return 0;
+		if (breakPenalties.half_speed) return Math.floor(sheet.stats.speed / 2);
+		return sheet.stats.speed;
+	});
+
+	let effectiveDefences = $derived.by(() => {
+		if (!sheet) return { ref: 10, fort: 10, will: 10 };
+		const pen = breakPenalties.defence_penalty;
+		return {
+			ref: sheet.stats.defences.ref + pen,
+			fort: sheet.stats.defences.fort + pen,
+			will: sheet.stats.defences.will + pen
+		};
+	});
+
+	let visibleSkills = $derived.by(() => {
+		if (!sheet) return [];
+		return skillsTrainedOnlyFilter ? sheet.skills.list.filter((s) => s.trained) : sheet.skills.list;
+	});
+
+	let resolvedTalents = $derived.by(() => {
+		if (!sheet) return [];
+		const activeClassOpts =
+			sheet.classes.length > 0
+				? sheet.classes
+						.map(
+							(c) =>
+								options.classes.find((o) => o.id === c.class_id) ??
+								options.classes.find((o) => o.name === c.class_name) ??
+								null
+						)
+						.filter((o): o is NonNullable<typeof o> => o !== null)
+				: selectedClass
+					? [selectedClass]
+					: [];
+		const allTalents = activeClassOpts.flatMap((clsOpt) =>
+			(clsOpt.talent_trees ?? []).flatMap((tree) =>
+				tree.talents.map((t) => ({
+					...t,
+					treeName: sheet!.is_multiclass ? `${clsOpt.name} · ${tree.name}` : tree.name
+				}))
+			)
+		);
+		return sheet.talents.selected.map((name) => {
+			const matched = allTalents.find((t) => t.name.toLowerCase() === name.toLowerCase());
+			return (
+				matched ?? {
+					name,
+					treeName: selectedClass?.name ?? 'Class',
+					description: '',
+					prerequisites: []
+				}
+			);
+		});
+	});
+
+	let resolvedTechnicks = $derived.by(() => {
+		if (!sheet) return [];
+		const seen: string[] = [];
+		const result = [];
+		for (const tName of sheet.technicks.all) {
+			const clean = tName.replace(/\*+$/, '').trim();
+			const key = clean.toLowerCase();
+			if (seen.includes(key)) continue;
+			seen.push(key);
+			const matched =
+				options.technicks.find((t) => t.name.toLowerCase() === key) ??
+				options.technicks.find((t) => key.startsWith(t.name.toLowerCase()));
+			const count = sheet.technicks.all.filter(
+				(x) => x.replace(/\*+$/, '').trim().toLowerCase() === key
+			).length;
+			result.push({
+				name: clean,
+				count,
+				isStarting: sheet.technicks.starting.some(
+					(s) => s.replace(/\*+$/, '').trim().toLowerCase() === key
+				),
+				description: matched?.description ?? '',
+				special: matched?.special ?? ''
+			});
+		}
+		return result;
+	});
+
+	let resolvedSpells = $derived.by(() => {
+		if (!sheet) return [];
+		return sheet.spellbook.spells.map((sName) => {
+			const matched = options.magick.find((m) => m.name.toLowerCase() === sName.toLowerCase());
+			return matched ?? { id: 0, source_id: '', name: sName, description: '' };
+		});
+	});
+
+	let resolvedPerformances = $derived.by(() => {
+		if (!sheet) return [];
+		return sheet.spellbook.performances.map((pName) => {
+			const matched = options.performances.find(
+				(p) => p.name.toLowerCase() === pName.toLowerCase()
+			);
+			return matched ?? { id: 0, source_id: '', name: pName, description: '' };
+		});
+	});
+
+	function resolveWeaponAttack(weapon: CharacterEquipmentItem) {
+		if (!sheet) {
+			return {
+				skill_name: '1-Handed',
+				attack_mod: 0,
+				damage_mod: 0,
+				is_light: false,
+				must_use_light_skill: false,
+				can_be_thrown: false,
+				finesse_applied: false,
+				allowed_skills: ['1-Handed'],
+				skill_options: [{ skill_name: '1-Handed', attack_mod: 0, trained: false }]
+			};
+		}
+		const key = `${weapon.category}:${weapon.name}`;
+		return getWeaponAttackSummary(weapon, sheet, weaponSkillOverrides[key]);
+	}
+
+	let persistInFlight = false;
+	let persistQueued = false;
+
+	async function persistSheetState() {
+		if (!character || !build || !sheet || !canEdit) return;
+		if (persistInFlight) {
+			persistQueued = true;
+			return;
+		}
+		persistInFlight = true;
+		saving = true;
+		errorMessage = null;
+		try {
+			do {
+				persistQueued = false;
+				if (!character || !build || !sheet) break;
+				const payload = build.is_quick_create
+					? {
+							data: {
+								...(character.data ?? {}),
+								equipment: sheet.equipment.items,
+								bio: sheet.bio,
+								play_state: sheet.play_state
+							}
+						}
+					: serializeBuildDataToPayload(build, sheet);
+				const updated = await updateCharacterFullApi(character.id, payload);
+				character = updated;
+			} while (persistQueued);
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : 'Failed to save character sheet.';
+		} finally {
+			persistInFlight = false;
+			saving = false;
+		}
+	}
+
+	function adjustHp(delta: number) {
+		if (!build || !sheet || !canEdit) return;
+		const nextHp = Math.min(sheet.stats.max_hp, Math.max(0, sheet.play_state.hp_current + delta));
+		build.play_state = { ...sheet.play_state, hp_current: nextHp };
+		void persistSheetState();
+	}
+
+	function setExactHp(value: number) {
+		if (!build || !sheet || !canEdit || Number.isNaN(value)) return;
+		const nextHp = Math.min(sheet.stats.max_hp, Math.max(0, Math.trunc(value)));
+		build.play_state = { ...sheet.play_state, hp_current: nextHp };
+		void persistSheetState();
+	}
+
+	function setSecondWindUsed(used: number) {
+		if (!build || !sheet || !canEdit || Number.isNaN(used)) return;
+		const clamped = Math.min(sheet.stats.second_wind_uses, Math.max(0, Math.trunc(used)));
+		build.play_state = { ...sheet.play_state, second_wind_used: clamped };
+		void persistSheetState();
+	}
+
+	function triggerSecondWind() {
+		if (!build || !sheet || !canEdit) return;
+		if (sheet.play_state.second_wind_used >= sheet.stats.second_wind_uses) return;
+		const nextHp = Math.min(
+			sheet.stats.max_hp,
+			sheet.play_state.hp_current + sheet.stats.second_wind_heal
+		);
+		build.play_state = {
+			...sheet.play_state,
+			hp_current: nextHp,
+			second_wind_used: sheet.play_state.second_wind_used + 1
+		};
+		statusMessage = `Used Second Wind (+${sheet.stats.second_wind_heal} HP).`;
+		void persistSheetState();
+	}
+
+	function adjustMp(delta: number) {
+		if (!build || !sheet || !canEdit) return;
+		const nextMp = Math.min(sheet.stats.max_mp, Math.max(0, sheet.play_state.mp_current + delta));
+		build.play_state = { ...sheet.play_state, mp_current: nextMp };
+		void persistSheetState();
+	}
+
+	function setExactMp(value: number) {
+		if (!build || !sheet || !canEdit || Number.isNaN(value)) return;
+		const nextMp = Math.min(sheet.stats.max_mp, Math.max(0, Math.trunc(value)));
+		build.play_state = { ...sheet.play_state, mp_current: nextMp };
+		void persistSheetState();
+	}
+
+	function adjustGold(delta: number) {
+		if (!build || !sheet || !canEdit) return;
+		const nextGold = Math.max(0, sheet.play_state.gold_current + delta);
+		build.play_state = { ...sheet.play_state, gold_current: nextGold };
+		void persistSheetState();
+	}
+
+	function setGold(value: number) {
+		if (!build || !sheet || !canEdit || Number.isNaN(value)) return;
+		build.play_state = { ...sheet.play_state, gold_current: Math.max(0, Math.trunc(value)) };
+		void persistSheetState();
+	}
+
+	function adjustXp(delta: number) {
+		if (!build || !sheet || !canEdit) return;
+		const wasReady = sheet.progression.can_level_up;
+		const prevEligible = sheet.progression.eligible_level;
+		const nextXp = Math.max(0, sheet.play_state.xp_current + delta);
+		const nextProg = calculateXpProgress(sheet.level, nextXp);
+		build.play_state = { ...sheet.play_state, xp_current: nextXp };
+		if (nextProg.can_level_up && (!wasReady || nextProg.eligible_level > prevEligible)) {
+			statusMessage = `Level Up ready! ${character?.name ?? 'Character'} has enough XP to reach Level ${nextProg.eligible_level}.`;
+		}
+		void persistSheetState();
+	}
+
+	function setExactXp(value: number) {
+		if (!build || !sheet || !canEdit || Number.isNaN(value)) return;
+		const wasReady = sheet.progression.can_level_up;
+		const prevEligible = sheet.progression.eligible_level;
+		const nextXp = Math.max(0, Math.trunc(value));
+		const nextProg = calculateXpProgress(sheet.level, nextXp);
+		build.play_state = { ...sheet.play_state, xp_current: nextXp };
+		if (nextProg.can_level_up && (!wasReady || nextProg.eligible_level > prevEligible)) {
+			statusMessage = `Level Up ready! ${character?.name ?? 'Character'} has enough XP to reach Level ${nextProg.eligible_level}.`;
+		}
+		void persistSheetState();
+	}
+
+	function setBreakGauge(step: number) {
+		if (!build || !sheet || !canEdit) return;
+		build.play_state = { ...sheet.play_state, break_gauge: Math.min(0, Math.max(-5, step)) };
+		void persistSheetState();
+	}
+
+	function setHeroPoints(count: number) {
+		if (!build || !sheet || !canEdit) return;
+		build.play_state = {
+			...sheet.play_state,
+			hero_points_current: Math.min(sheet.stats.hero_points_max, Math.max(0, count))
+		};
+		void persistSheetState();
+	}
+
+	function cycleHeroPoints() {
+		if (!sheet || !canEdit) return;
+		const curr = sheet.play_state.hero_points_current;
+		const max = sheet.stats.hero_points_max;
+		setHeroPoints(curr > 0 ? curr - 1 : max);
+	}
+
+	function triggerFullRest() {
+		if (!build || !sheet || !canEdit) return;
+		build.play_state = {
+			...sheet.play_state,
+			hp_current: sheet.stats.max_hp,
+			mp_current: sheet.stats.max_mp,
+			break_gauge: 0,
+			hero_points_current: sheet.stats.hero_points_max,
+			second_wind_used: 0,
+			active_effect_ids: []
+		};
+		statusMessage = 'Completed a Full Rest: HP, MP, Break Gauge, and Hero Points restored.';
+		void persistSheetState();
+	}
+
+	function toggleSituationalEffect(effectId: string) {
+		if (!build || !sheet || !canEdit) return;
+		const current = sheet.play_state.active_effect_ids ?? [];
+		const next = current.includes(effectId)
+			? current.filter((id) => id !== effectId)
+			: [...current, effectId];
+		build.play_state = { ...sheet.play_state, active_effect_ids: next };
+		void persistSheetState();
+	}
+
+	function preserveCurrentGoldInPlayState() {
+		if (!build || !sheet) return;
+		if (build.play_state?.gold_current == null) {
+			build.play_state = {
+				...sheet.play_state,
+				gold_current: sheet.play_state.gold_current
+			};
+		}
+	}
+
+	function toggleEquipItem(index: number) {
+		if (!build || !canEdit) return;
+		const target = build.equipment[index];
+		if (!target) return;
+		const updated = [...build.equipment];
+		updated[index] = { ...target, equipped: !target.equipped };
+		build.equipment = updated;
+		void persistSheetState();
+	}
+
+	function adjustEquipmentQuantity(index: number, delta: number) {
+		if (!build || !sheet || !canEdit) return;
+		const target = build.equipment[index];
+		if (!target) return;
+		const nextQty = target.quantity + delta;
+		if (nextQty < 1) return;
+		preserveCurrentGoldInPlayState();
+		const updated = [...build.equipment];
+		updated[index] = { ...target, quantity: nextQty };
+		build.equipment = updated;
+		void persistSheetState();
+	}
+
+	function removeEquipmentItem(index: number) {
+		if (!build || !sheet || !canEdit) return;
+		const target = build.equipment[index];
+		if (!target) return;
+		preserveCurrentGoldInPlayState();
+		build.equipment = build.equipment.filter((_, idx) => idx !== index);
+		statusMessage = `Removed ${target.name} from Equipage.`;
+		void persistSheetState();
+	}
+
+	function readEquipageStringProp(entry: EquipageEntry, key: string): string | undefined {
+		const value = entry[key];
+		return typeof value === 'string' && value.trim() ? value : undefined;
+	}
+
+	function buyEquipmentItem(entry: EquipageEntry) {
+		if (!build || !sheet || !canEdit) return;
+		preserveCurrentGoldInPlayState();
+
+		const lowName = entry.name.trim().toLowerCase();
+		const lowCat = (entry.category ?? '').trim().toLowerCase();
+		const existingIdx = build.equipment.findIndex(
+			(e) =>
+				e.name.trim().toLowerCase() === lowName &&
+				(e.category ?? '').trim().toLowerCase() === lowCat
+		);
+
+		if (existingIdx >= 0) {
+			const updated = [...build.equipment];
+			updated[existingIdx] = {
+				...updated[existingIdx],
+				quantity: updated[existingIdx].quantity + 1
+			};
+			build.equipment = updated;
+		} else {
+			const matchedOption = options.equipage.find(
+				(e) => e.name.toLowerCase() === lowName && e.category.toLowerCase() === lowCat
+			);
+			const newItem: CharacterEquipmentItem = {
+				id: matchedOption?.id,
+				name: entry.name,
+				category: entry.category,
+				cost: entry.cost,
+				cost_value: parseCostValue(entry.cost),
+				availability: entry.availability,
+				bulk: entry.bulk,
+				bulk_value: parseBulkValue(entry.bulk),
+				quantity: 1,
+				equipped: false,
+				description: entry.description,
+				damage: readEquipageStringProp(entry, 'damage'),
+				damage_type: readEquipageStringProp(entry, 'damage_type'),
+				attack_bonus: readEquipageStringProp(entry, 'attack_bonus'),
+				size: readEquipageStringProp(entry, 'size'),
+				reflex_bonus: readEquipageStringProp(entry, 'reflex_bonus'),
+				max_agility_bonus: readEquipageStringProp(entry, 'max_agility_bonus'),
+				armour_check_penalty: readEquipageStringProp(entry, 'armour_check_penalty'),
+				damage_reduction: readEquipageStringProp(entry, 'damage_reduction'),
+				slot: readEquipageStringProp(entry, 'slot'),
+				effect: readEquipageStringProp(entry, 'effect')
+			};
+			build.equipment = [...build.equipment, newItem];
+		}
+
+		statusMessage = `Added ${entry.name} to Equipage.`;
+		void persistSheetState();
+	}
+
+	async function loadCharacterSheet(charId: string) {
+		loading = true;
+		errorMessage = null;
+		try {
+			const deferredPromise = fetchCharacterOptionsSection({ sections: 'deferred' })
+				.then((deferred) => {
+					options = {
+						...options,
+						technicks: deferred.technicks ?? [],
+						magick: deferred.magick ?? [],
+						performances: deferred.performances ?? [],
+						equipage: deferred.equipage ?? []
+					};
+				})
+				.catch(() => {});
+
+			const [loadedChar, coreOpts] = await Promise.all([
+				fetchCharacterById(charId),
+				fetchCharacterOptionsSection({ sections: 'core' })
+			]);
+			const races = coreOpts.races ?? [];
+			const classes = coreOpts.classes ?? [];
+			const skills = coreOpts.skills ?? [];
+			character = loadedChar;
+			options = { ...options, races, classes, skills };
+			canEdit = Boolean(loadedChar.can_edit ?? loadedChar.user_id === authState.user?.id);
+			build = extractBuildDataFromRecord(loadedChar, { races, classes });
+			void deferredPromise;
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : 'Unable to load character sheet.';
+		} finally {
+			loading = false;
+		}
+	}
+
+	let loadedCharId: string | null = null;
+
+	$effect(() => {
+		if (!authState.initialized) return;
+		if (!authState.isAuthenticated) {
+			loading = false;
+			return;
+		}
+		const params = new URLSearchParams(window.location.search);
+		const charId = params.get('id');
+		if (!charId) {
+			errorMessage = 'No character ID specified.';
+			loading = false;
+			return;
+		}
+		if (charId !== loadedCharId) {
+			loadedCharId = charId;
+			void loadCharacterSheet(charId);
+		}
+	});
+</script>
+
+<svelte:head>
+	<title>{character?.name ?? 'Character Sheet'} — Last Arc Toolkit</title>
+</svelte:head>
+
+<main class="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6">
+	{#if !authState.initialized || loading}
+		<Card.Root class="flex items-center justify-center py-20">
+			<Spinner class="size-8 text-primary" />
+		</Card.Root>
+	{:else if !authState.isAuthenticated}
+		<Card.Root class="py-12">
+			<Empty.Root>
+				<Empty.Header>
+					<Empty.Media variant="icon">
+						<HugeiconsIcon icon={Login01Icon} strokeWidth={2} />
+					</Empty.Media>
+					<Empty.Title>Sign in to view Character Sheets</Empty.Title>
+					<Empty.Description>
+						Sign in with your account to view your character sheets or party members in your
+						campaigns.
+					</Empty.Description>
+				</Empty.Header>
+				<Empty.Content>
+					<Button onclick={() => authState.openSheet('sign-in')}>Sign In</Button>
+				</Empty.Content>
+			</Empty.Root>
+		</Card.Root>
+	{:else if !character || !sheet || !build}
+		<Card.Root class="py-12">
+			<Empty.Root>
+				<Empty.Header>
+					<Empty.Media variant="icon">
+						<HugeiconsIcon icon={UserIcon} strokeWidth={2} />
+					</Empty.Media>
+					<Empty.Title>Character Not Found</Empty.Title>
+					<Empty.Description>
+						{errorMessage ?? 'The requested character sheet could not be loaded.'}
+					</Empty.Description>
+				</Empty.Header>
+				<Empty.Content>
+					<Button href={resolve('/characters')}>Back to Characters</Button>
+				</Empty.Content>
+			</Empty.Root>
+		</Card.Root>
+	{:else}
+		{#if errorMessage}
+			<Alert.Root variant="destructive">
+				<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+				<Alert.Title>Error</Alert.Title>
+				<Alert.Description>{errorMessage}</Alert.Description>
+			</Alert.Root>
+		{/if}
+
+		{#if statusMessage}
+			<Alert.Root>
+				<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
+				<Alert.Title>{statusMessage}</Alert.Title>
+			</Alert.Root>
+		{/if}
+
+		<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-[21rem_minmax(0,1fr)]">
+			<SheetSidebar
+				{character}
+				{sheet}
+				{selectedRace}
+				{selectedClass}
+				{canEdit}
+				{saving}
+				{breakPenalties}
+				{effectiveSpeed}
+				{effectiveDefences}
+				{activeSection}
+				talentsTechnicksCount={resolvedTalents.length + resolvedTechnicks.length}
+				magickPerformancesCount={resolvedSpells.length + resolvedPerformances.length}
+				onSelectSection={(sec) => (activeSection = sec)}
+				onInspectRace={() => {
+					if (selectedRace) {
+						openCompendiumEntry('races', {
+							name: selectedRace.name,
+							metadata: selectedRace.metadata,
+							traits: selectedRace.traits,
+							technicks: selectedRace.technicks
+						});
+					}
+				}}
+				onInspectClass={(classId, className) => {
+					const targetClass =
+						(classId != null ? options.classes.find((c) => c.id === classId) : undefined) ??
+						(className ? options.classes.find((c) => c.name === className) : undefined) ??
+						selectedClass;
+					if (targetClass) {
+						openCompendiumEntry('classes', {
+							name: targetClass.name,
+							description: targetClass.description,
+							progression: targetClass.progression,
+							class_skills: targetClass.class_skills,
+							hit_points: targetClass.hit_points,
+							mana_points: targetClass.mana_points,
+							defence_bonuses: targetClass.defence_bonuses,
+							initiative: targetClass.initiative,
+							starting_technicks: targetClass.starting_technicks,
+							bonus_technicks: targetClass.bonus_technicks,
+							talent_trees: targetClass.talent_trees,
+							starting_gold: targetClass.starting_gold
+						});
+					}
+				}}
+				onTriggerFullRest={triggerFullRest}
+				onAdjustHp={adjustHp}
+				onAdjustMp={adjustMp}
+				onCycleHeroPoints={cycleHeroPoints}
+				onOpenHpSheet={() => (hpSheetOpen = true)}
+				onOpenMpSheet={() => (mpSheetOpen = true)}
+				onOpenBreakSheet={() => (breakSheetOpen = true)}
+				onOpenXpSheet={() => (xpSheetOpen = true)}
+			/>
+
+			<section
+				aria-label="Character Sheet Workspace"
+				class={cn(
+					'flex min-w-0 flex-col gap-3.5',
+					activeSection === 'combat' && 'lg:h-[calc(100dvh-var(--nav-height)-2rem)] lg:min-h-144'
+				)}
+			>
+				{#if activeSection === 'combat'}
+					<SheetCombatTab
+						{sheet}
+						{canEdit}
+						{maxAttributeScore}
+						{breakPenalties}
+						{toggleableEffects}
+						{visibleSkills}
+						{skillsTrainedOnlyFilter}
+						{resolveWeaponAttack}
+						onSelectWeaponSkill={(wpnKey, skillName) => {
+							weaponSkillOverrides = { ...weaponSkillOverrides, [wpnKey]: skillName };
+						}}
+						onToggleSituationalEffect={toggleSituationalEffect}
+						onToggleSkillsFilter={(v) => (skillsTrainedOnlyFilter = v)}
+						onOpenBreakSheet={() => (breakSheetOpen = true)}
+						onOpenEquipageTab={() => (activeSection = 'equipment')}
+						onInspectEquipage={inspectEquipage}
+						onInspectSkill={inspectSkill}
+					/>
+				{:else if activeSection === 'equipment'}
+					<SheetEquipageTab
+						{sheet}
+						{canEdit}
+						{effectsBySource}
+						onAdjustGold={adjustGold}
+						onSetGold={setGold}
+						onOpenBuySheet={() => (buyEquipmentSheetOpen = true)}
+						onInspectEquipage={inspectEquipage}
+						onAdjustQuantity={adjustEquipmentQuantity}
+						onToggleEquip={toggleEquipItem}
+						onRemoveItem={removeEquipmentItem}
+						onToggleSituationalEffect={toggleSituationalEffect}
+					/>
+				{:else if activeSection === 'talents_technicks'}
+					<SheetTalentsTechnicksTab
+						{resolvedTalents}
+						{resolvedTechnicks}
+						{selectedRace}
+						{effectsBySource}
+						{canEdit}
+						onInspectTechnick={inspectTechnick}
+						onToggleSituationalEffect={toggleSituationalEffect}
+					/>
+				{:else if activeSection === 'magick'}
+					<SheetMagickTab
+						{resolvedSpells}
+						{resolvedPerformances}
+						onInspectMagick={inspectMagick}
+						onInspectPerformance={inspectPerformance}
+					/>
+				{:else if activeSection === 'bio'}
+					<SheetBioTab
+						bio={sheet.bio}
+						bind:notes={build.bio.notes}
+						{canEdit}
+						onNotesBlur={() => void persistSheetState()}
+					/>
+				{/if}
+			</section>
+		</div>
+
+		<SheetVitalsDrawers
+			{sheet}
+			{canEdit}
+			characterId={character.id}
+			bind:hpSheetOpen
+			bind:mpSheetOpen
+			bind:breakSheetOpen
+			bind:xpSheetOpen
+			onAdjustHp={adjustHp}
+			onSetExactHp={setExactHp}
+			onTriggerSecondWind={triggerSecondWind}
+			onResetSecondWind={() => setSecondWindUsed(0)}
+			onAdjustMp={adjustMp}
+			onSetExactMp={setExactMp}
+			onSetBreakGauge={setBreakGauge}
+			onAdjustXp={adjustXp}
+			onSetExactXp={setExactXp}
+		/>
+
+		{#if canEdit}
+			<BuyEquipmentSheet
+				bind:open={buyEquipmentSheetOpen}
+				ownedEquipment={sheet.equipment.items}
+				onBuyItem={buyEquipmentItem}
+			/>
+		{/if}
+
+		<CompendiumEntrySheet
+			bind:open={compendiumSheetOpen}
+			type={compendiumSheetType}
+			entry={compendiumSheetEntry}
+		/>
+	{/if}
+</main>

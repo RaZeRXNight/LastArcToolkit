@@ -7,7 +7,16 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
-	import { Delete02Icon, PlusSignIcon, UserGroupIcon } from '@hugeicons/core-free-icons';
+	import { resolve } from '$app/paths';
+	import {
+		CrownIcon,
+		Delete02Icon,
+		EyeIcon,
+		PlusSignIcon,
+		Settings02Icon,
+		SparklesIcon,
+		UserGroupIcon
+	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import type { CampaignRecord, CharacterRecord } from '../types.js';
 
@@ -67,6 +76,40 @@
 </script>
 
 <div class="flex flex-col gap-4">
+	<!-- Action Bar to Launch Character Builder for Campaign -->
+	<div
+		class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5"
+	>
+		<div class="flex flex-col">
+			<span class="text-xs font-bold text-foreground">Campaign Character Roster</span>
+			<span class="text-xs text-muted-foreground">
+				Build a complete hero using this campaign’s enabled sourcebooks or assign an existing
+				character.
+			</span>
+		</div>
+		<div class="flex flex-wrap items-center gap-2">
+			<Button
+				variant="outline"
+				size="xs"
+				href={resolve(`/characters?campaign_id=${encodeURIComponent(campaign.campaign_id)}`)}
+			>
+				<span>View in Characters</span>
+			</Button>
+			{#if authState.isAuthenticated}
+				<Button
+					variant="default"
+					size="xs"
+					href={resolve(
+						`/characters/builder?campaign_id=${encodeURIComponent(campaign.campaign_id)}`
+					)}
+				>
+					<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} data-icon="inline-start" />
+					<span>Build Character</span>
+				</Button>
+			{/if}
+		</div>
+	</div>
+
 	{#if campaign.characters.length === 0}
 		<Empty.Root class="py-6">
 			<Empty.Header>
@@ -75,35 +118,83 @@
 				</Empty.Media>
 				<Empty.Title>No characters in this campaign</Empty.Title>
 				<Empty.Description>
-					Add player characters below so the Encounter Builder automatically calculates party APL
-					and populates combat initiative.
+					Build a new character in the Character Builder or assign one below so the Encounter
+					Builder automatically calculates party APL and populates combat initiative.
 				</Empty.Description>
 			</Empty.Header>
 		</Empty.Root>
 	{:else}
-		<div class="flex flex-col gap-2">
+		<div class="flex flex-col gap-2.5">
 			{#each campaign.characters as cc (cc.character_id)}
 				{@const ch = cc.character}
+				{@const comp = ch?.computed}
 				<div
-					class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/25 p-3"
+					class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-muted/25 p-3"
 				>
-					<div class="flex flex-col gap-0.5">
+					<div class="flex min-w-0 flex-1 flex-col gap-1">
 						<div class="flex flex-wrap items-center gap-2">
-							<span class="font-bold">{ch?.name ?? 'Character'}</span>
+							<a
+								href={resolve(`/characters/sheet?id=${encodeURIComponent(cc.character_id)}`)}
+								class="font-bold text-foreground hover:underline"
+							>
+								{ch?.name ?? 'Character'}
+							</a>
 							<Badge variant="secondary" class="font-mono text-xs">
 								Lv {ch?.level ?? 1}
 							</Badge>
+							{#if ch?.race_name}
+								<Badge variant="outline" class="text-[11px]">{ch.race_name}</Badge>
+							{/if}
+							{#if ch?.class_name}
+								<Badge variant="outline" class="text-[11px]">
+									<HugeiconsIcon icon={CrownIcon} strokeWidth={2} data-icon="inline-start" />
+									{ch.class_name}
+								</Badge>
+							{/if}
 							<Badge variant={cc.active ? 'default' : 'outline'} class="text-[10px]">
 								{cc.active ? 'Active in Party' : 'Inactive'}
 							</Badge>
 						</div>
-						<span class="font-mono text-xs text-muted-foreground">
-							HP {ch?.max_hp ?? 24} • MP {ch?.max_mp ?? 10} • Init {ch?.init_bonus ?? 'd8'}
-						</span>
+						<div class="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground">
+							<span>HP {ch?.max_hp ?? comp?.stats.max_hp ?? 24}</span>
+							<span>•</span>
+							<span>MP {ch?.max_mp ?? comp?.stats.max_mp ?? 10}</span>
+							<span>•</span>
+							<span>Init {ch?.init_bonus ?? comp?.stats.init_die ?? 'd8'}</span>
+							{#if comp?.stats?.defences}
+								<span>•</span>
+								<span>
+									Ref {comp.stats.defences.ref} / Fort {comp.stats.defences.fort} / Will {comp.stats
+										.defences.will}
+								</span>
+							{/if}
+						</div>
 					</div>
 
-					{#if authState.isAuthenticated && (isCampaignCreator || cc.user_id === authState.user?.id)}
-						<div class="flex items-center gap-1.5">
+					<div class="flex flex-wrap items-center gap-1.5">
+						<Button
+							variant="secondary"
+							size="xs"
+							href={resolve(`/characters/sheet?id=${encodeURIComponent(cc.character_id)}`)}
+						>
+							<HugeiconsIcon icon={EyeIcon} strokeWidth={2} data-icon="inline-start" />
+							<span>Sheet</span>
+						</Button>
+
+						{#if authState.isAuthenticated && cc.user_id === authState.user?.id}
+							<Button
+								variant="outline"
+								size="xs"
+								href={resolve(
+									`/characters/builder?id=${encodeURIComponent(cc.character_id)}&campaign_id=${encodeURIComponent(campaign.campaign_id)}`
+								)}
+							>
+								<HugeiconsIcon icon={Settings02Icon} strokeWidth={2} data-icon="inline-start" />
+								<span>Edit</span>
+							</Button>
+						{/if}
+
+						{#if authState.isAuthenticated && (isCampaignCreator || cc.user_id === authState.user?.id)}
 							<Button
 								variant="outline"
 								size="xs"
@@ -121,8 +212,8 @@
 							>
 								<HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
 							</Button>
-						</div>
-					{/if}
+						{/if}
+					</div>
 				</div>
 			{/each}
 		</div>
@@ -155,8 +246,11 @@
 						<Select.Content>
 							<Select.Group>
 								{#each userCharacters as uc (uc.id)}
-									<Select.Item value={uc.id} label={`${uc.name} (Lv ${uc.level})`}>
-										{uc.name} (Lv {uc.level})
+									<Select.Item
+										value={uc.id}
+										label={`${uc.name} (Lv ${uc.level}${uc.class_name ? ` ${uc.class_name}` : ''})`}
+									>
+										{uc.name} (Lv {uc.level}{uc.class_name ? ` ${uc.class_name}` : ''})
 									</Select.Item>
 								{/each}
 							</Select.Group>
@@ -180,7 +274,7 @@
 
 		<form onsubmit={submitNewCharacter} class="flex flex-col gap-3">
 			<h3 class="text-xs font-bold tracking-wider text-muted-foreground uppercase">
-				Create &amp; Add New Party Character
+				Quick Create &amp; Add Party Character
 			</h3>
 			<Field.FieldGroup class="grid grid-cols-2 gap-3 sm:grid-cols-6">
 				<Field.Field class="col-span-2">

@@ -32,9 +32,12 @@ FastAPI application (`src/lastarctoolkit/web/backend/app.py`) mounting REST rout
 
 ### Characters (`src/lastarctoolkit/web/backend/apis/characters.py`)
 
-- `GET /v1/api/characters` — List current user's characters.
-- `POST /v1/api/characters` — Create character.
-- `GET /v1/api/characters/{character_id}` — Get character.
+- `GET /v1/api/characters/options` — Fetch races, classes, skills, technicks, magick, performances, and equipage for the Character Builder (optionally scoped to `campaign_id` or `source_id`).
+- `POST /v1/api/characters/calculate` — Compute Last Arc derived character sheet statistics, skill modifiers, and validation warnings.
+- `POST /v1/api/characters/roll-attributes` — Roll 6 attribute scores using the Last Arc `2d6` balanced pair method (`b + 6` and `19 - b`).
+- `GET /v1/api/characters` — List current user's characters (or campaign characters with `campaign_id`).
+- `POST /v1/api/characters` — Create character (and optionally assign to `campaign_id`).
+- `GET /v1/api/characters/{character_id}` — Get character and computed character sheet.
 - `PATCH /v1/api/characters/{character_id}` — Update character.
 - `DELETE /v1/api/characters/{character_id}` — Delete character.
 

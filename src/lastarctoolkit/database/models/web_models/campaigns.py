@@ -32,7 +32,7 @@ class Campaign(Base):
     )
     description: Mapped[str | None] = mapped_column(Text, default="")
     public: Mapped[bool] = mapped_column(
-        Boolean, default=False, nullable=False, index=True
+        Boolean, default=False, nullable=False
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -77,6 +77,7 @@ class CampaignCharacter(Base):
     character_id: Mapped[UUID] = mapped_column(
         ForeignKey("characters.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     )
     user_id: Mapped[UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True
@@ -113,6 +114,7 @@ class CampaignEncounter(Base):
     encounter_id: Mapped[UUID] = mapped_column(
         ForeignKey("encounters.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
@@ -144,6 +146,7 @@ class CampaignSource(Base):
     book_id: Mapped[UUID] = mapped_column(
         ForeignKey("books.uuid", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     )
     enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 

@@ -713,3 +713,212 @@ def test_encounter_queries_difficulty_and_combat_tracker_state() -> None:
 
         assert delete_encounter(session, encounter.id) is True
         assert get_encounter_by_id(session, encounter.id) is None
+
+
+def test_character_logic_rules_and_sheet_calculation() -> None:
+    """Character creation rules calculate attribute modifiers, point buy, 2d6 pairs, defences, skills, and prerequisites."""
+
+    from lastarctoolkit.shared.character_logic import (
+        calculate_attribute_modifier,
+        calculate_character_sheet,
+        calculate_hero_points,
+        calculate_point_buy_cost,
+        evaluate_prerequisites,
+        roll_attribute_pairs,
+        validate_standard_array,
+    )
+
+    # Attribute Modifier Table verification
+    assert calculate_attribute_modifier(1) == -5
+    assert calculate_attribute_modifier(2) == -4
+    assert calculate_attribute_modifier(3) == -4
+    assert calculate_attribute_modifier(6) == -2
+    assert calculate_attribute_modifier(7) == -2
+    assert calculate_attribute_modifier(8) == -1
+    assert calculate_attribute_modifier(9) == -1
+    assert calculate_attribute_modifier(10) == 0
+    assert calculate_attribute_modifier(11) == 0
+    assert calculate_attribute_modifier(12) == 1
+    assert calculate_attribute_modifier(13) == 1
+    assert calculate_attribute_modifier(16) == 3
+    assert calculate_attribute_modifier(18) == 4
+    assert calculate_attribute_modifier(20) == 5
+    assert calculate_attribute_modifier(22) == 6
+
+    # Rolling 2d6 pair rule (example from PDF: base numbers 2, 6, 10 -> 8, 17, 12, 13, 16, 9)
+    rolled = roll_attribute_pairs(base_rolls=[2, 6, 10])
+    assert rolled["base_rolls"] == [2, 6, 10]
+    assert rolled["scores"] == [8, 17, 12, 13, 16, 9]
+
+    # Point buy cost validation (35 points starting at 7)
+    pb = calculate_point_buy_cost(
+        {"str": 16, "vit": 14, "agi": 14, "int": 10, "mnd": 11, "chr": 7}
+    )
+    # 12 + 8 + 8 + 3 + 4 + 0 = 35
+    assert pb["spent"] == 35
+    assert pb["remaining"] == 0
+    assert pb["is_valid"] is True
+
+    over_pb = calculate_point_buy_cost(
+        {"str": 18, "vit": 18, "agi": 10, "int": 10, "mnd": 10, "chr": 10}
+    )
+    assert over_pb["spent"] == 18 + 18 + 3 * 4
+    assert over_pb["is_valid"] is False
+
+    # Standard array validation (16, 14, 12, 10, 10, 8)
+    assert (
+        validate_standard_array(
+            {"str": 16, "vit": 14, "agi": 12, "int": 10, "mnd": 10, "chr": 8}
+        )
+        is True
+    )
+    assert (
+        validate_standard_array(
+            {"str": 16, "vit": 14, "agi": 12, "int": 12, "mnd": 10, "chr": 8}
+        )
+        is False
+    )
+
+    # Hero points progression (1 at Lv 1, +1 at Lv 6, 11, 16; max 4 + Heroic)
+    assert calculate_hero_points(1) == 1
+    assert calculate_hero_points(5) == 1
+    assert calculate_hero_points(6) == 2
+    assert calculate_hero_points(10) == 2
+    assert calculate_hero_points(11) == 3
+    assert calculate_hero_points(16) == 4
+    assert calculate_hero_points(20) == 4
+    assert calculate_hero_points(16, has_heroic=True) == 5
+
+    # Full Character Sheet calculation (Human Bard Level 4)
+    human_race = {
+        "name": "Human",
+        "metadata": {
+            "attribute_adjustments": "Add +2 to any one attribute.",
+            "attribute_caps": "Str 20, Agi 20, Vit 20, Int 20, Mnd 20, Chr 20",
+            "speed": "Human base speed is 6 squares.",
+        },
+        "traits": [
+            {"name": "Medium Size", "description": "No size bonuses."},
+            {
+                "name": "Skilled",
+                "description": "Select one additional trained skill at 1st level.",
+            },
+            {
+                "name": "Versatile",
+                "description": "Gaining one bonus technick at 1st level.",
+            },
+            {"name": "Known Languages", "description": "Common."},
+        ],
+    }
+    bard_class = {
+        "name": "Bard",
+        "hit_points": "Bards begin play at 1st level with a number of HP equal to 24+Vit modifier. At every level thereafter, bards gain HP equal to 5+Vit.",
+        "mana_points": "Bards begin play at 1st level with a number of mana points equal to 6+Mnd modifier. At every level thereafter, bards gain mana points equal to 2+Mnd.",
+        "defence_bonuses": "At 1st level, bards gain a +2 bonus to their Ref Defence and a +1 bonus to their Will Defence.",
+        "initiative": "Bards have an initiative of 1d6.",
+        "starting_gold": "A 1st level bard begins play with 750 gold pieces.",
+        "class_skills": {
+            "trained": "6+Int modifier",
+            "skills": [
+                "Acrobatics",
+                "Lore (taken individually)",
+                "Perform (taken individually)",
+                "Persuasion",
+            ],
+        },
+        "starting_technicks": ["Armour Proficiency (light)", "Bardic Study*"],
+    }
+
+    sheet = calculate_character_sheet(
+        {
+            "level": 4,
+            "attribute_method": "standard_array",
+            "base_attributes": {
+                "chr": 16,
+                "agi": 14,
+                "int": 12,
+                "vit": 10,
+                "mnd": 10,
+                "str": 8,
+            },
+            "racial_attribute_choice": "chr",
+            "level_attribute_increases": {"4": ["chr", "int"]},
+            "trained_skills": [
+                "Acrobatics",
+                "Perform (Instrument)",
+                "Persuasion",
+                "Lore (Arcane)",
+                "Lore (Social)",
+            ],
+            "focused_skills": ["Perform (Instrument)"],
+            "character_technicks": ["Improved Initiative", "Skill Focus", "Threshold Up"],
+            "class_bonus_technicks": ["Dodge", "Skill Training"],
+            "talents": ["Educated", "Tenuto"],
+            "equipment": [
+                {
+                    "name": "Brigandine",
+                    "category": "Light Armour",
+                    "cost": "300",
+                    "availability": "Common",
+                    "reflex_bonus": "3",
+                    "max_agility_bonus": "+3",
+                    "armour_check_penalty": "-5",
+                    "damage_reduction": "6",
+                    "bulk": "Takes up 1 bulk",
+                    "equipped": True,
+                    "quantity": 1,
+                }
+            ],
+        },
+        race_dict=human_race,
+        class_dict=bard_class,
+    )
+
+    # Chr: 16 base + 2 racial + 1 (Lv 4) = 19 (mod +4)
+    # Int: 12 base + 1 (Lv 4) = 13 (mod +1)
+    assert sheet["attributes"]["chr"] == 19
+    assert sheet["attribute_modifiers"]["chr"] == 4
+    assert sheet["attributes"]["int"] == 13
+    assert sheet["attribute_modifiers"]["int"] == 1
+    assert sheet["attributes"]["agi"] == 14
+    assert sheet["attribute_modifiers"]["agi"] == 2
+
+    # HP: Lv1 (24+0) + 3 * (5+0) = 39; MP: Lv1 (6+0) + 3 * (2+0) = 12
+    assert sheet["stats"]["max_hp"] == 39
+    assert sheet["stats"]["max_mp"] == 12
+    # Defences:
+    # Ref = 10 + 4(lv) + 2(agi) + 2(bard) + 3(brigandine) = 21
+    # Fort = 10 + 4(lv) + 0(vit) = 14
+    # Will = 10 + 4(lv) + 0(mnd) + 1(bard) = 15
+    assert sheet["stats"]["defences"]["ref"] == 21
+    assert sheet["stats"]["defences"]["fort"] == 14
+    assert sheet["stats"]["defences"]["will"] == 15
+    # Break Threshold = Fort (14) + 5 (Threshold Up) = 19
+    assert sheet["stats"]["break_threshold"] == 19
+    # Improved Initiative reduces Bard d6 -> d4
+    assert sheet["stats"]["init_die"] == "d4"
+    # Trained skill slots: 6 (Bard) + 1 (Int) + 1 (Human Skilled) + 1 (Skill Training) = 9
+    assert sheet["skills"]["slots_total"] == 9
+    # Perform (Instrument) modifier: floor(4/2)=2 + 4(Chr) + 5(trained) + 5(Skill Focus) - 0(proficient in Light Armour!) = 16
+    perf_skill = next(
+        s for s in sheet["skills"]["list"] if s["name"] == "Perform (Instrument)"
+    )
+    assert perf_skill["modifier"] == 16
+    # Untrained Lore (Mystic) gets +5 from Bard Educated talent: 2(half lv) + 1(Int) + 5(Educated) = 8
+    lore_mystic = next(
+        s for s in sheet["skills"]["list"] if s["name"] == "Lore (Mystic)"
+    )
+    assert lore_mystic["can_use"] is True
+    assert lore_mystic["modifier"] == 8
+
+    # Prerequisite evaluator check
+    prereq_res = evaluate_prerequisites(
+        ["Int 13", "Educated", "Trained in any one Performance skill"],
+        level=sheet["level"],
+        final_attributes=sheet["attributes"],
+        trained_skills=sheet["skills"]["trained_skills"],
+        active_technicks=sheet["technicks"]["all"],
+        selected_talents=sheet["talents"]["selected"],
+    )
+    assert prereq_res["met"] is True
+

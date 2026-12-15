@@ -1,0 +1,775 @@
+<script lang="ts">
+	import { authState } from '#lib/auth/client.svelte.js';
+	import {
+		fetchCampaigns,
+		upsertCampaignCharacterApi,
+		type CampaignRecord
+	} from '#lib/campaigns/types.js';
+	import {
+		ATTRIBUTES,
+		ATTRIBUTE_ABBR,
+		calculateCharacterSheet,
+		extractBuildDataFromRecord,
+		formatSignedModifier
+	} from '#lib/characters/calculator.js';
+	import {
+		createCharacterFullApi,
+		deleteCharacterFullApi,
+		fetchCharacters,
+		type CharacterFullRecord,
+		type ComputedCharacterSheet
+	} from '#lib/characters/types.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
+	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
+	import * as Card from '#lib/components/ui/card/index.js';
+	import * as Empty from '#lib/components/ui/empty/index.js';
+	import * as Field from '#lib/components/ui/field/index.js';
+	import { Input } from '#lib/components/ui/input/index.js';
+	import * as InputGroup from '#lib/components/ui/input-group/index.js';
+	import * as Select from '#lib/components/ui/select/index.js';
+	import { Separator } from '#lib/components/ui/separator/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import {
+		AlertCircleIcon,
+		Cancel01Icon,
+		CheckmarkCircle02Icon,
+		CrownIcon,
+		Delete02Icon,
+		EyeIcon,
+		Login01Icon,
+		PlusSignIcon,
+		Search01Icon,
+		Settings02Icon,
+		SparklesIcon,
+		UserGroupIcon,
+		UserIcon
+	} from '@hugeicons/core-free-icons';
+	import { HugeiconsIcon } from '@hugeicons/svelte';
+
+	let characters = $state.raw<CharacterFullRecord[]>([]);
+	let campaigns = $state.raw<CampaignRecord[]>([]);
+
+	let searchQuery = $state('');
+	let campaignFilter = $state<string>('all');
+	let classFilter = $state<string>('all');
+
+	let loading = $state(true);
+	let busy = $state(false);
+	let errorMessage = $state<string | null>(null);
+	let statusMessage = $state<string | null>(null);
+
+	let showQuickCreate = $state(false);
+	let quickName = $state('');
+	let quickLevel = $state('1');
+	let quickHp = $state('24');
+	let quickMp = $state('6');
+	let quickInit = $state('d8');
+	let quickCampaignId = $state('');
+
+	let assignTargetByChar = $state<Record<string, string>>({});
+
+	let availableClassNames = $derived.by(() => {
+		const list: string[] = [];
+		for (const c of characters) {
+			if (c.class_name && !list.includes(c.class_name)) {
+				list.push(c.class_name);
+			}
+		}
+		return list.sort();
+	});
+
+	let filteredCharacters = $derived.by(() => {
+		const q = searchQuery.trim().toLowerCase();
+		return characters.filter((c) => {
+			if (campaignFilter !== 'all') {
+				const inCamp = (c.campaigns ?? []).some((link) => link.campaign_id === campaignFilter);
+				if (!inCamp) return false;
+			}
+			if (classFilter !== 'all') {
+				if ((c.class_name ?? '') !== classFilter) return false;
+			}
+			if (q) {
+				const ethos = c.computed?.bio?.ethos ?? '';
+				const haystack =
+					`${c.name} ${c.race_name ?? ''} ${c.class_name ?? ''} ${ethos}`.toLowerCase();
+				if (!haystack.includes(q)) return false;
+			}
+			return true;
+		});
+	});
+
+	function getSheet(record: CharacterFullRecord): ComputedCharacterSheet {
+		if (record.computed) return record.computed;
+		return calculateCharacterSheet(extractBuildDataFromRecord(record));
+	}
+
+	async function loadCharactersAndCampaigns(targetCampaignFilter = campaignFilter) {
+		loading = true;
+		errorMessage = null;
+		try {
+			const campId = targetCampaignFilter !== 'all' ? targetCampaignFilter : null;
+			const [loadedChars, loadedCampaigns] = await Promise.all([
+				fetchCharacters(campId),
+				fetchCampaigns(true)
+			]);
+			characters = loadedChars;
+			campaigns = loadedCampaigns;
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : 'Failed to load characters.';
+		} finally {
+			loading = false;
+		}
+	}
+
+	async function handleQuickCreate(e: SubmitEvent) {
+		e.preventDefault();
+		const cleanName = quickName.trim();
+		if (!cleanName) return;
+		busy = true;
+		errorMessage = null;
+		statusMessage = null;
+		try {
+			const parsedLevel = Math.max(1, Number.parseInt(quickLevel, 10) || 1);
+			const parsedHp = Math.max(1, Number.parseInt(quickHp, 10) || 24);
+			const parsedMp = Math.max(0, Number.parseInt(quickMp, 10) || 0);
+			const created = await createCharacterFullApi({
+				name: cleanName,
+				level: parsedLevel,
+				max_hp: parsedHp,
+				max_mp: parsedMp,
+				init_bonus: quickInit.trim() || 'd8',
+				campaign_id: quickCampaignId || null
+			});
+			characters = [created, ...characters];
+			quickName = '';
+			showQuickCreate = false;
+			statusMessage = `Created character "${created.name}".`;
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : 'Failed to create character.';
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function handleAssignCampaign(character: CharacterFullRecord) {
+		const targetCampaignId = assignTargetByChar[character.id];
+		if (!targetCampaignId) return;
+		busy = true;
+		errorMessage = null;
+		statusMessage = null;
+		try {
+			await upsertCampaignCharacterApi(targetCampaignId, character.id, true);
+			await loadCharactersAndCampaigns();
+			assignTargetByChar = { ...assignTargetByChar, [character.id]: '' };
+			const campName =
+				campaigns.find((c) => c.campaign_id === targetCampaignId)?.name ?? 'campaign';
+			statusMessage = `Assigned "${character.name}" to ${campName}.`;
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : 'Failed to assign character to campaign.';
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function handleDeleteCharacter(character: CharacterFullRecord) {
+		busy = true;
+		errorMessage = null;
+		statusMessage = null;
+		try {
+			await deleteCharacterFullApi(character.id);
+			characters = characters.filter((c) => c.id !== character.id);
+			statusMessage = `Deleted character "${character.name}".`;
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : 'Failed to delete character.';
+		} finally {
+			busy = false;
+		}
+	}
+
+	let lastAuthUserId: string | null = null;
+
+	$effect(() => {
+		if (!authState.initialized) return;
+		const currentUserId = authState.user?.id ?? null;
+		if (!currentUserId) {
+			lastAuthUserId = null;
+			characters = [];
+			campaigns = [];
+			loading = false;
+			return;
+		}
+		if (currentUserId !== lastAuthUserId) {
+			lastAuthUserId = currentUserId;
+			const params = new URLSearchParams(window.location.search);
+			const initialCamp = params.get('campaign_id');
+			if (initialCamp) {
+				campaignFilter = initialCamp;
+			}
+			void loadCharactersAndCampaigns();
+		}
+	});
+</script>
+
+<svelte:head>
+	<title>Characters — Last Arc Toolkit</title>
+</svelte:head>
+
+<main class="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
+	<!-- Page Header & Toolbar -->
+	<Card.Root class="p-4 sm:p-5">
+		<div class="flex flex-col gap-4">
+			<div class="flex flex-wrap items-start justify-between gap-4">
+				<div class="flex flex-col gap-1">
+					<div class="flex flex-wrap items-center gap-2">
+						<h1 class="font-serif text-2xl font-bold tracking-tight sm:text-3xl">Characters</h1>
+						<Badge variant="secondary" class="font-mono">
+							{filteredCharacters.length}
+							{filteredCharacters.length === 1 ? 'Hero' : 'Heroes'}
+						</Badge>
+					</div>
+					<p class="text-sm text-muted-foreground">
+						Build Last Arc characters step-by-step from the core rulebook, manage live character
+						sheets, and assign heroes to your campaigns.
+					</p>
+				</div>
+
+				<div class="flex flex-wrap items-center gap-2">
+					<Button variant="outline" size="sm" onclick={() => (showQuickCreate = !showQuickCreate)}>
+						<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} data-icon="inline-start" />
+						<span>{showQuickCreate ? 'Hide Quick Create' : 'Quick Create'}</span>
+					</Button>
+
+					<Button
+						variant="default"
+						size="sm"
+						href={resolve(
+							campaignFilter !== 'all'
+								? `/characters/builder?campaign_id=${encodeURIComponent(campaignFilter)}`
+								: '/characters/builder'
+						)}
+					>
+						<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} data-icon="inline-start" />
+						<span>Character Builder</span>
+					</Button>
+				</div>
+			</div>
+
+			<Separator />
+
+			<!-- Search & Filter Controls -->
+			<div class="grid grid-cols-1 gap-3 sm:grid-cols-12">
+				<div class="sm:col-span-6">
+					<InputGroup.Root class="w-full">
+						<InputGroup.Addon align="inline-start">
+							<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+						</InputGroup.Addon>
+						<InputGroup.Input
+							type="search"
+							placeholder="Search by hero name, race, base class, or ethos..."
+							bind:value={searchQuery}
+							aria-label="Search characters"
+						/>
+						{#if searchQuery}
+							<InputGroup.Addon align="inline-end">
+								<InputGroup.Button
+									type="button"
+									variant="ghost"
+									size="icon-xs"
+									onclick={() => (searchQuery = '')}
+									aria-label="Clear search"
+								>
+									<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+								</InputGroup.Button>
+							</InputGroup.Addon>
+						{/if}
+					</InputGroup.Root>
+				</div>
+
+				<div class="sm:col-span-3">
+					<Select.Root
+						type="single"
+						value={campaignFilter}
+						onValueChange={(v) => {
+							const next = v || 'all';
+							campaignFilter = next;
+							if (authState.isAuthenticated) {
+								void loadCharactersAndCampaigns(next);
+							}
+						}}
+					>
+						<Select.Trigger class="w-full" aria-label="Filter by campaign">
+							<span class="truncate">
+								{campaignFilter === 'all'
+									? 'All Campaigns'
+									: (campaigns.find((c) => c.campaign_id === campaignFilter)?.name ??
+										'Filtered Campaign')}
+							</span>
+						</Select.Trigger>
+						<Select.Content>
+							<Select.Group>
+								<Select.Item value="all" label="All Campaigns">All Campaigns</Select.Item>
+								{#each campaigns as camp (camp.campaign_id)}
+									<Select.Item value={camp.campaign_id} label={camp.name}>
+										{camp.name}
+									</Select.Item>
+								{/each}
+							</Select.Group>
+						</Select.Content>
+					</Select.Root>
+				</div>
+
+				<div class="sm:col-span-3">
+					<Select.Root
+						type="single"
+						value={classFilter}
+						onValueChange={(v) => (classFilter = v || 'all')}
+					>
+						<Select.Trigger class="w-full" aria-label="Filter by base class">
+							<span class="truncate">
+								{classFilter === 'all' ? 'All Base Classes' : classFilter}
+							</span>
+						</Select.Trigger>
+						<Select.Content>
+							<Select.Group>
+								<Select.Item value="all" label="All Base Classes">All Base Classes</Select.Item>
+								{#each availableClassNames as clsName (clsName)}
+									<Select.Item value={clsName} label={clsName}>{clsName}</Select.Item>
+								{/each}
+							</Select.Group>
+						</Select.Content>
+					</Select.Root>
+				</div>
+			</div>
+		</div>
+	</Card.Root>
+
+	{#if errorMessage}
+		<Alert.Root variant="destructive">
+			<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+			<Alert.Title>Character Error</Alert.Title>
+			<Alert.Description>{errorMessage}</Alert.Description>
+		</Alert.Root>
+	{/if}
+
+	{#if statusMessage}
+		<Alert.Root>
+			<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
+			<Alert.Title>{statusMessage}</Alert.Title>
+		</Alert.Root>
+	{/if}
+
+	<!-- Quick Create Card -->
+	{#if showQuickCreate}
+		<Card.Root class="py-4">
+			<Card.Header class="px-4 py-0">
+				<Card.Title class="text-base font-bold">Quick Create Character</Card.Title>
+				<Card.Description>
+					Create a fast roster entry with core combat numbers, or open the guided 10-step Character
+					Builder for full attributes, skills, talents, technicks, and equipage.
+				</Card.Description>
+			</Card.Header>
+			<Card.Content class="px-4 pt-3 pb-0">
+				<form onsubmit={handleQuickCreate} class="flex flex-col gap-4">
+					<Field.FieldGroup class="grid grid-cols-2 gap-3 sm:grid-cols-6">
+						<Field.Field class="col-span-2">
+							<Field.FieldLabel for="quick-char-name">Name</Field.FieldLabel>
+							<Input
+								id="quick-char-name"
+								type="text"
+								placeholder="e.g. Agrias Oaks"
+								required
+								bind:value={quickName}
+							/>
+						</Field.Field>
+						<Field.Field>
+							<Field.FieldLabel for="quick-char-level">Level</Field.FieldLabel>
+							<Input
+								id="quick-char-level"
+								type="number"
+								min="1"
+								max="20"
+								class="font-mono"
+								bind:value={quickLevel}
+							/>
+						</Field.Field>
+						<Field.Field>
+							<Field.FieldLabel for="quick-char-hp">Max HP</Field.FieldLabel>
+							<Input
+								id="quick-char-hp"
+								type="number"
+								min="1"
+								class="font-mono"
+								bind:value={quickHp}
+							/>
+						</Field.Field>
+						<Field.Field>
+							<Field.FieldLabel for="quick-char-mp">Max MP</Field.FieldLabel>
+							<Input
+								id="quick-char-mp"
+								type="number"
+								min="0"
+								class="font-mono"
+								bind:value={quickMp}
+							/>
+						</Field.Field>
+						<Field.Field>
+							<Field.FieldLabel for="quick-char-init">Init Die</Field.FieldLabel>
+							<Input
+								id="quick-char-init"
+								type="text"
+								placeholder="d8"
+								class="font-mono"
+								bind:value={quickInit}
+							/>
+						</Field.Field>
+					</Field.FieldGroup>
+
+					<div class="flex flex-wrap items-center justify-between gap-3">
+						<div class="w-full sm:w-64">
+							<Select.Root
+								type="single"
+								value={quickCampaignId}
+								onValueChange={(v) => (quickCampaignId = v ?? '')}
+							>
+								<Select.Trigger class="w-full" aria-label="Optional campaign assignment">
+									<span class="truncate">
+										{campaigns.find((c) => c.campaign_id === quickCampaignId)?.name ??
+											'Optional: Assign to campaign...'}
+									</span>
+								</Select.Trigger>
+								<Select.Content>
+									<Select.Group>
+										<Select.Item value="" label="Unassigned">Unassigned</Select.Item>
+										{#each campaigns as camp (camp.campaign_id)}
+											<Select.Item value={camp.campaign_id} label={camp.name}>
+												{camp.name}
+											</Select.Item>
+										{/each}
+									</Select.Group>
+								</Select.Content>
+							</Select.Root>
+						</div>
+
+						<div class="flex items-center gap-2">
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								onclick={() => (showQuickCreate = false)}
+							>
+								Cancel
+							</Button>
+							<Button type="submit" size="sm" disabled={busy}>
+								{#if busy}
+									<Spinner data-icon="inline-start" />
+								{/if}
+								<span>Create Character</span>
+							</Button>
+						</div>
+					</div>
+				</form>
+			</Card.Content>
+		</Card.Root>
+	{/if}
+
+	<!-- Main Content -->
+	{#if !authState.initialized || loading}
+		<Card.Root class="flex items-center justify-center py-16">
+			<Spinner class="size-8 text-primary" />
+		</Card.Root>
+	{:else if !authState.isAuthenticated}
+		<Card.Root class="py-12">
+			<Empty.Root>
+				<Empty.Header>
+					<Empty.Media variant="icon">
+						<HugeiconsIcon icon={Login01Icon} strokeWidth={2} />
+					</Empty.Media>
+					<Empty.Title>Sign in to build and manage Characters</Empty.Title>
+					<Empty.Description>
+						Create an account or sign in to use the 10-step Last Arc Character Builder, track live
+						character sheets, and join campaigns.
+					</Empty.Description>
+				</Empty.Header>
+				<Empty.Content>
+					<div class="flex flex-wrap items-center justify-center gap-2">
+						<Button variant="default" size="sm" onclick={() => authState.openSheet('sign-in')}>
+							<HugeiconsIcon icon={Login01Icon} strokeWidth={2} data-icon="inline-start" />
+							<span>Sign In</span>
+						</Button>
+						<Button variant="outline" size="sm" onclick={() => authState.openSheet('sign-up')}>
+							<span>Create Account</span>
+						</Button>
+					</div>
+				</Empty.Content>
+			</Empty.Root>
+		</Card.Root>
+	{:else if filteredCharacters.length === 0}
+		<Card.Root class="py-12">
+			<Empty.Root>
+				<Empty.Header>
+					<Empty.Media variant="icon">
+						<HugeiconsIcon icon={UserIcon} strokeWidth={2} />
+					</Empty.Media>
+					<Empty.Title>
+						{characters.length === 0 ? 'No characters yet' : 'No matching characters'}
+					</Empty.Title>
+					<Empty.Description>
+						{characters.length === 0
+							? 'Launch the guided Character Builder to roll or allocate attributes, choose your race and base class, train skills, select technicks & talents, and purchase starting gear.'
+							: 'Try clearing your search query or campaign/class filters.'}
+					</Empty.Description>
+				</Empty.Header>
+				<Empty.Content>
+					<div class="flex flex-wrap items-center justify-center gap-2">
+						<Button variant="default" size="sm" href={resolve('/characters/builder')}>
+							<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} data-icon="inline-start" />
+							<span>Launch Character Builder</span>
+						</Button>
+						{#if characters.length > 0}
+							<Button
+								variant="outline"
+								size="sm"
+								onclick={() => {
+									searchQuery = '';
+									const hadCamp = campaignFilter !== 'all';
+									campaignFilter = 'all';
+									classFilter = 'all';
+									if (hadCamp && authState.isAuthenticated) {
+										void loadCharactersAndCampaigns('all');
+									}
+								}}
+							>
+								Reset Filters
+							</Button>
+						{/if}
+					</div>
+				</Empty.Content>
+			</Empty.Root>
+		</Card.Root>
+	{:else}
+		<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+			{#each filteredCharacters as char (char.id)}
+				{@const sheet = getSheet(char)}
+				<Card.Root class="flex flex-col justify-between border border-border/80">
+					<Card.Header class="pb-3">
+						<div class="flex flex-wrap items-start justify-between gap-2">
+							<div class="flex flex-col gap-1">
+								<div class="flex flex-wrap items-center gap-2">
+									<Card.Title class="font-serif text-xl font-bold">
+										<a
+											href={resolve(`/characters/sheet?id=${encodeURIComponent(char.id)}`)}
+											class="hover:underline"
+										>
+											{char.name}
+										</a>
+									</Card.Title>
+									<Badge variant="default" class="font-mono">Lv {char.level}</Badge>
+									{#if sheet.progression.can_level_up}
+										<a
+											href={resolve(
+												`/characters/builder?id=${encodeURIComponent(char.id)}&level_up=1`
+											)}
+											class="inline-flex items-center gap-1 rounded-full border border-amber-500/60 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
+											title={`Enough XP to reach Level ${sheet.progression.eligible_level}`}
+										>
+											<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} class="size-3" />
+											<span>Level Up!</span>
+										</a>
+									{/if}
+									{#if char.race_name}
+										<Badge variant="secondary">{char.race_name}</Badge>
+									{/if}
+									{#if sheet.class_summary || char.class_name}
+										<Badge variant="outline">
+											<HugeiconsIcon icon={CrownIcon} strokeWidth={2} data-icon="inline-start" />
+											{sheet.class_summary ?? char.class_name}
+										</Badge>
+									{/if}
+								</div>
+
+								{#if sheet.bio.ethos}
+									<span class="text-xs text-muted-foreground">
+										Ethos: <strong class="font-medium text-foreground">{sheet.bio.ethos}</strong>
+									</span>
+								{/if}
+							</div>
+
+							<Badge variant="outline" class="font-mono">
+								Init {char.init_bonus ?? sheet.stats.init_die}
+							</Badge>
+						</div>
+					</Card.Header>
+
+					<Card.Content class="flex flex-col gap-3 pb-3">
+						<!-- Core Combat Statistics Bar -->
+						<div class="grid grid-cols-3 gap-2 rounded-xl bg-muted/40 p-2.5 sm:grid-cols-6">
+							<div class="flex flex-col">
+								<span class="text-[10px] font-semibold text-muted-foreground uppercase">HP</span>
+								<span class="font-mono text-sm font-bold text-foreground">
+									{sheet.stats.hp_current}/{char.max_hp ?? sheet.stats.max_hp}
+								</span>
+							</div>
+							<div class="flex flex-col">
+								<span class="text-[10px] font-semibold text-muted-foreground uppercase">MP</span>
+								<span class="font-mono text-sm font-bold text-foreground">
+									{sheet.stats.mp_current}/{char.max_mp ?? sheet.stats.max_mp}
+								</span>
+							</div>
+							<div class="flex flex-col">
+								<span class="text-[10px] font-semibold text-muted-foreground uppercase">
+									Reflex
+								</span>
+								<span class="font-mono text-sm font-bold text-foreground">
+									{sheet.stats.defences.ref}
+								</span>
+							</div>
+							<div class="flex flex-col">
+								<span class="text-[10px] font-semibold text-muted-foreground uppercase">
+									Fortitude
+								</span>
+								<span class="font-mono text-sm font-bold text-foreground">
+									{sheet.stats.defences.fort}
+								</span>
+							</div>
+							<div class="flex flex-col">
+								<span class="text-[10px] font-semibold text-muted-foreground uppercase">Will</span>
+								<span class="font-mono text-sm font-bold text-foreground">
+									{sheet.stats.defences.will}
+								</span>
+							</div>
+							<div class="flex flex-col">
+								<span class="text-[10px] font-semibold text-muted-foreground uppercase">Break</span>
+								<span class="font-mono text-sm font-bold text-foreground">
+									{sheet.stats.break_threshold}
+								</span>
+							</div>
+						</div>
+
+						<!-- 6 Attributes Row -->
+						<div class="grid grid-cols-6 gap-1.5">
+							{#each ATTRIBUTES as attrKey (attrKey)}
+								{@const score = sheet.attributes[attrKey]}
+								{@const mod = sheet.attribute_modifiers[attrKey]}
+								<div
+									class="flex flex-col items-center rounded-lg border border-border/60 bg-background/60 px-1.5 py-1 text-center"
+								>
+									<span class="font-mono text-[10px] font-bold text-muted-foreground">
+										{ATTRIBUTE_ABBR[attrKey]}
+									</span>
+									<span class="font-mono text-xs font-bold text-foreground">
+										{score}
+										<span class="text-[10px] text-primary">({formatSignedModifier(mod)})</span>
+									</span>
+								</div>
+							{/each}
+						</div>
+
+						<!-- Campaigns Badges & Quick Assign -->
+						<div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+							<div class="flex flex-wrap items-center gap-1.5">
+								{#if (char.campaigns ?? []).length > 0}
+									{#each char.campaigns ?? [] as campLink (campLink.campaign_id)}
+										<a href={resolve(`/campaigns?id=${encodeURIComponent(campLink.campaign_id)}`)}>
+											<Badge variant={campLink.active ? 'secondary' : 'outline'} class="text-xs">
+												<HugeiconsIcon
+													icon={UserGroupIcon}
+													strokeWidth={2}
+													data-icon="inline-start"
+												/>
+												{campLink.name ?? 'Campaign'}
+											</Badge>
+										</a>
+									{/each}
+								{:else}
+									<span class="text-xs text-muted-foreground">Not assigned to a campaign</span>
+								{/if}
+							</div>
+
+							{#if campaigns.length > 0 && char.can_edit !== false}
+								<div class="flex items-center gap-1.5">
+									<Select.Root
+										type="single"
+										value={assignTargetByChar[char.id] ?? ''}
+										onValueChange={(v) =>
+											(assignTargetByChar = { ...assignTargetByChar, [char.id]: v ?? '' })}
+									>
+										<Select.Trigger class="h-7 w-40 text-xs" aria-label="Assign to campaign">
+											<span class="truncate">
+												{campaigns.find(
+													(c) => c.campaign_id === (assignTargetByChar[char.id] ?? '')
+												)?.name ?? 'Join campaign...'}
+											</span>
+										</Select.Trigger>
+										<Select.Content>
+											<Select.Group>
+												{#each campaigns as camp (camp.campaign_id)}
+													<Select.Item value={camp.campaign_id} label={camp.name}>
+														{camp.name}
+													</Select.Item>
+												{/each}
+											</Select.Group>
+										</Select.Content>
+									</Select.Root>
+									{#if assignTargetByChar[char.id]}
+										<Button
+											variant="secondary"
+											size="xs"
+											disabled={busy}
+											onclick={() => void handleAssignCampaign(char)}
+										>
+											Join
+										</Button>
+									{/if}
+								</div>
+							{/if}
+						</div>
+					</Card.Content>
+
+					<Card.Footer
+						class="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3"
+					>
+						<div class="flex flex-wrap items-center gap-2">
+							<Button
+								variant="default"
+								size="xs"
+								onclick={() =>
+									void goto(resolve(`/characters/sheet?id=${encodeURIComponent(char.id)}`))}
+							>
+								<HugeiconsIcon icon={EyeIcon} strokeWidth={2} data-icon="inline-start" />
+								<span>Character Sheet</span>
+							</Button>
+							{#if char.can_edit !== false}
+								<Button
+									variant="outline"
+									size="xs"
+									onclick={() =>
+										void goto(resolve(`/characters/builder?id=${encodeURIComponent(char.id)}`))}
+								>
+									<HugeiconsIcon icon={Settings02Icon} strokeWidth={2} data-icon="inline-start" />
+									<span>Edit in Builder</span>
+								</Button>
+							{/if}
+						</div>
+
+						{#if char.can_edit !== false}
+							<Button
+								variant="ghost"
+								size="icon-xs"
+								disabled={busy}
+								onclick={() => void handleDeleteCharacter(char)}
+								aria-label={`Delete ${char.name}`}
+							>
+								<HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
+							</Button>
+						{:else}
+							<Badge variant="outline" class="text-[10px]">Party View</Badge>
+						{/if}
+					</Card.Footer>
+				</Card.Root>
+			{/each}
+		</div>
+	{/if}
+</main>

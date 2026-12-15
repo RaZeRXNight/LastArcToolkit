@@ -23,7 +23,8 @@
 		Sun03Icon,
 		Sword01Icon,
 		UserCircleIcon,
-		UserGroupIcon
+		UserGroupIcon,
+		UserIcon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onMount } from 'svelte';
@@ -131,11 +132,11 @@
 <svelte:window onkeydown={handleWindowKeyDown} />
 
 <header
-	class="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
+	class="sticky top-0 z-30 h-(--nav-height) border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
 >
 	<div
 		class={cn(
-			'relative flex items-center justify-between gap-2 px-4 py-3 sm:gap-4 sm:px-6',
+			'relative flex h-full items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6',
 			fullWidth ? 'w-full' : 'mx-auto max-w-7xl'
 		)}
 	>
@@ -300,6 +301,18 @@
 								{/each}
 							</div>
 						{/if}
+
+						<a
+							href={resolve('/characters')}
+							onclick={closeNavMenus}
+							class={cn(
+								'flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors hover:bg-muted',
+								page.url.pathname.startsWith('/characters') && 'bg-muted/60 font-bold'
+							)}
+						>
+							<HugeiconsIcon icon={UserIcon} strokeWidth={2} class="size-4" />
+							<span>Characters</span>
+						</a>
 
 						<a
 							href={resolve('/encounters')}
@@ -538,6 +551,21 @@
 								</NavigationMenu.List>
 							</NavigationMenu.Sub>
 						</NavigationMenu.Content>
+					</NavigationMenu.Item>
+
+					<NavigationMenu.Item value="characters">
+						<NavigationMenu.Link
+							href={resolve('/characters')}
+							active={page.url.pathname.startsWith('/characters')}
+							onclick={closeNavMenus}
+							class={cn(
+								'flex items-center gap-1.5 px-3 py-2 text-sm font-medium',
+								page.url.pathname.startsWith('/characters') && 'bg-muted/60 font-bold'
+							)}
+						>
+							<HugeiconsIcon icon={UserIcon} strokeWidth={2} class="size-4" />
+							<span>Characters</span>
+						</NavigationMenu.Link>
 					</NavigationMenu.Item>
 
 					<NavigationMenu.Item value="encounters">

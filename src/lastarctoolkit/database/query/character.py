@@ -2,16 +2,144 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+import copy
+from threading import Lock
+import time
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, object_session, selectinload
 
-from lastarctoolkit.database.models.web_models import Character, User
-from lastarctoolkit.database.query.class_ import get_class_by_id
-from lastarctoolkit.database.query.race import get_race_by_id
-from lastarctoolkit.shared.encounter_logic import resolve_uuid as _resolve_uuid
+from lastarctoolkit.database.models.book_models import (
+    BaseClass,
+    ClassSkill,
+    ClassTalentTree,
+    ClassTechnick,
+    Equipage,
+    Magick,
+    MagickEquipage,
+    Performance,
+    Race,
+    Skill,
+    Technick,
+)
+from lastarctoolkit.database.models.web_models import (
+    CampaignCharacter,
+    Character,
+    User,
+)
+from lastarctoolkit.database.query.class_ import (
+    class_to_dict,
+    get_class_by_id,
+    get_class_by_name,
+)
+from lastarctoolkit.database.query.equipage import equipage_to_dict
+from lastarctoolkit.database.query.magick import magick_to_dict
+from lastarctoolkit.database.query.performance import performance_to_dict
+from lastarctoolkit.database.query.race import (
+    get_race_by_id,
+    get_race_by_name,
+    race_to_dict,
+)
+from lastarctoolkit.database.query.technick import technick_to_dict
+from lastarctoolkit.shared.character_logic import (
+    build_canonical_skills_catalog,
+    calculate_character_sheet,
+    parse_class_rules,
+    parse_cost_value,
+    parse_race_rules,
+)
+from lastarctoolkit.shared.database_query import resolve_uuid as _resolve_uuid
+
+_BUILDER_DATA_KEYS = frozenset(
+    {
+        "classes",
+        "attribute_method",
+        "base_attributes",
+        "racial_attribute_choice",
+        "elven_heritage_defence",
+        "level_attribute_increases",
+        "trained_skills",
+        "focused_skills",
+        "character_technicks",
+        "class_bonus_technicks",
+        "talents",
+        "spells",
+        "performances",
+        "misc_modifiers",
+    }
+)
+
+CHARACTER_BUILDER_OPTION_SECTIONS: tuple[str, ...] = (
+    "races",
+    "classes",
+    "skills",
+    "technicks",
+    "magick",
+    "performances",
+    "equipage",
+)
+CHARACTER_BUILDER_CORE_SECTIONS: tuple[str, ...] = (
+    "races",
+    "classes",
+    "skills",
+)
+CHARACTER_BUILDER_DEFERRED_SECTIONS: tuple[str, ...] = (
+    "technicks",
+    "magick",
+    "performances",
+    "equipage",
+)
+
+_OPTIONS_CACHE_TTL_SECONDS = 300.0
+_OPTIONS_CACHE_LOCK = Lock()
+_OPTIONS_CACHE: dict[
+    tuple[int, tuple[UUID, ...] | None, tuple[str, ...]],
+    tuple[float, dict[str, Any]],
+] = {}
+
+
+def clear_character_builder_options_cache() -> None:
+    """Clear the in-memory character builder options cache."""
+
+    with _OPTIONS_CACHE_LOCK:
+        _OPTIONS_CACHE.clear()
+
+
+def resolve_character_builder_sections(
+    sections: Sequence[str] | None = None,
+) -> tuple[str, ...]:
+    """Expand and validate requested option sections (including 'core', 'deferred', 'all')."""
+
+    if not sections:
+        return CHARACTER_BUILDER_OPTION_SECTIONS
+
+    resolved: list[str] = []
+    valid_set = set(CHARACTER_BUILDER_OPTION_SECTIONS)
+    for raw in sections:
+        token = str(raw).strip().casefold()
+        if not token:
+            continue
+        if token == "all":
+            expanded: Sequence[str] = CHARACTER_BUILDER_OPTION_SECTIONS
+        elif token == "core":
+            expanded = CHARACTER_BUILDER_CORE_SECTIONS
+        elif token == "deferred":
+            expanded = CHARACTER_BUILDER_DEFERRED_SECTIONS
+        elif token in valid_set:
+            expanded = (token,)
+        else:
+            raise ValueError(
+                f"Unknown character builder option section: {raw!r}. "
+                f"Valid sections: {', '.join(CHARACTER_BUILDER_OPTION_SECTIONS)}, core, deferred, all."
+            )
+        for sec in expanded:
+            if sec not in resolved:
+                resolved.append(sec)
+
+    return tuple(resolved) if resolved else CHARACTER_BUILDER_OPTION_SECTIONS
 
 
 def _validate_race_id(session: Session, race_id: Any) -> int | None:
@@ -45,19 +173,218 @@ def get_character_by_id(
     return session.get(Character, resolved_id)
 
 
+def user_can_edit_character(
+    character: Character,
+    user_id: UUID | str | None,
+) -> bool:
+    """Return ``True`` when *user_id* owns *character*."""
+
+    if user_id is None:
+        return False
+    try:
+        resolved_user_id = _resolve_uuid(user_id)
+    except ValueError:
+        return False
+    return character.user_id == resolved_user_id
+
+
+def user_can_view_character(
+    character: Character,
+    user_id: UUID | str | None,
+) -> bool:
+    """Return ``True`` when *user_id* owns *character* or can view any campaign containing it."""
+
+    if user_can_edit_character(character, user_id):
+        return True
+    if user_id is None:
+        return False
+    try:
+        resolved_user_id = _resolve_uuid(user_id)
+    except ValueError:
+        return False
+
+    return any(
+        _viewer_can_see_campaign(link.campaign, resolved_user_id)
+        for link in character.campaign_links
+    )
+
+
+def _character_eager_options() -> tuple[Any, ...]:
+    return (
+        joinedload(Character.race),
+        joinedload(Character.base_class),
+        selectinload(Character.campaign_links).joinedload(
+            CampaignCharacter.campaign
+        ),
+    )
+
+
+def get_campaign_characters(
+    session: Session,
+    campaign_id: UUID | str,
+) -> list[Character]:
+    """Return all :class:`Character` records assigned to *campaign_id*."""
+
+    resolved_camp_id = _resolve_uuid(campaign_id)
+    stmt = (
+        select(Character)
+        .options(*_character_eager_options())
+        .join(
+            CampaignCharacter,
+            CampaignCharacter.character_id == Character.id,
+        )
+        .where(CampaignCharacter.campaign_id == resolved_camp_id)
+        .order_by(Character.name.asc(), Character.created_at.asc())
+    )
+    return list(session.scalars(stmt).all())
+
+
 def get_user_characters(
     session: Session,
     user_id: UUID | str,
+    *,
+    campaign_id: UUID | str | None = None,
 ) -> list[Character]:
-    """Return all :class:`Character` records belonging to *user_id*."""
+    """Return all :class:`Character` records belonging to *user_id* (or in *campaign_id*)."""
 
     resolved_user_id = _resolve_uuid(user_id)
+    if campaign_id is not None:
+        return get_campaign_characters(session, campaign_id)
+
     stmt = (
         select(Character)
+        .options(*_character_eager_options())
         .where(Character.user_id == resolved_user_id)
         .order_by(Character.name.asc(), Character.created_at.asc())
     )
     return list(session.scalars(stmt).all())
+
+
+def _has_builder_payload(extra_data: dict[str, Any]) -> bool:
+    return any(k in extra_data for k in _BUILDER_DATA_KEYS)
+
+
+def class_to_rule_dict(base_class: BaseClass) -> dict[str, Any]:
+    """Serialize a :class:`BaseClass` with its ORM ``id`` and ``source_id`` for sheet calculations."""
+
+    return {
+        "id": base_class.id,
+        "source_id": str(base_class.source_id),
+        **class_to_dict(base_class),
+    }
+
+
+def _resolve_class_dicts_from_data(
+    session: Session | None,
+    extra_data: dict[str, Any],
+    primary_class_dict: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    resolved: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    seen_names: set[tuple[str | None, str]] = set()
+
+    def _add(cd: dict[str, Any] | None) -> None:
+        if not cd:
+            return
+        cid = cd.get("id")
+        if isinstance(cid, int) and not isinstance(cid, bool):
+            if cid in seen_ids:
+                return
+            seen_ids.add(cid)
+            resolved.append(cd)
+            return
+        cname = str(cd.get("name") or "").strip().casefold()
+        source_id = str(cd["source_id"]) if cd.get("source_id") is not None else None
+        name_key = (source_id, cname)
+        if cname and name_key in seen_names:
+            return
+        if cname:
+            seen_names.add(name_key)
+        resolved.append(cd)
+
+    _add(primary_class_dict)
+    raw_classes = extra_data.get("classes")
+    if session is not None and isinstance(raw_classes, list):
+        for entry in raw_classes:
+            if not isinstance(entry, dict):
+                continue
+            cls_obj = None
+            raw_cid = entry.get("class_id")
+            if raw_cid is not None and not isinstance(raw_cid, bool):
+                try:
+                    cid = int(raw_cid)
+                except (TypeError, ValueError):
+                    cid = None
+                if cid is not None:
+                    if cid in seen_ids:
+                        continue
+                    cls_obj = get_class_by_id(session, cid)
+            if cls_obj is None and entry.get("class_name"):
+                cname = str(entry["class_name"]).strip()
+                if cname:
+                    cls_obj = get_class_by_name(session, cname)
+            if cls_obj is not None:
+                _add(class_to_rule_dict(cls_obj))
+
+    return resolved
+
+
+def _sync_multiclass_fields(
+    session: Session,
+    extra_data: dict[str, Any],
+    *,
+    level: int,
+    class_id: int | None,
+) -> tuple[int, int | None]:
+    raw_classes = extra_data.get("classes")
+    if not isinstance(raw_classes, list) or len(raw_classes) == 0:
+        return level, class_id
+
+    valid_levels = [
+        max(1, int(entry.get("level", 1) or 1))
+        for entry in raw_classes
+        if isinstance(entry, dict)
+    ]
+    if valid_levels:
+        level = min(20, max(1, sum(valid_levels)))
+
+    first_entry = next((e for e in raw_classes if isinstance(e, dict)), None)
+    if first_entry is not None:
+        first_cid = first_entry.get("class_id")
+        if first_cid is not None:
+            class_id = _validate_class_id(session, first_cid)
+        elif first_entry.get("class_name"):
+            matched = get_class_by_name(session, str(first_entry["class_name"]))
+            if matched is not None:
+                class_id = matched.id
+
+    return level, class_id
+
+
+def _compute_sheet_for_character(
+    session: Session,
+    *,
+    level: int,
+    race_id: int | None,
+    class_id: int | None,
+    extra_data: dict[str, Any],
+) -> dict[str, Any]:
+    race_obj = get_race_by_id(session, race_id) if race_id is not None else None
+    class_obj = (
+        get_class_by_id(session, class_id) if class_id is not None else None
+    )
+    race_dict = race_to_dict(race_obj) if race_obj is not None else None
+    class_dict = class_to_rule_dict(class_obj) if class_obj is not None else None
+    class_dicts = _resolve_class_dicts_from_data(session, extra_data, class_dict)
+    deferred_opts = get_character_builder_options(session, sections=["deferred"])
+
+    return calculate_character_sheet(
+        {"level": level, **extra_data},
+        race_dict=race_dict,
+        class_dict=class_dict,
+        class_dicts=class_dicts,
+        technicks_catalog=deferred_opts.get("technicks") or [],
+    )
 
 
 def create_character(
@@ -75,12 +402,52 @@ def create_character(
     raw_level = data.get("level", 1)
     level = max(1, int(raw_level)) if raw_level is not None else 1
 
+    raw_extra = data.get("data")
+    extra_data = dict(raw_extra) if isinstance(raw_extra, dict) else {}
+
     race_id = _validate_race_id(session, data.get("race_id"))
+    if race_id is None and extra_data.get("race_name"):
+        matched_race = get_race_by_name(session, str(extra_data["race_name"]))
+        if matched_race is not None:
+            race_id = matched_race.id
+
     class_id = _validate_class_id(session, data.get("class_id"))
+    if class_id is None and extra_data.get("class_name"):
+        matched_class = get_class_by_name(
+            session, str(extra_data["class_name"])
+        )
+        if matched_class is not None:
+            class_id = matched_class.id
+
+    level, class_id = _sync_multiclass_fields(
+        session, extra_data, level=level, class_id=class_id
+    )
+
     max_hp = data.get("max_hp")
     max_mp = data.get("max_mp")
     init_bonus = data.get("init_bonus")
-    extra_data = data.get("data")
+
+    if _has_builder_payload(extra_data) or (
+        (race_id is not None or class_id is not None)
+        and (max_hp is None or max_mp is None or init_bonus is None)
+    ):
+        computed = _compute_sheet_for_character(
+            session,
+            level=level,
+            race_id=race_id,
+            class_id=class_id,
+            extra_data=extra_data,
+        )
+        if max_hp is None:
+            max_hp = computed["stats"]["max_hp"]
+        if max_mp is None:
+            max_mp = computed["stats"]["max_mp"]
+        if init_bonus is None or not str(init_bonus).strip():
+            init_bonus = computed["stats"]["init_die"]
+        if _has_builder_payload(extra_data) and (
+            "attributes" not in extra_data or "base_attributes" in extra_data
+        ):
+            extra_data["attributes"] = dict(computed["attributes"])
 
     character = Character(
         user_id=user_id,
@@ -95,7 +462,7 @@ def create_character(
             if init_bonus is not None and str(init_bonus).strip()
             else None
         ),
-        data=dict(extra_data) if isinstance(extra_data, dict) else {},
+        data=extra_data,
     )
     session.add(character)
     session.flush()
@@ -117,42 +484,95 @@ def update_character(
     if target is None:
         raise ValueError("Character not found.")
 
+    existing_extra = dict(target.data or {})
+    existing_classes = existing_extra.get("classes")
+    has_existing_classes = (
+        isinstance(existing_classes, list) and len(existing_classes) > 0
+    )
+    scalar_level_requested = "level" in data and data["level"] is not None
+    scalar_class_requested = "class_id" in data
+
+    if (
+        (scalar_level_requested or scalar_class_requested)
+        and has_existing_classes
+        and "data" not in data
+    ):
+        raise ValueError(
+            "Cannot update 'level' or 'class_id' on a character with 'data.classes' "
+            "without providing a matching 'data.classes' replacement."
+        )
+
     if "name" in data:
         new_name = str(data["name"]).strip()
         if not new_name:
             raise ValueError("Character 'name' must not be empty.")
         target.name = new_name
 
-    if "level" in data and data["level"] is not None:
+    if scalar_level_requested:
         target.level = max(1, int(data["level"]))
 
     if "race_id" in data:
         target.race_id = _validate_race_id(session, data["race_id"])
 
-    if "class_id" in data:
+    if scalar_class_requested:
         target.class_id = _validate_class_id(session, data["class_id"])
 
-    if "max_hp" in data:
+    if "data" in data:
+        raw_extra = data["data"]
+        target.data = dict(raw_extra) if isinstance(raw_extra, dict) else {}
+
+    extra_data = dict(target.data or {})
+    if "data" in data and isinstance(extra_data.get("classes"), list) and extra_data["classes"]:
+        synced_level, synced_cid = _sync_multiclass_fields(
+            session,
+            extra_data,
+            level=target.level,
+            class_id=target.class_id,
+        )
+        target.level = synced_level
+        target.class_id = synced_cid
+
+    is_builder_update = _has_builder_payload(extra_data) and any(
+        k in data for k in ("data", "level", "race_id", "class_id")
+    )
+
+    if is_builder_update:
+        computed = _compute_sheet_for_character(
+            session,
+            level=target.level,
+            race_id=target.race_id,
+            class_id=target.class_id,
+            extra_data=extra_data,
+        )
+        if data.get("max_hp") is None:
+            target.max_hp = computed["stats"]["max_hp"]
+        if data.get("max_mp") is None:
+            target.max_mp = computed["stats"]["max_mp"]
+        if data.get("init_bonus") is None:
+            target.init_bonus = computed["stats"]["init_die"]
+        if "attributes" not in extra_data or "base_attributes" in extra_data:
+            extra_data["attributes"] = dict(computed["attributes"])
+            target.data = extra_data
+
+    if "max_hp" in data and (not is_builder_update or data["max_hp"] is not None):
         target.max_hp = (
             int(data["max_hp"]) if data["max_hp"] is not None else None
         )
 
-    if "max_mp" in data:
+    if "max_mp" in data and (not is_builder_update or data["max_mp"] is not None):
         target.max_mp = (
             int(data["max_mp"]) if data["max_mp"] is not None else None
         )
 
-    if "init_bonus" in data:
+    if "init_bonus" in data and (
+        not is_builder_update or data["init_bonus"] is not None
+    ):
         raw_init = data["init_bonus"]
         target.init_bonus = (
             str(raw_init).strip()
             if raw_init is not None and str(raw_init).strip()
             else None
         )
-
-    if "data" in data:
-        raw_extra = data["data"]
-        target.data = dict(raw_extra) if isinstance(raw_extra, dict) else {}
 
     session.flush()
     return target
@@ -177,8 +597,124 @@ def delete_character(
     return True
 
 
-def character_to_dict(character: Character) -> dict[str, Any]:
+def _viewer_can_see_campaign(
+    camp: Any,
+    resolved_viewer_id: UUID | None,
+) -> bool:
+    if camp is None:
+        return False
+    if camp.public:
+        return True
+    if resolved_viewer_id is None:
+        return False
+    if camp.creator_id == resolved_viewer_id:
+        return True
+    return any(
+        cc.user_id == resolved_viewer_id for cc in camp.campaign_characters
+    )
+
+
+def character_to_dict(
+    character: Character,
+    *,
+    viewer_user_id: UUID | str | None = None,
+) -> dict[str, Any]:
     """Serialize a :class:`Character` model into a dictionary."""
+
+    race_dict = (
+        race_to_dict(character.race) if character.race is not None else None
+    )
+    class_dict = (
+        class_to_rule_dict(character.base_class)
+        if character.base_class is not None
+        else None
+    )
+    def _safe_int(value: Any, fallback: int) -> int:
+        if value is None or isinstance(value, bool):
+            return fallback
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return fallback
+
+    raw_data = dict(character.data) if character.data else {}
+    class_dicts = _resolve_class_dicts_from_data(
+        object_session(character), raw_data, class_dict
+    )
+    try:
+        computed = calculate_character_sheet(
+            {"level": character.level, **raw_data},
+            race_dict=race_dict,
+            class_dict=class_dict,
+            class_dicts=class_dicts,
+        )
+    except (TypeError, ValueError):
+        computed = calculate_character_sheet(
+            {"level": character.level},
+            race_dict=race_dict,
+            class_dict=class_dict,
+            class_dicts=class_dicts,
+        )
+
+    if not _has_builder_payload(raw_data):
+        play_map = (
+            raw_data.get("play_state")
+            if isinstance(raw_data.get("play_state"), dict)
+            else {}
+        )
+        equipage_hp_bonus = sum(
+            int(e.get("value") or 0)
+            for e in computed.get("effects") or []
+            if e.get("active")
+            and e.get("source_type") == "equipage"
+            and e.get("target") == "hp"
+        )
+        equipage_mp_bonus = sum(
+            int(e.get("value") or 0)
+            for e in computed.get("effects") or []
+            if e.get("active")
+            and e.get("source_type") == "equipage"
+            and e.get("target") == "mp"
+        )
+        if character.max_hp is not None:
+            adj_max_hp = max(1, character.max_hp + equipage_hp_bonus)
+            computed["stats"]["max_hp"] = adj_max_hp
+            computed["stats"]["second_wind_heal"] = max(1, adj_max_hp // 4)
+            raw_hp_curr = play_map.get("hp_current", raw_data.get("hp_current"))
+            hp_curr = min(adj_max_hp, max(0, _safe_int(raw_hp_curr, adj_max_hp)))
+            computed["stats"]["hp_current"] = hp_curr
+            computed["play_state"]["hp_current"] = hp_curr
+        if character.max_mp is not None:
+            adj_max_mp = max(0, character.max_mp + equipage_mp_bonus)
+            computed["stats"]["max_mp"] = adj_max_mp
+            raw_mp_curr = play_map.get("mp_current", raw_data.get("mp_current"))
+            mp_curr = min(adj_max_mp, max(0, _safe_int(raw_mp_curr, adj_max_mp)))
+            computed["stats"]["mp_current"] = mp_curr
+            computed["play_state"]["mp_current"] = mp_curr
+        if character.init_bonus:
+            computed["stats"]["init_die"] = character.init_bonus
+
+    resolved_viewer_id: UUID | None = None
+    if viewer_user_id is not None:
+        try:
+            resolved_viewer_id = _resolve_uuid(viewer_user_id)
+        except ValueError:
+            resolved_viewer_id = None
+
+    is_owner = (
+        resolved_viewer_id is not None
+        and character.user_id == resolved_viewer_id
+    )
+    campaigns = [
+        {
+            "campaign_id": str(link.campaign_id),
+            "name": link.campaign.name if link.campaign is not None else None,
+            "active": bool(link.active),
+        }
+        for link in character.campaign_links
+        if is_owner
+        or _viewer_can_see_campaign(link.campaign, resolved_viewer_id)
+    ]
 
     return {
         "id": str(character.id),
@@ -193,10 +729,24 @@ def character_to_dict(character: Character) -> dict[str, Any]:
             if character.base_class is not None
             else None
         ),
-        "max_hp": character.max_hp,
-        "max_mp": character.max_mp,
-        "init_bonus": character.init_bonus,
-        "data": dict(character.data) if character.data else {},
+        "max_hp": (
+            character.max_hp
+            if character.max_hp is not None
+            else computed["stats"]["max_hp"]
+        ),
+        "max_mp": (
+            character.max_mp
+            if character.max_mp is not None
+            else computed["stats"]["max_mp"]
+        ),
+        "init_bonus": (
+            character.init_bonus
+            if character.init_bonus is not None
+            else computed["stats"]["init_die"]
+        ),
+        "data": raw_data,
+        "computed": computed,
+        "campaigns": campaigns,
         "created_at": (
             character.created_at.isoformat() if character.created_at else None
         ),
@@ -206,11 +756,257 @@ def character_to_dict(character: Character) -> dict[str, Any]:
     }
 
 
+def get_character_builder_options(
+    session: Session,
+    *,
+    source_ids: Sequence[UUID] | None = None,
+    sections: Sequence[str] | None = None,
+    use_cache: bool = True,
+) -> dict[str, Any]:
+    """Return requested catalog sections of races, classes, skills, technicks, spells, performances, and equipage."""
+
+    requested_sections = resolve_character_builder_sections(sections)
+    requested_set = set(requested_sections)
+
+    if source_ids is not None and len(source_ids) == 0:
+        empty_payload: dict[str, Any] = {}
+        for sec in requested_sections:
+            empty_payload[sec] = (
+                build_canonical_skills_catalog([]) if sec == "skills" else []
+            )
+        return empty_payload
+
+    bind = session.get_bind()
+    cache_key: tuple[int, tuple[UUID, ...] | None, tuple[str, ...]] | None = None
+    if use_cache and bind is not None:
+        normalized_sources = (
+            tuple(sorted(source_ids)) if source_ids is not None else None
+        )
+        cache_key = (id(bind), normalized_sources, requested_sections)
+        now = time.monotonic()
+        with _OPTIONS_CACHE_LOCK:
+            cached = _OPTIONS_CACHE.get(cache_key)
+            if cached is not None and (now - cached[0]) < _OPTIONS_CACHE_TTL_SECONDS:
+                return copy.deepcopy(cached[1])
+
+    def _scope(stmt: Any, model: Any) -> Any:
+        if source_ids is not None:
+            return stmt.where(model.source_id.in_(source_ids))
+        return stmt
+
+    payload: dict[str, Any] = {}
+
+    if "races" in requested_set:
+        race_rows = list(
+            session.scalars(
+                _scope(
+                    select(Race).options(
+                        selectinload(Race.traits),
+                        selectinload(Race.technicks),
+                    ),
+                    Race,
+                ).order_by(Race.id.asc())
+            ).all()
+        )
+        races_payload: list[dict[str, Any]] = []
+        for r in race_rows:
+            r_dict = race_to_dict(r)
+            races_payload.append(
+                {
+                    "id": r.id,
+                    "source_id": str(r.source_id),
+                    **r_dict,
+                    "rules": parse_race_rules(r_dict),
+                }
+            )
+        payload["races"] = races_payload
+
+    if "classes" in requested_set:
+        class_rows = list(
+            session.scalars(
+                _scope(
+                    select(BaseClass).options(
+                        selectinload(BaseClass.level_perks),
+                        selectinload(BaseClass.class_skills).joinedload(
+                            ClassSkill.skill
+                        ),
+                        selectinload(BaseClass.class_technicks).joinedload(
+                            ClassTechnick.technick
+                        ),
+                        selectinload(BaseClass.talent_trees).selectinload(
+                            ClassTalentTree.talents
+                        ),
+                    ),
+                    BaseClass,
+                ).order_by(BaseClass.id.asc())
+            ).all()
+        )
+        classes_payload: list[dict[str, Any]] = []
+        for c in class_rows:
+            c_dict = class_to_dict(c)
+            classes_payload.append(
+                {
+                    "id": c.id,
+                    "source_id": str(c.source_id),
+                    **c_dict,
+                    "rules": parse_class_rules(c_dict),
+                }
+            )
+        payload["classes"] = classes_payload
+
+    if "skills" in requested_set:
+        skill_rows = list(
+            session.scalars(
+                _scope(
+                    select(Skill).options(
+                        selectinload(Skill.actions),
+                        selectinload(Skill.class_skills).joinedload(
+                            ClassSkill.base_class
+                        ),
+                    ),
+                    Skill,
+                ).order_by(Skill.name.asc())
+            ).all()
+        )
+        db_skills_dicts = [
+            {
+                "id": sk.id,
+                "source_id": str(sk.source_id),
+                "name": sk.name,
+                "attribute": sk.attribute,
+                "trained_only": bool(sk.trained_only),
+                "armour_check_penalty": bool(sk.armour_check_penalty),
+                "classes": [
+                    link.base_class.name
+                    for link in sk.class_skills
+                    if link.base_class is not None
+                ],
+                "description": sk.description,
+                "actions": [
+                    {
+                        "name": a.name,
+                        "trained_only": bool(a.trained_only),
+                        "description": a.description or "",
+                    }
+                    for a in sk.actions
+                ],
+                "additional": sk.additional or "",
+                "time": sk.time or "",
+                "retry": sk.retry or "",
+            }
+            for sk in skill_rows
+            if sk.attribute and str(sk.attribute).strip()
+        ]
+        payload["skills"] = build_canonical_skills_catalog(db_skills_dicts)
+
+    if "technicks" in requested_set:
+        technick_rows = list(
+            session.scalars(
+                _scope(select(Technick), Technick).order_by(Technick.name.asc())
+            ).all()
+        )
+        payload["technicks"] = [
+            {
+                "id": t.id,
+                "source_id": str(t.source_id),
+                **technick_to_dict(t),
+            }
+            for t in technick_rows
+            if not t.name.endswith("*")
+            and t.description
+            and str(t.description).strip()
+        ]
+
+    if "magick" in requested_set:
+        magick_rows = list(
+            session.scalars(
+                _scope(
+                    select(Magick).options(
+                        joinedload(Magick.school),
+                        selectinload(Magick.dc_effects),
+                    ),
+                    Magick,
+                ).order_by(Magick.name.asc())
+            ).all()
+        )
+        payload["magick"] = [
+            {
+                "id": m.id,
+                "source_id": str(m.source_id),
+                **magick_to_dict(m),
+            }
+            for m in magick_rows
+            if m.school_id is not None
+            or (m.description and str(m.description).strip())
+        ]
+
+    if "performances" in requested_set:
+        performance_rows = list(
+            session.scalars(
+                _scope(
+                    select(Performance).options(
+                        selectinload(Performance.dc_effects)
+                    ),
+                    Performance,
+                ).order_by(Performance.name.asc())
+            ).all()
+        )
+        payload["performances"] = [
+            {
+                "id": p.id,
+                "source_id": str(p.source_id),
+                **performance_to_dict(p),
+            }
+            for p in performance_rows
+        ]
+
+    if "equipage" in requested_set:
+        equipage_rows = list(
+            session.scalars(
+                _scope(
+                    select(Equipage).options(
+                        selectinload(Equipage.magick_links).joinedload(
+                            MagickEquipage.magick
+                        )
+                    ),
+                    Equipage,
+                ).order_by(Equipage.category.asc(), Equipage.name.asc())
+            ).all()
+        )
+        equipage_payload: list[dict[str, Any]] = []
+        for e in equipage_rows:
+            e_dict = equipage_to_dict(e)
+            equipage_payload.append(
+                {
+                    "id": e.id,
+                    "source_id": str(e.source_id),
+                    "cost_value": parse_cost_value(e.cost),
+                    **e_dict,
+                }
+            )
+        payload["equipage"] = equipage_payload
+
+    if cache_key is not None:
+        with _OPTIONS_CACHE_LOCK:
+            _OPTIONS_CACHE[cache_key] = (time.monotonic(), copy.deepcopy(payload))
+
+    return payload
+
+
 __all__ = [
+    "CHARACTER_BUILDER_CORE_SECTIONS",
+    "CHARACTER_BUILDER_DEFERRED_SECTIONS",
+    "CHARACTER_BUILDER_OPTION_SECTIONS",
     "character_to_dict",
+    "clear_character_builder_options_cache",
     "create_character",
     "delete_character",
+    "get_campaign_characters",
+    "get_character_builder_options",
     "get_character_by_id",
     "get_user_characters",
+    "resolve_character_builder_sections",
     "update_character",
+    "user_can_edit_character",
+    "user_can_view_character",
 ]

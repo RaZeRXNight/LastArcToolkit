@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from lastarctoolkit.database.models.book_models import (
     Book,
@@ -100,7 +100,7 @@ def get_performance_by_name(
     )
     if source_id is not None:
         stmt = stmt.where(Performance.source_id == source_id)
-    return session.scalar(stmt)
+    return session.scalar(stmt.order_by(Performance.id.asc()))
 
 
 _PERFORMANCE_SORT_COLUMNS: dict[str, Any] = {
@@ -125,7 +125,7 @@ def get_performances(
     """Return :class:`Performance` records matching the supplied filters."""
 
     stmt = apply_query_options(
-        select(Performance),
+        select(Performance).options(selectinload(Performance.dc_effects)),
         Performance,
         source_id=source_id,
         query=query,

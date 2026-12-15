@@ -990,3 +990,141 @@ def test_characters_campaigns_and_encounters_endpoints_workflow() -> None:
     assert del_char.status_code == 200
     assert del_char.json()["deleted"] is True
 
+
+def test_character_builder_options_calculate_roll_and_campaign_sheet_visibility() -> None:
+    """Character builder endpoints return options, roll 2d6 pairs, calculate sheets, and allow campaign members to view sheets."""
+
+    book = _seed_sample_db()
+    gm_client = TestClient(app)
+    player_client = TestClient(app)
+    outsider_client = TestClient(app)
+
+    gm_client.post(
+        "/v1/api/auth/sign-up/email",
+        json={"email": "gm2@ivalice.org", "password": "password123", "name": "GM"},
+    )
+    player_client.post(
+        "/v1/api/auth/sign-up/email",
+        json={"email": "mustadio@ivalice.org", "password": "password123", "name": "Mustadio"},
+    )
+    outsider_client.post(
+        "/v1/api/auth/sign-up/email",
+        json={"email": "dycedarg@ivalice.org", "password": "password123", "name": "Dycedarg"},
+    )
+
+    # 1. Roll attributes endpoint
+    roll_res = player_client.post(
+        "/v1/api/characters/roll-attributes",
+        json={"base_rolls": [2, 6, 10]},
+    )
+    assert roll_res.status_code == 200
+    assert roll_res.json()["scores"] == [8, 17, 12, 13, 16, 9]
+
+    # 2. Options endpoint returns seeded races, classes, skills, technicks, equipage
+    opts_res = player_client.get("/v1/api/characters/options")
+    assert opts_res.status_code == 200
+    opts = opts_res.json()
+    assert len(opts["races"]) == 2
+    assert len(opts["classes"]) == 2
+    assert len(opts["skills"]) == 27
+    assert len(opts["technicks"]) == 2
+    assert len(opts["equipage"]) == 2
+
+    dwarven = next(r for r in opts["races"] if r["name"] == "Dwarven")
+    warrior = next(c for c in opts["classes"] if c["name"] == "Warrior")
+
+    # 3. Calculate character sheet endpoint
+    calc_res = player_client.post(
+        "/v1/api/characters/calculate",
+        json={
+            "level": 1,
+            "race_id": dwarven["id"],
+            "class_id": warrior["id"],
+            "attribute_method": "standard_array",
+            "base_attributes": {
+                "str": 16,
+                "vit": 14,
+                "agi": 12,
+                "int": 10,
+                "mnd": 10,
+                "chr": 8,
+            },
+            "trained_skills": ["Acrobatics"],
+            "character_technicks": ["Power Attack"],
+        },
+    )
+    assert calc_res.status_code == 200
+    sheet = calc_res.json()
+    # Dwarven (+2 Vit, -2 Agi) -> Vit 16 (+3), Agi 10 (0)
+    assert sheet["attributes"]["vit"] == 16
+    assert sheet["attributes"]["agi"] == 10
+    # Warrior Base HP 30 + Vit mod (+3) = 33
+    assert sheet["stats"]["max_hp"] == 33
+    assert sheet["stats"]["init_die"] == "d8"
+
+    # 4. Create private campaign by GM
+    camp_res = gm_client.post(
+        "/v1/api/campaigns",
+        json={"name": "Goug Machine City", "public": False},
+    )
+    assert camp_res.status_code == 201
+    campaign_id = camp_res.json()["campaign_id"]
+
+    # 5. Player creates a built character and assigns it directly to GM's public campaign
+    gm_client.patch(
+        f"/v1/api/campaigns/{campaign_id}",
+        json={"public": True},
+    )
+    create_char_res = player_client.post(
+        "/v1/api/characters",
+        json={
+            "name": "Balk Fenzor",
+            "level": 1,
+            "race_id": dwarven["id"],
+            "class_id": warrior["id"],
+            "campaign_id": campaign_id,
+            "data": {
+                "attribute_method": "standard_array",
+                "base_attributes": {
+                    "str": 16,
+                    "vit": 14,
+                    "agi": 12,
+                    "int": 10,
+                    "mnd": 10,
+                    "chr": 8,
+                },
+                "trained_skills": ["Acrobatics"],
+                "character_technicks": ["Power Attack"],
+            },
+        },
+    )
+    assert create_char_res.status_code == 201
+    built_char = create_char_res.json()
+    char_id = built_char["id"]
+    assert built_char["max_hp"] == 33
+    assert built_char["init_bonus"] == "d8"
+    assert built_char["campaigns"][0]["campaign_id"] == campaign_id
+
+    # Make campaign private again: GM and Player can view the character sheet, Outsider cannot
+    gm_client.patch(
+        f"/v1/api/campaigns/{campaign_id}",
+        json={"public": False},
+    )
+    gm_view = gm_client.get(f"/v1/api/characters/{char_id}")
+    assert gm_view.status_code == 200
+    assert gm_view.json()["can_edit"] is False
+    assert gm_view.json()["computed"]["stats"]["max_hp"] == 33
+
+    outsider_view = outsider_client.get(f"/v1/api/characters/{char_id}")
+    assert outsider_view.status_code == 403
+
+    # Listing characters filtered by campaign_id works for GM and Player
+    camp_chars_res = gm_client.get(
+        "/v1/api/characters",
+        params={"campaign_id": campaign_id},
+    )
+    assert camp_chars_res.status_code == 200
+    assert camp_chars_res.json()["count"] == 1
+    assert camp_chars_res.json()["results"][0]["name"] == "Balk Fenzor"
+
+

@@ -33,6 +33,7 @@ monster_performances = Table(
         "performance_id",
         ForeignKey("performances.id", ondelete="CASCADE"),
         primary_key=True,
+        index=True,
     ),
 )
 
@@ -45,7 +46,7 @@ class Performance(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source_id: Mapped[UUID] = mapped_column(
-        ForeignKey("books.uuid", ondelete="CASCADE"), index=True
+        ForeignKey("books.uuid", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text, default="")
@@ -71,7 +72,7 @@ class PerformanceDCEffect(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     performance_id: Mapped[int] = mapped_column(
-        ForeignKey("performances.id", ondelete="CASCADE"), index=True
+        ForeignKey("performances.id", ondelete="CASCADE")
     )
     dc: Mapped[int] = mapped_column(Integer)
     description: Mapped[str] = mapped_column(Text, default="")
