@@ -26,7 +26,7 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: lastarctoolkit:latest
+    image: ghcr.io/razerxnight/lastarctoolkit:latest
     restart: unless-stopped
     depends_on:
       db:
