@@ -3,7 +3,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1: Build the SvelteKit static SPA
 # ---------------------------------------------------------------------------
-FROM node:26-slim AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:26-slim AS frontend-builder
 
 WORKDIR /frontend
 
