@@ -14,6 +14,12 @@ This program was developed for the Last Arc Analogue Tactics TTRPG.
 `uv tool install .` in the root directory of the project will install
 LastArcToolkit as a cli tool into your PATH.
 
+## Deployment
+
+Users can easily deploy the image using the `compose.yml` file at the
+base of the repo. Users will also need the `.env.exmaple` copying it
+into `.env`.
+
 ## How to Use
 
 Executing the program through the CLI, here are some commands.
