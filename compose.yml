@@ -1,0 +1,46 @@
+services:
+  # Optional bundled PostgreSQL database.
+  # If you use an external PostgreSQL server, remove this `db` service,
+  # the `depends_on` block under `app`, and `postgres_data` under `volumes`,
+  # then set LASTARC_DATABASE_URL in .env to your external database URL.
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      POSTGRES_DB: ${POSTGRES_DB:-lastarctoolkit}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # Uncomment to access PostgreSQL locally from the host:
+    # ports:
+    #   - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: lastarctoolkit:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Always bind to all interfaces inside the container so port publishing works
+      # even when .env keeps APP_HOST=127.0.0.1 for local development.
+      APP_HOST: "0.0.0.0"
+      APP_PORT: "${APP_PORT:-8000}"
+    ports:
+      - "${APP_PORT:-8000}:${APP_PORT:-8000}"
+
+volumes:
+  postgres_data:

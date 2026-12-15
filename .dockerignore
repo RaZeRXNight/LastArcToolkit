@@ -1,0 +1,43 @@
+# Version control
+.git
+.gitignore
+
+# Python environments & caches
+.venv
+__pycache__
+*.py[cod]
+*.egg-info
+.pytest_cache
+.ruff_cache
+build
+dist
+wheels
+
+# Local secrets & databases
+.env
+.env.*
+!.env.example
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# Tests & docs (not needed in production image)
+tests
+docs
+
+# Frontend build artifacts & local caches
+src/lastarctoolkit/web/frontend/node_modules
+src/lastarctoolkit/web/frontend/.svelte-kit
+src/lastarctoolkit/web/frontend/dist
+src/lastarctoolkit/web/frontend/.vscode
+
+# Docker / Compose files
+compose.yml
+compose.yaml
+docker-compose*.yml
+docker-compose*.yaml
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
