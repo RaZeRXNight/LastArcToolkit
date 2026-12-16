@@ -12,8 +12,21 @@ class _Page:
 
 
 class _Document:
-    def __init__(self, pages: list[_Page]) -> None:
+    def __init__(
+        self,
+        pages: list[_Page],
+        toc: list[list[object]] | None = None,
+        name: str = "synthetic.pdf",
+    ) -> None:
         self._pages = pages
+        self._toc = toc if toc is not None else []
+        self.name = name
+
+    def __iter__(self):
+        return iter(self._pages)
+
+    def get_toc(self) -> list[list[object]]:
+        return list(self._toc)
 
     def pages(self, start: int, end: int) -> list[_Page]:
         return self._pages[start:end]
@@ -291,9 +304,57 @@ def test_sanitize_removes_demo_and_purchaser_lines() -> None:
         [
             _Page(
                 "33\nChapter 2:\nRaces\nDemo v.02 6/26/2026\n"
+                "v.03 10/27/2026\nCh 15:\u2002 Allies\n& Adversaries\n"
                 "Demo version\nName Here (Order #0217831)"
             )
         ]
     )
 
     assert parser.sanitize(0, 1) == ""
+
+
+def test_create_section_hash_map_falls_back_to_chapter_headings() -> None:
+    parser = pdfParserV1.__new__(pdfParserV1)
+    parser.doc = _Document(
+        [
+            _Page("RULES CYCLOPEDIA\nv.03 10/27/2026"),
+            _Page("Intro prose\nCHAPTER 2:\nCHAPTER 2:\nRACES\nRACES\n16"),
+            _Page("Human Racial Traits"),
+            _Page("CHAPTER 3: BASE CLASSES\nThe Bard"),
+            _Page("CHAPTER 15:\nALLIES AND ADVERSARIES"),
+            _Page("CHAPTER 16:\nBESTIARY"),
+        ],
+        toc=[
+            [1, "LATA-Corebook-Cover A", 1],
+            [1, "LATA-Corebook", 2],
+        ],
+    )
+
+    section_map = parser.createSectionHashMap()
+
+    assert section_map["chapter 2: races"] == (1, 3)
+    assert section_map["chapter 3: base classes"] == (3, 4)
+    assert section_map["chapter 15: allies and adversaries"] == (4, 5)
+    assert section_map["chapter 16: bestiary"] == (5, 6)
+
+
+def test_create_section_hash_map_prefers_toc_chapters_when_present() -> None:
+    parser = pdfParserV1.__new__(pdfParserV1)
+    parser.doc = _Document(
+        [
+            _Page("Cover"),
+            _Page("Human Racial Traits"),
+            _Page("The Bard"),
+        ],
+        toc=[
+            [1, "Chapter 2: Races", 2],
+            [1, "Chapter 3: Base Classes", 3],
+        ],
+    )
+
+    section_map = parser.createSectionHashMap()
+
+    assert section_map == {
+        "chapter 2: races": (1, 2),
+        "chapter 3: base classes": (2, 2),
+    }

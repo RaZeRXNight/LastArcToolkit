@@ -6,6 +6,7 @@ MonsterDefenseData = [
     "Weakness",
     "Threshold",
     "Block",
+    "Parry",
 ]
 monsterLeader = "CR"
 MonsterSizes = {

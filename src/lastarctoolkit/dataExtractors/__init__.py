@@ -20,7 +20,7 @@ class pdfparser(ABC):
     doc: pymupdf.Document
     _pii_lines = (
         re.compile(
-            r"^\s*demo\s+v(?:ersion)?\.?\d+(?:\.\d+)*\s+"
+            r"^\s*(?:demo\s+)?v(?:ersion)?\.?\d+(?:\.\d+)*\s+"
             r"\d{1,2}/\d{1,2}/\d{2,4}\s*$",
             re.IGNORECASE,
         ),
@@ -30,11 +30,17 @@ class pdfparser(ABC):
     _page_furniture_lines = (
         re.compile(r"^\s*\d{1,3}\s*$"),
         re.compile(r"^\s*chapter\s+\d+\s*:?\s*$", re.IGNORECASE),
+        re.compile(r"^\s*ch\.?\s*\d+\s*:?\s+allies\s*$", re.IGNORECASE),
+        re.compile(r"^\s*&\s*adversaries\s*$", re.IGNORECASE),
         re.compile(r"^\s*races(?:\s+\d{1,3})?\s*$", re.IGNORECASE),
         re.compile(
             r"^\s*chapter\s+\d+\s*:?\s+races(?:\s+\d{1,3})?\s*$",
             re.IGNORECASE,
         ),
+    )
+    _chapter_key_pattern = re.compile(r"^chapter\s+\d+\s*:", re.IGNORECASE)
+    _chapter_opener_pattern = re.compile(
+        r"^CHAPTER\s+(?P<number>\d+)\s*:(?:\s*(?P<title>.+))?$"
     )
 
     def __init__(self, path: str = ""):
@@ -43,20 +49,75 @@ class pdfparser(ABC):
         self._sectionHashMap: dict[str, tuple[int, int]] | None = None
 
     def createSectionHashMap(self) -> dict[str, tuple[int, int]]:
-        if self._sectionHashMap is not None:
-            return self._sectionHashMap
+        cached = getattr(self, "_sectionHashMap", None)
+        if cached is not None:
+            return cached
 
         sections = self.getSections()
-        sectionHashMap = {}
+        sectionHashMap: dict[str, tuple[int, int]] = {}
 
-        print(f"Loading ${self.doc.name}...")
+        doc_name = getattr(self.doc, "name", getattr(self, "pdfPath", ""))
+        print(f"Loading ${doc_name}...")
         for section in sections:
             if not section:
                 continue
             sectionHashMap[section.lower()] = self._getSection(section)
 
+        if not any(
+            self._chapter_key_pattern.match(key) for key in sectionHashMap
+        ):
+            sectionHashMap.update(self._scan_chapter_headings())
+
         self._sectionHashMap = sectionHashMap
         return sectionHashMap
+
+    def _scan_chapter_headings(self) -> dict[str, tuple[int, int]]:
+        """Derive chapter page ranges by scanning uppercase chapter opener pages.
+
+        Used as a fallback when the PDF table of contents does not include
+        chapter-level bookmarks (e.g. Rules Cyclopedia v.03+).
+        """
+
+        chapters: list[tuple[int, str]] = []
+        total_pages = 0
+
+        for page_index, page in enumerate(self.doc):
+            total_pages = page_index + 1
+            lines = [
+                re.sub(r"\s+", " ", raw.replace("\xa0", " ")).strip()
+                for raw in page.get_text().splitlines()
+                if raw.strip()
+            ]
+            for line_index, line in enumerate(lines):
+                match = self._chapter_opener_pattern.fullmatch(line)
+                if match is None:
+                    continue
+                chapter_number = match.group("number")
+                title = (match.group("title") or "").strip()
+                if not title:
+                    cursor = line_index + 1
+                    while (
+                        cursor < len(lines)
+                        and self._chapter_opener_pattern.fullmatch(lines[cursor])
+                        is not None
+                    ):
+                        cursor += 1
+                    if cursor < len(lines):
+                        title = lines[cursor].strip()
+                if title:
+                    key = f"chapter {chapter_number}: {title}".lower()
+                    chapters.append((page_index, key))
+                break
+
+        ranges: dict[str, tuple[int, int]] = {}
+        for pos, (start_page, key) in enumerate(chapters):
+            end_page = (
+                chapters[pos + 1][0]
+                if pos + 1 < len(chapters)
+                else total_pages
+            )
+            ranges[key] = (start_page, end_page)
+        return ranges
 
     def getSections(self, minimumLevel=1) -> list[str]:
         sections = []

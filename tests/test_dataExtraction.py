@@ -298,3 +298,117 @@ Talents Divine Caress, Healer’s Blessing I, Lay on Hands
     ]
     assert monster["offence"]["spells"] == ["Cleanse", "Cure", "Dispel"]
 
+
+def test_high_arcana_is_parsed_separately_from_spells() -> None:
+    monster = parse_monster(
+        """Fae Mother
+CR 15
+Pure Neutral Medium Wood Elf Initiate 7/Druid 8
+XP 3,000
+Defence
+Ref 31 (flat-footed 28), Fort 30, Will 34
+DR 7; Threshold 30
+Offence
+Ranged Sage’s Staff +23 (3d8+7)
+Spells (Spellcraft +23/+21*) Barrier, Cleanse, Windburst,
+Whirlwind
+High Arcana Adamant Spell, Intensified Spell, Multi-spell
+Statistics
+Attributes Str 14, Agi 16, Vit 14, Int 16, Mnd 18, Chr 10
+"""
+    )
+
+    assert monster["offence"]["spells"] == [
+        "Barrier",
+        "Cleanse",
+        "Windburst",
+        "Whirlwind",
+    ]
+    assert monster["offence"]["high_arcana"] == [
+        "Adamant Spell",
+        "Intensified Spell",
+        "Multi-spell",
+    ]
+
+
+def test_spaced_and_dagger_annotated_attack_bonuses_are_parsed() -> None:
+    monster = parse_monster(
+        """Zilant
+CR 16
+Pure Neutral Huge Dragon 16; Aggressive
+XP 3,200
+Defence
+Ref 25 (flat-footed 25), Fort 34, Will 30
+DR 15; Threshold 49
+Offence
+Melee Bite + 28 (2d6+18)
+Melee Slam +21† (1d8+17†) or
+Ranged Lob +24 (1d8+14)
+Statistics
+Attributes Str 31, Agi 10, Vit 25, Int 8, Mnd 17, Chr 10
+"""
+    )
+
+    assert monster["offence"]["attacks"] == [
+        {"type": "Melee", "name": "Bite", "bonus": "+28", "damage": "2d6+18"},
+        {"type": "Melee", "name": "Slam", "bonus": "+21†", "damage": "1d8+17†"},
+        {"type": "Ranged", "name": "Lob", "bonus": "+24", "damage": "1d8+14"},
+    ]
+
+
+def test_comma_separated_fast_healing_and_threshold_are_split() -> None:
+    monster = parse_monster(
+        """Tortoise, Great
+CR 9
+Neutral Huge Beast 10; Defensive
+XP 1,800
+Defence
+Ref 17 (flat-footed 17), Fort 28, Will 22
+DR 10; Fast Healing 13*, Threshold 43
+Statistics
+Attributes Str 28, Agi 6, Vit 24, Int 2, Mnd 13, Chr 6
+"""
+    )
+
+    assert monster["defence"]["dr"] == "10"
+    assert monster["defence"]["fast_healing"] == "13*"
+    assert monster["defence"]["threshold"] == "43"
+
+
+def test_parry_defence_and_wrapped_effects_immunity_are_parsed() -> None:
+    highwayman = parse_monster(
+        """Highwayman
+CR 6
+Neutral Evil Medium Human Rogue 6
+XP 1,200
+Defence
+Ref 30 (flat-footed 27), Fort 23, Will 21
+DR 6; Threshold 23
+Resistance Electric
+Parry Main-Gauche +22/20*
+"""
+    )
+    assert highwayman["defence"]["resistance"] == ["Electric"]
+    assert highwayman["defence"]["parry"] == "Main-Gauche +22/20*"
+
+    treant = parse_monster(
+        """Treant
+CR 11
+Pure Neutral Huge Fae 11; Defensive
+XP 2,200
+Defence
+Ref 19 (flat-footed 19), Fort 27, Will 25
+DR 10; Fast Healing 12*; Threshold 42
+Immunity Blind, Confusion, Disease, Fear
+Effects, Petrify, Sleep
+"""
+    )
+    assert treant["defence"]["immunity"] == [
+        "Blind",
+        "Confusion",
+        "Disease",
+        "Fear Effects",
+        "Petrify",
+        "Sleep",
+    ]
+

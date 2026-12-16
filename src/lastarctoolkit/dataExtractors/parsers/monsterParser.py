@@ -37,13 +37,14 @@ _ATTACK_START = re.compile(
 _ATTACK_LINE = re.compile(
     r"^(?P<type>Melee|Ranged|Shield\s+Bash)\s+"
     r"(?P<name>.+?)\s+"
-    r"(?P<bonus>[+-]\d+(?:/[+-]?\d+)*\*{0,2})\s+"
+    r"(?P<bonus>[+-]\s*\d+(?:/[+-]?\s*\d+)*[†*]{0,2})\s+"
     r"\((?P<damage>[^)]+)\)"
     r"(?:\s+(?P<notes>(?:with|while)\s+.+?))?"
     r"(?:,?\s+or)?$",
     re.IGNORECASE,
 )
 _SPELLS_START = re.compile(r"^Spells\b", re.IGNORECASE)
+_HIGH_ARCANA_START = re.compile(r"^High\s+Arcana\b", re.IGNORECASE)
 _PERFORMANCES_START = re.compile(r"^Performances\b", re.IGNORECASE)
 _SPACE_REACH_START = re.compile(r"^(?:Space|Reach)\b", re.IGNORECASE)
 _STATISTICS_LABEL = re.compile(
@@ -203,7 +204,12 @@ class BaseMonsterParser(ABC):
 
         matched = False
         last_list_key: str | None = None
-        for segment in line.split(";"):
+        segments = re.split(
+            r";|,\s*(?=(?:DR|Threshold|Block|Parry|Fast\s+Healing)\b)",
+            line,
+            flags=re.IGNORECASE,
+        )
+        for segment in segments:
             ok, key = self._parse_defence_segment(segment, defence)
             if ok:
                 matched = True
@@ -234,7 +240,7 @@ class BaseMonsterParser(ABC):
         if attack_match:
             attack_type = self._clean_text(attack_match.group("type"))
             name = self._clean_text(attack_match.group("name"))
-            bonus = attack_match.group("bonus").strip()
+            bonus = re.sub(r"\s+", "", attack_match.group("bonus"))
             damage = self._clean_text(attack_match.group("damage"))
             notes = attack_match.group("notes")
             entry: dict[str, str] = {
@@ -268,6 +274,17 @@ class BaseMonsterParser(ABC):
                 offence["spell_check"] = self._clean_text(
                     spells_match.group("check")
                 )
+            return True
+
+        high_arcana_match = re.match(
+            r"^High\s+Arcana(?:\s*:\s*|\s+)(?P<list>.+)$",
+            cleaned,
+            re.IGNORECASE,
+        )
+        if high_arcana_match:
+            offence["high_arcana"] = split_comma_values(
+                high_arcana_match.group("list")
+            )
             return True
 
         perf_match = re.match(
@@ -555,15 +572,29 @@ class monsterParser(BaseMonsterParser):
                         header[parsed[0]] = parsed[1]
                         last_defence_list_key = None
                     elif last_defence_list_key is not None:
-                        monster["defence"].setdefault(
+                        target_list = monster["defence"].setdefault(
                             last_defence_list_key, []
-                        ).extend(split_comma_values(line))
+                        )
+                        continued_values = split_comma_values(line)
+                        if (
+                            target_list
+                            and continued_values
+                            and continued_values[0].casefold() == "effects"
+                            and target_list[-1].casefold()
+                            in {"death", "fear", "mind"}
+                        ):
+                            target_list[-1] = (
+                                f"{target_list[-1]} {continued_values[0]}"
+                            )
+                            continued_values = continued_values[1:]
+                        target_list.extend(continued_values)
 
             elif current_section == "Offence":
                 if (
                     _ATTACK_START.match(line)
                     or _SPACE_REACH_START.match(line)
                     or _SPELLS_START.match(line)
+                    or _HIGH_ARCANA_START.match(line)
                     or _PERFORMANCES_START.match(line)
                 ):
                     offence_entries.append(line)
