@@ -31,7 +31,7 @@ class technickParser:
         re.IGNORECASE,
     )
     _furniture: ClassVar[tuple[re.Pattern[str], ...]] = (
-        re.compile(r"^Chapter 6:?$", re.IGNORECASE),
+        re.compile(r"^Chapter \d+:?$", re.IGNORECASE),
         re.compile(r"^Technicks$", re.IGNORECASE),
         re.compile(r"^Continued\)$", re.IGNORECASE),
     )

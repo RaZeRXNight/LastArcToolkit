@@ -117,3 +117,33 @@ def test_parser_keeps_comma_separated_parenthetical_prerequisites_intact() -> No
             "special": "",
         }
     ]
+
+
+def test_parser_extracts_gazetteer_technicks() -> None:
+    technicks = technickParser(
+        """Chapter 4:
+        Technicks
+        New Technick Descriptions
+        Burnout
+        Move twice your base speed in a single secondary action.
+        Prerequisites: Trained in Athletics
+        No-nonsense
+        Gain a +5 bonus to Will Defence.
+        Prerequisites: Trained in Perception
+        """
+    ).parse()
+
+    assert technicks == [
+        {
+            "name": "Burnout",
+            "description": "Move twice your base speed in a single secondary action.",
+            "prerequisites": ["Trained in Athletics"],
+            "special": "",
+        },
+        {
+            "name": "No-nonsense",
+            "description": "Gain a +5 bonus to Will Defence.",
+            "prerequisites": ["Trained in Perception"],
+            "special": "",
+        },
+    ]

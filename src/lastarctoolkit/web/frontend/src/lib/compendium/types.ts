@@ -45,6 +45,7 @@ export interface MonsterDefence {
 	fast_healing?: string;
 	block?: string;
 	parry?: string;
+	dodge?: string;
 	immunity?: string[];
 	resistance?: string[];
 	weakness?: string[];

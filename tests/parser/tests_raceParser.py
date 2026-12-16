@@ -164,3 +164,44 @@ def test_parser_preserves_wrapped_known_languages_and_colons_in_trait_prose() ->
             ],
         }
     ]
+
+
+def test_parser_handles_gazetteer_compact_traits_and_attributes_alias() -> None:
+    races = raceParser(
+        """Black Goblin Racial Traits
+        ◆Black Goblin Traits: +2 Agi, +2 Mnd,
+        -2\xa0Str; Darkvision
+        ◆Attribute Caps: Str 18, Agi 22, Vit 20, Int 20, Mnd 22, Chr 20
+        ◆Speed: Black Goblin base speed is 6 squares.
+        ◆Known Languages: Goblin and Common.
+        Black Orcish Racial Traits
+        ◆Attributes: +2 Agi, +2 Vit, -2 Mnd
+        ◆Known Languages: Orcish and Common.
+        """
+    ).parse()
+
+    assert races == [
+        {
+            "name": "Black Goblin",
+            "metadata": {
+                "attribute_adjustments": "+2 Agi, +2 Mnd, -2 Str",
+                "vision": "Darkvision",
+                "attribute_caps": (
+                    "Str 18, Agi 22, Vit 20, Int 20, Mnd 22, Chr 20"
+                ),
+                "speed": "Black Goblin base speed is 6 squares.",
+            },
+            "traits": [
+                {"name": "Known Languages", "description": "Goblin and Common."},
+            ],
+        },
+        {
+            "name": "Black Orcish",
+            "metadata": {
+                "attribute_adjustments": "+2 Agi, +2 Vit, -2 Mnd",
+            },
+            "traits": [
+                {"name": "Known Languages", "description": "Orcish and Common."},
+            ],
+        },
+    ]

@@ -19,7 +19,13 @@ from lastarctoolkit.shared.parser import split_comma_values
 # These fields appear in the header alongside the catalogue metadata.  Keep
 # them here because the catalogue currently only records the fields shared by
 # every extraction layout.
-_HEADER_METADATA = (*MonsterMetaData, "Sense", "Languages", "Language")
+_HEADER_METADATA = (
+    *MonsterMetaData,
+    "Special Senses",
+    "Sense",
+    "Languages",
+    "Language",
+)
 
 _ALIGNMENT_WORDS = {
     "pure",
@@ -36,13 +42,14 @@ _ATTACK_START = re.compile(
 )
 _ATTACK_LINE = re.compile(
     r"^(?P<type>Melee|Ranged|Shield\s+Bash)\s+"
-    r"(?P<name>.+?)\s+"
+    r"(?P<name>.+?)\s*"
     r"(?P<bonus>[+-]\s*\d+(?:/[+-]?\s*\d+)*[†*]{0,2})\s+"
-    r"\((?P<damage>[^)]+)\)"
+    r"\((?P<damage>[^)]+)\)[†*]{0,2}"
     r"(?:\s+(?P<notes>(?:with|while)\s+.+?))?"
-    r"(?:,?\s+or)?$",
+    r"(?:,?\s+or,?)?$",
     re.IGNORECASE,
 )
+_CONTINUED_SUFFIX = re.compile(r"\s*\(continued\)\s*$", re.IGNORECASE)
 _SPELLS_START = re.compile(r"^Spells\b", re.IGNORECASE)
 _HIGH_ARCANA_START = re.compile(r"^High\s+Arcana\b", re.IGNORECASE)
 _PERFORMANCES_START = re.compile(r"^Performances\b", re.IGNORECASE)
@@ -100,8 +107,12 @@ class BaseMonsterParser(ABC):
                 canonical = label.lower()
                 if canonical == "language":
                     canonical = "languages"
-                elif canonical == "sense":
+                elif canonical in {"sense", "special senses"}:
                     canonical = "senses"
+                elif canonical == "resistant":
+                    canonical = "resistance"
+                elif canonical == "weak":
+                    canonical = "weakness"
                 return canonical, self._clean_text(match.group(1))
 
         return None
@@ -135,10 +146,15 @@ class BaseMonsterParser(ABC):
         if size_index is not None:
             if size_index + 2 > len(tokens):
                 return
-            type_tokens = tokens[size_index + 1 : -1]
+            type_tokens = list(tokens[size_index + 1 : -1])
+            if type_tokens and type_tokens[-1].casefold() == "cr":
+                type_tokens.pop()
             if not type_tokens:
                 return
-            alignment = " ".join(tokens[:size_index]).strip()
+            align_tokens = list(tokens[:size_index])
+            if align_tokens and align_tokens[-1].casefold() == "legendary":
+                type_tokens.insert(0, align_tokens.pop())
+            alignment = " ".join(align_tokens).strip()
             if alignment:
                 header["alignment"] = alignment
             header["size"] = tokens[size_index].rstrip(",")
@@ -205,7 +221,7 @@ class BaseMonsterParser(ABC):
         matched = False
         last_list_key: str | None = None
         segments = re.split(
-            r";|,\s*(?=(?:DR|Threshold|Block|Parry|Fast\s+Healing)\b)",
+            r";|,\s*(?=(?:DR|Threshold|Block|Parry|Dodge|Fast\s+Healing)\b)",
             line,
             flags=re.IGNORECASE,
         )
@@ -437,19 +453,32 @@ class monsterParser(BaseMonsterParser):
         while index < len(lines):
             line = lines[index]
 
+            if line.casefold() == "continued":
+                index += 1
+                continue
+
             # Catch the boundary on the name line, not on the CR line.
             # Otherwise the name can be appended to the previous monster's last section.
             if (
                 index + 1 < len(lines)
                 and self._starts_with_label(lines[index + 1], monsterLeader)
                 and re.match(
-                    rf"^{re.escape(monsterLeader)}\s*:?\s*\d",
+                    rf"^{re.escape(monsterLeader)}\s*:?\s*(?:\d|[-—–])",
                     lines[index + 1],
                     re.IGNORECASE,
                 )
             ):
+                base_name = _CONTINUED_SUFFIX.sub("", line).strip()
+                if (
+                    monster is not None
+                    and base_name.casefold() == monster["name"].casefold()
+                ):
+                    # Multi-page legendary stat blocks repeat the ``Name`` + ``CR``
+                    # header at the top of the continuation page.
+                    index += 2
+                    continue
                 finish_monster()
-                monster = self._new_monster(line)
+                monster = self._new_monster(base_name or line)
                 current_section = "Header"
                 header_traits = []
                 header_description = []
@@ -547,9 +576,16 @@ class monsterParser(BaseMonsterParser):
                     index += 1
 
                 if re.fullmatch(
-                    r"(?:Immunity|Resistance|Weakness)", line, re.IGNORECASE
+                    r"(?:Immunity|Resistance|Resistant|Weakness|Weak)",
+                    line,
+                    re.IGNORECASE,
                 ):
-                    last_defence_list_key = line.lower()
+                    canonical_key = line.lower()
+                    if canonical_key == "resistant":
+                        canonical_key = "resistance"
+                    elif canonical_key == "weak":
+                        canonical_key = "weakness"
+                    last_defence_list_key = canonical_key
                     index += 1
                     continue
 
@@ -561,7 +597,8 @@ class monsterParser(BaseMonsterParser):
                     # Track whether this line started a multi-line immunity /
                     # resistance / weakness list.
                     parsed_def = self._label_value(
-                        line, {"Immunity", "Resistance", "Weakness"}
+                        line,
+                        {"Immunity", "Resistance", "Resistant", "Weakness", "Weak"},
                     )
                     last_defence_list_key = (
                         parsed_def[0] if parsed_def is not None else None
@@ -579,9 +616,14 @@ class monsterParser(BaseMonsterParser):
                         if (
                             target_list
                             and continued_values
-                            and continued_values[0].casefold() == "effects"
-                            and target_list[-1].casefold()
-                            in {"death", "fear", "mind"}
+                            and (
+                                (
+                                    continued_values[0].casefold() == "effects"
+                                    and target_list[-1].casefold()
+                                    in {"death", "fear", "mind"}
+                                )
+                                or continued_values[0].casefold().startswith("of ")
+                            )
                         ):
                             target_list[-1] = (
                                 f"{target_list[-1]} {continued_values[0]}"

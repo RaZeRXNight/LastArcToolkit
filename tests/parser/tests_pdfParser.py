@@ -358,3 +358,50 @@ def test_create_section_hash_map_prefers_toc_chapters_when_present() -> None:
         "chapter 2: races": (1, 2),
         "chapter 3: base classes": (2, 2),
     }
+
+
+def test_supplement_layout_resolves_renumbered_and_optional_chapters() -> None:
+    parser = pdfParserV1.__new__(pdfParserV1)
+    parser.doc = _Document(
+        [
+            _Page("Cover"),
+            _Page(
+                "Dark Dwarven Racial Traits\n"
+                "◆Dark Dwarf Traits: +2 Mnd, +2 Vit, -2 Agi; Darkvision\n"
+                "◆Known Languages: Dwarven and Common."
+            ),
+            _Page(
+                "New Technick Descriptions\n"
+                "Burnout\nMove twice your speed.\nPrerequisites: Trained in Athletics"
+            ),
+            _Page(
+                "MASKS\nName\nCost\nAvailability\nGilded Volto\n1,000\nRare\n"
+                "Gilded Volto\nA gilded mask.\nAlchemy: DC 30"
+            ),
+            _Page("Goblin Trapper\nCR 5\nNeutral Small Goblin 5\nXP 1,000\nDefence\nRef 18"),
+            _Page("Afanc\nCR 3\nNeutral Large Beast 4\nXP 600\nDefence\nRef 15"),
+        ],
+        toc=[
+            [1, "Chapter 1: Races", 2],
+            [1, "Chapter 4: Technicks", 3],
+            [1, "Chapter 5: Equipage", 4],
+            [1, "Chapter 8: NPC Codex", 5],
+            [1, "Chapter 9: Bestiary", 6],
+        ],
+    )
+    parser.createSectionHashMap = lambda: {
+        "chapter 1: races": (1, 2),
+        "chapter 4: technicks": (2, 3),
+        "chapter 5: equipage": (3, 4),
+        "chapter 8: npc codex": (4, 5),
+        "chapter 9: bestiary": (5, 6),
+    }
+
+    assert [r["name"] for r in parser.parseRaces()] == ["Dark Dwarven"]
+    assert [t["name"] for t in parser.parseTechnicks()] == ["Burnout"]
+    assert [e["name"] for e in parser.parseEquipage()] == ["Gilded Volto"]
+    assert [m["name"] for m in parser.parseMonsters()] == ["Goblin Trapper", "Afanc"]
+    assert parser.parseClasses() == []
+    assert parser.parseSkills() == []
+    assert parser.parseMagick() == {"schools": [], "spells": [], "high_arcana": []}
+    assert parser.parsePerformances() == []

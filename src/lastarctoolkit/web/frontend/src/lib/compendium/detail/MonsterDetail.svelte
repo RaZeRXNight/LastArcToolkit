@@ -51,6 +51,7 @@
 			{@render statPill('Fast Healing', def.fast_healing)}
 			{@render statPill('Block', def.block)}
 			{@render statPill('Parry', def.parry)}
+			{@render statPill('Dodge', def.dodge)}
 		</div>
 		{#if (def.immunity && def.immunity.length > 0) || (def.resistance && def.resistance.length > 0) || (def.weakness && def.weakness.length > 0)}
 			<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">

@@ -416,3 +416,96 @@ Chitin
 def test_parser_requires_text_input() -> None:
     with pytest.raises(TypeError, match="text must be a string"):
         equipageParser(None)  # type: ignore[arg-type]
+
+
+def test_parser_extracts_gazetteer_masks_tomes_whips_and_edge_cases() -> None:
+    text = """BLUDGEONS
+Name
+Cost
+Atk Bonus
+Damage
+Type
+Size
+Availability
+Orcish Mallet
+400
+-
+Blunt
+Large
+Common
+Orcish Mallet
+A rough mallet.
+Smithing: DC 15
+MASKS
+Name
+Cost
+Availability
+Gilded Volto
+1,000
+Rare
+Gilded Volto
+A gilded masquerade mask.
+Alchemy: DC 30
+TOMES
+Name
+Cost
+Field(s) of Study
+Size
+Availability
+Almandal
+10,900
+Mystic/Social
+Tiny
+Legendary
+Almandal
+Known as the book of life.
+Alchemy: DC N/A
+WHIPS
+Name
+Cost
+Atk Bonus
+Damage
+Type
+Size
+Availability
+Queen's Whip
+16,600
++4
+1d4+5
+Slashing
+Small
+Epic
+Queen’s Whip
+A braided royal lash.
+Smithing: DC 35
+ITEMS
+Name
+Cost
+Availability
+Laenen Censer
+2,000
+Epic
+Trap Kit
+50
+Uncommon
+Laenen Censer
+A censer of borrowed faith.
+Cursed Item: 5% chance to become cursed.
+Light Bulk 1/10
+Trap Kit
+A collection of tools used to set traps.
+"""
+    items = equipageParser(text).parse()
+    by_name = {item["name"]: item for item in items}
+
+    assert by_name["Orcish Mallet"]["damage"] == "-"
+    assert by_name["Orcish Mallet"]["damage_type"] == "Blunt"
+    assert by_name["Gilded Volto"]["category"] == "Masks"
+    assert by_name["Almandal"]["category"] == "Tomes"
+    assert by_name["Almandal"]["fields_of_study"] == "Mystic/Social"
+    assert by_name["Almandal"]["crafting"] == "Alchemy: DC N/A"
+    assert by_name["Queen's Whip"]["category"] == "Whips"
+    assert by_name["Queen's Whip"]["description"] == "A braided royal lash."
+    assert by_name["Laenen Censer"]["bulk"] == "Light Bulk 1/10"
+    assert by_name["Laenen Censer"]["cursed_item"] == "5% chance to become cursed."
+    assert by_name["Trap Kit"]["description"] == "A collection of tools used to set traps."

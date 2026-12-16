@@ -412,3 +412,76 @@ Effects, Petrify, Sleep
         "Sleep",
     ]
 
+
+def test_gazetteer_multipage_legendary_cr_dash_and_defence_variants() -> None:
+    monsters = monsterParser(
+        """Continued
+Abaddon (The Fell Angel)
+CR 23
+Pure Evil Huge Legendary Infernal CR 20
+XP 13,800
+HP 385
+MP 240
+Init d8
+Speed 8 squares
+Special Senses Dark Vision; Passive Perception 34
+Defence
+Ref 36 (flat-footed 28), Fort 43, Will 39
+DR 15; Threshold 53
+Immunity Curse of Lycanthropy, Curse
+of Vampyrism
+Resistant Dark
+Weak Holy
+Dodge +19
+Abaddon (The Fell Angel) (Continued)
+CR 23
+Offence
+Melee Sacrificial Dagger+20 (15*)
+Melee Royal Sword +20** (2d10+19**)†
+Melee Bite +26 (2d6+16) or,
+Statistics
+Attributes Str 38, Agi 26, Vit 36, Int 28, Mnd 28, Chr 34
+Legendary Abilities
+Deen: Double the MP cost of any spell.
+Apple Jack
+CR -
+Corrupt Neutral Legendary Small Fae 7
+XP -
+HP 63
+Defence
+Ref 26, Fort 22, Will 21
+Offence
+Melee Slam +11 (1d3+6)
+"""
+    ).parse()
+
+    assert [m["name"] for m in monsters] == [
+        "Abaddon (The Fell Angel)",
+        "Apple Jack",
+    ]
+    abaddon, apple_jack = monsters
+    assert abaddon["header"]["type"] == "Legendary Infernal"
+    assert abaddon["header"]["level"] == "20"
+    assert abaddon["header"]["senses"] == "Dark Vision; Passive Perception 34"
+    assert abaddon["defence"]["immunity"] == [
+        "Curse of Lycanthropy",
+        "Curse of Vampyrism",
+    ]
+    assert abaddon["defence"]["resistance"] == ["Dark"]
+    assert abaddon["defence"]["weakness"] == ["Holy"]
+    assert abaddon["defence"]["dodge"] == "+19"
+    assert abaddon["offence"]["attacks"] == [
+        {"type": "Melee", "name": "Sacrificial Dagger", "bonus": "+20", "damage": "15*"},
+        {"type": "Melee", "name": "Royal Sword", "bonus": "+20**", "damage": "2d10+19**"},
+        {"type": "Melee", "name": "Bite", "bonus": "+26", "damage": "2d6+16"},
+    ]
+    assert abaddon["abilities"] == [
+        {"name": "Deen", "description": "Double the MP cost of any spell."}
+    ]
+
+    assert apple_jack["header"]["cr"] == "-"
+    assert apple_jack["header"]["alignment"] == "Corrupt Neutral"
+    assert apple_jack["header"]["size"] == "Small"
+    assert apple_jack["header"]["type"] == "Legendary Fae"
+    assert apple_jack["header"]["level"] == "7"
+
