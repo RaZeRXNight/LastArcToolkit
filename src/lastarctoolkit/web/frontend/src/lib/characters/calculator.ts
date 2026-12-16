@@ -1757,7 +1757,7 @@ export function calculateCharacterSheet(
 	const breakThreshold =
 		fortitudeDefence + effectEval.totals.break_threshold + (misc.break_threshold || 0);
 
-	const baseInitDie = Math.max(...resolvedClasses.map((c) => c.rules.init_die));
+	const baseInitDie = classRules.init_die;
 	const initDieSides = stepDownInitDie(baseInitDie, effectEval.totals.init_die_steps);
 	const initDie =
 		buildData.is_quick_create && buildData.custom_init_bonus?.trim()

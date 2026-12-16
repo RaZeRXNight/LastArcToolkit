@@ -656,7 +656,8 @@ def character_to_dict(
             class_dicts=class_dicts,
         )
 
-    if not _has_builder_payload(raw_data):
+    has_builder_payload = _has_builder_payload(raw_data)
+    if not has_builder_payload:
         play_map = (
             raw_data.get("play_state")
             if isinstance(raw_data.get("play_state"), dict)
@@ -740,9 +741,13 @@ def character_to_dict(
             else computed["stats"]["max_mp"]
         ),
         "init_bonus": (
-            character.init_bonus
-            if character.init_bonus is not None
-            else computed["stats"]["init_die"]
+            computed["stats"]["init_die"]
+            if has_builder_payload
+            else (
+                character.init_bonus
+                if character.init_bonus is not None
+                else computed["stats"]["init_die"]
+            )
         ),
         "data": raw_data,
         "computed": computed,

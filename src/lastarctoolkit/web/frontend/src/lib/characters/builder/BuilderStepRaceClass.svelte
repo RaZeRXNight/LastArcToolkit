@@ -275,10 +275,10 @@
 				</Badge>
 			</div>
 			<Card.Description class="text-xs">
-				Your starting class determines Level 1 HP/MP, starting gold, base skill slots, and all
-				starting technicks. You can also multiclass by adding levels in additional base classes
-				(grants HP/MP per level, 1 chosen starting technick, trainable class skills, highest class
-				defence bonuses, higher initiative die, and class talents at odd class levels).
+				Your starting class determines Level 1 HP/MP, initiative die, starting gold, base skill
+				slots, and all starting technicks. You can also multiclass by adding levels in additional
+				base classes (grants HP/MP per level, 1 chosen starting technick, trainable class skills,
+				highest class defence bonuses, and class talents at odd class levels).
 			</Card.Description>
 		</Card.Header>
 

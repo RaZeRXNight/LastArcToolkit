@@ -2021,7 +2021,7 @@ def calculate_character_sheet(
         fortitude_defence + int(eff_totals["break_threshold"]) + misc_threshold
     )
 
-    base_init_die = max(int(c["rules"]["init_die"]) for c in resolved_classes)
+    base_init_die = int(class_rules["init_die"])
     init_die_sides = step_down_init_die(
         base_init_die, int(eff_totals["init_die_steps"])
     )
