@@ -41,17 +41,35 @@ export interface MonsterDefence {
 	fort?: string;
 	will?: string;
 	dr?: string;
+	threshold?: string;
+	fast_healing?: string;
+	block?: string;
+	parry?: string;
 	immunity?: string[];
+	resistance?: string[];
 	weakness?: string[];
 	[key: string]: unknown;
 }
 
+export interface MonsterAttack {
+	type?: string;
+	name?: string;
+	bonus?: string;
+	damage?: string;
+	notes?: string;
+}
+
+export type MonsterAttackEntry = string | MonsterAttack;
+
 export interface MonsterOffence {
-	attacks?: string[];
+	attacks?: MonsterAttackEntry[];
 	space?: string;
 	reach?: string;
 	spells?: string[];
+	spell_check?: string;
+	high_arcana?: string[];
 	performances?: string[];
+	performance_check?: string;
 	[key: string]: unknown;
 }
 
@@ -244,6 +262,19 @@ export interface DomainGroup {
 
 export function isElementType(val: string | null | undefined): val is ElementType {
 	return Boolean(val && val in CATEGORY_MAP);
+}
+
+export function formatMonsterAttack(attack: MonsterAttackEntry): string {
+	if (typeof attack === 'string') {
+		return attack.trim();
+	}
+	const parts: string[] = [];
+	if (attack.type?.trim()) parts.push(attack.type.trim());
+	if (attack.name?.trim()) parts.push(attack.name.trim());
+	if (attack.bonus?.trim()) parts.push(attack.bonus.trim());
+	if (attack.damage?.trim()) parts.push(`(${attack.damage.trim()})`);
+	if (attack.notes?.trim()) parts.push(attack.notes.trim());
+	return parts.join(' ');
 }
 
 export function getEntryKey(type: ElementType, entry: CompendiumEntry): string {

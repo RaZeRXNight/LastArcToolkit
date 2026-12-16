@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import type { MonsterEntry } from '../types.js';
+	import { formatMonsterAttack, type MonsterEntry } from '../types.js';
 	import { entityLink, statPill } from './DetailPrimitives.svelte';
 
 	interface Props {
@@ -46,11 +47,18 @@
 			{@render statPill('Fortitude', def.fort)}
 			{@render statPill('Will', def.will)}
 			{@render statPill('Damage Reduction', def.dr)}
+			{@render statPill('Threshold', def.threshold)}
+			{@render statPill('Fast Healing', def.fast_healing)}
+			{@render statPill('Block', def.block)}
+			{@render statPill('Parry', def.parry)}
 		</div>
-		{#if (def.immunity && def.immunity.length > 0) || (def.weakness && def.weakness.length > 0)}
+		{#if (def.immunity && def.immunity.length > 0) || (def.resistance && def.resistance.length > 0) || (def.weakness && def.weakness.length > 0)}
 			<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
 				{#if def.immunity && def.immunity.length > 0}
 					{@render statPill('Immunities', def.immunity.join(', '))}
+				{/if}
+				{#if def.resistance && def.resistance.length > 0}
+					{@render statPill('Resistances', def.resistance.join(', '))}
 				{/if}
 				{#if def.weakness && def.weakness.length > 0}
 					{@render statPill('Weaknesses', def.weakness.join(', '))}
@@ -61,7 +69,7 @@
 {/if}
 
 <!-- Offence -->
-{#if (off.attacks && off.attacks.length > 0) || off.space || off.reach || (off.spells && off.spells.length > 0) || (off.performances && off.performances.length > 0)}
+{#if (off.attacks && off.attacks.length > 0) || off.space || off.reach || (off.spells && off.spells.length > 0) || (off.high_arcana && off.high_arcana.length > 0) || (off.performances && off.performances.length > 0)}
 	<section class="flex flex-col gap-3">
 		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Offence</h3>
 		{#if off.space || off.reach}
@@ -74,9 +82,29 @@
 			<div class="flex flex-col gap-2">
 				<span class="text-xs font-medium text-muted-foreground">Attacks</span>
 				<ul class="flex flex-col gap-1.5">
-					{#each off.attacks as attack (attack)}
+					{#each off.attacks as attack, index (`${formatMonsterAttack(attack)}-${index}`)}
 						<li class="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm">
-							{attack}
+							{#if typeof attack === 'string'}
+								{attack}
+							{:else}
+								<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+									{#if attack.type}
+										<Badge variant="outline" class="shrink-0">{attack.type}</Badge>
+									{/if}
+									{#if attack.name}
+										<span class="font-medium text-foreground">{attack.name}</span>
+									{/if}
+									{#if attack.bonus}
+										<span class="font-mono font-semibold text-foreground">{attack.bonus}</span>
+									{/if}
+									{#if attack.damage}
+										<span class="font-mono text-muted-foreground">({attack.damage})</span>
+									{/if}
+									{#if attack.notes}
+										<span class="text-xs text-muted-foreground italic">{attack.notes}</span>
+									{/if}
+								</div>
+							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -84,7 +112,9 @@
 		{/if}
 		{#if off.spells && off.spells.length > 0}
 			<div class="flex flex-col gap-1.5">
-				<span class="text-xs font-medium text-muted-foreground">Known Spells</span>
+				<span class="text-xs font-medium text-muted-foreground">
+					Known Spells{off.spell_check ? ` (${off.spell_check})` : ''}
+				</span>
 				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each off.spells as spellName (spellName)}
 						{@render entityLink('magick', spellName)}
@@ -92,9 +122,21 @@
 				</div>
 			</div>
 		{/if}
+		{#if off.high_arcana && off.high_arcana.length > 0}
+			<div class="flex flex-col gap-1.5">
+				<span class="text-xs font-medium text-muted-foreground">High Arcana</span>
+				<div class="flex flex-wrap gap-x-3 gap-y-1">
+					{#each off.high_arcana as arcanaName (arcanaName)}
+						{@render entityLink('high_arcana', arcanaName)}
+					{/each}
+				</div>
+			</div>
+		{/if}
 		{#if off.performances && off.performances.length > 0}
 			<div class="flex flex-col gap-1.5">
-				<span class="text-xs font-medium text-muted-foreground">Performances</span>
+				<span class="text-xs font-medium text-muted-foreground">
+					Performances{off.performance_check ? ` (${off.performance_check})` : ''}
+				</span>
 				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each off.performances as perfName (perfName)}
 						{@render entityLink('performances', perfName)}

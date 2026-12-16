@@ -3,6 +3,7 @@ import {
 	CATEGORY_MAP,
 	COMPENDIUM_CATEGORIES,
 	fetchCompendium,
+	formatMonsterAttack,
 	getEntryKey,
 	isElementType
 } from './types.js';
@@ -23,6 +24,27 @@ describe('compendium helpers and query builder', () => {
 		expect(getEntryKey('equipage', { name: 'Battleaxe', category: 'Axes' })).toBe(
 			'equipage:Axes:Battleaxe'
 		);
+	});
+
+	it('formats both structured monster attack objects and legacy strings', () => {
+		expect(
+			formatMonsterAttack({
+				type: 'Melee',
+				name: 'Bite',
+				bonus: '+28',
+				damage: '2d6+18'
+			})
+		).toBe('Melee Bite +28 (2d6+18)');
+		expect(
+			formatMonsterAttack({
+				type: 'Ranged',
+				name: 'Twin-Shot',
+				bonus: '+22',
+				damage: '3d6+11',
+				notes: 'with deadly aim'
+			})
+		).toBe('Ranged Twin-Shot +22 (3d6+11) with deadly aim');
+		expect(formatMonsterAttack('  Melee Claw +5 (1d6+2)  ')).toBe('Melee Claw +5 (1d6+2)');
 	});
 
 	it('serializes query params and filters for /v1/api/query', async () => {
