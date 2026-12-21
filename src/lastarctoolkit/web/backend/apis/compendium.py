@@ -39,9 +39,7 @@ def _parse_int_param(name: str, value: str | None) -> int | None:
     try:
         return int(value.strip())
     except ValueError as exc:
-        raise ValueError(
-            f"Invalid integer for '{name}': '{value}'."
-        ) from exc
+        raise ValueError(f"Invalid integer for '{name}': '{value}'.") from exc
 
 
 def _parse_bool_param(name: str, value: str | None) -> bool | None:
@@ -63,9 +61,7 @@ def _parse_uuid_param(name: str, value: str | None) -> UUID | None:
     try:
         return UUID(value.strip())
     except ValueError as exc:
-        raise ValueError(
-            f"Invalid UUID for '{name}': '{value}'."
-        ) from exc
+        raise ValueError(f"Invalid UUID for '{name}': '{value}'.") from exc
 
 
 def _coerce_filter_value(key: str, raw_value: str | None) -> Any:
@@ -193,11 +189,15 @@ def query_endpoint(
     ] = None,
     trained_only: Annotated[
         str | None,
-        Query(description="Filter skills by whether they are trained-only ('true' or 'false')."),
+        Query(
+            description="Filter skills by whether they are trained-only ('true' or 'false')."
+        ),
     ] = None,
     armour_check_penalty: Annotated[
         str | None,
-        Query(description="Filter skills by whether armour check penalty applies ('true' or 'false')."),
+        Query(
+            description="Filter skills by whether armour check penalty applies ('true' or 'false')."
+        ),
     ] = None,
     check: Annotated[
         str | None,
@@ -272,13 +272,9 @@ def query_endpoint(
             if coerced is not None:
                 filters[key] = coerced
 
-        resolved_sort_by = (
-            sort_by.strip() if sort_by and sort_by.strip() else "id"
-        )
+        resolved_sort_by = sort_by.strip() if sort_by and sort_by.strip() else "id"
         resolved_sort_order = (
-            sort_order.strip().lower()
-            if sort_order and sort_order.strip()
-            else "asc"
+            sort_order.strip().lower() if sort_order and sort_order.strip() else "asc"
         )
 
         results = query_elements(
@@ -289,7 +285,9 @@ def query_endpoint(
             limit=parsed_limit,
             offset=parsed_offset,
             session=session,
+            include_metadata=True,
         )
+
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
