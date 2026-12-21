@@ -147,3 +147,15 @@ def test_parser_extracts_gazetteer_technicks() -> None:
             "special": "",
         },
     ]
+
+
+def test_parser_drops_technicks_without_description() -> None:
+    technicks = technickParser(
+        """Acrobatic Strike
+        Prerequisites: Trained in Acrobatics
+        Burnout
+        Move twice your base speed in a single secondary action.
+        """
+    ).parse()
+
+    assert [t["name"] for t in technicks] == ["Burnout"]

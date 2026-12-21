@@ -111,6 +111,8 @@ class technickParser:
         for pos, (start, name) in enumerate(headings):
             end = headings[pos + 1][0] if pos + \
                 1 < len(headings) else len(lines)
-            technicks.append(self._parse_section(name, lines[start + 1: end]))
+            record = self._parse_section(name, lines[start + 1: end])
+            if record["description"].strip():
+                technicks.append(record)
 
         return technicks

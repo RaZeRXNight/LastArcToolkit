@@ -305,3 +305,15 @@ Use this skill to resolve attack rolls made with light weapons.
 def test_parser_requires_text_input() -> None:
     with pytest.raises(TypeError, match="text must be a string"):
         skillParser(None)  # type: ignore[arg-type]
+
+
+def test_parser_drops_skills_without_description() -> None:
+    skills = skillParser(
+        """Acrobatics (Agi)
+        Armour Check Penalty
+        Alchemy (Int)
+        Craft poisons, potions, and accessories.
+        """
+    ).parse()
+
+    assert [s["name"] for s in skills] == ["Alchemy"]

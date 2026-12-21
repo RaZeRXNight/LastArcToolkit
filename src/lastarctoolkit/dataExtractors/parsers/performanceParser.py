@@ -137,8 +137,8 @@ class performanceParser:
                 if pos + 1 < len(headings)
                 else len(lines)
             )
-            performances.append(
-                self._parse_section(name, lines[start + 1 : end])
-            )
+            record = self._parse_section(name, lines[start + 1 : end])
+            if record["description"].strip():
+                performances.append(record)
 
         return performances

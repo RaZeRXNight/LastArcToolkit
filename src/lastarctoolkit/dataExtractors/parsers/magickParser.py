@@ -76,8 +76,10 @@ class magickParser:
         def flush_school() -> None:
             nonlocal current_school, desc_lines
             if current_school is not None:
-                current_school["description"] = join_lines(desc_lines)
-                schools.append(current_school)
+                description = join_lines(desc_lines)
+                if description.strip():
+                    current_school["description"] = description
+                    schools.append(current_school)
                 current_school = None
                 desc_lines = []
 
@@ -220,10 +222,14 @@ class magickParser:
             if active_lines is not None:
                 active_lines.append(line)
 
-        return [
-            cls._parse_spell_section(name, school, mp_cost, section_lines)
-            for name, school, mp_cost, section_lines in spell_entries
-        ]
+        spells: list[dict[str, Any]] = []
+        for name, school, mp_cost, section_lines in spell_entries:
+            record = cls._parse_spell_section(
+                name, school, mp_cost, section_lines
+            )
+            if record["description"].strip():
+                spells.append(record)
+        return spells
 
     @classmethod
     def _parse_high_arcana(cls, lines: list[str]) -> list[dict[str, str]]:
@@ -247,12 +253,14 @@ class magickParser:
                 if pos + 1 < len(headings)
                 else len(arcana_lines)
             )
-            high_arcana.append(
-                {
-                    "name": name,
-                    "description": join_lines(arcana_lines[start + 1 : end]),
-                }
-            )
+            description = join_lines(arcana_lines[start + 1 : end])
+            if description.strip():
+                high_arcana.append(
+                    {
+                        "name": name,
+                        "description": description,
+                    }
+                )
         return high_arcana
 
     def parse(self) -> dict[str, list[dict[str, Any]]]:

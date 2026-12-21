@@ -421,21 +421,15 @@ class skillParser:
 
             assert name is not None and attribute is not None
             is_weapon = name.casefold() in self._weapon_skills
-            skills.append(
-                self._parse_skill_section(
-                    name,
-                    attribute,
-                    section,
-                    summary.get(name.casefold()),
-                    inherited_acp=weapon_acp if is_weapon else False,
-                    inherited_additional=weapon_additional if is_weapon else "",
-                )
+            record = self._parse_skill_section(
+                name,
+                attribute,
+                section,
+                summary.get(name.casefold()),
+                inherited_acp=weapon_acp if is_weapon else False,
+                inherited_additional=weapon_additional if is_weapon else "",
             )
-
-        if not skills and summary_order:
-            for key in summary_order:
-                entry = summary[key]
-                skills.append(self._new_skill(
-                    entry["name"], entry["attribute"], entry))
+            if record["description"].strip():
+                skills.append(record)
 
         return skills

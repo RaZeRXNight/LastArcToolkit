@@ -147,3 +147,15 @@ Performances
 def test_parser_requires_text_input() -> None:
     with pytest.raises(TypeError, match="text must be a string"):
         performanceParser(None)  # type: ignore[arg-type]
+
+
+def test_parser_drops_performances_without_description() -> None:
+    performances = performanceParser(
+        """Beau Capriccio
+        Savage Scherzo
+        A blustering tune, able to cut as deep as any blade.
+        Make a Perform check.
+        """
+    ).parse()
+
+    assert [p["name"] for p in performances] == ["Savage Scherzo"]
