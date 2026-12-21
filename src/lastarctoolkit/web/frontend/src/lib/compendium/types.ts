@@ -82,12 +82,24 @@ export interface MonsterStatistics {
 	skills?: Record<string, string>;
 }
 
+export interface CompendiumEntryMeta {
+	id?: number;
+	source_id?: string;
+}
+
+export interface CompendiumBook {
+	uuid: string;
+	name: string;
+	created_at?: string | null;
+	last_updated?: string | null;
+}
+
 export interface NamedDescription {
 	name: string;
 	description: string;
 }
 
-export interface MonsterEntry {
+export interface MonsterEntry extends CompendiumEntryMeta {
 	name: string;
 	header?: MonsterHeader;
 	defence?: MonsterDefence;
@@ -113,7 +125,7 @@ export interface ClassTalentTree {
 	talents: ClassTalent[];
 }
 
-export interface ClassEntry {
+export interface ClassEntry extends CompendiumEntryMeta {
 	name: string;
 	description?: string;
 	progression?: ClassLevelPerk[];
@@ -131,14 +143,14 @@ export interface ClassEntry {
 	starting_gold?: string;
 }
 
-export interface RaceEntry {
+export interface RaceEntry extends CompendiumEntryMeta {
 	name: string;
 	metadata?: Record<string, string>;
 	traits?: NamedDescription[];
 	technicks?: string[];
 }
 
-export interface EquipageEntry {
+export interface EquipageEntry extends CompendiumEntryMeta {
 	name: string;
 	category: string;
 	cost?: string;
@@ -156,7 +168,7 @@ export interface DCEffect {
 	description: string;
 }
 
-export interface MagickEntry {
+export interface MagickEntry extends CompendiumEntryMeta {
 	name: string;
 	school?: string;
 	mp_cost?: number;
@@ -168,9 +180,9 @@ export interface MagickEntry {
 	special?: string;
 }
 
-export type HighArcanaEntry = NamedDescription;
+export type HighArcanaEntry = NamedDescription & CompendiumEntryMeta;
 
-export interface PerformanceEntry {
+export interface PerformanceEntry extends CompendiumEntryMeta {
 	name: string;
 	description?: string;
 	check?: string;
@@ -184,7 +196,7 @@ export interface SkillAction {
 	description?: string;
 }
 
-export interface SkillEntry {
+export interface SkillEntry extends CompendiumEntryMeta {
 	name: string;
 	attribute?: string;
 	trained_only?: boolean;
@@ -197,7 +209,7 @@ export interface SkillEntry {
 	retry?: string;
 }
 
-export interface TechnickEntry {
+export interface TechnickEntry extends CompendiumEntryMeta {
 	name: string;
 	description?: string;
 	prerequisites?: string[];
@@ -279,11 +291,31 @@ export function formatMonsterAttack(attack: MonsterAttackEntry): string {
 }
 
 export function getEntryKey(type: ElementType, entry: CompendiumEntry): string {
+	if (entry.id != null) {
+		return `${type}:id:${entry.id}`;
+	}
+	const sourcePrefix = entry.source_id ? `${entry.source_id}:` : '';
 	if (type === 'equipage') {
 		const eq = entry as EquipageEntry;
-		return `${type}:${eq.category ?? ''}:${eq.name}`;
+		return `${type}:${sourcePrefix}${eq.category ?? ''}:${eq.name}`;
 	}
-	return `${type}:${entry.name}`;
+	return `${type}:${sourcePrefix}${entry.name}`;
+}
+
+export async function fetchCompendiumBooks(signal?: AbortSignal): Promise<CompendiumBook[]> {
+	const response = await fetch('/v1/api/books', { signal });
+	if (!response.ok) {
+		let detail = `Failed to load source books (${response.status})`;
+		try {
+			const payload = await response.json();
+			if (payload?.detail) detail = String(payload.detail);
+		} catch {
+			// keep fallback message
+		}
+		throw new Error(detail);
+	}
+	const payload = (await response.json()) as { count?: number; results?: CompendiumBook[] };
+	return payload.results ?? [];
 }
 
 export async function fetchCompendium(
@@ -291,6 +323,7 @@ export async function fetchCompendium(
 		type: ElementType;
 		query?: string;
 		name?: string;
+		source_id?: string;
 		filters?: Record<string, string>;
 		sort_by?: string;
 		sort_order?: 'asc' | 'desc';
@@ -304,6 +337,7 @@ export async function fetchCompendium(
 
 	if (params.query?.trim()) search.set('query', params.query.trim());
 	if (params.name?.trim()) search.set('name', params.name.trim());
+	if (params.source_id?.trim()) search.set('source_id', params.source_id.trim());
 	if (params.sort_by) search.set('sort_by', params.sort_by);
 	if (params.sort_order) search.set('sort_order', params.sort_order);
 	if (params.limit != null) search.set('limit', String(params.limit));

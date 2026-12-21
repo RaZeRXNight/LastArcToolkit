@@ -240,7 +240,7 @@
 							{@const t = entry as TechnickEntry}
 							<div class="flex flex-wrap items-center gap-1">
 								{#if t.prerequisites && t.prerequisites.length > 0}
-									{#each t.prerequisites as pre (pre)}
+									{#each t.prerequisites as pre, idx (`${pre}-${idx}`)}
 										<Badge variant="outline" class="text-[11px]">{pre}</Badge>
 									{/each}
 								{:else}

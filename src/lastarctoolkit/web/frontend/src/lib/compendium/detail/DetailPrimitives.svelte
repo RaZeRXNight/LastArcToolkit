@@ -54,7 +54,7 @@
 						</Table.Row>
 					</Table.Header>
 					<Table.Body>
-						{#each effects as effect (`${effect.dc}-${effect.description}`)}
+						{#each effects as effect, idx (`${effect.dc}-${idx}`)}
 							<Table.Row>
 								<Table.Cell class="align-top font-mono font-semibold">
 									<Badge variant="secondary">DC {effect.dc}</Badge>

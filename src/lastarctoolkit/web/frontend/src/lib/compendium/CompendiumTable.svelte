@@ -373,7 +373,7 @@
 								<Table.Cell class="text-xs whitespace-normal">
 									{#if t.prerequisites && t.prerequisites.length > 0}
 										<div class="flex flex-wrap gap-1">
-											{#each t.prerequisites as pre (pre)}
+											{#each t.prerequisites as pre, idx (`${pre}-${idx}`)}
 												<Badge variant="outline">{pre}</Badge>
 											{/each}
 										</div>

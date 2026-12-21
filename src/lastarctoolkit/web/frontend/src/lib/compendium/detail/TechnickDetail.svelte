@@ -16,7 +16,7 @@
 			Prerequisites
 		</h3>
 		<div class="flex flex-wrap gap-1.5">
-			{#each tech.prerequisites as prereq (prereq)}
+			{#each tech.prerequisites as prereq, idx (`${prereq}-${idx}`)}
 				<Badge variant="outline">{prereq}</Badge>
 			{/each}
 		</div>
