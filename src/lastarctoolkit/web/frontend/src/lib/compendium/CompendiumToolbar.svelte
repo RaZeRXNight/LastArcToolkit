@@ -21,7 +21,12 @@
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { CATEGORY_ICONS, COMPENDIUM_CATEGORIES } from '#lib/constants.js';
-	import { isElementType, type CategoryMeta, type ElementType } from './types.js';
+	import {
+		isElementType,
+		type CategoryMeta,
+		type CompendiumBook,
+		type ElementType
+	} from './types.js';
 
 	interface ActiveFilterChip {
 		key: string;
@@ -35,6 +40,8 @@
 		activeCategory: CategoryMeta;
 		entryCount: number;
 		searchQuery: string;
+		books?: CompendiumBook[];
+		selectedSourceId?: string;
 		filters: Record<string, string>;
 		filtersOpen: boolean;
 		activeFilterList: ActiveFilterChip[];
@@ -45,6 +52,7 @@
 		showHeader?: boolean;
 		onSelectCategory?: (type: ElementType) => void;
 		onSearchInput: (value: string) => void;
+		onSourceChange?: (sourceId: string) => void;
 		onSortByChange: (field: string) => void;
 		onToggleSortOrder: () => void;
 		onUpdateFilter: (key: string, value: string, immediate?: boolean) => void;
@@ -58,6 +66,8 @@
 		activeCategory,
 		entryCount,
 		searchQuery,
+		books = [],
+		selectedSourceId = '',
 		filters,
 		filtersOpen = $bindable(false),
 		activeFilterList,
@@ -68,6 +78,7 @@
 		showHeader = true,
 		onSelectCategory,
 		onSearchInput,
+		onSourceChange,
 		onSortByChange,
 		onToggleSortOrder,
 		onUpdateFilter,
@@ -78,6 +89,12 @@
 
 	let currentSortLabel = $derived(
 		activeCategory.sortFields.find((f) => f.value === sortBy)?.label ?? sortBy
+	);
+
+	let currentSourceLabel = $derived(
+		selectedSourceId
+			? (books.find((b) => b.uuid === selectedSourceId)?.name ?? 'Selected Source')
+			: 'All Sources'
 	);
 </script>
 
@@ -120,8 +137,8 @@
 					</div>
 				{/if}
 
-				<!-- Search (top) + Filter, Sort & View Mode Controls (bottom) -->
-				<div class={cn('flex w-full shrink-0 flex-col gap-2', showHeader && 'md:w-88 lg:w-96')}>
+				<!-- Search (top) + Source, Filter, Sort & View Mode Controls (bottom) -->
+				<div class={cn('flex w-full shrink-0 flex-col gap-2', showHeader && 'md:w-96 lg:w-lg')}>
 					<InputGroup.Root class="w-full">
 						<InputGroup.Addon align="inline-start">
 							<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
@@ -153,6 +170,34 @@
 							showHeader ? 'justify-end' : 'justify-between'
 						)}
 					>
+						{#if onSourceChange && (books.length > 0 || selectedSourceId)}
+							<Select.Root
+								type="single"
+								value={selectedSourceId || '__all__'}
+								onValueChange={(val) => onSourceChange(!val || val === '__all__' ? '' : val)}
+							>
+								<Select.Trigger
+									size="sm"
+									aria-label="Filter by source book"
+									title={currentSourceLabel}
+									class="max-w-52"
+								>
+									<span class="shrink-0 text-xs text-muted-foreground">Source:</span>
+									<span class="truncate font-medium">{currentSourceLabel}</span>
+								</Select.Trigger>
+								<Select.Content class="max-h-72">
+									<Select.Group>
+										<Select.Item value="__all__" label="All Sources">All Sources</Select.Item>
+										{#each books as book (book.uuid)}
+											<Select.Item value={book.uuid} label={book.name}>
+												{book.name}
+											</Select.Item>
+										{/each}
+									</Select.Group>
+								</Select.Content>
+							</Select.Root>
+						{/if}
+
 						{#if activeCategory.filters.length > 0}
 							<Button
 								variant={filtersOpen || activeFilterList.length > 0 ? 'secondary' : 'outline'}
@@ -311,7 +356,7 @@
 			{/if}
 
 			<!-- Active Filter Chips -->
-			{#if searchQuery.trim() || activeFilterList.length > 0}
+			{#if searchQuery.trim() || selectedSourceId || activeFilterList.length > 0}
 				<div class="flex flex-wrap items-center gap-2 pt-1">
 					<span class="text-xs font-medium text-muted-foreground">Active filters:</span>
 					{#if searchQuery.trim()}
@@ -321,6 +366,19 @@
 								type="button"
 								onclick={onClearSearch}
 								aria-label="Remove search filter"
+								class="ms-1 hover:text-foreground"
+							>
+								<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} class="size-3" />
+							</button>
+						</Badge>
+					{/if}
+					{#if selectedSourceId && onSourceChange}
+						<Badge variant="secondary" class="gap-1">
+							<span>Source: {currentSourceLabel}</span>
+							<button
+								type="button"
+								onclick={() => onSourceChange('')}
+								aria-label="Remove source filter"
 								class="ms-1 hover:text-foreground"
 							>
 								<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} class="size-3" />

@@ -33,11 +33,12 @@
 	interface Props {
 		type: ElementType;
 		entry: CompendiumEntry;
+		sourceName?: string | null;
 		class?: string;
 		onClose?: () => void;
 	}
 
-	let { type, entry, class: className, onClose }: Props = $props();
+	let { type, entry, sourceName, class: className, onClose }: Props = $props();
 
 	let categoryMeta = $derived(CATEGORY_MAP[type]);
 </script>
@@ -102,6 +103,9 @@
 			<h2 class="text-2xl font-bold tracking-tight wrap-break-word text-foreground">
 				{entry.name}
 			</h2>
+			{#if sourceName}
+				<span class="text-xs text-muted-foreground">Source: {sourceName}</span>
+			{/if}
 		</div>
 
 		{#if onClose}
