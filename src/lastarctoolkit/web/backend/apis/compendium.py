@@ -64,6 +64,30 @@ def _parse_uuid_param(name: str, value: str | None) -> UUID | None:
         raise ValueError(f"Invalid UUID for '{name}': '{value}'.") from exc
 
 
+def _parse_uuid_list_param(
+    name: str,
+    values: list[str] | None,
+) -> UUID | list[UUID] | None:
+    if not values:
+        return None
+    parsed: list[UUID] = []
+    seen: set[UUID] = set()
+    for raw in values:
+        for token in raw.split(","):
+            cleaned = token.strip()
+            if not cleaned:
+                continue
+            uid = _parse_uuid_param(name, cleaned)
+            if uid is not None and uid not in seen:
+                seen.add(uid)
+                parsed.append(uid)
+    if not parsed:
+        return None
+    if len(parsed) == 1:
+        return parsed[0]
+    return parsed
+
+
 def _coerce_filter_value(key: str, raw_value: str | None) -> Any:
     if raw_value is None or not raw_value.strip():
         return None
@@ -120,8 +144,10 @@ def query_endpoint(
         Query(description="Case-insensitive substring match on element name."),
     ] = None,
     source_id: Annotated[
-        str | None,
-        Query(description="Filter by source Book UUID."),
+        list[str] | None,
+        Query(
+            description="Filter by one or more source Book UUIDs (repeatable or comma-separated)."
+        ),
     ] = None,
     cr: Annotated[
         str | None,
@@ -237,7 +263,6 @@ def query_endpoint(
         explicit_filters: dict[str, str | None] = {
             "query": query,
             "name": name,
-            "source_id": source_id,
             "cr": cr,
             "monster_type": monster_type,
             "size": size,
@@ -260,13 +285,21 @@ def query_endpoint(
         }
 
         filters: dict[str, Any] = {}
+        parsed_source_ids = _parse_uuid_list_param("source_id", source_id)
+        if parsed_source_ids is not None:
+            filters["source_id"] = parsed_source_ids
+
         for key, raw_val in explicit_filters.items():
             coerced = _coerce_filter_value(key, raw_val)
             if coerced is not None:
                 filters[key] = coerced
 
         for key, raw_val in request.query_params.items():
-            if key in _RESERVED_QUERY_PARAMS or key in explicit_filters:
+            if (
+                key in _RESERVED_QUERY_PARAMS
+                or key in explicit_filters
+                or key == "source_id"
+            ):
                 continue
             coerced = _coerce_filter_value(key, raw_val)
             if coerced is not None:

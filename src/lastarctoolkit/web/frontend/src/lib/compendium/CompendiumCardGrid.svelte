@@ -95,12 +95,12 @@
 
 <div
 	class={cn(
-		'relative flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 flex-col overflow-hidden rounded-2xl',
+		'relative flex w-full min-w-0 flex-col overflow-hidden rounded-2xl lg:h-[calc(100dvh-21rem)] lg:max-h-160 lg:min-h-88',
 		className
 	)}
 >
-	<ScrollArea.Root bind:viewportRef orientation="vertical" class="min-h-0 flex-1 pe-3">
-		<div class="grid grid-cols-1 gap-4 p-0.5 sm:grid-cols-2" aria-busy={loading}>
+	<ScrollArea.Root bind:viewportRef orientation="vertical" class="min-h-0 flex-1 lg:pe-3">
+		<div class="grid min-w-0 grid-cols-1 gap-3 p-0.5 sm:grid-cols-2 sm:gap-4" aria-busy={loading}>
 			{#each entries as entry (getEntryKey(activeType, entry))}
 				{@const entryKey = getEntryKey(activeType, entry)}
 				{@const isSelected = selectedKey === entryKey}

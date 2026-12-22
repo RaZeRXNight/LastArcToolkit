@@ -15,7 +15,9 @@
 	<link rel="icon" href={favicon} />
 </svelte:head>
 
-<div class="flex min-h-dvh w-full scroll-pt-20 flex-col bg-background text-foreground">
+<div
+	class="flex min-h-dvh w-full min-w-0 scroll-pt-20 flex-col overflow-x-clip bg-background text-foreground"
+>
 	<NavMenu fullWidth={isEncountersRoute} />
 	{@render children()}
 </div>
