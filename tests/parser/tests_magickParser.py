@@ -218,3 +218,51 @@ Magick
 def test_parser_requires_text_input() -> None:
     with pytest.raises(TypeError, match="text must be a string"):
         magickParser(None)  # type: ignore[arg-type]
+
+
+def test_parser_drops_magick_entries_without_description() -> None:
+    magick = magickParser(
+        """Schools of Magick
+        ◆Black Magick:
+        ◆White Magick: Restorative magick.
+        Black Magick
+        Aphasia (4)
+        Cure (4)
+        Restore hit points to an ally. Time: Primary Action. Target: One ally.
+        High Arcana
+        Adamant Spell
+        Multi-Spell
+        Target additional creatures.
+        """
+    ).parse()
+
+    assert [s["name"] for s in magick["schools"]] == ["White Magick"]
+    assert [s["name"] for s in magick["spells"]] == ["Cure"]
+    assert [a["name"] for a in magick["high_arcana"]] == ["Multi-Spell"]
+
+
+def test_parser_keeps_flavorless_spells_with_mechanics_and_isolates_schools() -> None:
+    magick = magickParser(
+        """Black Magick
+        Aphasia (4)
+        Time: Primary Action. Target: One creature within 12 squares.
+        Make a Spellcraft check.
+        ◆DC 15: The target becomes silenced.
+        White Magick
+        Intro note between school heading and first spell.
+        Cure (6)
+        Restore hit points. Time: Primary Action. Target: One ally.
+        """
+    ).parse()
+
+    assert [s["name"] for s in magick["spells"]] == ["Aphasia", "Cure"]
+    aphasia = magick["spells"][0]
+    assert aphasia["description"] == ""
+    assert aphasia["time"] == "Primary Action"
+    assert aphasia["target"] == "One creature within 12 squares."
+    assert aphasia["dc_effects"] == [
+        {"dc": 15, "description": "The target becomes silenced."}
+    ]
+    assert "Intro note" not in aphasia["dc_effects"][0]["description"]
+    assert magick["spells"][1]["school"] == "White Magick"
+

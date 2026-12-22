@@ -333,6 +333,25 @@ def get_element_query_spec(
     return get_element_query_registry()[resolved]
 
 
+def _serialize_record(
+    spec: ElementQuerySpec,
+    record: Any,
+    *,
+    include_metadata: bool = False,
+) -> dict[str, Any]:
+    data = spec.serializer(record)
+    if not include_metadata:
+        return data
+    serialized = dict(data)
+    record_id = getattr(record, "id", None)
+    if record_id is not None:
+        serialized["id"] = record_id
+    record_source_id = getattr(record, "source_id", None)
+    if record_source_id is not None:
+        serialized["source_id"] = str(record_source_id)
+    return serialized
+
+
 def query_elements(
     element_type: ElementType | str,
     *,
@@ -344,6 +363,7 @@ def query_elements(
     session: Session | None = None,
     path: str | Path | None = None,
     pdf_parser_cls: Callable[[str], Any] | None = None,
+    include_metadata: bool = False,
 ) -> list[dict[str, Any]]:
     """Query and serialize compendium elements by *element_type* from the DB or a PDF."""
 
@@ -409,7 +429,10 @@ def query_elements(
             limit=resolved_limit,
             offset=resolved_offset,
         )
-        return [spec.serializer(record) for record in records]
+        return [
+            _serialize_record(spec, record, include_metadata=include_metadata)
+            for record in records
+        ]
 
     from lastarctoolkit.database import get_session, init_db
 
@@ -423,7 +446,10 @@ def query_elements(
             limit=resolved_limit,
             offset=resolved_offset,
         )
-        return [spec.serializer(record) for record in records]
+        return [
+            _serialize_record(spec, record, include_metadata=include_metadata)
+            for record in records
+        ]
 
 
 __all__ = [

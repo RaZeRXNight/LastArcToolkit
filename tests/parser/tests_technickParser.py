@@ -117,3 +117,73 @@ def test_parser_keeps_comma_separated_parenthetical_prerequisites_intact() -> No
             "special": "",
         }
     ]
+
+
+def test_parser_extracts_gazetteer_technicks() -> None:
+    technicks = technickParser(
+        """Chapter 4:
+        Technicks
+        New Technick Descriptions
+        Burnout
+        Move twice your base speed in a single secondary action.
+        Prerequisites: Trained in Athletics
+        No-nonsense
+        Gain a +5 bonus to Will Defence.
+        Prerequisites: Trained in Perception
+        """
+    ).parse()
+
+    assert technicks == [
+        {
+            "name": "Burnout",
+            "description": "Move twice your base speed in a single secondary action.",
+            "prerequisites": ["Trained in Athletics"],
+            "special": "",
+        },
+        {
+            "name": "No-nonsense",
+            "description": "Gain a +5 bonus to Will Defence.",
+            "prerequisites": ["Trained in Perception"],
+            "special": "",
+        },
+    ]
+
+
+def test_parser_drops_technicks_without_description() -> None:
+    technicks = technickParser(
+        """Acrobatic Strike
+        Prerequisites: Trained in Acrobatics
+        Burnout
+        Move twice your base speed in a single secondary action.
+        """
+    ).parse()
+
+    assert [t["name"] for t in technicks] == ["Burnout"]
+
+
+def test_parser_does_not_split_wrapped_prerequisite_matching_technick_name() -> None:
+    technicks = technickParser(
+        """Whirlwind Attack
+        Strike every enemy within reach.
+        Prerequisites: Strength 15, Power Attack,
+        Cleave
+        Burnout
+        Move twice your base speed in a single secondary action.
+        """
+    ).parse()
+
+    assert technicks == [
+        {
+            "name": "Whirlwind Attack",
+            "description": "Strike every enemy within reach.",
+            "prerequisites": ["Strength 15", "Power Attack", "Cleave"],
+            "special": "",
+        },
+        {
+            "name": "Burnout",
+            "description": "Move twice your base speed in a single secondary action.",
+            "prerequisites": [],
+            "special": "",
+        },
+    ]
+

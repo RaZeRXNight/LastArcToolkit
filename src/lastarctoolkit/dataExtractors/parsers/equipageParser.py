@@ -42,7 +42,7 @@ class equipageParser:
     )
     _cursed_line = re.compile(r"^Cursed Item\s*:\s*(?P<value>.*)$", re.IGNORECASE)
     _furniture: ClassVar[tuple[re.Pattern[str], ...]] = (
-        re.compile(r"^Chapter 7:?$", re.IGNORECASE),
+        re.compile(r"^Chapter \d+:?$", re.IGNORECASE),
         re.compile(r"^Equipage$", re.IGNORECASE),
         re.compile(r"^Continued\)$", re.IGNORECASE),
     )
@@ -191,14 +191,17 @@ class equipageParser:
                     break
                 name, cost, cursor = parsed
                 if (
-                    cursor + 2 >= len(lines)
+                    cursor + 1 >= len(lines)
                     or not cls._bonus_value.fullmatch(lines[cursor])
-                    or not cls._damage_value.fullmatch(lines[cursor + 1])
                 ):
                     break
                 atk_bonus = lines[cursor]
-                damage = lines[cursor + 1]
-                cursor += 2
+                cursor += 1
+                if cursor < len(lines) and cls._damage_value.fullmatch(lines[cursor]):
+                    damage = lines[cursor]
+                    cursor += 1
+                else:
+                    damage = "-"
                 type_lines: list[str] = []
                 while cursor < len(lines) and not cls._is_size(lines[cursor]):
                     if len(type_lines) >= 2:
@@ -222,6 +225,40 @@ class equipageParser:
                         "attack_bonus": atk_bonus,
                         "damage": damage,
                         "damage_type": join_lines(type_lines),
+                        "size": size,
+                        "availability": availability,
+                        "description": "",
+                        "crafting": None,
+                    }
+                )
+                index = cursor + 2
+
+            elif schema == "tome":
+                parsed = cls._read_name_before_cost(lines, index)
+                if parsed is None:
+                    break
+                name, cost, cursor = parsed
+                field_lines: list[str] = []
+                while cursor < len(lines) and not cls._is_size(lines[cursor]):
+                    if len(field_lines) >= 2:
+                        break
+                    field_lines.append(lines[cursor])
+                    cursor += 1
+                if (
+                    not field_lines
+                    or cursor + 1 >= len(lines)
+                    or not cls._is_size(lines[cursor])
+                    or not cls._is_availability(lines[cursor + 1])
+                ):
+                    break
+                size = cls._sizes[lines[cursor].casefold()]
+                availability, _ = cls._normalise_availability(lines[cursor + 1])
+                items.append(
+                    {
+                        "name": name,
+                        "category": category,
+                        "cost": cost,
+                        "fields_of_study": join_lines(field_lines),
                         "size": size,
                         "availability": availability,
                         "description": "",
@@ -649,15 +686,20 @@ class equipageParser:
         if bulk is not None:
             item["bulk"] = bulk
 
+    @staticmethod
+    def _normalise_item_key(value: str) -> str:
+        return value.replace("’", "'").rstrip("*").strip().casefold()
+
     def _attach_prose(
         self, lines: list[str], table_spans: list[tuple[int, int]], items: list[dict[str, Any]]
     ) -> None:
         by_name: dict[str, dict[str, Any]] = {}
         for item in items:
-            by_name[item["name"].casefold()] = item
+            by_name[self._normalise_item_key(item["name"])] = item
         for alias, target in EquipageProseAliases.items():
-            if target.casefold() in by_name:
-                by_name[alias.casefold()] = by_name[target.casefold()]
+            target_key = self._normalise_item_key(target)
+            if target_key in by_name:
+                by_name[self._normalise_item_key(alias)] = by_name[target_key]
 
         in_table = [False] * len(lines)
         for start, end in table_spans:
@@ -686,7 +728,7 @@ class equipageParser:
                 index += 1
                 continue
 
-            matched_item = by_name.get(line.rstrip("*").strip().casefold())
+            matched_item = by_name.get(self._normalise_item_key(line))
             if matched_item is not None:
                 if current_item is not None and body_lines:
                     incomplete_items.append((current_item, body_lines))
@@ -711,12 +753,15 @@ class equipageParser:
                 continue
 
             stripped = line.lstrip()
-            if (
-                current_item is not None
-                and stripped
+            is_bullet_bulk = (
+                bool(stripped)
                 and stripped[0] in EquipageTraitBullets
                 and "bulk" in stripped.casefold()
-            ):
+            )
+            is_plain_bulk = bool(
+                re.match(r"^(?:Light|Medium|Heavy)?\s*Bulk\b", stripped, re.IGNORECASE)
+            )
+            if current_item is not None and (is_bullet_bulk or is_plain_bulk):
                 bulk = stripped.lstrip(EquipageTraitBullets).strip().rstrip(".")
                 self._apply_prose_to_item(current_item, body_lines, bulk=bulk)
                 current_item = None
@@ -743,12 +788,15 @@ class equipageParser:
         if current_item is not None and body_lines:
             incomplete_items.append((current_item, body_lines))
 
+        paired_count = min(len(incomplete_items), len(orphan_continuations))
         for (item, start_lines), (continuation_lines, crafting) in zip(
-            incomplete_items, orphan_continuations
+            incomplete_items[:paired_count], orphan_continuations[:paired_count]
         ):
             self._apply_prose_to_item(
                 item, [*start_lines, *continuation_lines], crafting=crafting
             )
+        for item, start_lines in incomplete_items[paired_count:]:
+            self._apply_prose_to_item(item, start_lines)
 
     def parse(self) -> list[dict[str, Any]]:
         """Return all equipage entries found in this parser's source text."""

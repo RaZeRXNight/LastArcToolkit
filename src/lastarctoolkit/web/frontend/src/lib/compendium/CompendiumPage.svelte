@@ -23,14 +23,18 @@
 	import { CATEGORY_MAP, COMPENDIUM_CATEGORIES, PAGE_SIZE } from '#lib/constants.js';
 	import {
 		fetchCompendium,
+		fetchCompendiumBooks,
 		getEntryKey,
 		isElementType,
+		type CompendiumBook,
 		type CompendiumEntry,
 		type ElementType
 	} from './types.js';
 
 	let activeType = $state<ElementType>('monsters');
 	let searchQuery = $state('');
+	let sourceId = $state('');
+	let books = $state.raw<CompendiumBook[]>([]);
 	let filters = $state<Record<string, string>>({});
 	let sortBy = $state('name');
 	let sortOrder = $state<'asc' | 'desc'>('asc');
@@ -71,12 +75,18 @@
 		return entries.find((item) => getEntryKey(activeType, item) === selectedKey) ?? null;
 	});
 
+	let selectedSourceName = $derived.by(() => {
+		if (!selectedEntry?.source_id) return null;
+		return books.find((b) => b.uuid === selectedEntry.source_id)?.name ?? null;
+	});
+
 	let abortController: AbortController | null = null;
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 	let syncingUrlCount = 0;
 	let isMounted = true;
 	let queryRevision = 0;
 	let pendingPreferredItem: string | null = null;
+	let pendingPreferredItemId: string | null = null;
 	let pendingSyncTargets: Record<string, number> = {};
 	let needsUrlReapply = false;
 
@@ -84,6 +94,7 @@
 		queryRevision += 1;
 		if (clearPreferred) {
 			pendingPreferredItem = null;
+			pendingPreferredItemId = null;
 		}
 		abortController?.abort();
 		abortController = null;
@@ -101,6 +112,9 @@
 		if (searchQuery.trim()) url.searchParams.set('query', searchQuery.trim());
 		else url.searchParams.delete('query');
 
+		if (sourceId.trim()) url.searchParams.set('source_id', sourceId.trim());
+		else url.searchParams.delete('source_id');
+
 		if (sortBy !== 'name') url.searchParams.set('sort_by', sortBy);
 		else url.searchParams.delete('sort_by');
 
@@ -116,8 +130,14 @@
 			url.searchParams.set(key, value);
 		}
 
-		if (selectedEntry) url.searchParams.set('item', selectedEntry.name);
-		else url.searchParams.delete('item');
+		if (selectedEntry) {
+			url.searchParams.set('item', selectedEntry.name);
+			if (selectedEntry.id != null) url.searchParams.set('item_id', String(selectedEntry.id));
+			else url.searchParams.delete('item_id');
+		} else {
+			url.searchParams.delete('item');
+			url.searchParams.delete('item_id');
+		}
 
 		const queryString = url.searchParams.toString();
 		const target = resolve(queryString ? `/compendium?${queryString}` : '/compendium');
@@ -156,11 +176,30 @@
 			});
 	}
 
-	async function loadEntries(preferredItemName?: string | null) {
+	function findPreferredEntry(
+		list: CompendiumEntry[],
+		itemName: string | null,
+		itemId: string | null
+	): CompendiumEntry | undefined {
+		if (itemId) {
+			const byId = list.find((r) => r.id != null && String(r.id) === itemId);
+			if (byId) return byId;
+		}
+		if (itemName) {
+			return list.find((r) => r.name.toLowerCase() === itemName.toLowerCase());
+		}
+		return undefined;
+	}
+
+	async function loadEntries(preferredItemName?: string | null, preferredItemId?: string | null) {
 		if (preferredItemName !== undefined) {
 			pendingPreferredItem = preferredItemName;
 		}
+		if (preferredItemId !== undefined) {
+			pendingPreferredItemId = preferredItemId;
+		}
 		const targetPreferredItem = pendingPreferredItem;
+		const targetPreferredItemId = pendingPreferredItemId;
 
 		abortController?.abort();
 		const controller = new AbortController();
@@ -174,6 +213,7 @@
 				{
 					type: activeType,
 					query: searchQuery,
+					source_id: sourceId,
 					filters,
 					sort_by: sortBy,
 					sort_order: sortOrder,
@@ -188,15 +228,18 @@
 			errorMessage = null;
 			entries = response.results;
 
-			if (targetPreferredItem) {
-				let match = response.results.find(
-					(r) => r.name.toLowerCase() === targetPreferredItem.toLowerCase()
+			if (targetPreferredItem || targetPreferredItemId) {
+				let match = findPreferredEntry(
+					response.results,
+					targetPreferredItem,
+					targetPreferredItemId
 				);
-				if (!match && !searchQuery.trim()) {
+				if (!match && targetPreferredItem && !searchQuery.trim()) {
 					const fallbackResponse = await fetchCompendium(
 						{
 							type: activeType,
 							query: targetPreferredItem,
+							source_id: sourceId,
 							filters,
 							sort_by: sortBy,
 							sort_order: sortOrder,
@@ -206,8 +249,10 @@
 						controller.signal
 					);
 					if (controller.signal.aborted || startRevision !== queryRevision || !isMounted) return;
-					match = fallbackResponse.results.find(
-						(r) => r.name.toLowerCase() === targetPreferredItem.toLowerCase()
+					match = findPreferredEntry(
+						fallbackResponse.results,
+						targetPreferredItem,
+						targetPreferredItemId
 					);
 					if (match) {
 						searchQuery = targetPreferredItem;
@@ -228,6 +273,7 @@
 			}
 
 			pendingPreferredItem = null;
+			pendingPreferredItemId = null;
 			syncUrlState(true);
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -299,6 +345,7 @@
 	function clearAllFilters() {
 		invalidatePendingQuery(true);
 		searchQuery = '';
+		sourceId = '';
 		filters = {};
 		offset = 0;
 		void loadEntries(null);
@@ -330,6 +377,7 @@
 		}
 		activeType = nextType;
 		searchQuery = params.get('query') ?? '';
+		sourceId = params.get('source_id') ?? '';
 		offset = 0;
 
 		const urlSort = params.get('sort_by');
@@ -354,11 +402,12 @@
 		filtersOpen = Object.keys(nextFilters).length > 0;
 
 		const initialItem = params.get('item');
-		if (!initialItem) {
+		const initialItemId = params.get('item_id');
+		if (!initialItem && !initialItemId) {
 			selectedKey = null;
 			mobileSheetOpen = false;
 		}
-		void loadEntries(initialItem);
+		void loadEntries(initialItem, initialItemId);
 	}
 
 	afterNavigate(() => {
@@ -376,6 +425,17 @@
 
 	onMount(() => {
 		isMounted = true;
+		const booksController = new AbortController();
+		void fetchCompendiumBooks(booksController.signal)
+			.then((loadedBooks) => {
+				if (isMounted) {
+					books = loadedBooks;
+				}
+			})
+			.catch(() => {
+				// Non-fatal: compendium browsing still works without source book list
+			});
+
 		const mediaQuery = window.matchMedia('(max-width: 767px)');
 		if (!userSelectedViewMode) {
 			viewMode = mediaQuery.matches ? 'cards' : 'table';
@@ -388,6 +448,7 @@
 		mediaQuery.addEventListener('change', handleMediaChange);
 		return () => {
 			isMounted = false;
+			booksController.abort();
 			invalidatePendingQuery(true);
 			mediaQuery.removeEventListener('change', handleMediaChange);
 		};
@@ -404,6 +465,8 @@
 		{activeCategory}
 		entryCount={entries.length}
 		{searchQuery}
+		{books}
+		selectedSourceId={sourceId}
 		{filters}
 		bind:filtersOpen
 		{activeFilterList}
@@ -418,6 +481,12 @@
 		onSearchInput={(value) => {
 			searchQuery = value;
 			scheduleLoad();
+		}}
+		onSourceChange={(val) => {
+			invalidatePendingQuery(true);
+			sourceId = val;
+			offset = 0;
+			void loadEntries(null);
 		}}
 		onSortByChange={(val) => {
 			invalidatePendingQuery(true);
@@ -546,6 +615,7 @@
 					<CompendiumDetail
 						type={activeType}
 						entry={selectedEntry}
+						sourceName={selectedSourceName}
 						onClose={() => {
 							selectedKey = null;
 							syncUrlState(true);
@@ -570,6 +640,7 @@
 			<CompendiumDetail
 				type={activeType}
 				entry={selectedEntry}
+				sourceName={selectedSourceName}
 				class="h-[calc(100dvh-3rem)] max-h-none"
 			/>
 		{/if}

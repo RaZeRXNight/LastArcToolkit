@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, contains_eager, selectinload
 
 from lastarctoolkit.database.models.book_models import (
@@ -250,6 +250,7 @@ def get_magicks(
     sort_order: str = "asc",
     limit: int | None = None,
     offset: int | None = None,
+    include_stubs: bool = False,
 ) -> list[Magick]:
     """Return :class:`Magick` records matching the supplied filters."""
 
@@ -261,6 +262,17 @@ def get_magicks(
             selectinload(Magick.dc_effects),
         )
     )
+    if not include_stubs:
+        stmt = stmt.where(
+            or_(
+                func.trim(func.coalesce(Magick.description, "")) != "",
+                func.trim(func.coalesce(Magick.time, "")) != "",
+                func.trim(func.coalesce(Magick.target, "")) != "",
+                func.trim(func.coalesce(Magick.check, "")) != "",
+                func.trim(func.coalesce(Magick.special, "")) != "",
+                Magick.dc_effects.any(),
+            )
+        )
     stmt = apply_query_options(
         stmt,
         Magick,
@@ -298,11 +310,18 @@ def get_magick_schools(
     sort_order: str = "asc",
     limit: int | None = None,
     offset: int | None = None,
+    include_stubs: bool = False,
 ) -> list[MagickSchool]:
     """Return :class:`MagickSchool` records matching the supplied filters."""
 
+    base_stmt = select(MagickSchool)
+    if not include_stubs:
+        base_stmt = base_stmt.where(
+            func.trim(func.coalesce(MagickSchool.description, "")) != ""
+        )
+
     stmt = apply_query_options(
-        select(MagickSchool),
+        base_stmt,
         MagickSchool,
         source_id=source_id,
         query=query,
@@ -330,11 +349,18 @@ def get_high_arcana(
     sort_order: str = "asc",
     limit: int | None = None,
     offset: int | None = None,
+    include_stubs: bool = False,
 ) -> list[HighArcana]:
     """Return :class:`HighArcana` records matching the supplied filters."""
 
+    base_stmt = select(HighArcana)
+    if not include_stubs:
+        base_stmt = base_stmt.where(
+            func.trim(func.coalesce(HighArcana.description, "")) != ""
+        )
+
     stmt = apply_query_options(
-        select(HighArcana),
+        base_stmt,
         HighArcana,
         source_id=source_id,
         query=query,

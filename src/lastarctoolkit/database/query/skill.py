@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from lastarctoolkit.database.models.book_models import (
@@ -167,14 +167,28 @@ def get_skills(
     sort_order: str = "asc",
     limit: int | None = None,
     offset: int | None = None,
+    include_stubs: bool = False,
 ) -> list[Skill]:
     """Return :class:`Skill` records matching the supplied filters."""
 
+    base_stmt = select(Skill).options(
+        selectinload(Skill.actions),
+        selectinload(Skill.class_skills).joinedload(ClassSkill.base_class),
+    )
+    if not include_stubs:
+        base_stmt = base_stmt.where(
+            or_(
+                func.trim(func.coalesce(Skill.description, "")) != "",
+                func.trim(func.coalesce(Skill.attribute, "")) != "",
+                func.trim(func.coalesce(Skill.additional, "")) != "",
+                func.trim(func.coalesce(Skill.time, "")) != "",
+                func.trim(func.coalesce(Skill.retry, "")) != "",
+                Skill.actions.any(),
+            )
+        )
+
     stmt = apply_query_options(
-        select(Skill).options(
-            selectinload(Skill.actions),
-            selectinload(Skill.class_skills).joinedload(ClassSkill.base_class),
-        ),
+        base_stmt,
         Skill,
         source_id=source_id,
         query=query,

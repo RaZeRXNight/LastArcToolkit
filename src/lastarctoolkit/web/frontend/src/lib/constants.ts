@@ -21,6 +21,8 @@ export const DOT_FRAMES = ['.', '..', '...'] as const;
 export const LOADING_DOTS_INTERVAL_MS = 400;
 
 export const EQUIPAGE_RESERVED_KEYS = new Set([
+	'id',
+	'source_id',
 	'name',
 	'category',
 	'cost',

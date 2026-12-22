@@ -43,6 +43,8 @@ class raceParser:
     )
     _incomplete_languages = re.compile(r"(?:^$|,\s*$|\b(?:and|or)\s*$)", re.IGNORECASE)
     _known_languages = re.compile(r"^known\s+languages?$", re.IGNORECASE)
+    _compact_traits_label = re.compile(r"^.+?\s+traits$", re.IGNORECASE)
+    _attribute_adjustments_value = re.compile(r"^[+-]\s*\d+\s+[A-Za-z]{3}\b")
     _trailing_page_footer = re.compile(
         r"\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)*\s+\d{1,3}"
         r"(?:\s+\d{1,3})?(?:\s+.*)?$"
@@ -50,6 +52,9 @@ class raceParser:
     _trailing_page_number = re.compile(r"\s+\d{1,3}\s*$")
     _metadata_by_casefold: ClassVar[dict[str, str]] = {
         label.casefold(): label for label in RaceMetadata
+    }
+    _metadata_aliases: ClassVar[dict[str, str]] = {
+        "attributes": "Attribute Adjustments",
     }
 
     def __init__(self, text: str):
@@ -61,8 +66,21 @@ class raceParser:
     def _normalise_line(line: str) -> str:
         """Trim PDF whitespace and optional list glyphs from *line*."""
 
-        line = line.strip()
+        line = line.replace("\xa0", " ").strip()
         return line.lstrip(f"{RaceTraitBullets} \t").strip()
+
+    @staticmethod
+    def _finalize_race(race: dict[str, Any]) -> None:
+        """Split combined Gazetteer ``<Race> Traits`` metadata into adjustments and vision."""
+
+        metadata = race["metadata"]
+        adjustments = metadata.get("attribute_adjustments")
+        if isinstance(adjustments, str) and ";" in adjustments:
+            left, right = adjustments.split(";", 1)
+            metadata["attribute_adjustments"] = left.strip()
+            vision = right.strip()
+            if vision and "vision" not in metadata:
+                metadata["vision"] = vision
 
     @staticmethod
     def _key(label: str) -> str:
@@ -153,7 +171,15 @@ class raceParser:
                     # PDFs append the next page's race name and number to this
                     # final trait (for example, ``Common. Dwarf 19``).
                     value = self._clean_final_trait_value(value)
-                metadata_label = self._metadata_by_casefold.get(label.casefold())
+                metadata_label = self._metadata_by_casefold.get(
+                    label.casefold()
+                ) or self._metadata_aliases.get(label.casefold())
+                if (
+                    metadata_label is None
+                    and self._compact_traits_label.fullmatch(label) is not None
+                    and self._attribute_adjustments_value.match(value) is not None
+                ):
+                    metadata_label = "Attribute Adjustments"
                 if metadata_label is not None:
                     metadata_key = self._key(metadata_label)
                     race["metadata"][metadata_key] = value
@@ -184,4 +210,6 @@ class raceParser:
             else:
                 self._append_continuation(last_field, line)
 
+        for parsed_race in races:
+            self._finalize_race(parsed_race)
         return races

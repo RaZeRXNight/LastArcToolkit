@@ -325,7 +325,7 @@
 						<div
 							class="grid max-h-[calc(100dvh-var(--nav-height)-25rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
 						>
-							{#each filteredEquipage.slice(0, visibleEquipageLimit) as item (`${item.category}:${item.name}`)}
+							{#each filteredEquipage.slice(0, visibleEquipageLimit) as item (item.id)}
 								{@const wpnClass = classifyWeaponForWielder(item, sheet.stats.size)}
 								{@const eqEffects = previewEntryEffects({
 									sourceType: 'equipage',

@@ -287,7 +287,68 @@ def test_query_endpoint_filters_sorts_and_paginates_across_elements() -> None:
         params={"type": "equipage", "category": "axes"},
     )
     assert eq_res.status_code == 200
-    assert [e["name"] for e in eq_res.json()["results"]] == ["Battleaxe"]
+    eq_results = eq_res.json()["results"]
+    assert [e["name"] for e in eq_results] == ["Battleaxe"]
+    assert isinstance(eq_results[0]["id"], int)
+    assert eq_results[0]["source_id"] == str(book.uuid)
+
+
+def test_query_endpoint_returns_id_and_source_id_for_duplicate_names() -> None:
+    """GET /v1/api/query exposes distinct id/source_id for same-named entries across books and filters by source_id."""
+
+    book_one = _seed_sample_db()
+    book_two = populate_database(
+        {
+            "technicks": [
+                {"name": "Cleave", "description": "Second book variant."}
+            ],
+            "performances": [
+                {"name": "Mage's Ballad", "description": "Second book variant."}
+            ],
+            "magick": {
+                "schools": [{"name": "Green Magick", "description": "Earth"}],
+                "spells": [
+                    {
+                        "name": "Boulder",
+                        "school": "Green Magick",
+                        "mp_cost": 6,
+                        "description": "Second book variant.",
+                    }
+                ],
+            },
+        },
+        source_name="Atlas Supplement",
+    )
+
+    client = TestClient(app)
+
+    for elem_type, expected_name in (
+        ("technicks", "Cleave"),
+        ("performances", "Mage's Ballad"),
+        ("magick", "Boulder"),
+    ):
+        all_res = client.get(
+            "/v1/api/query",
+            params={"type": elem_type, "sort_by": "name", "sort_order": "asc"},
+        )
+        assert all_res.status_code == 200
+        items = [r for r in all_res.json()["results"] if r["name"] == expected_name]
+        assert len(items) == 2
+        assert len({item["id"] for item in items}) == 2
+        assert {item["source_id"] for item in items} == {
+            str(book_one.uuid),
+            str(book_two.uuid),
+        }
+
+        filtered_res = client.get(
+            "/v1/api/query",
+            params={"type": elem_type, "source_id": str(book_two.uuid)},
+        )
+        assert filtered_res.status_code == 200
+        filtered_items = filtered_res.json()["results"]
+        assert len(filtered_items) == 1
+        assert filtered_items[0]["name"] == expected_name
+        assert filtered_items[0]["source_id"] == str(book_two.uuid)
 
 
 def test_query_endpoint_validation_errors() -> None:

@@ -19,7 +19,51 @@ from lastarctoolkit.shared.parser import split_comma_values
 # These fields appear in the header alongside the catalogue metadata.  Keep
 # them here because the catalogue currently only records the fields shared by
 # every extraction layout.
-_HEADER_METADATA = (*MonsterMetaData, "Sense", "Languages", "Language")
+_HEADER_METADATA = (
+    *MonsterMetaData,
+    "Initiative",
+    "Special Senses",
+    "Sense",
+    "Languages",
+    "Language",
+)
+
+_ZODIAC_SIGNS = frozenset(
+    {
+        "aries",
+        "taurus",
+        "gemini",
+        "cancer",
+        "leo",
+        "virgo",
+        "libra",
+        "scorpio",
+        "sagittarius",
+        "capricorn",
+        "aquarius",
+        "pisces",
+        "ophiuchus",
+    }
+)
+
+_BEHAVIOR_WORDS = frozenset(
+    {
+        "aggressive",
+        "defensive",
+        "territorial",
+        "helpful",
+        "hostile",
+        "timid",
+        "passive",
+        "docile",
+        "skittish",
+        "friendly",
+        "predatory",
+        "cautious",
+        "cowardly",
+        "berserk",
+    }
+)
 
 _ALIGNMENT_WORDS = {
     "pure",
@@ -36,14 +80,16 @@ _ATTACK_START = re.compile(
 )
 _ATTACK_LINE = re.compile(
     r"^(?P<type>Melee|Ranged|Shield\s+Bash)\s+"
-    r"(?P<name>.+?)\s+"
-    r"(?P<bonus>[+-]\d+(?:/[+-]?\d+)*\*{0,2})\s+"
-    r"\((?P<damage>[^)]+)\)"
+    r"(?P<name>.+?)\s*"
+    r"(?P<bonus>[+-]\s*\d+(?:/[+-]?\s*\d+)*[†*]{0,2})\s+"
+    r"\((?P<damage>[^)]+)\)[†*]{0,2}"
     r"(?:\s+(?P<notes>(?:with|while)\s+.+?))?"
-    r"(?:,?\s+or)?$",
+    r"(?:,?\s+or,?)?$",
     re.IGNORECASE,
 )
+_CONTINUED_SUFFIX = re.compile(r"\s*\(continued\)\s*$", re.IGNORECASE)
 _SPELLS_START = re.compile(r"^Spells\b", re.IGNORECASE)
+_HIGH_ARCANA_START = re.compile(r"^High\s+Arcana\b", re.IGNORECASE)
 _PERFORMANCES_START = re.compile(r"^Performances\b", re.IGNORECASE)
 _SPACE_REACH_START = re.compile(r"^(?:Space|Reach)\b", re.IGNORECASE)
 _STATISTICS_LABEL = re.compile(
@@ -97,13 +143,84 @@ class BaseMonsterParser(ABC):
             )
             if match:
                 canonical = label.lower()
-                if canonical == "language":
+                if canonical == "initiative":
+                    canonical = "init"
+                elif canonical == "language":
                     canonical = "languages"
-                elif canonical == "sense":
+                elif canonical in {"sense", "special senses"}:
                     canonical = "senses"
+                elif canonical == "resistant":
+                    canonical = "resistance"
+                elif canonical == "weak":
+                    canonical = "weakness"
                 return canonical, self._clean_text(match.group(1))
 
         return None
+
+    @staticmethod
+    def _format_behavior_text(raw: str) -> str:
+        """Normalise spacing around slashes and title-case behavior labels."""
+
+        normalised = re.sub(r"\s*/\s*", "/", raw.strip())
+        return re.sub(
+            r"[A-Za-z]+",
+            lambda match: match.group(0).capitalize(),
+            normalised,
+        )
+
+    @staticmethod
+    def _is_behavior_expression(value: str) -> bool:
+        """Return whether *value* consists exclusively of monster behavior keywords."""
+
+        parts = [
+            part.strip("*†, ")
+            for part in re.split(r"[/,\s]+", value.strip())
+            if part.strip("*†, ")
+        ]
+        return bool(parts) and all(
+            part.casefold() in _BEHAVIOR_WORDS for part in parts
+        )
+
+    @staticmethod
+    def _is_zodiac_expression(value: str) -> bool:
+        """Return whether *value* consists exclusively of zodiac sign names."""
+
+        parts = [
+            part.strip("*†, ")
+            for part in re.split(r"[/,\s]+", value.strip())
+            if part.strip("*†, ")
+        ]
+        return bool(parts) and all(
+            part.casefold() in _ZODIAC_SIGNS for part in parts
+        )
+
+    def _split_type_and_level(
+        self, type_and_level_tokens: list[str]
+    ) -> tuple[str, str]:
+        """Separate creature type/class breakdown from total level."""
+
+        if not type_and_level_tokens:
+            return "", ""
+
+        raw_rest = re.sub(r"\s*/\s*", "/", " ".join(type_and_level_tokens)).strip()
+        # Multiclass NPCs list ``Class N/Class M`` (e.g. ``Human Warrior 5/Initiate 2/Paladin 3``).
+        # Preserve the full class breakdown in ``type`` and store total character level in ``level``.
+        if re.search(r"\d+/", raw_rest):
+            levels = [
+                int(match.group(1))
+                for match in re.finditer(r"(?<=\s)(\d+)(?=/|$)", raw_rest)
+            ]
+            if levels:
+                return raw_rest, str(sum(levels))
+
+        tokens = raw_rest.split()
+        if len(tokens) < 2:
+            return raw_rest, ""
+        level = tokens[-1].rstrip(",")
+        type_tokens = list(tokens[:-1])
+        if type_tokens and type_tokens[-1].casefold() == "cr":
+            type_tokens.pop()
+        return " ".join(type_tokens), level
 
     def _parse_header_traits(
         self, lines: list[str], header: dict[str, Any]
@@ -119,9 +236,34 @@ class BaseMonsterParser(ABC):
         if len(parts) == 2 and parts[1].strip():
             header["behavior"] = parts[1].strip()
 
+        # Strip trailing parentheticals such as ``(aggressive)``,
+        # ``(territorial/ aggressive*)``, or NPC zodiac signs like ``(Cancer)``.
+        paren_match = re.search(r"\s*\(([^()]+)\)\s*$", classification)
+        if paren_match:
+            paren_text = self._clean_text(paren_match.group(1))
+            classification = classification[: paren_match.start()].strip()
+            if (
+                paren_text
+                and not self._is_zodiac_expression(paren_text)
+                and self._is_behavior_expression(paren_text)
+                and "behavior" not in header
+            ):
+                header["behavior"] = self._format_behavior_text(paren_text)
+
         tokens = classification.split()
         if len(tokens) < 2:
             return
+
+        # Handle trailing bare behavior word without semicolon or parentheses
+        # (for example, ``Pure Good Legendary Small Dragon 12 Defensive``).
+        if (
+            len(tokens) >= 3
+            and self._is_behavior_expression(tokens[-1].rstrip(","))
+            and re.search(r"\d+$", tokens[-2].rstrip(","))
+        ):
+            bare_behavior = tokens.pop().rstrip(",")
+            if "behavior" not in header:
+                header["behavior"] = self._format_behavior_text(bare_behavior)
 
         size_index = next(
             (
@@ -134,15 +276,28 @@ class BaseMonsterParser(ABC):
         if size_index is not None:
             if size_index + 2 > len(tokens):
                 return
-            type_tokens = tokens[size_index + 1 : -1]
-            if not type_tokens:
+            align_tokens = list(tokens[:size_index])
+            legendary_tokens = [
+                tok for tok in align_tokens if tok.casefold() == "legendary"
+            ]
+            if legendary_tokens:
+                align_tokens = [
+                    tok for tok in align_tokens if tok.casefold() != "legendary"
+                ]
+            type_and_level = list(tokens[size_index + 1 :])
+            if legendary_tokens:
+                type_and_level.insert(0, legendary_tokens[0])
+
+            monster_type, level = self._split_type_and_level(type_and_level)
+            if not monster_type:
                 return
-            alignment = " ".join(tokens[:size_index]).strip()
+            alignment = " ".join(align_tokens).strip()
             if alignment:
                 header["alignment"] = alignment
             header["size"] = tokens[size_index].rstrip(",")
-            header["type"] = " ".join(type_tokens)
-            header["level"] = tokens[-1].rstrip(",")
+            header["type"] = monster_type
+            if level:
+                header["level"] = level
             return
 
         # Fallback for stat blocks that omit the size token (for example,
@@ -153,14 +308,16 @@ class BaseMonsterParser(ABC):
             and tokens[align_end].rstrip(",").casefold() in _ALIGNMENT_WORDS
         ):
             align_end += 1
-        type_tokens = tokens[align_end:-1]
-        if not type_tokens:
+        type_and_level = list(tokens[align_end:])
+        monster_type, level = self._split_type_and_level(type_and_level)
+        if not monster_type:
             return
         alignment = " ".join(tokens[:align_end]).strip()
         if alignment:
             header["alignment"] = alignment
-        header["type"] = " ".join(type_tokens)
-        header["level"] = tokens[-1].rstrip(",")
+        header["type"] = monster_type
+        if level:
+            header["level"] = level
 
     def _parse_defence_segment(
         self, segment: str, defence: dict[str, Any]
@@ -203,7 +360,12 @@ class BaseMonsterParser(ABC):
 
         matched = False
         last_list_key: str | None = None
-        for segment in line.split(";"):
+        segments = re.split(
+            r";|,\s*(?=(?:DR|Threshold|Block|Parry|Dodge|Fast\s+Healing)\b)",
+            line,
+            flags=re.IGNORECASE,
+        )
+        for segment in segments:
             ok, key = self._parse_defence_segment(segment, defence)
             if ok:
                 matched = True
@@ -234,7 +396,7 @@ class BaseMonsterParser(ABC):
         if attack_match:
             attack_type = self._clean_text(attack_match.group("type"))
             name = self._clean_text(attack_match.group("name"))
-            bonus = attack_match.group("bonus").strip()
+            bonus = re.sub(r"\s+", "", attack_match.group("bonus"))
             damage = self._clean_text(attack_match.group("damage"))
             notes = attack_match.group("notes")
             entry: dict[str, str] = {
@@ -268,6 +430,17 @@ class BaseMonsterParser(ABC):
                 offence["spell_check"] = self._clean_text(
                     spells_match.group("check")
                 )
+            return True
+
+        high_arcana_match = re.match(
+            r"^High\s+Arcana(?:\s*:\s*|\s+)(?P<list>.+)$",
+            cleaned,
+            re.IGNORECASE,
+        )
+        if high_arcana_match:
+            offence["high_arcana"] = split_comma_values(
+                high_arcana_match.group("list")
+            )
             return True
 
         perf_match = re.match(
@@ -420,19 +593,32 @@ class monsterParser(BaseMonsterParser):
         while index < len(lines):
             line = lines[index]
 
+            if line.casefold() == "continued":
+                index += 1
+                continue
+
             # Catch the boundary on the name line, not on the CR line.
             # Otherwise the name can be appended to the previous monster's last section.
             if (
                 index + 1 < len(lines)
                 and self._starts_with_label(lines[index + 1], monsterLeader)
                 and re.match(
-                    rf"^{re.escape(monsterLeader)}\s*:?\s*\d",
+                    rf"^{re.escape(monsterLeader)}\s*:?\s*(?:\d|[-—–])",
                     lines[index + 1],
                     re.IGNORECASE,
                 )
             ):
+                base_name = _CONTINUED_SUFFIX.sub("", line).strip()
+                if (
+                    monster is not None
+                    and base_name.casefold() == monster["name"].casefold()
+                ):
+                    # Multi-page legendary stat blocks repeat the ``Name`` + ``CR``
+                    # header at the top of the continuation page.
+                    index += 2
+                    continue
                 finish_monster()
-                monster = self._new_monster(line)
+                monster = self._new_monster(base_name or line)
                 current_section = "Header"
                 header_traits = []
                 header_description = []
@@ -530,9 +716,16 @@ class monsterParser(BaseMonsterParser):
                     index += 1
 
                 if re.fullmatch(
-                    r"(?:Immunity|Resistance|Weakness)", line, re.IGNORECASE
+                    r"(?:Immunity|Resistance|Resistant|Weakness|Weak)",
+                    line,
+                    re.IGNORECASE,
                 ):
-                    last_defence_list_key = line.lower()
+                    canonical_key = line.lower()
+                    if canonical_key == "resistant":
+                        canonical_key = "resistance"
+                    elif canonical_key == "weak":
+                        canonical_key = "weakness"
+                    last_defence_list_key = canonical_key
                     index += 1
                     continue
 
@@ -544,7 +737,8 @@ class monsterParser(BaseMonsterParser):
                     # Track whether this line started a multi-line immunity /
                     # resistance / weakness list.
                     parsed_def = self._label_value(
-                        line, {"Immunity", "Resistance", "Weakness"}
+                        line,
+                        {"Immunity", "Resistance", "Resistant", "Weakness", "Weak"},
                     )
                     last_defence_list_key = (
                         parsed_def[0] if parsed_def is not None else None
@@ -555,15 +749,34 @@ class monsterParser(BaseMonsterParser):
                         header[parsed[0]] = parsed[1]
                         last_defence_list_key = None
                     elif last_defence_list_key is not None:
-                        monster["defence"].setdefault(
+                        target_list = monster["defence"].setdefault(
                             last_defence_list_key, []
-                        ).extend(split_comma_values(line))
+                        )
+                        continued_values = split_comma_values(line)
+                        if (
+                            target_list
+                            and continued_values
+                            and (
+                                (
+                                    continued_values[0].casefold() == "effects"
+                                    and target_list[-1].casefold()
+                                    in {"death", "fear", "mind"}
+                                )
+                                or continued_values[0].casefold().startswith("of ")
+                            )
+                        ):
+                            target_list[-1] = (
+                                f"{target_list[-1]} {continued_values[0]}"
+                            )
+                            continued_values = continued_values[1:]
+                        target_list.extend(continued_values)
 
             elif current_section == "Offence":
                 if (
                     _ATTACK_START.match(line)
                     or _SPACE_REACH_START.match(line)
                     or _SPELLS_START.match(line)
+                    or _HIGH_ARCANA_START.match(line)
                     or _PERFORMANCES_START.match(line)
                 ):
                     offence_entries.append(line)

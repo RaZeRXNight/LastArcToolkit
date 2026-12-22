@@ -938,6 +938,11 @@ def get_character_builder_options(
             for m in magick_rows
             if m.school_id is not None
             or (m.description and str(m.description).strip())
+            or (m.time and str(m.time).strip())
+            or (m.target and str(m.target).strip())
+            or (m.check and str(m.check).strip())
+            or (m.special and str(m.special).strip())
+            or bool(m.dc_effects)
         ]
 
     if "performances" in requested_set:
@@ -958,6 +963,10 @@ def get_character_builder_options(
                 **performance_to_dict(p),
             }
             for p in performance_rows
+            if (p.description and str(p.description).strip())
+            or (p.check and str(p.check).strip())
+            or (p.special and str(p.special).strip())
+            or bool(p.dc_effects)
         ]
 
     if "equipage" in requested_set:
