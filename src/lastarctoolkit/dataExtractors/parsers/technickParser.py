@@ -97,6 +97,17 @@ class technickParser:
         record["special"] = join_lines(special_lines)
         return record
 
+    @classmethod
+    def _is_heading_line(cls, lines: list[str], index: int) -> bool:
+        line = lines[index]
+        if line.casefold() not in cls._canonical_names:
+            return False
+        # Do not split wrapped prerequisite lists when a referenced technick
+        # name starts a continuation line after a trailing comma.
+        if index > 0 and lines[index - 1].rstrip().endswith(","):
+            return False
+        return True
+
     def parse(self) -> list[dict[str, Any]]:
         """Return all technick entries found in this parser's source text."""
 
@@ -104,7 +115,7 @@ class technickParser:
         headings = [
             (index, self._canonical_names[line.casefold()])
             for index, line in enumerate(lines)
-            if line.casefold() in self._canonical_names
+            if self._is_heading_line(lines, index)
         ]
 
         technicks: list[dict[str, Any]] = []
@@ -112,7 +123,7 @@ class technickParser:
             end = headings[pos + 1][0] if pos + \
                 1 < len(headings) else len(lines)
             record = self._parse_section(name, lines[start + 1: end])
-            if record["description"].strip():
+            if record["description"]:
                 technicks.append(record)
 
         return technicks

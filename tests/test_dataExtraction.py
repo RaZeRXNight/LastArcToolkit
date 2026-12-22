@@ -485,3 +485,114 @@ Melee Slam +11 (1d3+6)
     assert apple_jack["header"]["type"] == "Legendary Fae"
     assert apple_jack["header"]["level"] == "7"
 
+
+def test_gazetteer_parenthetical_behaviors_zodiacs_multiclass_and_initiative() -> None:
+    monsters = monsterParser(
+        """Hog, Wild
+CR 3
+Neutral Medium Beast 4 (aggressive)
+XP 600
+HP 32
+Defence
+Ref 16
+Wolf, Timber
+CR 8
+Neutral Medium Beast 9 (territorial/
+aggressive*)
+XP 1,600
+Defence
+Ref 20
+Wyrdspawn
+CR 10
+Corrupt Evil Medium Infernal* 11 (aggressive)
+XP 2,000
+Defence
+Ref 22
+Vouivre
+CR -
+Pure Good Legendary Neutral Small Dragon 12 Defensive
+XP -
+Defence
+Ref 29
+Brother Oswin (The Exiled Scholar)
+CR 5
+Neutral Good Medium Human Nonheroic 3/Bard 4 (Cancer)
+XP 1,000
+Defence
+Ref 18
+Sniq
+CR 15
+Corrupt Evil Small Legendary Hobgoblin Warrior 15 (Gemini)
+XP 3,000
+Defence
+Ref 28
+Goblin Trapper
+CR 5
+Corrupt Evil Small Goblin Nonheroic 4/Ranger 3/Shikari 1
+XP 1,000
+HP 44
+Initiative d10
+Speed 6 squares
+Defence
+Ref 23
+Holy Dragoon Aspirant
+CR 7
+Pure Neutral Human Nonheroic 3/Initiate 1/Warrior 3/Dragoon 1
+XP 1,400
+Defence
+Ref 22
+"""
+    ).parse()
+
+    by_name = {m["name"]: m for m in monsters}
+
+    hog = by_name["Hog, Wild"]["header"]
+    assert hog["alignment"] == "Neutral"
+    assert hog["size"] == "Medium"
+    assert hog["type"] == "Beast"
+    assert hog["level"] == "4"
+    assert hog["behavior"] == "Aggressive"
+
+    wolf = by_name["Wolf, Timber"]["header"]
+    assert wolf["size"] == "Medium"
+    assert wolf["type"] == "Beast"
+    assert wolf["level"] == "9"
+    assert wolf["behavior"] == "Territorial/Aggressive*"
+
+    wyrd = by_name["Wyrdspawn"]["header"]
+    assert wyrd["size"] == "Medium"
+    assert wyrd["type"] == "Infernal*"
+    assert wyrd["level"] == "11"
+    assert wyrd["behavior"] == "Aggressive"
+
+    vouivre = by_name["Vouivre"]["header"]
+    assert vouivre["size"] == "Small"
+    assert vouivre["type"] == "Legendary Dragon"
+    assert vouivre["level"] == "12"
+    assert vouivre["behavior"] == "Defensive"
+
+    oswin = by_name["Brother Oswin (The Exiled Scholar)"]["header"]
+    assert oswin["size"] == "Medium"
+    assert oswin["type"] == "Human Nonheroic 3/Bard 4"
+    assert oswin["level"] == "7"
+    assert "behavior" not in oswin
+
+    sniq = by_name["Sniq"]["header"]
+    assert sniq["size"] == "Small"
+    assert sniq["type"] == "Legendary Hobgoblin Warrior"
+    assert sniq["level"] == "15"
+    assert "behavior" not in sniq
+
+    trapper = by_name["Goblin Trapper"]["header"]
+    assert trapper["size"] == "Small"
+    assert trapper["type"] == "Goblin Nonheroic 4/Ranger 3/Shikari 1"
+    assert trapper["level"] == "8"
+    assert trapper["init"] == "d10"
+    assert "description" not in trapper
+
+    aspirant = by_name["Holy Dragoon Aspirant"]["header"]
+    assert "size" not in aspirant
+    assert aspirant["type"] == "Human Nonheroic 3/Initiate 1/Warrior 3/Dragoon 1"
+    assert aspirant["level"] == "8"
+
+

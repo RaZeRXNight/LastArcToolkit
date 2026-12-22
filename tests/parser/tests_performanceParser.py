@@ -159,3 +159,23 @@ def test_parser_drops_performances_without_description() -> None:
     ).parse()
 
     assert [p["name"] for p in performances] == ["Savage Scherzo"]
+
+
+def test_parser_keeps_flavorless_performance_with_check_and_dc_effects() -> None:
+    performances = performanceParser(
+        """Beau Capriccio
+        Make a Perform check. Allies use your check in place of Will Defence.
+        DC 15: Allies gain +1 Will.
+        """
+    ).parse()
+
+    assert len(performances) == 1
+    assert performances[0]["name"] == "Beau Capriccio"
+    assert performances[0]["description"] == ""
+    assert performances[0]["check"] == (
+        "Make a Perform check. Allies use your check in place of Will Defence."
+    )
+    assert performances[0]["dc_effects"] == [
+        {"dc": 15, "description": "Allies gain +1 Will."}
+    ]
+

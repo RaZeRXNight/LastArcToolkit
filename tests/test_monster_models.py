@@ -688,7 +688,8 @@ def test_all_entity_queries_and_populate_database() -> None:
         )
         assert tech is not None
         assert get_technick_by_id(session, tech.id) == tech
-        assert len(get_technicks(session, source_id=book.uuid)) == 2
+        assert len(get_technicks(session, source_id=book.uuid)) == 1
+        assert len(get_technicks(session, source_id=book.uuid, include_stubs=True)) == 2
         assert tech.prerequisites == ["Strength 13"]
 
         spell = get_magick_by_name(session, "boulder", source_id=book.uuid)
@@ -1106,6 +1107,82 @@ def test_equipage_magick_performance_serializers_and_filters() -> None:
         perfs = get_performances(session, query="blustering")
         assert len(perfs) == 1
         assert performance_to_dict(perfs[0]) == perf_data
+
+
+def test_reference_stubs_from_monsters_are_hidden_from_compendium_and_builder_queries() -> None:
+    """Monster/class FK reference stubs stay linked on monsters but are excluded from default catalog queries."""
+
+    from lastarctoolkit.database import (
+        configure_database,
+        get_session,
+        init_db,
+        populate_database,
+    )
+    from lastarctoolkit.database.query import (
+        get_character_builder_options,
+        get_magicks,
+        get_monster_by_name,
+        get_performances,
+        get_skills,
+        get_technicks,
+    )
+
+    test_engine = configure_database("sqlite://")
+    init_db(test_engine)
+
+    book = populate_database(
+        {
+            "technicks": [
+                {
+                    "name": "Burnout",
+                    "description": "Move twice your base speed.",
+                    "prerequisites": ["Trained in Athletics"],
+                    "special": "",
+                }
+            ],
+            "monsters": [
+                {
+                    "name": "Goblin Trapper",
+                    "header": {"cr": "5"},
+                    "offence": {
+                        "spells": ["Cleanse"],
+                        "performances": ["Knight's Paeon"],
+                    },
+                    "statistics": {
+                        "technicks": ["Precise Shot", "Burnout"],
+                        "skills": {"perception": "+10"},
+                    },
+                }
+            ],
+        },
+        source_name="Supplement Book",
+    )
+
+    with get_session() as session:
+        monster = get_monster_by_name(session, "Goblin Trapper", source_id=book.uuid)
+        assert monster is not None
+        assert {t.name for t in monster.technicks} == {"Precise Shot", "Burnout"}
+        assert [s.skill.name for s in monster.skill_links] == ["perception"]
+        assert [m.name for m in monster.magicks] == ["Cleanse"]
+        assert [p.name for p in monster.performances] == ["Knight's Paeon"]
+
+        # Default compendium queries exclude descriptionless FK stubs
+        assert [t.name for t in get_technicks(session, source_id=book.uuid)] == ["Burnout"]
+        assert get_skills(session, source_id=book.uuid) == []
+        assert get_magicks(session, source_id=book.uuid) == []
+        assert get_performances(session, source_id=book.uuid) == []
+
+        # include_stubs=True still exposes placeholder rows if explicitly requested
+        assert len(get_technicks(session, source_id=book.uuid, include_stubs=True)) == 2
+        assert len(get_skills(session, source_id=book.uuid, include_stubs=True)) == 1
+        assert len(get_magicks(session, source_id=book.uuid, include_stubs=True)) == 1
+        assert len(get_performances(session, source_id=book.uuid, include_stubs=True)) == 1
+
+        # Character builder options also exclude performance stubs
+        options = get_character_builder_options(session, source_ids=[book.uuid])
+        assert [t["name"] for t in options["technicks"]] == ["Burnout"]
+        assert options["magick"] == []
+        assert options["performances"] == []
 
 
 def test_postgres_engine_uses_queue_pool_configuration() -> None:

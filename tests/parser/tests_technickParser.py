@@ -159,3 +159,31 @@ def test_parser_drops_technicks_without_description() -> None:
     ).parse()
 
     assert [t["name"] for t in technicks] == ["Burnout"]
+
+
+def test_parser_does_not_split_wrapped_prerequisite_matching_technick_name() -> None:
+    technicks = technickParser(
+        """Whirlwind Attack
+        Strike every enemy within reach.
+        Prerequisites: Strength 15, Power Attack,
+        Cleave
+        Burnout
+        Move twice your base speed in a single secondary action.
+        """
+    ).parse()
+
+    assert technicks == [
+        {
+            "name": "Whirlwind Attack",
+            "description": "Strike every enemy within reach.",
+            "prerequisites": ["Strength 15", "Power Attack", "Cleave"],
+            "special": "",
+        },
+        {
+            "name": "Burnout",
+            "description": "Move twice your base speed in a single secondary action.",
+            "prerequisites": [],
+            "special": "",
+        },
+    ]
+

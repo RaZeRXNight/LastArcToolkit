@@ -77,7 +77,7 @@ class magickParser:
             nonlocal current_school, desc_lines
             if current_school is not None:
                 description = join_lines(desc_lines)
-                if description.strip():
+                if description:
                     current_school["description"] = description
                     schools.append(current_school)
                 current_school = None
@@ -193,6 +193,17 @@ class magickParser:
             "special": join_lines(special_lines),
         }
 
+    @staticmethod
+    def _has_spell_content(record: dict[str, Any]) -> bool:
+        return bool(
+            record["description"]
+            or record["time"]
+            or record["target"]
+            or record["check"]
+            or record["dc_effects"]
+            or record["special"]
+        )
+
     @classmethod
     def _parse_spells(cls, lines: list[str]) -> list[dict[str, Any]]:
         current_school = ""
@@ -205,6 +216,7 @@ class magickParser:
                 break
             if folded in cls._canonical_schools:
                 current_school = cls._canonical_schools[folded]
+                active_lines = None
                 continue
             if folded in cls._intro_headings:
                 active_lines = None
@@ -227,7 +239,7 @@ class magickParser:
             record = cls._parse_spell_section(
                 name, school, mp_cost, section_lines
             )
-            if record["description"].strip():
+            if cls._has_spell_content(record):
                 spells.append(record)
         return spells
 
@@ -254,7 +266,7 @@ class magickParser:
                 else len(arcana_lines)
             )
             description = join_lines(arcana_lines[start + 1 : end])
-            if description.strip():
+            if description:
                 high_arcana.append(
                     {
                         "name": name,

@@ -120,6 +120,15 @@ class performanceParser:
             "special": join_lines(special_lines),
         }
 
+    @staticmethod
+    def _has_content(record: dict[str, Any]) -> bool:
+        return bool(
+            record["description"]
+            or record["check"]
+            or record["dc_effects"]
+            or record["special"]
+        )
+
     def parse(self) -> list[dict[str, Any]]:
         """Return all bardic performance entries found in this source text."""
 
@@ -138,7 +147,7 @@ class performanceParser:
                 else len(lines)
             )
             record = self._parse_section(name, lines[start + 1 : end])
-            if record["description"].strip():
+            if self._has_content(record):
                 performances.append(record)
 
         return performances

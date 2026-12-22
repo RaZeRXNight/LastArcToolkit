@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models.book_models import Book, Technick
@@ -102,11 +102,21 @@ def get_technicks(
     sort_order: str = "asc",
     limit: int | None = None,
     offset: int | None = None,
+    include_stubs: bool = False,
 ) -> list[Technick]:
     """Return :class:`Technick` records matching the supplied filters."""
 
+    base_stmt = select(Technick)
+    if not include_stubs:
+        base_stmt = base_stmt.where(
+            or_(
+                func.trim(func.coalesce(Technick.description, "")) != "",
+                func.trim(func.coalesce(Technick.special, "")) != "",
+            )
+        )
+
     stmt = apply_query_options(
-        select(Technick),
+        base_stmt,
         Technick,
         source_id=source_id,
         query=query,
