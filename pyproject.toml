@@ -1,7 +1,7 @@
 [project]
 name = "lastarctoolkit"
-version = "0.1.0"
-description = "Add your description here"
+version = "1.1.5"
+description = "A Simple Tool Kit to Build Characters, Encounters, etc for Last Arc Tactics Analogue."
 readme = "README.md"
 authors = [
     { name = "Ricardo Miller", email = "lazerx38@gmail.com" }
