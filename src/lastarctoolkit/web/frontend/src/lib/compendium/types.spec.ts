@@ -104,6 +104,33 @@ describe('compendium helpers and query builder', () => {
 		fetchSpy.mockRestore();
 	});
 
+	it('serializes multiple source_id values as repeated query params', async () => {
+		const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({
+					type: 'magick',
+					count: 0,
+					results: []
+				}),
+				{ status: 200, headers: { 'Content-Type': 'application/json' } }
+			)
+		);
+
+		await fetchCompendium({
+			type: 'magick',
+			source_id: ['book-uuid-1', '  book-uuid-2  ', ''],
+			sort_by: 'school',
+			sort_order: 'desc'
+		});
+
+		const calledUrl = new URL(String(fetchSpy.mock.calls[0][0]), 'http://localhost');
+		expect(calledUrl.searchParams.getAll('source_id')).toEqual(['book-uuid-1', 'book-uuid-2']);
+		expect(calledUrl.searchParams.get('sort_by')).toBe('school');
+		expect(calledUrl.searchParams.get('sort_order')).toBe('desc');
+
+		fetchSpy.mockRestore();
+	});
+
 	it('fetches available source books from /v1/api/books', async () => {
 		const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
 			new Response(

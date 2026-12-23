@@ -118,6 +118,29 @@ class CharacterRollAttributesRequest(BaseModel):
     )
 
 
+def _parse_source_id_list(values: list[str] | None) -> list[UUID] | None:
+    if not values:
+        return None
+    parsed: list[UUID] = []
+    seen: set[UUID] = set()
+    for raw in values:
+        for token in raw.split(","):
+            cleaned = token.strip()
+            if not cleaned:
+                continue
+            try:
+                uid = UUID(cleaned)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid UUID for 'source_id': '{cleaned}'.",
+                ) from exc
+            if uid not in seen:
+                seen.add(uid)
+                parsed.append(uid)
+    return parsed or None
+
+
 @router.get("/options")
 def get_character_options_endpoint(
     user: OptionalUserDep,
@@ -129,8 +152,16 @@ def get_character_options_endpoint(
         ),
     ] = None,
     source_id: Annotated[
-        UUID | None,
-        Query(description="Filter character builder options by a specific Book UUID."),
+        list[str] | None,
+        Query(
+            description="Filter character builder options by one or more Book UUIDs (repeatable or comma-separated)."
+        ),
+    ] = None,
+    sources: Annotated[
+        str | None,
+        Query(
+            description="Explicit source mode ('all' or 'none') when no source_id values are supplied."
+        ),
     ] = None,
     sections: Annotated[
         str | None,
@@ -167,11 +198,22 @@ def get_character_options_endpoint(
         ]
         source_ids = enabled_ids
 
-    if source_id is not None:
+    normalized_sources_mode = sources.strip().lower() if sources else ""
+    if normalized_sources_mode and normalized_sources_mode not in {"all", "none"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid value for 'sources': '{sources}'. Expected 'all' or 'none'.",
+        )
+
+    requested_source_ids = _parse_source_id_list(source_id)
+    if normalized_sources_mode == "none" and not requested_source_ids:
+        source_ids = []
+    elif requested_source_ids is not None:
         if source_ids is not None:
-            source_ids = [sid for sid in source_ids if sid == source_id]
+            allowed_set = set(source_ids)
+            source_ids = [sid for sid in requested_source_ids if sid in allowed_set]
         else:
-            source_ids = [source_id]
+            source_ids = requested_source_ids
 
     parsed_sections = (
         [part.strip() for part in sections.split(",") if part.strip()]

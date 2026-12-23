@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -156,7 +156,7 @@ _SKILL_SORT_COLUMNS: dict[str, Any] = {
 
 def get_skills(
     session: Session,
-    source_id: UUID | None = None,
+    source_id: UUID | Sequence[UUID] | None = None,
     *,
     query: str | None = None,
     name: str | None = None,

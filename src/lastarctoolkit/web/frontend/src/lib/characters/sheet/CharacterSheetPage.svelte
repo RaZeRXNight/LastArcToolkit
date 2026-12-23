@@ -38,6 +38,7 @@
 		type MagickOption,
 		type PerformanceOption
 	} from '#lib/characters/types.js';
+	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import type { CompendiumEntry, ElementType, EquipageEntry } from '#lib/compendium/types.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -55,6 +56,9 @@
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 
 	let character = $state.raw<CharacterFullRecord | null>(null);
+	let activeLocalId = $state<string | null>(null);
+	let activeCloudId = $state<string | null>(null);
+	let requiresAuthForCloudOnly = $state(false);
 	let options = $state.raw<CharacterBuilderOptions>({
 		races: [],
 		classes: [],
@@ -302,18 +306,38 @@
 			do {
 				persistQueued = false;
 				if (!character || !build || !sheet) break;
-				const payload = build.is_quick_create
-					? {
-							data: {
-								...(character.data ?? {}),
-								equipment: sheet.equipment.items,
-								bio: sheet.bio,
-								play_state: sheet.play_state
-							}
+
+				if (activeLocalId) {
+					const env = await characterVault.saveBuildLocally({
+						localId: activeLocalId,
+						cloudId: activeCloudId,
+						build,
+						sheet,
+						existingRecord: character
+					});
+					character = env.record;
+					if (activeCloudId && authState.isAuthenticated && characterVault.meta.autoCloudBackup) {
+						try {
+							const synced = await characterVault.backupCharacterToCloud(env.localId);
+							character = synced.record;
+						} catch {
+							// Keep offline-saved state intact if cloud backup is unreachable
 						}
-					: serializeBuildDataToPayload(build, sheet);
-				const updated = await updateCharacterFullApi(character.id, payload);
-				character = updated;
+					}
+				} else if (activeCloudId && authState.isAuthenticated) {
+					const payload = build.is_quick_create
+						? {
+								data: {
+									...(character.data ?? {}),
+									equipment: sheet.equipment.items,
+									bio: sheet.bio,
+									play_state: sheet.play_state
+								}
+							}
+						: serializeBuildDataToPayload(build, sheet);
+					const updated = await updateCharacterFullApi(activeCloudId, payload);
+					character = updated;
+				}
 			} while (persistQueued);
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to save character sheet.';
@@ -561,11 +585,44 @@
 		void persistSheetState();
 	}
 
-	async function loadCharacterSheet(charId: string) {
+	async function loadCharacterSheet(localId: string | null, cloudId: string | null) {
 		loading = true;
 		errorMessage = null;
+		requiresAuthForCloudOnly = false;
 		try {
-			const deferredPromise = fetchCharacterOptionsSection({ sections: 'deferred' })
+			await characterVault.init();
+
+			const localEnv =
+				(localId ? characterVault.getByLocalId(localId) : null) ??
+				(cloudId ? characterVault.getByAnyId(cloudId) : null);
+
+			let loadedChar: CharacterFullRecord | null = localEnv?.record ?? null;
+			activeLocalId = localEnv?.localId ?? null;
+			activeCloudId = localEnv?.cloudId ?? cloudId;
+
+			if (!loadedChar) {
+				if (!cloudId) {
+					errorMessage = 'Character not found in your browser vault.';
+					return;
+				}
+				if (!authState.isAuthenticated) {
+					requiresAuthForCloudOnly = true;
+					return;
+				}
+				loadedChar = await fetchCharacterById(cloudId);
+				activeCloudId = loadedChar.id;
+			}
+
+			const enabledSources = Array.isArray(loadedChar.data?.enabled_source_ids)
+				? (loadedChar.data.enabled_source_ids as unknown[]).filter(
+						(s): s is string => typeof s === 'string'
+					)
+				: undefined;
+
+			const deferredPromise = fetchCharacterOptionsSection({
+				sections: 'deferred',
+				source_ids: enabledSources
+			})
 				.then((deferred) => {
 					options = {
 						...options,
@@ -577,16 +634,19 @@
 				})
 				.catch(() => {});
 
-			const [loadedChar, coreOpts] = await Promise.all([
-				fetchCharacterById(charId),
-				fetchCharacterOptionsSection({ sections: 'core' })
-			]);
+			const coreOpts = await fetchCharacterOptionsSection({
+				sections: 'core',
+				source_ids: enabledSources
+			}).catch(() => ({ races: [], classes: [], skills: [] }));
+
 			const races = coreOpts.races ?? [];
 			const classes = coreOpts.classes ?? [];
 			const skills = coreOpts.skills ?? [];
 			character = loadedChar;
 			options = { ...options, races, classes, skills };
-			canEdit = Boolean(loadedChar.can_edit ?? loadedChar.user_id === authState.user?.id);
+			canEdit = localEnv
+				? true
+				: Boolean(loadedChar.can_edit ?? loadedChar.user_id === authState.user?.id);
 			build = extractBuildDataFromRecord(loadedChar, { races, classes });
 			void deferredPromise;
 		} catch (err) {
@@ -596,24 +656,22 @@
 		}
 	}
 
-	let loadedCharId: string | null = null;
+	let loadedKey: string | null = null;
 
 	$effect(() => {
 		if (!authState.initialized) return;
-		if (!authState.isAuthenticated) {
-			loading = false;
-			return;
-		}
 		const params = new URLSearchParams(window.location.search);
-		const charId = params.get('id');
-		if (!charId) {
+		const localId = params.get('local_id');
+		const cloudId = params.get('id');
+		if (!localId && !cloudId) {
 			errorMessage = 'No character ID specified.';
 			loading = false;
 			return;
 		}
-		if (charId !== loadedCharId) {
-			loadedCharId = charId;
-			void loadCharacterSheet(charId);
+		const key = `${localId ?? ''}|${cloudId ?? ''}|${authState.user?.id ?? ''}`;
+		if (key !== loadedKey) {
+			loadedKey = key;
+			void loadCharacterSheet(localId, cloudId);
 		}
 	});
 </script>
@@ -627,21 +685,24 @@
 		<Card.Root class="flex items-center justify-center py-20">
 			<Spinner class="size-8 text-primary" />
 		</Card.Root>
-	{:else if !authState.isAuthenticated}
+	{:else if requiresAuthForCloudOnly}
 		<Card.Root class="py-12">
 			<Empty.Root>
 				<Empty.Header>
 					<Empty.Media variant="icon">
 						<HugeiconsIcon icon={Login01Icon} strokeWidth={2} />
 					</Empty.Media>
-					<Empty.Title>Sign in to view Character Sheets</Empty.Title>
+					<Empty.Title>Sign in to view this cloud Character Sheet</Empty.Title>
 					<Empty.Description>
-						Sign in with your account to view your character sheets or party members in your
-						campaigns.
+						This character is stored in an online account or campaign. Sign in to view it, or return
+						to your browser vault.
 					</Empty.Description>
 				</Empty.Header>
 				<Empty.Content>
-					<Button onclick={() => authState.openSheet('sign-in')}>Sign In</Button>
+					<div class="flex items-center gap-2">
+						<Button onclick={() => authState.openSheet('sign-in')}>Sign In</Button>
+						<Button variant="outline" href={resolve('/characters')}>Back to Characters</Button>
+					</div>
 				</Empty.Content>
 			</Empty.Root>
 		</Card.Root>
@@ -681,6 +742,7 @@
 		<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-[21rem_minmax(0,1fr)]">
 			<SheetSidebar
 				{character}
+				localId={activeLocalId}
 				{sheet}
 				{selectedRace}
 				{selectedClass}

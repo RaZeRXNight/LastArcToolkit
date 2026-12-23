@@ -37,6 +37,7 @@ export const EQUIPAGE_RESERVED_KEYS = new Set([
 // --- Auth & Storage ---
 
 export const TOKEN_STORAGE_KEY = 'lastarc_session_token';
+export const COMPENDIUM_SOURCES_STORAGE_KEY = 'lastarc_compendium_sources';
 
 // --- Encounters & Initiative ---
 

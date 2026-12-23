@@ -351,6 +351,86 @@ def test_query_endpoint_returns_id_and_source_id_for_duplicate_names() -> None:
         assert filtered_items[0]["source_id"] == str(book_two.uuid)
 
 
+def test_query_endpoint_supports_multiple_source_ids() -> None:
+    """GET /v1/api/query accepts repeated and comma-separated source_id UUIDs and validates each."""
+
+    book_one = _seed_sample_db()
+    book_two = populate_database(
+        {
+            "monsters": [
+                {
+                    "name": "Ahriman",
+                    "header": {"cr": "5", "size": "Medium", "type": "fiend"},
+                }
+            ]
+        },
+        source_name="Bestiary II",
+    )
+    book_three = populate_database(
+        {
+            "monsters": [
+                {
+                    "name": "Behemoth",
+                    "header": {"cr": "9", "size": "Huge", "type": "beast"},
+                }
+            ]
+        },
+        source_name="Bestiary III",
+    )
+
+    client = TestClient(app)
+
+    # Repeated source_id parameters
+    repeated_res = client.get(
+        "/v1/api/query",
+        params=[
+            ("type", "monsters"),
+            ("source_id", str(book_two.uuid)),
+            ("source_id", str(book_three.uuid)),
+            ("sort_by", "name"),
+        ],
+    )
+    assert repeated_res.status_code == 200
+    assert [m["name"] for m in repeated_res.json()["results"]] == [
+        "Ahriman",
+        "Behemoth",
+    ]
+
+    # Comma-separated source_id parameter
+    csv_res = client.get(
+        "/v1/api/query",
+        params={
+            "type": "monsters",
+            "source_id": f"{book_one.uuid},{book_three.uuid}",
+            "sort_by": "name",
+        },
+    )
+    assert csv_res.status_code == 200
+    names = [m["name"] for m in csv_res.json()["results"]]
+    assert "Goblin Scout" in names
+    assert "Behemoth" in names
+    assert "Ahriman" not in names
+
+    # Invalid UUID inside comma-separated list returns 400
+    bad_multi = client.get(
+        "/v1/api/query",
+        params={
+            "type": "monsters",
+            "source_id": f"{book_one.uuid},not-a-uuid",
+        },
+    )
+    assert bad_multi.status_code == 400
+    assert "Invalid UUID for 'source_id'" in bad_multi.json()["detail"]
+
+    # Empty source_id values are ignored and return all sources
+    empty_res = client.get(
+        "/v1/api/query",
+        params={"type": "monsters", "source_id": " , ", "sort_by": "name"},
+    )
+    assert empty_res.status_code == 200
+    assert len(empty_res.json()["results"]) == 5
+
+
 def test_query_endpoint_validation_errors() -> None:
     """GET /v1/api/query returns 400 for missing/invalid type, unsupported filters, or bad parameter types."""
 

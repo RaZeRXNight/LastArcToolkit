@@ -323,7 +323,7 @@ export async function fetchCompendium(
 		type: ElementType;
 		query?: string;
 		name?: string;
-		source_id?: string;
+		source_id?: string | string[];
 		filters?: Record<string, string>;
 		sort_by?: string;
 		sort_order?: 'asc' | 'desc';
@@ -337,7 +337,14 @@ export async function fetchCompendium(
 
 	if (params.query?.trim()) search.set('query', params.query.trim());
 	if (params.name?.trim()) search.set('name', params.name.trim());
-	if (params.source_id?.trim()) search.set('source_id', params.source_id.trim());
+	if (Array.isArray(params.source_id)) {
+		for (const rawId of params.source_id) {
+			const cleaned = rawId.trim();
+			if (cleaned) search.append('source_id', cleaned);
+		}
+	} else if (params.source_id?.trim()) {
+		search.set('source_id', params.source_id.trim());
+	}
 	if (params.sort_by) search.set('sort_by', params.sort_by);
 	if (params.sort_order) search.set('sort_order', params.sort_order);
 	if (params.limit != null) search.set('limit', String(params.limit));

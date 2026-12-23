@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 from uuid import UUID
 
-from sqlalchemy import Select, func, or_
+from sqlalchemy import Select, false, func, or_
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.shared.constants import (
@@ -68,7 +68,7 @@ def apply_query_options(
     stmt: Select[tuple[TModel]],
     model: Any,
     *,
-    source_id: UUID | None = None,
+    source_id: UUID | Sequence[UUID] | None = None,
     query: str | None = None,
     search_columns: Sequence[Any] = (),
     ilike_filters: Sequence[tuple[Any, str | None]] = (),
@@ -100,7 +100,18 @@ def apply_query_options(
         raise ValueError(f"Unsupported sort_by '{sort_by}'")
 
     if source_id is not None:
-        stmt = stmt.where(model.source_id == source_id)
+        if isinstance(source_id, (UUID, str)):
+            stmt = stmt.where(model.source_id == resolve_uuid(source_id))
+        else:
+            unique_source_ids = tuple(
+                dict.fromkeys(resolve_uuid(sid) for sid in source_id)
+            )
+            if not unique_source_ids:
+                stmt = stmt.where(false())
+            elif len(unique_source_ids) == 1:
+                stmt = stmt.where(model.source_id == unique_source_ids[0])
+            else:
+                stmt = stmt.where(model.source_id.in_(unique_source_ids))
 
     cleaned_query = query.strip() if isinstance(query, str) else ""
     if cleaned_query and search_columns:

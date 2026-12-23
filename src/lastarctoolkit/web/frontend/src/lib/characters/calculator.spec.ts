@@ -1027,7 +1027,7 @@ describe('Last Arc Character Calculator', () => {
 		expect(payload.data.play_state.xp_current).toBe(3200);
 	});
 
-	it('computes Last Arc multiclassing rules accurately (HP/MP, non-stacking defences, higher init die, skills, technicks, talents)', () => {
+	it('computes Last Arc multiclassing rules accurately (HP/MP, non-stacking defences, primary class init die, skills, technicks, talents)', () => {
 		const rogue: ClassOption = {
 			id: 10,
 			source_id: 'book-1',
@@ -1095,8 +1095,8 @@ describe('Last Arc Character Calculator', () => {
 		expect(sheet.stats.max_mp).toBe(14);
 		// Defences: max(+1 Fort/+2 Ref, +2 Fort/+1 Ref) -> +2 Fort, +2 Ref, 0 Will
 		expect(sheet.stats.defences.breakdown.class).toEqual({ ref: 2, fort: 2, will: 0 });
-		// Initiative: higher die size max(d6, d8) -> d8 (rulebook Rogue/Ranger example)
-		expect(sheet.stats.init_die).toBe('d8');
+		// Initiative: uses base/primary (starting) class die (Rogue 1d6, ignoring multiclass Ranger 1d8)
+		expect(sheet.stats.init_die).toBe('d6');
 		// Skills: Rogue base 8 + Int 0 = 8 slots; Survival from Ranger is now a class skill
 		expect(sheet.skills.slots_total).toBe(8);
 		expect(sheet.skills.list.find((s) => s.name === 'Survival')?.class_skill).toBe(true);
@@ -1151,6 +1151,37 @@ describe('Last Arc Character Calculator', () => {
 				(w) => w.includes('Point Blank Shot') && w.includes('prerequisites')
 			)
 		).toBe(true);
+
+		// Reverse class order: Ranger primary (1d8) + Rogue multiclass (1d6) -> d8
+		// and Improved Initiative steps down from the primary class's die (d8 -> d6)
+		const rangerPrimary = calculateCharacterSheet(
+			{
+				level: 3,
+				attribute_method: 'manual',
+				base_attributes: { str: 10, vit: 12, agi: 14, int: 10, mnd: 10, chr: 10 },
+				classes: [
+					{ class_id: 11, class_name: 'Ranger', level: 2 },
+					{ class_id: 10, class_name: 'Rogue', level: 1 }
+				]
+			},
+			{ cls: ranger, classesCatalog: [ranger, rogue] }
+		);
+		expect(rangerPrimary.stats.init_die).toBe('d8');
+
+		const rangerPrimaryImproved = calculateCharacterSheet(
+			{
+				level: 3,
+				attribute_method: 'manual',
+				base_attributes: { str: 10, vit: 12, agi: 14, int: 10, mnd: 10, chr: 10 },
+				classes: [
+					{ class_id: 11, class_name: 'Ranger', level: 2 },
+					{ class_id: 10, class_name: 'Rogue', level: 1 }
+				],
+				character_technicks: ['Improved Initiative']
+			},
+			{ cls: ranger, classesCatalog: [ranger, rogue] }
+		);
+		expect(rangerPrimaryImproved.stats.init_die).toBe('d6');
 	});
 
 	it('covers review fixes: >20 classes rejection, Armor US spelling, per-class bonus technick capacity, effects engine edge cases, Ward emoji hash, classless restore, quick-create equipment, and class ID matching', () => {

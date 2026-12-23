@@ -793,8 +793,8 @@ def test_multiclassing_last_arc_rules() -> None:
         "will": 2,
     }
 
-    # Initiative: higher die size max(d8, d10) -> d10
-    assert sheet["stats"]["init_die"] == "d10"
+    # Initiative: uses base/primary (starting) class die (Warrior 1d8, ignoring multiclass Initiate 1d10)
+    assert sheet["stats"]["init_die"] == "d8"
 
     # Skills: Starting class slots only (Warrior 6 + Int 1 = 7), but Initiate's Medicine is now a class skill
     assert sheet["skills"]["slots_total"] == 7
@@ -860,6 +860,53 @@ def test_multiclassing_last_arc_rules() -> None:
     assert any(
         "Arcane Study" in w and "prerequisites" in w for w in kress["warnings"]
     )
+
+    # Reverse class order: Initiate primary (1d10) + Warrior multiclass (1d8) -> d10
+    # and Improved Initiative steps down from the primary class's die (d10 -> d8)
+    initiate_primary = calculate_character_sheet(
+        {
+            "level": 3,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 12,
+                "vit": 12,
+                "agi": 10,
+                "int": 10,
+                "mnd": 14,
+                "chr": 10,
+            },
+            "classes": [
+                {"class_id": 2, "class_name": "Initiate", "level": 2},
+                {"class_id": 1, "class_name": "Warrior", "level": 1},
+            ],
+        },
+        class_dict=initiate,
+        class_dicts=[initiate, warrior],
+    )
+    assert initiate_primary["stats"]["init_die"] == "d10"
+
+    initiate_primary_improved = calculate_character_sheet(
+        {
+            "level": 3,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 12,
+                "vit": 12,
+                "agi": 10,
+                "int": 10,
+                "mnd": 14,
+                "chr": 10,
+            },
+            "classes": [
+                {"class_id": 2, "class_name": "Initiate", "level": 2},
+                {"class_id": 1, "class_name": "Warrior", "level": 1},
+            ],
+            "character_technicks": ["Improved Initiative"],
+        },
+        class_dict=initiate,
+        class_dicts=[initiate, warrior],
+    )
+    assert initiate_primary_improved["stats"]["init_die"] == "d8"
 
 
 def test_review_fixes_character_and_effects_parity() -> None:
@@ -1011,6 +1058,7 @@ def test_review_fixes_character_and_effects_parity() -> None:
                 "name": "Warrior",
                 "hit_points": "Warriors begin play at 1st level with 30+Vit. At every level thereafter, gain 6+Vit.",
                 "mana_points": "Warriors begin play at 1st level with 6+Mnd. At every level thereafter, gain 2+Mnd.",
+                "initiative": "1d8",
             },
         )
         c2 = create_class(
@@ -1020,6 +1068,7 @@ def test_review_fixes_character_and_effects_parity() -> None:
                 "name": "Warrior",
                 "hit_points": "Warriors begin play at 1st level with 20+Vit. At every level thereafter, gain 10+Vit.",
                 "mana_points": "Warriors begin play at 1st level with 6+Mnd. At every level thereafter, gain 2+Mnd.",
+                "initiative": "1d10",
             },
         )
         session.flush()
@@ -1084,6 +1133,16 @@ def test_review_fixes_character_and_effects_parity() -> None:
         assert len(mc_dict["computed"]["classes"]) == 2
         # Lv1 c1 (30) + Lv2 c1 (6) + Lv1 c2 (10) = 46 (proves c2's distinct rules matched by ID!)
         assert mc_dict["computed"]["stats"]["max_hp"] == 46
+        # Primary class initiative die (c1: 1d8) wins over multiclass (c2: 1d10)
+        assert mc_dict["computed"]["stats"]["init_die"] == "d8"
+        assert mc_dict["init_bonus"] == "d8"
+
+        # Pre-existing builder character with stale stored init_bonus still serializes primary class init_die
+        mc_char.init_bonus = "d10"
+        session.flush()
+        stale_mc_dict = character_to_dict(mc_char, viewer_user_id=user.id)
+        assert stale_mc_dict["init_bonus"] == "d8"
+        assert stale_mc_dict["computed"]["stats"]["init_die"] == "d8"
 
         # Scalar-only level or class_id patch rejected when data.classes exists
         with pytest.raises(ValueError, match="data.classes"):
@@ -1139,3 +1198,66 @@ def test_review_fixes_character_and_effects_parity() -> None:
         },
     )
     assert too_many_resp.status_code == 400
+
+
+def test_character_options_multi_source_filtering() -> None:
+    """GET /v1/api/characters/options supports repeatable/comma source_id and sources=none."""
+
+    from lastarctoolkit.database.query.book import create_book
+    from lastarctoolkit.database.query.character import (
+        clear_character_builder_options_cache,
+    )
+    from lastarctoolkit.database.query.class_ import create_class
+
+    configure_database("sqlite://")
+    init_db()
+    clear_character_builder_options_cache()
+
+    with get_session() as session:
+        book1 = create_book(session, name="Rules Cyclopedia")
+        book2 = create_book(session, name="Atlas & Gazetteer")
+        book3 = create_book(session, name="Unused Supplement")
+        create_class(session, book1, {"name": "Rogue", "initiative": "1d6"})
+        create_class(session, book2, {"name": "Warden", "initiative": "1d8"})
+        create_class(session, book3, {"name": "Chronomancer", "initiative": "1d10"})
+        session.commit()
+        b1, b2 = str(book1.uuid), str(book2.uuid)
+
+    app = create_app()
+    client = TestClient(app)
+
+    # All sources
+    all_resp = client.get("/v1/api/characters/options?sections=classes")
+    assert all_resp.status_code == 200
+    assert {c["name"] for c in all_resp.json()["classes"]} == {
+        "Rogue",
+        "Warden",
+        "Chronomancer",
+    }
+
+    # Repeatable source_id
+    multi_resp = client.get(
+        f"/v1/api/characters/options?sections=classes&source_id={b1}&source_id={b2}"
+    )
+    assert multi_resp.status_code == 200
+    assert {c["name"] for c in multi_resp.json()["classes"]} == {"Rogue", "Warden"}
+
+    # Comma-separated source_id
+    comma_resp = client.get(
+        f"/v1/api/characters/options?sections=classes&source_id={b1},{b2}"
+    )
+    assert comma_resp.status_code == 200
+    assert {c["name"] for c in comma_resp.json()["classes"]} == {"Rogue", "Warden"}
+
+    # Explicit sources=none
+    none_resp = client.get("/v1/api/characters/options?sections=classes&sources=none")
+    assert none_resp.status_code == 200
+    assert none_resp.json()["classes"] == []
+
+    # Validation errors
+    assert (
+        client.get("/v1/api/characters/options?source_id=not-a-uuid").status_code == 400
+    )
+    assert (
+        client.get("/v1/api/characters/options?sources=invalid").status_code == 400
+    )

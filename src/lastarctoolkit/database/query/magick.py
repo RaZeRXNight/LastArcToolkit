@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -238,7 +238,7 @@ _HIGH_ARCANA_SORT_COLUMNS: dict[str, Any] = {
 
 def get_magicks(
     session: Session,
-    source_id: UUID | None = None,
+    source_id: UUID | Sequence[UUID] | None = None,
     *,
     query: str | None = None,
     name: str | None = None,
@@ -302,7 +302,7 @@ def get_magicks(
 
 def get_magick_schools(
     session: Session,
-    source_id: UUID | None = None,
+    source_id: UUID | Sequence[UUID] | None = None,
     *,
     query: str | None = None,
     name: str | None = None,
@@ -341,7 +341,7 @@ def get_magick_schools(
 
 def get_high_arcana(
     session: Session,
-    source_id: UUID | None = None,
+    source_id: UUID | Sequence[UUID] | None = None,
     *,
     query: str | None = None,
     name: str | None = None,

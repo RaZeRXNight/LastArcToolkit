@@ -23,6 +23,7 @@
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
+	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
@@ -39,6 +40,7 @@
 		Shield01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import { onDestroy, untrack } from 'svelte';
 
 	interface Props {
 		step: 9 | 10;
@@ -98,9 +100,16 @@
 		onToggleBonusLanguage
 	}: Props = $props();
 
-	const EQUIPAGE_PAGE_STEP = 80;
-	let visibleEquipageLimit = $state(EQUIPAGE_PAGE_STEP);
+	const EQUIPAGE_PAGE_STEP = 20;
+	const SCROLL_LOAD_THRESHOLD = 0.95;
+	const SCROLL_LOAD_DEBOUNCE_MS = 180;
 
+	let visibleEquipageLimit = $state(EQUIPAGE_PAGE_STEP);
+	let loadingMoreEquipage = $state(false);
+	let equipageViewport = $state<HTMLElement | null>(null);
+	let loadMoreTimer: ReturnType<typeof setTimeout> | null = null;
+
+	let visibleEquipage = $derived(filteredEquipage.slice(0, visibleEquipageLimit));
 	let hasSpellsTab = $derived(sheet.spellbook.arcane_study_count > 0 || build.spells.length > 0);
 	let hasPerformancesTab = $derived(
 		sheet.spellbook.bardic_study_count > 0 || build.performances.length > 0
@@ -116,12 +125,81 @@
 		build.bonus_languages.filter((lang) => !raceRules.known_languages.includes(lang)).length
 	);
 
+	function hasReachedLoadThreshold(el: HTMLElement): boolean {
+		const maxScroll = el.scrollHeight - el.clientHeight;
+		if (maxScroll <= 0) return true;
+		return el.scrollTop / maxScroll >= SCROLL_LOAD_THRESHOLD;
+	}
+
+	function clearLoadMoreTimer() {
+		if (loadMoreTimer) {
+			clearTimeout(loadMoreTimer);
+			loadMoreTimer = null;
+		}
+		loadingMoreEquipage = false;
+	}
+
+	function loadMoreEquipage() {
+		clearLoadMoreTimer();
+		visibleEquipageLimit = Math.min(
+			filteredEquipage.length,
+			visibleEquipageLimit + EQUIPAGE_PAGE_STEP
+		);
+	}
+
+	function scheduleLoadMoreEquipage() {
+		if (visibleEquipageLimit >= filteredEquipage.length || loadMoreTimer !== null) return;
+		loadingMoreEquipage = true;
+		loadMoreTimer = setTimeout(() => {
+			loadMoreTimer = null;
+			visibleEquipageLimit = Math.min(
+				filteredEquipage.length,
+				visibleEquipageLimit + EQUIPAGE_PAGE_STEP
+			);
+			loadingMoreEquipage = false;
+		}, SCROLL_LOAD_DEBOUNCE_MS);
+	}
+
 	$effect(() => {
 		void equipSearch;
 		void equipCategory;
 		void build.allow_uncommon_gear;
+		clearLoadMoreTimer();
 		visibleEquipageLimit = EQUIPAGE_PAGE_STEP;
+		untrack(() => {
+			if (equipageViewport) {
+				equipageViewport.scrollTop = 0;
+			}
+		});
 	});
+
+	$effect(() => {
+		const el = equipageViewport;
+		if (!el) return;
+		const handleScroll = () => {
+			if (visibleEquipageLimit >= filteredEquipage.length) return;
+			if (hasReachedLoadThreshold(el)) {
+				scheduleLoadMoreEquipage();
+			}
+		};
+		el.addEventListener('scroll', handleScroll, { passive: true });
+		return () => el.removeEventListener('scroll', handleScroll);
+	});
+
+	$effect(() => {
+		const el = equipageViewport;
+		const currentLimit = visibleEquipageLimit;
+		const total = filteredEquipage.length;
+		if (!el || currentLimit >= total || loadingMoreEquipage) return;
+		const rafId = requestAnimationFrame(() => {
+			if (el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + 4) {
+				scheduleLoadMoreEquipage();
+			}
+		});
+		return () => cancelAnimationFrame(rafId);
+	});
+
+	onDestroy(clearLoadMoreTimer);
 
 	$effect(() => {
 		if (effectiveEquipTab !== equipSectionTab) {
@@ -131,8 +209,8 @@
 </script>
 
 {#if step === 9}
-	<Card.Root>
-		<Card.Header class="pb-2">
+	<Card.Root class="rounded-2xl border-border/80 lg:h-full lg:min-h-0">
+		<Card.Header class="shrink-0 pb-2">
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<Card.Title class="font-serif text-lg font-bold">
 					Step 9: Purchase Starting Equipment &amp; Repertoire
@@ -152,9 +230,9 @@
 			</Card.Description>
 		</Card.Header>
 
-		<Card.Content class="flex flex-col gap-3">
+		<Card.Content class="flex min-h-0 flex-1 flex-col gap-3">
 			<!-- Current Inventory & Equipped Loadout -->
-			<div class="flex flex-col gap-2 rounded-xl border border-border bg-muted/25 p-2.5">
+			<div class="flex shrink-0 flex-col gap-2 rounded-xl border border-border bg-muted/25 p-2.5">
 				<div class="flex flex-wrap items-center justify-between gap-2">
 					<span class="text-xs font-bold text-foreground">
 						Purchased Gear &amp; Loadout ({sheet.equipment.items.length} items)
@@ -247,6 +325,7 @@
 
 			<!-- Section Tabs: Equipage Shop / Spells / Performances -->
 			<Tabs.Root
+				class="min-h-0 flex-1"
 				value={effectiveEquipTab}
 				onValueChange={(v) => {
 					if (v === 'shop' || v === 'spells' || v === 'performances') {
@@ -254,7 +333,7 @@
 					}
 				}}
 			>
-				<Tabs.List>
+				<Tabs.List class="shrink-0">
 					<Tabs.Trigger value="shop">
 						<HugeiconsIcon icon={Shield01Icon} strokeWidth={2} class="size-3.5" />
 						<span>Equipage Catalog ({filteredEquipage.length})</span>
@@ -277,8 +356,8 @@
 					{/if}
 				</Tabs.List>
 
-				<Tabs.Content value="shop" class="flex flex-col gap-2.5 pt-2">
-					<div class="grid grid-cols-1 gap-2 sm:grid-cols-12">
+				<Tabs.Content value="shop" class="flex min-h-0 flex-1 flex-col gap-2.5 pt-2">
+					<div class="grid shrink-0 grid-cols-1 gap-2 sm:grid-cols-12">
 						<div class="sm:col-span-7">
 							<InputGroup.Root class="w-full">
 								<InputGroup.Addon align="inline-start">
@@ -322,114 +401,126 @@
 							<span>Loading equipage catalog...</span>
 						</div>
 					{:else}
-						<div
-							class="grid max-h-[calc(100dvh-var(--nav-height)-25rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+						<ScrollArea.Root
+							bind:viewportRef={equipageViewport}
+							type="auto"
+							orientation="vertical"
+							class="h-[max(16rem,calc(100dvh-var(--nav-height)-23rem))] overflow-hidden pe-2.5 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
 						>
-							{#each filteredEquipage.slice(0, visibleEquipageLimit) as item (item.id)}
-								{@const wpnClass = classifyWeaponForWielder(item, sheet.stats.size)}
-								{@const eqEffects = previewEntryEffects({
-									sourceType: 'equipage',
-									name: item.name,
-									description: item.description,
-									special: item.effect,
-									level: sheet.level,
-									knownSkillNames: sheet.skills.list.map((s) => s.name)
-								})}
-								<div
-									class="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-2.5"
-								>
-									<div class="flex flex-col gap-1">
-										<div class="flex items-center justify-between gap-1.5">
-											<button
-												type="button"
-												onclick={() => onInspectEquipage(item)}
-												class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
-											>
-												{item.name}
-											</button>
-											<Button
-												type="button"
-												variant="outline"
-												size="xs"
-												onclick={() => onAddEquipmentItem(item)}
-											>
-												<HugeiconsIcon
-													icon={PlusSignIcon}
-													strokeWidth={2}
-													data-icon="inline-start"
-												/>
-												<span class="font-mono">Buy ({item.cost_value} gp)</span>
-											</Button>
-										</div>
-										<div class="flex flex-wrap gap-1 text-[10px]">
-											<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
-												{item.category}
-											</Badge>
-											{#if item.size}
-												<Badge variant="outline" class="h-4 px-1.5 text-[10px]">{item.size}</Badge>
-											{/if}
-											{#if wpnClass.is_light}
-												<Badge
-													variant="secondary"
-													class="h-4 px-1.5 text-[10px]"
-													title="Light weapon (1/10 Bulk, throwable, compatible with Weapon Finesse)"
+							<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
+								{#each visibleEquipage as item (item.id)}
+									{@const wpnClass = classifyWeaponForWielder(item, sheet.stats.size)}
+									{@const eqEffects = previewEntryEffects({
+										sourceType: 'equipage',
+										name: item.name,
+										description: item.description,
+										special: item.effect,
+										level: sheet.level,
+										knownSkillNames: sheet.skills.list.map((s) => s.name)
+									})}
+									<div
+										class="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-2.5"
+									>
+										<div class="flex flex-col gap-1">
+											<div class="flex items-center justify-between gap-1.5">
+												<button
+													type="button"
+													onclick={() => onInspectEquipage(item)}
+													class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
 												>
-													Light · 1/10 Bulk
-												</Badge>
-											{/if}
-											{#if item.availability}
+													{item.name}
+												</button>
+												<Button
+													type="button"
+													variant="outline"
+													size="xs"
+													onclick={() => onAddEquipmentItem(item)}
+												>
+													<HugeiconsIcon
+														icon={PlusSignIcon}
+														strokeWidth={2}
+														data-icon="inline-start"
+													/>
+													<span class="font-mono">Buy ({item.cost_value} gp)</span>
+												</Button>
+											</div>
+											<div class="flex flex-wrap gap-1 text-[10px]">
 												<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
-													{item.availability}
+													{item.category}
 												</Badge>
+												{#if item.size}
+													<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+														{item.size}
+													</Badge>
+												{/if}
+												{#if wpnClass.is_light}
+													<Badge
+														variant="secondary"
+														class="h-4 px-1.5 text-[10px]"
+														title="Light weapon (1/10 Bulk, throwable, compatible with Weapon Finesse)"
+													>
+														Light · 1/10 Bulk
+													</Badge>
+												{/if}
+												{#if item.availability}
+													<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+														{item.availability}
+													</Badge>
+												{/if}
+												{#if item.damage}
+													<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
+														{item.damage}
+														{item.damage_type ?? ''}
+													</Badge>
+												{/if}
+												{#if item.reflex_bonus}
+													<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
+														+{item.reflex_bonus} Ref / DR {item.damage_reduction ?? 0}
+													</Badge>
+												{/if}
+												{#each eqEffects as eff (eff.id)}
+													<Badge
+														variant={eff.active ? 'default' : 'outline'}
+														class="h-4 px-1.5 font-mono text-[10px]"
+														title={eff.condition ?? 'Applies while equipped'}
+													>
+														{eff.active ? eff.label : `Situational: ${eff.label}`}
+													</Badge>
+												{/each}
+											</div>
+											{#if item.description}
+												<p class="line-clamp-1 text-[11px] text-muted-foreground">
+													{item.description}
+												</p>
 											{/if}
-											{#if item.damage}
-												<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
-													{item.damage}
-													{item.damage_type ?? ''}
-												</Badge>
-											{/if}
-											{#if item.reflex_bonus}
-												<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
-													+{item.reflex_bonus} Ref / DR {item.damage_reduction ?? 0}
-												</Badge>
-											{/if}
-											{#each eqEffects as eff (eff.id)}
-												<Badge
-													variant={eff.active ? 'default' : 'outline'}
-													class="h-4 px-1.5 font-mono text-[10px]"
-													title={eff.condition ?? 'Applies while equipped'}
-												>
-													{eff.active ? eff.label : `Situational: ${eff.label}`}
-												</Badge>
-											{/each}
 										</div>
-										{#if item.description}
-											<p class="line-clamp-1 text-[11px] text-muted-foreground">
-												{item.description}
-											</p>
+									</div>
+								{/each}
+								{#if filteredEquipage.length > visibleEquipageLimit}
+									<div
+										class="col-span-full flex items-center justify-center gap-2 py-2.5 text-xs text-muted-foreground"
+									>
+										{#if loadingMoreEquipage}
+											<Spinner class="size-4 text-primary" />
+											<span>Loading more equipage...</span>
+										{:else}
+											<span>
+												Showing {visibleEquipage.length} of {filteredEquipage.length} items
+											</span>
+											<Button type="button" variant="outline" size="xs" onclick={loadMoreEquipage}>
+												Load more
+											</Button>
 										{/if}
 									</div>
-								</div>
-							{/each}
-							{#if filteredEquipage.length > visibleEquipageLimit}
-								<div class="col-span-full flex justify-center pt-1">
-									<Button
-										type="button"
-										variant="outline"
-										size="sm"
-										onclick={() => (visibleEquipageLimit += EQUIPAGE_PAGE_STEP)}
-									>
-										Load More ({filteredEquipage.length - visibleEquipageLimit} remaining)
-									</Button>
-								</div>
-							{/if}
-						</div>
+								{/if}
+							</div>
+						</ScrollArea.Root>
 					{/if}
 				</Tabs.Content>
 
 				{#if hasSpellsTab}
-					<Tabs.Content value="spells" class="flex flex-col gap-2.5 pt-2">
-						<div class="flex flex-wrap items-center justify-between gap-2">
+					<Tabs.Content value="spells" class="flex min-h-0 flex-1 flex-col gap-2.5 pt-2">
+						<div class="flex shrink-0 flex-wrap items-center justify-between gap-2">
 							<div class="flex flex-wrap items-center gap-2">
 								<p class="text-xs text-muted-foreground">
 									Arcane Study allows up to <strong class="font-mono text-foreground"
@@ -454,58 +545,62 @@
 								/>
 							</InputGroup.Root>
 						</div>
-						<div
-							class="grid max-h-[calc(100dvh-var(--nav-height)-25rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+						<ScrollArea.Root
+							type="auto"
+							orientation="vertical"
+							class="h-[max(16rem,calc(100dvh-var(--nav-height)-23rem))] overflow-hidden pe-2.5 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
 						>
-							{#each filteredSpells as spell (spell.id)}
-								{@const isLearned = build.spells.includes(spell.name)}
-								<div
-									class={cn(
-										'flex items-center justify-between gap-2 rounded-xl border p-2.5',
-										isLearned ? 'border-primary bg-primary/10' : 'border-border bg-card'
-									)}
-								>
-									<div class="flex min-w-0 flex-col">
-										<div class="flex items-center gap-1.5">
-											<button
-												type="button"
-												onclick={() => onInspectMagick(spell)}
-												class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
-											>
-												{spell.name}
-											</button>
-											{#if spell.school}
-												<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
-													{spell.school}
-												</Badge>
-											{/if}
-											{#if spell.mp_cost != null}
-												<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
-													{spell.mp_cost} MP
-												</Badge>
-											{/if}
-										</div>
-										<span class="line-clamp-1 text-[11px] text-muted-foreground">
-											{spell.description ?? ''}
-										</span>
-									</div>
-									<Button
-										type="button"
-										variant={isLearned ? 'default' : 'outline'}
-										size="xs"
-										onclick={() => onToggleSpell(spell.name)}
+							<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
+								{#each filteredSpells as spell (spell.id)}
+									{@const isLearned = build.spells.includes(spell.name)}
+									<div
+										class={cn(
+											'flex items-center justify-between gap-2 rounded-xl border p-2.5',
+											isLearned ? 'border-primary bg-primary/10' : 'border-border bg-card'
+										)}
 									>
-										{isLearned ? 'Learned' : 'Learn'}
-									</Button>
-								</div>
-							{/each}
-						</div>
+										<div class="flex min-w-0 flex-col">
+											<div class="flex items-center gap-1.5">
+												<button
+													type="button"
+													onclick={() => onInspectMagick(spell)}
+													class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+												>
+													{spell.name}
+												</button>
+												{#if spell.school}
+													<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+														{spell.school}
+													</Badge>
+												{/if}
+												{#if spell.mp_cost != null}
+													<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
+														{spell.mp_cost} MP
+													</Badge>
+												{/if}
+											</div>
+											<span class="line-clamp-1 text-[11px] text-muted-foreground">
+												{spell.description ?? ''}
+											</span>
+										</div>
+										<Button
+											type="button"
+											variant={isLearned ? 'default' : 'outline'}
+											size="xs"
+											onclick={() => onToggleSpell(spell.name)}
+										>
+											{isLearned ? 'Learned' : 'Learn'}
+										</Button>
+									</div>
+								{/each}
+							</div>
+						</ScrollArea.Root>
 					</Tabs.Content>
 				{/if}
 
 				{#if hasPerformancesTab}
-					<Tabs.Content value="performances" class="flex flex-col gap-2.5 pt-2">
-						<div class="flex flex-wrap items-center justify-between gap-2">
+					<Tabs.Content value="performances" class="flex min-h-0 flex-1 flex-col gap-2.5 pt-2">
+						<div class="flex shrink-0 flex-wrap items-center justify-between gap-2">
 							<div class="flex flex-wrap items-center gap-2">
 								<p class="text-xs text-muted-foreground">
 									Bardic Study allows up to <strong class="font-mono text-foreground"
@@ -531,40 +626,44 @@
 								/>
 							</InputGroup.Root>
 						</div>
-						<div
-							class="grid max-h-[calc(100dvh-var(--nav-height)-25rem)] min-h-56 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+						<ScrollArea.Root
+							type="auto"
+							orientation="vertical"
+							class="h-[max(16rem,calc(100dvh-var(--nav-height)-23rem))] overflow-hidden pe-2.5 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
 						>
-							{#each filteredPerformances as perf (perf.id)}
-								{@const isLearned = build.performances.includes(perf.name)}
-								<div
-									class={cn(
-										'flex items-center justify-between gap-2 rounded-xl border p-2.5',
-										isLearned ? 'border-primary bg-primary/10' : 'border-border bg-card'
-									)}
-								>
-									<div class="flex min-w-0 flex-col">
-										<button
-											type="button"
-											onclick={() => onInspectPerformance(perf)}
-											class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
-										>
-											{perf.name}
-										</button>
-										<span class="line-clamp-1 text-[11px] text-muted-foreground">
-											{perf.description ?? ''}
-										</span>
-									</div>
-									<Button
-										type="button"
-										variant={isLearned ? 'default' : 'outline'}
-										size="xs"
-										onclick={() => onTogglePerformance(perf.name)}
+							<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
+								{#each filteredPerformances as perf (perf.id)}
+									{@const isLearned = build.performances.includes(perf.name)}
+									<div
+										class={cn(
+											'flex items-center justify-between gap-2 rounded-xl border p-2.5',
+											isLearned ? 'border-primary bg-primary/10' : 'border-border bg-card'
+										)}
 									>
-										{isLearned ? 'Learned' : 'Learn'}
-									</Button>
-								</div>
-							{/each}
-						</div>
+										<div class="flex min-w-0 flex-col">
+											<button
+												type="button"
+												onclick={() => onInspectPerformance(perf)}
+												class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+											>
+												{perf.name}
+											</button>
+											<span class="line-clamp-1 text-[11px] text-muted-foreground">
+												{perf.description ?? ''}
+											</span>
+										</div>
+										<Button
+											type="button"
+											variant={isLearned ? 'default' : 'outline'}
+											size="xs"
+											onclick={() => onTogglePerformance(perf.name)}
+										>
+											{isLearned ? 'Learned' : 'Learn'}
+										</Button>
+									</div>
+								{/each}
+							</div>
+						</ScrollArea.Root>
 					</Tabs.Content>
 				{/if}
 			</Tabs.Root>
