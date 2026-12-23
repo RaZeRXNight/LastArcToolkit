@@ -13,6 +13,7 @@
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as InputGroup from '#lib/components/ui/input-group/index.js';
+	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import { Toggle } from '#lib/components/ui/toggle/index.js';
 	import { cn } from '#lib/utils.js';
 	import { Search01Icon } from '@hugeicons/core-free-icons';
@@ -268,10 +269,14 @@
 		</Card.Content>
 	</Card.Root>
 {:else}
-	<Card.Root>
-		<Card.Header class="pb-2">
+	<Card.Root
+		class="h-[calc(100dvh-var(--nav-height)-17rem)] min-h-64 gap-3 rounded-2xl border-border/80 py-3.5 sm:gap-4 sm:py-5 lg:h-full lg:min-h-0"
+	>
+		<Card.Header class="shrink-0 pb-0">
 			<div class="flex flex-wrap items-center justify-between gap-2">
-				<Card.Title class="font-serif text-lg font-bold">Step 6: Select Trained Skills</Card.Title>
+				<Card.Title class="font-serif text-base font-bold sm:text-lg">
+					Step 6: Select Trained Skills
+				</Card.Title>
 				<div class="flex flex-wrap items-center gap-1.5">
 					<Badge
 						variant={sheet.skills.slots_remaining === 0
@@ -290,16 +295,11 @@
 					{/if}
 				</div>
 			</div>
-			<Card.Description class="text-xs">
-				Characters can only be trained in skills on their class skill list (or granted by their
-				race). Trained skills receive a +5 bonus. Skill Check Modifier =
-				<code class="font-mono">floor(Level / 2) + Attribute Mod + 5 (if trained)</code>.
-			</Card.Description>
 		</Card.Header>
 
-		<Card.Content class="flex flex-col gap-3">
-			<div class="flex flex-wrap items-center justify-between gap-2">
-				<InputGroup.Root class="max-w-md flex-1">
+		<Card.Content class="flex min-h-0 flex-1 flex-col gap-2.5 sm:gap-3">
+			<div class="flex shrink-0 items-center justify-between gap-2">
+				<InputGroup.Root class="min-w-0 flex-1 sm:max-w-md">
 					<InputGroup.Addon align="inline-start">
 						<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
 					</InputGroup.Addon>
@@ -314,104 +314,112 @@
 				<Toggle
 					variant="outline"
 					size="sm"
+					class="shrink-0"
 					pressed={skillOnlyClass}
 					onPressedChange={(v) => (skillOnlyClass = v)}
 				>
-					<span>{skillOnlyClass ? 'Showing Class Skills' : 'Showing All Skills'}</span>
+					<span class="sm:hidden">{skillOnlyClass ? 'Class Only' : 'All Skills'}</span>
+					<span class="hidden sm:inline">
+						{skillOnlyClass ? 'Showing Class Skills' : 'Showing All Skills'}
+					</span>
 				</Toggle>
 			</div>
 
-			<div
-				class="grid max-h-[calc(100dvh-var(--nav-height)-21rem)] min-h-64 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2"
+			<ScrollArea.Root
+				type="auto"
+				orientation="vertical"
+				class="min-h-0 flex-1 overflow-hidden pe-2.5 lg:pe-3"
 			>
-				{#each filteredSkills as sk (sk.name)}
-					<div
-						class={cn(
-							'flex flex-col justify-between gap-1.5 rounded-xl border p-2.5 transition-colors',
-							sk.trained
-								? 'border-primary bg-primary/10'
-								: 'border-border bg-card hover:bg-muted/30'
-						)}
-					>
-						<div class="flex items-start justify-between gap-2">
-							<div class="flex min-w-0 flex-col gap-0.5">
-								<div class="flex flex-wrap items-center gap-1">
-									<button
-										type="button"
-										onclick={() => onInspectSkill(sk)}
-										class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
-									>
-										{sk.name}
-									</button>
-									<Badge variant="outline" class="h-4 px-1.5 font-mono text-[10px]">
-										{sk.attribute}
-									</Badge>
-									{#if sk.class_skill}
-										<Badge variant="secondary" class="h-4 px-1.5 text-[10px]">Class</Badge>
-									{/if}
-									{#if sk.trained_only}
-										<Badge variant="outline" class="h-4 px-1.5 text-[10px]">Trained Only</Badge>
-									{/if}
+				<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
+					{#each filteredSkills as sk (sk.name)}
+						<div
+							class={cn(
+								'flex flex-col justify-between gap-1.5 rounded-xl border p-2.5 transition-colors',
+								sk.trained
+									? 'border-primary bg-primary/10'
+									: 'border-border bg-card hover:bg-muted/30'
+							)}
+						>
+							<div class="flex items-start justify-between gap-2">
+								<div class="flex min-w-0 flex-col gap-0.5">
+									<div class="flex flex-wrap items-center gap-1">
+										<button
+											type="button"
+											onclick={() => onInspectSkill(sk)}
+											class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+										>
+											{sk.name}
+										</button>
+										<Badge variant="outline" class="h-4 px-1.5 font-mono text-[10px]">
+											{sk.attribute}
+										</Badge>
+										{#if sk.class_skill}
+											<Badge variant="secondary" class="h-4 px-1.5 text-[10px]">Class</Badge>
+										{/if}
+										{#if sk.trained_only}
+											<Badge variant="outline" class="h-4 px-1.5 text-[10px]">Trained Only</Badge>
+										{/if}
+									</div>
+									<span class="line-clamp-1 text-[11px] text-muted-foreground">
+										{sk.description}
+									</span>
 								</div>
-								<span class="line-clamp-1 text-[11px] text-muted-foreground">
-									{sk.description}
-								</span>
+
+								<div class="flex shrink-0 items-center gap-1.5">
+									<span class="font-mono text-base font-bold text-foreground">
+										{formatSignedModifier(sk.modifier)}
+									</span>
+								</div>
 							</div>
 
-							<div class="flex shrink-0 items-center gap-1.5">
-								<span class="font-mono text-base font-bold text-foreground">
-									{formatSignedModifier(sk.modifier)}
+							<div class="flex flex-wrap items-center justify-between gap-1.5">
+								<span class="font-mono text-[10px] text-muted-foreground">
+									1/2 Lv (+{sk.breakdown.half_level}) · Attr ({formatSignedModifier(
+										sk.breakdown.attribute_mod
+									)})
+									{#if sk.trained}
+										· +5
+									{/if}
+									{#if sk.focused}
+										· Focus +5
+									{/if}
+									{#if sk.breakdown.racial_bonus}
+										· Race +{sk.breakdown.racial_bonus}
+									{/if}
+									{#if sk.breakdown.talent_bonus}
+										· Talent +{sk.breakdown.talent_bonus}
+									{/if}
+									{#if sk.breakdown.technick_bonus}
+										· Effect +{sk.breakdown.technick_bonus}
+									{/if}
 								</span>
-							</div>
-						</div>
 
-						<div class="flex flex-wrap items-center justify-between gap-1.5">
-							<span class="font-mono text-[10px] text-muted-foreground">
-								1/2 Lv (+{sk.breakdown.half_level}) · Attr ({formatSignedModifier(
-									sk.breakdown.attribute_mod
-								)})
-								{#if sk.trained}
-									· +5
-								{/if}
-								{#if sk.focused}
-									· Focus +5
-								{/if}
-								{#if sk.breakdown.racial_bonus}
-									· Race +{sk.breakdown.racial_bonus}
-								{/if}
-								{#if sk.breakdown.talent_bonus}
-									· Talent +{sk.breakdown.talent_bonus}
-								{/if}
-								{#if sk.breakdown.technick_bonus}
-									· Effect +{sk.breakdown.technick_bonus}
-								{/if}
-							</span>
-
-							<div class="flex items-center gap-1">
-								{#if sk.trained && sheet.skills.focus_slots_total > 0}
+								<div class="flex items-center gap-1">
+									{#if sk.trained && sheet.skills.focus_slots_total > 0}
+										<Button
+											type="button"
+											variant={sk.focused ? 'default' : 'outline'}
+											size="xs"
+											onclick={() => onToggleFocusedSkill(sk.name)}
+										>
+											{sk.focused ? 'Focused (+5)' : 'Focus'}
+										</Button>
+									{/if}
 									<Button
 										type="button"
-										variant={sk.focused ? 'default' : 'outline'}
+										variant={sk.trained ? 'default' : 'outline'}
 										size="xs"
-										onclick={() => onToggleFocusedSkill(sk.name)}
+										disabled={!sk.class_skill && !sk.trained}
+										onclick={() => onToggleTrainedSkill(sk.name)}
 									>
-										{sk.focused ? 'Focused (+5)' : 'Focus'}
+										{sk.trained ? 'Trained (+5)' : 'Train'}
 									</Button>
-								{/if}
-								<Button
-									type="button"
-									variant={sk.trained ? 'default' : 'outline'}
-									size="xs"
-									disabled={!sk.class_skill && !sk.trained}
-									onclick={() => onToggleTrainedSkill(sk.name)}
-								>
-									{sk.trained ? 'Trained (+5)' : 'Train'}
-								</Button>
+								</div>
 							</div>
 						</div>
-					</div>
-				{/each}
-			</div>
+					{/each}
+				</div>
+			</ScrollArea.Root>
 		</Card.Content>
 	</Card.Root>
 {/if}

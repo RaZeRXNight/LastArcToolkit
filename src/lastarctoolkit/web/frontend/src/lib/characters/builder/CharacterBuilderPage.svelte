@@ -1306,7 +1306,7 @@
 	{:else}
 		<!-- 3-Column Desktop Workbench / Single-Column Mobile Flow -->
 		<div
-			class="grid grid-cols-1 items-start gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[14.5rem_minmax(0,1fr)_19.5rem] lg:items-stretch lg:overflow-hidden"
+			class="grid grid-cols-1 items-start gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[14.5rem_minmax(0,1fr)_19.5rem] lg:grid-rows-[minmax(0,1fr)] lg:items-stretch lg:overflow-hidden"
 		>
 			<!-- LEFT COLUMN (Desktop): 10-Step Creation Rail -->
 			<BuilderStepRail
@@ -1322,7 +1322,7 @@
 			<section
 				bind:this={mainWorkspaceEl}
 				aria-label="Active Builder Step"
-				class="flex min-w-0 flex-col gap-4 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-2"
+				class="block min-w-0 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-1"
 			>
 				{#if currentStep === 1 || currentStep === 4}
 					<BuilderStepGenerateAssign
