@@ -2310,7 +2310,8 @@ export function createDefaultBuildData(options?: {
 			fort: 0,
 			will: 0,
 			break_threshold: 0
-		}
+		},
+		enabled_source_ids: null
 	};
 }
 
@@ -2476,6 +2477,14 @@ export function extractBuildDataFromRecord(
 			will: Number(rawMisc.will ?? 0),
 			break_threshold: Number(rawMisc.break_threshold ?? 0)
 		},
+		enabled_source_ids: Array.isArray(raw.enabled_source_ids)
+			? (raw.enabled_source_ids as unknown[])
+					.filter((item): item is string => typeof item === 'string')
+					.map((s) => s.trim())
+					.filter(Boolean)
+			: raw.enabled_source_ids === null
+				? null
+				: undefined,
 		play_state: rawPlay,
 		is_quick_create: isQuickCreate,
 		custom_max_hp: record.max_hp,
@@ -2526,6 +2535,9 @@ export function serializeBuildDataToPayload(
 			bonus_languages: build.bonus_languages,
 			bio: sheet.bio,
 			misc_modifiers: build.misc_modifiers,
+			...(build.enabled_source_ids !== undefined
+				? { enabled_source_ids: build.enabled_source_ids }
+				: {}),
 			play_state: sheet.play_state
 		}
 	};

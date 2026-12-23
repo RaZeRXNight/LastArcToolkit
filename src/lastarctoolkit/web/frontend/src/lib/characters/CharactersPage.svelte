@@ -19,6 +19,9 @@
 		type CharacterFullRecord,
 		type ComputedCharacterSheet
 	} from '#lib/characters/types.js';
+	import { characterVault } from '#lib/storage/characterVault.svelte.js';
+	import type { LocalCharacterEnvelope } from '#lib/storage/types.js';
+	import VaultBackupSheet from '#lib/storage/VaultBackupSheet.svelte';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -39,7 +42,7 @@
 		CrownIcon,
 		Delete02Icon,
 		EyeIcon,
-		Login01Icon,
+		HardDriveIcon,
 		PlusSignIcon,
 		Search01Icon,
 		Settings02Icon,
@@ -49,8 +52,9 @@
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 
-	let characters = $state.raw<CharacterFullRecord[]>([]);
+	let cloudCharacters = $state.raw<CharacterFullRecord[]>([]);
 	let campaigns = $state.raw<CampaignRecord[]>([]);
+	let vaultBackupOpen = $state(false);
 
 	let searchQuery = $state('');
 	let campaignFilter = $state<string>('all');
@@ -71,6 +75,53 @@
 
 	let assignTargetByChar = $state<Record<string, string>>({});
 
+	interface RosterItem {
+		key: string;
+		record: CharacterFullRecord;
+		envelope: LocalCharacterEnvelope | null;
+	}
+
+	let rosterItems = $derived.by<RosterItem[]>(() => {
+		if (campaignFilter !== 'all' && authState.isAuthenticated) {
+			return cloudCharacters.map((rec) => ({
+				key: rec.id,
+				record: rec,
+				envelope: characterVault.getByCloudId(rec.id)
+			}));
+		}
+		const items: RosterItem[] = characterVault.envelopes.map((env) => ({
+			key: env.localId,
+			record: env.record,
+			envelope: env
+		}));
+		const seenCloudIds = new Set(
+			characterVault.envelopes.map((e) => e.cloudId).filter((id): id is string => Boolean(id))
+		);
+		for (const rec of cloudCharacters) {
+			if (!seenCloudIds.has(rec.id)) {
+				items.push({ key: rec.id, record: rec, envelope: null });
+			}
+		}
+		return items;
+	});
+
+	let characters = $derived(rosterItems.map((item) => item.record));
+
+	function getSheetQuery(item: RosterItem): string {
+		if (item.envelope?.cloudId) {
+			return `id=${encodeURIComponent(item.envelope.cloudId)}&local_id=${encodeURIComponent(item.envelope.localId)}`;
+		}
+		if (item.envelope) {
+			return `local_id=${encodeURIComponent(item.envelope.localId)}`;
+		}
+		return `id=${encodeURIComponent(item.record.id)}`;
+	}
+
+	function getBuilderQuery(item: RosterItem, levelUp = false): string {
+		const extra = levelUp ? '&level_up=1' : '';
+		return `${getSheetQuery(item)}${extra}`;
+	}
+
 	let availableClassNames = $derived.by(() => {
 		const list: string[] = [];
 		for (const c of characters) {
@@ -81,9 +132,9 @@
 		return list.sort();
 	});
 
-	let filteredCharacters = $derived.by(() => {
+	let filteredRoster = $derived.by(() => {
 		const q = searchQuery.trim().toLowerCase();
-		return characters.filter((c) => {
+		return rosterItems.filter(({ record: c }) => {
 			if (campaignFilter !== 'all') {
 				const inCamp = (c.campaigns ?? []).some((link) => link.campaign_id === campaignFilter);
 				if (!inCamp) return false;
@@ -101,6 +152,8 @@
 		});
 	});
 
+	let filteredCharacters = $derived(filteredRoster.map((item) => item.record));
+
 	function getSheet(record: CharacterFullRecord): ComputedCharacterSheet {
 		if (record.computed) return record.computed;
 		return calculateCharacterSheet(extractBuildDataFromRecord(record));
@@ -110,13 +163,22 @@
 		loading = true;
 		errorMessage = null;
 		try {
-			const campId = targetCampaignFilter !== 'all' ? targetCampaignFilter : null;
-			const [loadedChars, loadedCampaigns] = await Promise.all([
-				fetchCharacters(campId),
-				fetchCampaigns(true)
-			]);
-			characters = loadedChars;
-			campaigns = loadedCampaigns;
+			await characterVault.init();
+			if (authState.isAuthenticated) {
+				const campId = targetCampaignFilter !== 'all' ? targetCampaignFilter : null;
+				const [loadedChars, loadedCampaigns] = await Promise.all([
+					fetchCharacters(campId),
+					fetchCampaigns(true)
+				]);
+				cloudCharacters = loadedChars;
+				campaigns = loadedCampaigns;
+				if (!campId) {
+					void characterVault.syncWithCloud({ pushLocalOnly: false }).catch(() => {});
+				}
+			} else {
+				cloudCharacters = [];
+				campaigns = [];
+			}
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to load characters.';
 		} finally {
@@ -135,18 +197,32 @@
 			const parsedLevel = Math.max(1, Number.parseInt(quickLevel, 10) || 1);
 			const parsedHp = Math.max(1, Number.parseInt(quickHp, 10) || 24);
 			const parsedMp = Math.max(0, Number.parseInt(quickMp, 10) || 0);
-			const created = await createCharacterFullApi({
-				name: cleanName,
-				level: parsedLevel,
-				max_hp: parsedHp,
-				max_mp: parsedMp,
-				init_bonus: quickInit.trim() || 'd8',
-				campaign_id: quickCampaignId || null
-			});
-			characters = [created, ...characters];
+			const initVal = quickInit.trim() || 'd8';
+
+			if (authState.isAuthenticated && (quickCampaignId || characterVault.meta.autoCloudBackup)) {
+				const created = await createCharacterFullApi({
+					name: cleanName,
+					level: parsedLevel,
+					max_hp: parsedHp,
+					max_mp: parsedMp,
+					init_bonus: initVal,
+					campaign_id: quickCampaignId || null
+				});
+				await characterVault.cacheCloudCharacterLocally(created);
+				cloudCharacters = [created, ...cloudCharacters];
+				statusMessage = `Created "${created.name}" and backed up to your cloud account.`;
+			} else {
+				const created = await characterVault.saveQuickLocalCharacter({
+					name: cleanName,
+					level: parsedLevel,
+					max_hp: parsedHp,
+					max_mp: parsedMp,
+					init_bonus: initVal
+				});
+				statusMessage = `Created "${created.record.name}" in your browser vault.`;
+			}
 			quickName = '';
 			showQuickCreate = false;
-			statusMessage = `Created character "${created.name}".`;
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to create character.';
 		} finally {
@@ -154,19 +230,27 @@
 		}
 	}
 
-	async function handleAssignCampaign(character: CharacterFullRecord) {
-		const targetCampaignId = assignTargetByChar[character.id];
+	async function handleAssignCampaign(item: RosterItem) {
+		const targetCampaignId = assignTargetByChar[item.record.id];
 		if (!targetCampaignId) return;
 		busy = true;
 		errorMessage = null;
 		statusMessage = null;
 		try {
-			await upsertCampaignCharacterApi(targetCampaignId, character.id, true);
+			let cloudCharId = item.envelope?.cloudId ?? item.record.id;
+			if (item.envelope && !item.envelope.cloudId) {
+				const backedUp = await characterVault.backupCharacterToCloud(item.envelope.localId, {
+					campaignId: targetCampaignId
+				});
+				cloudCharId = backedUp.cloudId ?? cloudCharId;
+			} else {
+				await upsertCampaignCharacterApi(targetCampaignId, cloudCharId, true);
+			}
 			await loadCharactersAndCampaigns();
-			assignTargetByChar = { ...assignTargetByChar, [character.id]: '' };
+			assignTargetByChar = { ...assignTargetByChar, [item.record.id]: '' };
 			const campName =
 				campaigns.find((c) => c.campaign_id === targetCampaignId)?.name ?? 'campaign';
-			statusMessage = `Assigned "${character.name}" to ${campName}.`;
+			statusMessage = `Assigned "${item.record.name}" to ${campName}.`;
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to assign character to campaign.';
 		} finally {
@@ -174,14 +258,23 @@
 		}
 	}
 
-	async function handleDeleteCharacter(character: CharacterFullRecord) {
+	async function handleDeleteCharacter(item: RosterItem) {
 		busy = true;
 		errorMessage = null;
 		statusMessage = null;
 		try {
-			await deleteCharacterFullApi(character.id);
-			characters = characters.filter((c) => c.id !== character.id);
-			statusMessage = `Deleted character "${character.name}".`;
+			if (item.envelope) {
+				await characterVault.deleteLocalCharacter(item.envelope.localId, {
+					alsoDeleteCloud: authState.isAuthenticated && Boolean(item.envelope.cloudId)
+				});
+				if (item.envelope.cloudId) {
+					cloudCharacters = cloudCharacters.filter((c) => c.id !== item.envelope?.cloudId);
+				}
+			} else if (authState.isAuthenticated) {
+				await deleteCharacterFullApi(item.record.id);
+				cloudCharacters = cloudCharacters.filter((c) => c.id !== item.record.id);
+			}
+			statusMessage = `Deleted character "${item.record.name}".`;
 		} catch (err) {
 			errorMessage = err instanceof Error ? err.message : 'Failed to delete character.';
 		} finally {
@@ -189,20 +282,13 @@
 		}
 	}
 
-	let lastAuthUserId: string | null = null;
+	let lastAuthKey: string | null = null;
 
 	$effect(() => {
 		if (!authState.initialized) return;
-		const currentUserId = authState.user?.id ?? null;
-		if (!currentUserId) {
-			lastAuthUserId = null;
-			characters = [];
-			campaigns = [];
-			loading = false;
-			return;
-		}
-		if (currentUserId !== lastAuthUserId) {
-			lastAuthUserId = currentUserId;
+		const authKey = authState.user?.id ?? '__local__';
+		if (authKey !== lastAuthKey) {
+			lastAuthKey = authKey;
 			const params = new URLSearchParams(window.location.search);
 			const initialCamp = params.get('campaign_id');
 			if (initialCamp) {
@@ -237,6 +323,11 @@
 				</div>
 
 				<div class="flex flex-wrap items-center gap-2">
+					<Button variant="outline" size="sm" onclick={() => (vaultBackupOpen = true)}>
+						<HugeiconsIcon icon={HardDriveIcon} strokeWidth={2} data-icon="inline-start" />
+						<span>Vault Backup</span>
+					</Button>
+
 					<Button variant="outline" size="sm" onclick={() => (showQuickCreate = !showQuickCreate)}>
 						<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} data-icon="inline-start" />
 						<span>{showQuickCreate ? 'Hide Quick Create' : 'Quick Create'}</span>
@@ -480,33 +571,7 @@
 		<Card.Root class="flex items-center justify-center py-16">
 			<Spinner class="size-8 text-primary" />
 		</Card.Root>
-	{:else if !authState.isAuthenticated}
-		<Card.Root class="py-12">
-			<Empty.Root>
-				<Empty.Header>
-					<Empty.Media variant="icon">
-						<HugeiconsIcon icon={Login01Icon} strokeWidth={2} />
-					</Empty.Media>
-					<Empty.Title>Sign in to build and manage Characters</Empty.Title>
-					<Empty.Description>
-						Create an account or sign in to use the 10-step Last Arc Character Builder, track live
-						character sheets, and join campaigns.
-					</Empty.Description>
-				</Empty.Header>
-				<Empty.Content>
-					<div class="flex flex-wrap items-center justify-center gap-2">
-						<Button variant="default" size="sm" onclick={() => authState.openSheet('sign-in')}>
-							<HugeiconsIcon icon={Login01Icon} strokeWidth={2} data-icon="inline-start" />
-							<span>Sign In</span>
-						</Button>
-						<Button variant="outline" size="sm" onclick={() => authState.openSheet('sign-up')}>
-							<span>Create Account</span>
-						</Button>
-					</div>
-				</Empty.Content>
-			</Empty.Root>
-		</Card.Root>
-	{:else if filteredCharacters.length === 0}
+	{:else if filteredRoster.length === 0}
 		<Card.Root class="py-12">
 			<Empty.Root>
 				<Empty.Header>
@@ -518,7 +583,7 @@
 					</Empty.Title>
 					<Empty.Description>
 						{characters.length === 0
-							? 'Launch the guided Character Builder to roll or allocate attributes, choose your race and base class, train skills, select technicks & talents, and purchase starting gear.'
+							? 'Launch the guided Character Builder to create heroes directly in your browser (no login required), or restore a .lastarc.json backup.'
 							: 'Try clearing your search query or campaign/class filters.'}
 					</Empty.Description>
 				</Empty.Header>
@@ -527,6 +592,10 @@
 						<Button variant="default" size="sm" href={resolve('/characters/builder')}>
 							<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} data-icon="inline-start" />
 							<span>Launch Character Builder</span>
+						</Button>
+						<Button variant="outline" size="sm" onclick={() => (vaultBackupOpen = true)}>
+							<HugeiconsIcon icon={HardDriveIcon} strokeWidth={2} data-icon="inline-start" />
+							<span>Import / Restore Backup</span>
 						</Button>
 						{#if characters.length > 0}
 							<Button
@@ -551,7 +620,8 @@
 		</Card.Root>
 	{:else}
 		<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-			{#each filteredCharacters as char (char.id)}
+			{#each filteredRoster as item (item.key)}
+				{@const char = item.record}
 				{@const sheet = getSheet(char)}
 				<Card.Root class="flex flex-col justify-between border border-border/80">
 					<Card.Header class="pb-3">
@@ -560,18 +630,27 @@
 								<div class="flex flex-wrap items-center gap-2">
 									<Card.Title class="font-serif text-xl font-bold">
 										<a
-											href={resolve(`/characters/sheet?id=${encodeURIComponent(char.id)}`)}
+											href={resolve(`/characters/sheet?${getSheetQuery(item)}`)}
 											class="hover:underline"
 										>
 											{char.name}
 										</a>
 									</Card.Title>
 									<Badge variant="default" class="font-mono">Lv {char.level}</Badge>
+									{#if item.envelope}
+										<Badge variant="outline" class="font-mono text-[10px]">
+											{item.envelope.syncStatus === 'synced'
+												? 'Backed Up'
+												: item.envelope.syncStatus === 'local_modified'
+													? 'Unsynced'
+													: item.envelope.syncStatus === 'cloud_conflict'
+														? 'Conflict'
+														: 'Local'}
+										</Badge>
+									{/if}
 									{#if sheet.progression.can_level_up}
 										<a
-											href={resolve(
-												`/characters/builder?id=${encodeURIComponent(char.id)}&level_up=1`
-											)}
+											href={resolve(`/characters/builder?${getBuilderQuery(item, true)}`)}
 											class="inline-flex items-center gap-1 rounded-full border border-amber-500/60 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
 											title={`Enough XP to reach Level ${sheet.progression.eligible_level}`}
 										>
@@ -718,7 +797,7 @@
 											variant="secondary"
 											size="xs"
 											disabled={busy}
-											onclick={() => void handleAssignCampaign(char)}
+											onclick={() => void handleAssignCampaign(item)}
 										>
 											Join
 										</Button>
@@ -735,8 +814,7 @@
 							<Button
 								variant="default"
 								size="xs"
-								onclick={() =>
-									void goto(resolve(`/characters/sheet?id=${encodeURIComponent(char.id)}`))}
+								onclick={() => void goto(resolve(`/characters/sheet?${getSheetQuery(item)}`))}
 							>
 								<HugeiconsIcon icon={EyeIcon} strokeWidth={2} data-icon="inline-start" />
 								<span>Character Sheet</span>
@@ -745,8 +823,7 @@
 								<Button
 									variant="outline"
 									size="xs"
-									onclick={() =>
-										void goto(resolve(`/characters/builder?id=${encodeURIComponent(char.id)}`))}
+									onclick={() => void goto(resolve(`/characters/builder?${getBuilderQuery(item)}`))}
 								>
 									<HugeiconsIcon icon={Settings02Icon} strokeWidth={2} data-icon="inline-start" />
 									<span>Edit in Builder</span>
@@ -759,7 +836,7 @@
 								variant="ghost"
 								size="icon-xs"
 								disabled={busy}
-								onclick={() => void handleDeleteCharacter(char)}
+								onclick={() => void handleDeleteCharacter(item)}
 								aria-label={`Delete ${char.name}`}
 							>
 								<HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
@@ -772,4 +849,9 @@
 			{/each}
 		</div>
 	{/if}
+
+	<VaultBackupSheet
+		bind:open={vaultBackupOpen}
+		onVaultChanged={() => void loadCharactersAndCampaigns()}
+	/>
 </main>

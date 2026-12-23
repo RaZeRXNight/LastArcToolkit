@@ -38,6 +38,7 @@
 		selectedRace: RaceOption | null;
 		selectedClass: ClassOption | null;
 		raceRules: RaceRules;
+		bookNameById?: Record<string, string>;
 		onOpenCompendiumEntry: (type: ElementType, entry: CompendiumEntry) => void;
 		onInspectTechnick: (name: string) => void;
 		onSelectStartingClass: (cls: ClassOption) => void;
@@ -57,6 +58,7 @@
 		selectedRace,
 		selectedClass,
 		raceRules,
+		bookNameById = {},
 		onOpenCompendiumEntry,
 		onInspectTechnick,
 		onSelectStartingClass,
@@ -65,6 +67,31 @@
 		onRemoveMulticlass,
 		onSetMulticlassStartingTechnick
 	}: Props = $props();
+
+	let selectedRaceOutsideSources = $derived(
+		Boolean(build.race_name) &&
+			!races.some((r) => r.id === build.race_id || r.name === build.race_name)
+	);
+	let missingClassNames = $derived(
+		sheet.classes
+			.filter((entry) => entry.class_name && !classes.some((c) => matchesClassEntry(entry, c)))
+			.map((entry) => entry.class_name!)
+	);
+
+	function getRaceVisionTag(race: RaceOption, rules: RaceRules): string | null {
+		const senses = (rules.special_senses ?? '').trim();
+		if (senses && senses.toLowerCase() !== 'none') {
+			if (/dark\s*vision/i.test(senses) && senses.length > 24) {
+				return 'Darkvision';
+			}
+			return senses;
+		}
+		const darkvisionTrait = (race.traits ?? []).find((t) => /dark\s*vision/i.test(t.name));
+		if (darkvisionTrait) {
+			return 'Darkvision';
+		}
+		return null;
+	}
 
 	function checkMulticlassTechnickPrereq(techName: string): boolean {
 		const matched = technicksCatalog.find(
@@ -84,16 +111,33 @@
 </script>
 
 {#if step === 2}
-	<Card.Root>
-		<Card.Header class="pb-2">
-			<Card.Title class="font-serif text-lg font-bold">Step 2: Select Your Race</Card.Title>
-			<Card.Description class="text-xs">
-				Choose from the playable races of Val’daera. Each race has attribute adjustments, attribute
-				caps, base movement speed, known languages, and unique racial traits.
+	<Card.Root class="rounded-2xl border-border/80">
+		<Card.Header class="pb-3">
+			<div class="flex flex-wrap items-center justify-between gap-2">
+				<div class="flex flex-col gap-0.5">
+					<span class="font-mono text-[11px] font-semibold tracking-wider text-primary uppercase">
+						Step 2 of 10
+					</span>
+					<Card.Title class="font-serif text-xl font-bold sm:text-2xl">Select Your Race</Card.Title>
+				</div>
+				<Badge variant="outline" class="font-mono text-[11px]">
+					{races.length} Available
+				</Badge>
+			</div>
+			<Card.Description class="text-xs leading-relaxed">
+				Choose from the playable races of Val’daera filtered by your enabled Source Books.
 			</Card.Description>
 		</Card.Header>
 
 		<Card.Content class="flex flex-col gap-3">
+			{#if selectedRaceOutsideSources}
+				<div
+					class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+				>
+					Your current race (<strong>{build.race_name}</strong>) is from a disabled source book.
+					Your selection is preserved, or pick an enabled race below.
+				</div>
+			{/if}
 			{#if raceRules.flexible_adjustment !== 0 || raceRules.has_elven_heritage}
 				<div class="flex flex-col gap-2 rounded-xl border border-primary/50 bg-primary/10 p-3">
 					<span class="text-xs font-bold text-foreground">
@@ -180,35 +224,48 @@
 				</div>
 			{/if}
 
-			<div
-				class="grid max-h-[calc(100dvh-var(--nav-height)-19rem)] min-h-64 grid-cols-1 gap-2.5 overflow-y-auto pr-1 md:grid-cols-2"
-			>
-				{#each races as race (race.id)}
-					{@const rRules = parseRaceRules(race)}
-					{@const isSelected = selectedRace?.id === race.id}
-					<div
-						class={cn(
-							'flex flex-col justify-between gap-2 rounded-xl border p-3 text-left transition-colors',
-							isSelected
-								? 'border-primary bg-primary/10 ring-1 ring-primary'
-								: 'border-border bg-card hover:bg-muted/40'
-						)}
-					>
-						<div class="flex flex-col gap-1.5">
-							<div class="flex flex-wrap items-center justify-between gap-1.5">
-								<button
-									type="button"
-									onclick={() =>
-										onOpenCompendiumEntry('races', {
-											name: race.name,
-											metadata: race.metadata,
-											traits: race.traits,
-											technicks: race.technicks
-										})}
-									class="text-left font-serif text-base font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
-								>
-									{race.name}
-								</button>
+			{#if races.length === 0}
+				<div
+					class="rounded-xl border border-dashed border-border p-8 text-center text-xs text-muted-foreground"
+				>
+					No races available in your currently enabled source books. Enable a rulebook in
+					<strong>Sources</strong> above to browse races.
+				</div>
+			{:else}
+				<div class="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+					{#each races as race (race.id)}
+						{@const rRules = parseRaceRules(race)}
+						{@const isSelected = selectedRace?.id === race.id}
+						{@const sourceLabel = bookNameById[race.source_id]}
+						{@const visionTag = getRaceVisionTag(race, rRules)}
+						<div
+							class={cn(
+								'flex flex-col justify-between gap-3 rounded-2xl border p-3.5 text-left transition-colors',
+								isSelected
+									? 'border-primary bg-primary/10 ring-1 ring-primary'
+									: 'border-border bg-card hover:bg-muted/40'
+							)}
+						>
+							<div class="flex flex-col gap-2">
+								<div class="flex flex-col gap-0.5">
+									<button
+										type="button"
+										onclick={() =>
+											onOpenCompendiumEntry('races', {
+												name: race.name,
+												metadata: race.metadata,
+												traits: race.traits,
+												technicks: race.technicks
+											})}
+										class="self-start text-left font-serif text-base font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+									>
+										{race.name}
+									</button>
+									{#if sourceLabel}
+										<span class="font-mono text-[10px] text-muted-foreground">{sourceLabel}</span>
+									{/if}
+								</div>
+
 								<div class="flex flex-wrap items-center gap-1">
 									<Badge variant="outline" class="font-mono text-[10px]">
 										{rRules.size} · {rRules.base_speed} sq
@@ -218,100 +275,123 @@
 											{race.metadata.attribute_adjustments}
 										</Badge>
 									{/if}
-									{#if rRules.special_senses && rRules.special_senses !== 'None'}
+									{#if visionTag}
 										<Badge variant="outline" class="text-[10px]">
-											{rRules.special_senses}
+											{visionTag}
 										</Badge>
 									{/if}
-									<Button
-										type="button"
-										variant={isSelected ? 'default' : 'outline'}
-										size="xs"
-										onclick={() => {
-											build.race_id = race.id;
-											build.race_name = race.name;
-											const racialLangs = new Set(rRules.known_languages);
-											build.bonus_languages = build.bonus_languages.filter(
-												(lang) => !racialLangs.has(lang)
-											);
-										}}
-									>
-										{isSelected ? 'Selected' : 'Select'}
-									</Button>
 								</div>
 							</div>
 
-							<div class="flex flex-col gap-1">
-								{#each race.traits ?? [] as trait (trait.name)}
-									<div class="text-[11px] leading-snug">
-										<strong class="font-semibold text-foreground">{trait.name}:</strong>
-										<span class="text-muted-foreground"> {trait.description}</span>
+							<div class="flex flex-col gap-2">
+								{#if race.metadata?.attribute_caps}
+									<div
+										class="border-t border-border/50 pt-1.5 font-mono text-[10px] text-muted-foreground"
+									>
+										Caps: {race.metadata.attribute_caps}
 									</div>
-								{/each}
+								{/if}
+
+								<Button
+									type="button"
+									variant={isSelected ? 'default' : 'outline'}
+									size="sm"
+									class="min-h-9 w-full justify-center font-semibold"
+									onclick={() => {
+										build.race_id = race.id;
+										build.race_name = race.name;
+										const racialLangs = new Set(rRules.known_languages);
+										build.bonus_languages = build.bonus_languages.filter(
+											(lang) => !racialLangs.has(lang)
+										);
+									}}
+								>
+									{isSelected ? 'Selected' : 'Select'}
+								</Button>
 							</div>
 						</div>
-
-						{#if race.metadata?.attribute_caps}
-							<div
-								class="border-t border-border/50 pt-1.5 font-mono text-[10px] text-muted-foreground"
-							>
-								Caps: {race.metadata.attribute_caps}
-							</div>
-						{/if}
-					</div>
-				{/each}
-			</div>
+					{/each}
+				</div>
+			{/if}
 		</Card.Content>
 	</Card.Root>
 {:else}
-	<Card.Root>
-		<Card.Header class="pb-2">
+	<Card.Root class="rounded-2xl border-border/80">
+		<Card.Header class="pb-3">
 			<div class="flex flex-wrap items-center justify-between gap-2">
-				<Card.Title class="font-serif text-lg font-bold">
-					Step 3: Choose Your Class &amp; Multiclassing
-				</Card.Title>
+				<div class="flex flex-col gap-0.5">
+					<span class="font-mono text-[11px] font-semibold tracking-wider text-primary uppercase">
+						Step 3 of 10
+					</span>
+					<Card.Title class="font-serif text-xl font-bold sm:text-2xl">
+						Choose Your Class &amp; Multiclassing
+					</Card.Title>
+				</div>
 				<Badge variant="default" class="font-mono">
 					Total Lv {sheet.level} / 20
 				</Badge>
 			</div>
-			<Card.Description class="text-xs">
-				Your starting class determines Level 1 HP/MP, initiative die, starting gold, base skill
-				slots, and all starting technicks. You can also multiclass by adding levels in additional
-				base classes (grants HP/MP per level, 1 chosen starting technick, trainable class skills,
-				highest class defence bonuses, and class talents at odd class levels).
+			<Card.Description class="text-xs leading-relaxed">
+				Your <strong>Primary Class</strong> determines Level 1 HP/MP, Initiative Die (lowest roll acts
+				first), starting gold, base skill slots, and all starting technicks. Multiclassing adds HP/MP
+				per level, 1 chosen starting technick, class skills, highest defence bonuses, and odd-level class
+				talents.
 			</Card.Description>
 		</Card.Header>
 
-		<Card.Content class="flex flex-col gap-3">
+		<Card.Content class="flex flex-col gap-4">
+			{#if missingClassNames.length > 0}
+				<div
+					class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+				>
+					Selected class(es) from a disabled source book: <strong
+						>{missingClassNames.join(', ')}</strong
+					>. They remain active on this hero unless changed.
+				</div>
+			{/if}
+
 			<!-- Active Class Allocation / Multiclass Strip -->
 			{#if sheet.classes.length > 0 && sheet.classes[0].class_name}
-				<div class="flex flex-col gap-2.5 rounded-xl border border-primary/40 bg-primary/5 p-3">
+				<div class="flex flex-col gap-2.5">
 					<div class="flex flex-wrap items-center justify-between gap-2">
-						<span class="text-xs font-bold text-foreground">
-							Class Progression ({sheet.class_summary})
+						<span class="text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
+							Active Classes (Total Lv {sheet.level})
 						</span>
 						{#if sheet.is_multiclass}
 							<Badge variant="secondary" class="font-mono text-[10px]">
-								Multiclass · {sheet.classes.length} Classes
+								{sheet.class_summary}
 							</Badge>
 						{/if}
 					</div>
 
-					<div class="flex flex-col gap-2">
+					<div class="flex flex-col gap-2.5">
 						{#each sheet.classes as clsEntry, idx (`${clsEntry.class_id ?? clsEntry.class_name}-${idx}`)}
 							<div
-								class="flex flex-col gap-2 rounded-lg border border-border/80 bg-background/80 p-2.5"
+								class={cn(
+									'flex flex-col gap-2.5 rounded-2xl border p-3.5 transition-colors',
+									idx === 0 ? 'border-primary/70 bg-primary/8' : 'border-border/80 bg-card/80'
+								)}
 							>
-								<div class="flex flex-wrap items-center justify-between gap-2">
-									<div class="flex flex-wrap items-center gap-1.5">
-										<Badge variant={idx === 0 ? 'default' : 'secondary'} class="text-[10px]">
-											{idx === 0 ? 'Starting Class' : 'Multiclass'}
-										</Badge>
-										<span class="font-serif text-sm font-bold text-foreground">
-											{clsEntry.class_name}
-										</span>
+								<div class="flex flex-wrap items-center justify-between gap-2.5">
+									<div class="flex flex-col gap-1">
+										<div class="flex flex-wrap items-center gap-1.5">
+											<span class="font-serif text-base font-bold text-foreground">
+												{clsEntry.class_name}
+											</span>
+											<Badge variant={idx === 0 ? 'default' : 'secondary'} class="text-[10px]">
+												{idx === 0 ? 'Primary Class' : 'Multiclass'}
+											</Badge>
+											{#if idx === 0}
+												<Badge variant="outline" class="font-mono text-[10px]">
+													Init 1{sheet.stats.init_die}
+												</Badge>
+											{/if}
+										</div>
 										<span class="font-mono text-[11px] text-muted-foreground">
-											· {clsEntry.talent_slots}
+											{#if idx === 0}
+												Lv 1 Base HP/MP &amp; Initiative ·
+											{/if}
+											{clsEntry.talent_slots}
 											{clsEntry.talent_slots === 1 ? 'Talent' : 'Talents'}
 											{#if clsEntry.bonus_technick_slots > 0}
 												· {clsEntry.bonus_technick_slots} Bonus
@@ -320,24 +400,26 @@
 										</span>
 									</div>
 
-									<div class="flex items-center gap-1.5">
+									<div class="flex items-center gap-2">
 										<Button
 											type="button"
 											variant="outline"
-											size="icon-xs"
+											size="icon"
+											class="size-10 rounded-full sm:size-8"
 											disabled={clsEntry.level <= 1}
 											onclick={() => onAdjustClassLevel(idx, -1)}
 											aria-label={`Decrease ${clsEntry.class_name} level`}
 										>
 											<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
 										</Button>
-										<span class="w-10 text-center font-mono text-xs font-bold text-foreground">
+										<span class="w-11 text-center font-mono text-sm font-bold text-foreground">
 											Lv {clsEntry.level}
 										</span>
 										<Button
 											type="button"
 											variant="outline"
-											size="icon-xs"
+											size="icon"
+											class="size-10 rounded-full sm:size-8"
 											disabled={sheet.level >= 20}
 											onclick={() => onAdjustClassLevel(idx, 1)}
 											aria-label={`Increase ${clsEntry.class_name} level`}
@@ -349,8 +431,8 @@
 											<Button
 												type="button"
 												variant="ghost"
-												size="icon-xs"
-												class="text-muted-foreground hover:text-destructive"
+												size="icon"
+												class="size-10 text-muted-foreground hover:text-destructive sm:size-8"
 												onclick={() => onRemoveMulticlass(idx)}
 												aria-label={`Remove ${clsEntry.class_name} multiclass`}
 											>
@@ -361,9 +443,11 @@
 								</div>
 
 								{#if idx > 0 && clsEntry.available_starting_technicks.length > 0}
-									<div class="flex flex-wrap items-center gap-2 border-t border-border/50 pt-2">
+									<div
+										class="flex flex-col gap-1.5 border-t border-border/50 pt-2.5 sm:flex-row sm:items-center sm:justify-between"
+									>
 										<span class="text-[11px] font-semibold text-muted-foreground">
-											Free Starting Technick (pick 1; others become Class Bonus Technicks):
+											Starting Technick (pick 1):
 										</span>
 										<Select.Root
 											type="single"
@@ -372,7 +456,9 @@
 												if (v) onSetMulticlassStartingTechnick(idx, v);
 											}}
 										>
-											<Select.Trigger class="h-7 w-56 bg-background text-xs">
+											<Select.Trigger
+												class="min-h-10 w-full bg-background text-xs sm:min-h-8 sm:w-64"
+											>
 												<span class="truncate">
 													{clsEntry.starting_technick_choice ?? 'Choose 1 Starting Technick'}
 												</span>
@@ -400,163 +486,203 @@
 				</div>
 			{/if}
 
-			<div
-				class="grid max-h-[calc(100dvh-var(--nav-height)-22rem)] min-h-64 grid-cols-1 gap-2.5 overflow-y-auto pr-1 md:grid-cols-2"
-			>
-				{#each classes as cls (cls.id)}
-					{@const cRules = parseClassRules(cls)}
-					{@const classIdx = sheet.classes.findIndex((c) => matchesClassEntry(c, cls))}
-					{@const isStarting = classIdx === 0 || (classIdx === -1 && selectedClass?.id === cls.id)}
-					{@const isMulticlassed = classIdx > 0}
-					{@const activeEntry = classIdx >= 0 ? sheet.classes[classIdx] : null}
-					<div
-						class={cn(
-							'flex flex-col justify-between gap-2 rounded-xl border p-3 text-left transition-colors',
-							isStarting
-								? 'border-primary bg-primary/10 ring-1 ring-primary'
-								: isMulticlassed
-									? 'border-primary/60 bg-primary/5'
-									: 'border-border bg-card hover:bg-muted/40'
-						)}
-					>
-						<div class="flex flex-col gap-2">
-							<div class="flex flex-wrap items-center justify-between gap-1.5">
-								<button
-									type="button"
-									onclick={() =>
-										onOpenCompendiumEntry('classes', {
-											name: cls.name,
-											description: cls.description,
-											progression: cls.progression,
-											class_skills: cls.class_skills,
-											hit_points: cls.hit_points,
-											mana_points: cls.mana_points,
-											defence_bonuses: cls.defence_bonuses,
-											initiative: cls.initiative,
-											starting_technicks: cls.starting_technicks,
-											bonus_technicks: cls.bonus_technicks,
-											talent_trees: cls.talent_trees,
-											starting_gold: cls.starting_gold
-										})}
-									class="text-left font-serif text-base font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
-								>
-									{cls.name}
-								</button>
-								<div class="flex flex-wrap items-center gap-1">
+			<div class="flex items-center justify-between gap-2 pt-1">
+				<span class="text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
+					Base Classes Catalog (Filtered by Sources)
+				</span>
+				<span class="font-mono text-[11px] text-muted-foreground">
+					{classes.length} Available
+				</span>
+			</div>
+
+			{#if classes.length === 0}
+				<div
+					class="rounded-xl border border-dashed border-border p-8 text-center text-xs text-muted-foreground"
+				>
+					No base classes available in your currently enabled source books. Enable a rulebook in
+					<strong>Sources</strong> above to browse classes.
+				</div>
+			{:else}
+				<div class="grid grid-cols-1 gap-2.5">
+					{#each classes as cls (cls.id)}
+						{@const cRules = parseClassRules(cls)}
+						{@const classIdx = sheet.classes.findIndex((c) => matchesClassEntry(c, cls))}
+						{@const isStarting =
+							classIdx === 0 || (classIdx === -1 && selectedClass?.id === cls.id)}
+						{@const isMulticlassed = classIdx > 0}
+						{@const activeEntry = classIdx >= 0 ? sheet.classes[classIdx] : null}
+						{@const sourceLabel = bookNameById[cls.source_id]}
+						<div
+							class={cn(
+								'flex flex-col justify-between gap-2.5 rounded-2xl border p-3.5 text-left transition-colors',
+								isStarting
+									? 'border-primary bg-primary/10 ring-1 ring-primary'
+									: isMulticlassed
+										? 'border-primary/60 bg-primary/5'
+										: 'border-border bg-card hover:bg-muted/40'
+							)}
+						>
+							<div class="flex flex-col gap-2">
+								<div class="flex flex-wrap items-center gap-1.5">
+									<span class="font-serif text-base font-bold text-foreground">
+										{cls.name}
+									</span>
 									<Badge variant="secondary" class="font-mono text-[10px]">
-										Init d{cRules.init_die}
+										Init 1d{cRules.init_die}
 									</Badge>
 									<Badge variant="outline" class="font-mono text-[10px]">
 										{cRules.starting_gold} gp
 									</Badge>
-									{#if isStarting}
-										<Badge variant="default" class="h-6 px-2 font-mono text-[10px]">
-											Starting Lv {activeEntry?.level ?? sheet.level}
+									{#if sourceLabel}
+										<Badge variant="outline" class="text-[10px] text-muted-foreground">
+											{sourceLabel}
 										</Badge>
-									{:else if isMulticlassed}
-										<Badge variant="secondary" class="h-6 px-2 font-mono text-[10px]">
-											Multiclass Lv {activeEntry?.level ?? 1}
-										</Badge>
-										<Button
-											type="button"
-											variant="outline"
-											size="xs"
-											onclick={() => onSelectStartingClass(cls)}
-										>
-											Set Starting
-										</Button>
-									{:else}
-										<Button
-											type="button"
-											variant="outline"
-											size="xs"
-											onclick={() => onSelectStartingClass(cls)}
-										>
-											Set Starting
-										</Button>
-										{#if selectedClass}
-											<Button
-												type="button"
-												variant="secondary"
-												size="xs"
-												onclick={() => onAddMulticlass(cls)}
-											>
-												<HugeiconsIcon
-													icon={PlusSignIcon}
-													strokeWidth={2}
-													data-icon="inline-start"
-												/>
-												<span>Multiclass</span>
-											</Button>
-										{/if}
 									{/if}
 								</div>
-							</div>
 
-							{#if cls.description}
-								<p class="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
-									{cls.description}
-								</p>
-							{/if}
+								{#if cls.description}
+									<p class="line-clamp-2 text-xs leading-snug text-muted-foreground">
+										{cls.description}
+									</p>
+								{/if}
 
-							<div class="grid grid-cols-2 gap-1.5 rounded-lg bg-muted/40 p-2 text-[11px]">
-								<div>
-									<span class="font-semibold text-foreground">HP:</span>
-									<span class="font-mono text-muted-foreground">
-										{cRules.base_hp}+Vit (+{cRules.hp_per_level}/Lv)
-									</span>
+								<div
+									class="grid grid-cols-2 gap-1.5 rounded-xl bg-muted/35 p-2.5 text-[11px] sm:grid-cols-4"
+								>
+									<div>
+										<span class="font-semibold text-foreground">HP:</span>
+										<span class="font-mono text-muted-foreground">
+											{cRules.base_hp}+Vit (+{cRules.hp_per_level}/Lv)
+										</span>
+									</div>
+									<div>
+										<span class="font-semibold text-foreground">MP:</span>
+										<span class="font-mono text-muted-foreground">
+											{cRules.base_mp}+Mnd (+{cRules.mp_per_level}/Lv)
+										</span>
+									</div>
+									<div>
+										<span class="font-semibold text-foreground">Defences:</span>
+										<span class="font-mono text-muted-foreground">
+											{[
+												cRules.defence_bonuses.ref ? `+${cRules.defence_bonuses.ref} Ref` : '',
+												cRules.defence_bonuses.fort ? `+${cRules.defence_bonuses.fort} Fort` : '',
+												cRules.defence_bonuses.will ? `+${cRules.defence_bonuses.will} Will` : ''
+											]
+												.filter(Boolean)
+												.join(', ')}
+										</span>
+									</div>
+									<div>
+										<span class="font-semibold text-foreground">Skills:</span>
+										<span class="font-mono text-muted-foreground">
+											{cRules.base_trained_skills} + Int
+										</span>
+									</div>
 								</div>
-								<div>
-									<span class="font-semibold text-foreground">MP:</span>
-									<span class="font-mono text-muted-foreground">
-										{cRules.base_mp}+Mnd (+{cRules.mp_per_level}/Lv)
-									</span>
-								</div>
-								<div>
-									<span class="font-semibold text-foreground">Defences:</span>
-									<span class="font-mono text-muted-foreground">
-										{[
-											cRules.defence_bonuses.ref ? `+${cRules.defence_bonuses.ref} Ref` : '',
-											cRules.defence_bonuses.fort ? `+${cRules.defence_bonuses.fort} Fort` : '',
-											cRules.defence_bonuses.will ? `+${cRules.defence_bonuses.will} Will` : ''
-										]
-											.filter(Boolean)
-											.join(', ')}
-									</span>
-								</div>
-								<div>
-									<span class="font-semibold text-foreground">Skills:</span>
-									<span class="font-mono text-muted-foreground">
-										{cRules.base_trained_skills} + Int
-									</span>
-								</div>
-							</div>
 
-							<div class="flex flex-wrap items-center gap-1 text-[10px]">
-								<span class="font-semibold text-foreground">Technicks:</span>
-								{#each cRules.starting_technicks as st (st)}
-									<button
-										type="button"
-										onclick={() => onInspectTechnick(st)}
-										class="rounded-md border border-border bg-background/60 px-1.5 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+								<div class="flex flex-wrap items-center gap-1 text-[10px]">
+									<span class="font-semibold text-foreground">Technicks:</span>
+									{#each cRules.starting_technicks as st (st)}
+										<button
+											type="button"
+											onclick={() => onInspectTechnick(st)}
+											class="rounded-md border border-border bg-background/60 px-2 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+										>
+											{st}
+										</button>
+									{/each}
+								</div>
+
+								<div class="flex flex-wrap items-end justify-between gap-2 pt-0.5">
+									<div class="flex flex-wrap items-center gap-1 text-[10px]">
+										<span class="font-semibold text-foreground">Trees:</span>
+										{#each cls.talent_trees ?? [] as tree (tree.name)}
+											<Badge variant="secondary" class="h-4 px-1.5 text-[10px]">
+												{tree.name} ({tree.talents.length})
+											</Badge>
+										{/each}
+									</div>
+
+									<Card.Root
+										size="sm"
+										class="ml-auto flex-row flex-wrap items-center justify-end gap-1.5 rounded-xl border border-border/80 bg-background/90 p-1.5 shadow-xs ring-0"
 									>
-										{st}
-									</button>
-								{/each}
-							</div>
+										<Button
+											type="button"
+											variant="ghost"
+											size="sm"
+											class="min-h-9 px-2.5 text-xs"
+											onclick={() =>
+												onOpenCompendiumEntry('classes', {
+													name: cls.name,
+													description: cls.description,
+													progression: cls.progression,
+													class_skills: cls.class_skills,
+													hit_points: cls.hit_points,
+													mana_points: cls.mana_points,
+													defence_bonuses: cls.defence_bonuses,
+													initiative: cls.initiative,
+													starting_technicks: cls.starting_technicks,
+													bonus_technicks: cls.bonus_technicks,
+													talent_trees: cls.talent_trees,
+													starting_gold: cls.starting_gold
+												})}
+										>
+											Inspect
+										</Button>
 
-							<div class="flex flex-wrap items-center gap-1 text-[10px]">
-								<span class="font-semibold text-foreground">Trees:</span>
-								{#each cls.talent_trees ?? [] as tree (tree.name)}
-									<Badge variant="secondary" class="h-4 px-1.5 text-[10px]">
-										{tree.name} ({tree.talents.length})
-									</Badge>
-								{/each}
+										{#if isStarting}
+											<Badge variant="default" class="h-8 px-2.5 font-mono text-[11px]">
+												Primary Lv {activeEntry?.level ?? sheet.level}
+											</Badge>
+										{:else if isMulticlassed}
+											<Badge variant="secondary" class="h-8 px-2.5 font-mono text-[11px]">
+												Multiclass Lv {activeEntry?.level ?? 1}
+											</Badge>
+											<Button
+												type="button"
+												variant="outline"
+												size="sm"
+												class="min-h-9"
+												onclick={() => onSelectStartingClass(cls)}
+											>
+												Make Primary
+											</Button>
+										{:else}
+											<Button
+												type="button"
+												variant="outline"
+												size="sm"
+												class="min-h-9"
+												onclick={() => onSelectStartingClass(cls)}
+											>
+												Set Primary
+											</Button>
+											{#if selectedClass}
+												<Button
+													type="button"
+													variant="secondary"
+													size="sm"
+													class="min-h-9"
+													onclick={() => onAddMulticlass(cls)}
+												>
+													<HugeiconsIcon
+														icon={PlusSignIcon}
+														strokeWidth={2}
+														data-icon="inline-start"
+													/>
+													<span>Add</span>
+												</Button>
+											{/if}
+										{/if}
+									</Card.Root>
+								</div>
 							</div>
 						</div>
-					</div>
-				{/each}
-			</div>
+					{/each}
+				</div>
+			{/if}
 		</Card.Content>
 	</Card.Root>
 {/if}

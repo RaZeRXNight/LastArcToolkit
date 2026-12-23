@@ -19,6 +19,7 @@
 
 	interface Props {
 		character: CharacterFullRecord;
+		localId?: string | null;
 		sheet: ComputedCharacterSheet;
 		selectedRace: RaceOption | null;
 		selectedClass: ClassOption | null;
@@ -45,6 +46,7 @@
 
 	let {
 		character,
+		localId = null,
 		sheet,
 		selectedRace,
 		selectedClass,
@@ -68,6 +70,14 @@
 		onOpenBreakSheet,
 		onOpenXpSheet
 	}: Props = $props();
+
+	let builderQueryString = $derived(
+		localId
+			? character.id && character.id !== localId
+				? `id=${encodeURIComponent(character.id)}&local_id=${encodeURIComponent(localId)}`
+				: `local_id=${encodeURIComponent(localId)}`
+			: `id=${encodeURIComponent(character.id)}`
+	);
 
 	let navItems = $derived([
 		{ id: 'combat' as const, label: 'Combat, Attributes & Skills' },
@@ -241,7 +251,7 @@
 							'w-full justify-center rounded-xl bg-amber-500 font-semibold text-amber-950 hover:bg-amber-500/90',
 							saving && 'pointer-events-none opacity-50'
 						)}
-						href={resolve(`/characters/builder?id=${encodeURIComponent(character.id)}&level_up=1`)}
+						href={resolve(`/characters/builder?${builderQueryString}&level_up=1`)}
 					>
 						<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} data-icon="inline-start" />
 						<span>Level Up to Lv {sheet.progression.eligible_level}</span>
@@ -257,7 +267,7 @@
 							'w-full justify-center rounded-xl font-semibold',
 							saving && 'pointer-events-none opacity-50'
 						)}
-						href={resolve(`/characters/builder?id=${encodeURIComponent(character.id)}`)}
+						href={resolve(`/characters/builder?${builderQueryString}`)}
 					>
 						<HugeiconsIcon icon={Settings02Icon} strokeWidth={2} data-icon="inline-start" />
 						<span>Edit in Builder</span>

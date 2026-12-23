@@ -333,6 +333,7 @@ export interface CharacterBuildData {
 		will: number;
 		break_threshold: number;
 	};
+	enabled_source_ids?: string[] | null;
 	play_state?: Partial<CharacterPlayState>;
 	is_quick_create?: boolean;
 	custom_max_hp?: number | null;
@@ -542,10 +543,22 @@ export function clearCharacterOptionsCache(): void {
 function buildOptionsCacheKey(params?: {
 	campaign_id?: string | null;
 	source_id?: string | null;
+	source_ids?: readonly string[] | null;
 	sections?: CharacterOptionSection | CharacterOptionSection[] | null;
 }): string {
 	const camp = params?.campaign_id ?? '';
-	const src = params?.source_id ?? '';
+	let src = 'all';
+	if (params?.source_ids !== undefined) {
+		if (params.source_ids === null) {
+			src = 'all';
+		} else if (params.source_ids.length === 0) {
+			src = 'none';
+		} else {
+			src = [...new Set(params.source_ids.map((s) => s.trim()).filter(Boolean))].sort().join(',');
+		}
+	} else if (params?.source_id) {
+		src = params.source_id.trim();
+	}
 	const sec = Array.isArray(params?.sections)
 		? [...params.sections].sort().join(',')
 		: (params?.sections ?? 'all');
@@ -556,6 +569,7 @@ export async function fetchCharacterOptionsSection(
 	params?: {
 		campaign_id?: string | null;
 		source_id?: string | null;
+		source_ids?: readonly string[] | null;
 		sections?: CharacterOptionSection | CharacterOptionSection[] | null;
 		bypassCache?: boolean;
 	},
@@ -576,7 +590,20 @@ export async function fetchCharacterOptionsSection(
 
 	const search = new URLSearchParams();
 	if (params?.campaign_id) search.set('campaign_id', params.campaign_id);
-	if (params?.source_id) search.set('source_id', params.source_id);
+	if (params?.source_ids !== undefined) {
+		if (params.source_ids !== null) {
+			const cleaned = [...new Set(params.source_ids.map((s) => s.trim()).filter(Boolean))];
+			if (cleaned.length === 0) {
+				search.set('sources', 'none');
+			} else {
+				for (const sid of cleaned) {
+					search.append('source_id', sid);
+				}
+			}
+		}
+	} else if (params?.source_id) {
+		search.set('source_id', params.source_id);
+	}
 	if (params?.sections) {
 		const secStr = Array.isArray(params.sections) ? params.sections.join(',') : params.sections;
 		if (secStr) search.set('sections', secStr);
@@ -610,7 +637,11 @@ export async function fetchCharacterOptionsSection(
 }
 
 export async function fetchCharacterOptions(
-	params?: { campaign_id?: string | null; source_id?: string | null },
+	params?: {
+		campaign_id?: string | null;
+		source_id?: string | null;
+		source_ids?: readonly string[] | null;
+	},
 	signal?: AbortSignal
 ): Promise<CharacterBuilderOptions> {
 	const data = await fetchCharacterOptionsSection(params, signal);

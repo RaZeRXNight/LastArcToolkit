@@ -1198,3 +1198,66 @@ def test_review_fixes_character_and_effects_parity() -> None:
         },
     )
     assert too_many_resp.status_code == 400
+
+
+def test_character_options_multi_source_filtering() -> None:
+    """GET /v1/api/characters/options supports repeatable/comma source_id and sources=none."""
+
+    from lastarctoolkit.database.query.book import create_book
+    from lastarctoolkit.database.query.character import (
+        clear_character_builder_options_cache,
+    )
+    from lastarctoolkit.database.query.class_ import create_class
+
+    configure_database("sqlite://")
+    init_db()
+    clear_character_builder_options_cache()
+
+    with get_session() as session:
+        book1 = create_book(session, name="Rules Cyclopedia")
+        book2 = create_book(session, name="Atlas & Gazetteer")
+        book3 = create_book(session, name="Unused Supplement")
+        create_class(session, book1, {"name": "Rogue", "initiative": "1d6"})
+        create_class(session, book2, {"name": "Warden", "initiative": "1d8"})
+        create_class(session, book3, {"name": "Chronomancer", "initiative": "1d10"})
+        session.commit()
+        b1, b2 = str(book1.uuid), str(book2.uuid)
+
+    app = create_app()
+    client = TestClient(app)
+
+    # All sources
+    all_resp = client.get("/v1/api/characters/options?sections=classes")
+    assert all_resp.status_code == 200
+    assert {c["name"] for c in all_resp.json()["classes"]} == {
+        "Rogue",
+        "Warden",
+        "Chronomancer",
+    }
+
+    # Repeatable source_id
+    multi_resp = client.get(
+        f"/v1/api/characters/options?sections=classes&source_id={b1}&source_id={b2}"
+    )
+    assert multi_resp.status_code == 200
+    assert {c["name"] for c in multi_resp.json()["classes"]} == {"Rogue", "Warden"}
+
+    # Comma-separated source_id
+    comma_resp = client.get(
+        f"/v1/api/characters/options?sections=classes&source_id={b1},{b2}"
+    )
+    assert comma_resp.status_code == 200
+    assert {c["name"] for c in comma_resp.json()["classes"]} == {"Rogue", "Warden"}
+
+    # Explicit sources=none
+    none_resp = client.get("/v1/api/characters/options?sections=classes&sources=none")
+    assert none_resp.status_code == 200
+    assert none_resp.json()["classes"] == []
+
+    # Validation errors
+    assert (
+        client.get("/v1/api/characters/options?source_id=not-a-uuid").status_code == 400
+    )
+    assert (
+        client.get("/v1/api/characters/options?sources=invalid").status_code == 400
+    )
