@@ -2,8 +2,8 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { CATEGORY_MAP } from '#lib/constants.js';
-	import { resolve } from '$app/paths';
-	import { type DCEffect, type ElementType } from '../types.js';
+	import CompendiumItemLink from '../CompendiumItemLink.svelte';
+	import type { DCEffect, ElementType } from '../types.js';
 
 	export function formatKeyLabel(rawKey: string): string {
 		return rawKey.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
@@ -28,15 +28,14 @@
 {/snippet}
 
 {#snippet entityLink(targetType: ElementType, name: string, suffix?: string)}
-	<a
-		href={resolve(
-			`/compendium?type=${targetType}&query=${encodeURIComponent(name)}&item=${encodeURIComponent(name)}`
-		)}
+	<CompendiumItemLink
+		type={targetType}
+		target={name}
 		title={`View ${CATEGORY_MAP[targetType].singular}: ${name}`}
 		class="wrap-break-words text-sm font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
 	>
 		{name}{suffix ? ` (${suffix})` : ''}
-	</a>
+	</CompendiumItemLink>
 {/snippet}
 
 {#snippet dcEffectsTable(effects: DCEffect[] | undefined)}

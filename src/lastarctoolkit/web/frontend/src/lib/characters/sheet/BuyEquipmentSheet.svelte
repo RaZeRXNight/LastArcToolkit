@@ -276,6 +276,7 @@
 			<CompendiumDetail
 				type={activeType}
 				entry={selectedEntry}
+				showOpenPageLink
 				class="h-auto max-h-none min-h-0 flex-1"
 			/>
 		{:else}

@@ -10,7 +10,6 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { MAX_MONSTER_COUNT } from '#lib/constants.js';
-	import { resolve } from '$app/paths';
 	import {
 		Delete02Icon,
 		EyeIcon,
@@ -21,7 +20,12 @@
 		Sword01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import type { EncounterDifficulty, EncounterMonsterItem, EncounterRecord } from './types.js';
+	import type {
+		BuilderMonsterEntry,
+		EncounterDifficulty,
+		EncounterMonsterItem,
+		EncounterRecord
+	} from './types.js';
 
 	interface Props {
 		encounterId: string | null;
@@ -40,6 +44,7 @@
 		onDeleteEncounter: () => void;
 		onLoadEncounter: (encounterId: string) => void;
 		onLaunchTracker: () => void;
+		onInspectMonster: (monster: BuilderMonsterEntry) => void;
 	}
 
 	let {
@@ -58,7 +63,8 @@
 		onNewEncounter,
 		onDeleteEncounter,
 		onLoadEncounter,
-		onLaunchTracker
+		onLaunchTracker,
+		onInspectMonster
 	}: Props = $props();
 </script>
 
@@ -184,14 +190,13 @@
 							<div class="flex min-w-0 flex-1 flex-col gap-0.5">
 								<div class="flex flex-wrap items-center gap-1.5">
 									{#if m}
-										<a
-											href={resolve(
-												`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
-											)}
+										<button
+											type="button"
+											onclick={() => onInspectMonster(m)}
 											class="truncate text-left text-sm font-bold text-foreground hover:text-primary hover:underline"
 										>
 											{m.name}
-										</a>
+										</button>
 									{:else}
 										<span class="text-sm font-bold">Monster #{item.monster_id}</span>
 									{/if}
@@ -233,11 +238,9 @@
 									<Button
 										variant="ghost"
 										size="icon-xs"
-										href={resolve(
-											`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
-										)}
-										aria-label={`View ${m.name} in Compendium`}
-										title="View in Compendium"
+										onclick={() => onInspectMonster(m)}
+										aria-label={`Inspect ${m.name} statblock`}
+										title="Inspect statblock"
 									>
 										<HugeiconsIcon icon={EyeIcon} strokeWidth={2} />
 									</Button>

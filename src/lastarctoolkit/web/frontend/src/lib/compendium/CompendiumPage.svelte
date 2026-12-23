@@ -141,6 +141,7 @@
 
 	function navigateToState(nextState: CompendiumQueryState, options: { replace?: boolean } = {}) {
 		if (!isMounted || typeof window === 'undefined') return;
+		if (window.location.pathname !== resolve('/compendium')) return;
 		cancelPendingDebounce();
 		const route = buildTargetRoute(nextState);
 		const target = resolve(route);
@@ -486,7 +487,8 @@
 	}
 
 	function syncFromCurrentUrl() {
-		if (typeof window === 'undefined') return;
+		if (!isMounted || typeof window === 'undefined') return;
+		if (window.location.pathname !== resolve('/compendium')) return;
 		cancelPendingDebounce();
 
 		savedSourcesPreference = loadSavedSourcesPreference();
@@ -830,6 +832,7 @@
 						type={activeType}
 						entry={selectedEntry}
 						sourceName={selectedSourceName}
+						showOpenPageLink
 						onClose={clearSelection}
 					/>
 				</Card.Root>
@@ -860,6 +863,8 @@
 				type={activeType}
 				entry={selectedEntry}
 				sourceName={selectedSourceName}
+				showOpenPageLink
+				padForSheetClose
 				class="h-[calc(100dvh-2.5rem)] max-h-none sm:h-[calc(100dvh-3rem)]"
 			/>
 		{/if}

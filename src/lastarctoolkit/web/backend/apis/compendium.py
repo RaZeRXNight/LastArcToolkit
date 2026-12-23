@@ -5,7 +5,12 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request
+
+from lastarctoolkit.database.query.compendium_item import (
+    get_compendium_item_detail,
+    get_high_arcana_compatibility_payload,
+)
 
 from lastarctoolkit.shared.constants import (
     BOOL_FILTER_KEYS,
@@ -331,4 +336,78 @@ def query_endpoint(
     }
 
 
-__all__ = ["compendium_router", "get_query_schema", "query_endpoint", "router"]
+@router.get("/compendium/high-arcana/compatibility")
+def high_arcana_compatibility_endpoint(
+    session: DbSessionDep,
+    spell_id: Annotated[
+        int | None,
+        Query(ge=1, description="Spell ID to check compatible High Arcana for."),
+    ] = None,
+    high_arcana_id: Annotated[
+        int | None,
+        Query(ge=1, description="High Arcana ID to check compatible spells for."),
+    ] = None,
+    source_id: Annotated[
+        str | None,
+        Query(description="Optional Book UUID scope."),
+    ] = None,
+) -> dict[str, Any]:
+    """Calculate compatibility between High Arcana and Magick spells."""
+
+    try:
+        parsed_source = _parse_uuid_param("source_id", source_id)
+        return get_high_arcana_compatibility_payload(
+            session,
+            spell_id=spell_id,
+            high_arcana_id=high_arcana_id,
+            source_id=parsed_source,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/compendium/{element_type}/{identifier}")
+def compendium_item_endpoint(
+    session: DbSessionDep,
+    element_type: Annotated[
+        str,
+        Path(description="Compendium category (e.g. 'monsters', 'equipage', 'magick')."),
+    ],
+    identifier: Annotated[
+        str,
+        Path(description="Entry numeric ID, '{id}-{slug}', or name/slug."),
+    ],
+    source_id: Annotated[
+        str | None,
+        Query(description="Optional Book UUID to disambiguate duplicate names."),
+    ] = None,
+) -> dict[str, Any]:
+    """Retrieve a single Compendium entry with adjacent, related, and High Arcana context."""
+
+    try:
+        parsed_source = _parse_uuid_param("source_id", source_id)
+        detail = get_compendium_item_detail(
+            session,
+            element_type,
+            identifier,
+            source_id=parsed_source,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if detail is None:
+        raise HTTPException(status_code=404, detail="Compendium entry not found.")
+
+    return detail
+
+
+__all__ = [
+    "compendium_item_endpoint",
+    "compendium_router",
+    "get_query_schema",
+    "high_arcana_compatibility_endpoint",
+    "query_endpoint",
+    "router",
+]

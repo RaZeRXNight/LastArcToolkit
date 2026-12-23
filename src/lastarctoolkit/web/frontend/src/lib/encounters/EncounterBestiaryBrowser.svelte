@@ -16,7 +16,6 @@
 		LOADING_DOTS_INTERVAL_MS,
 		MAX_MONSTER_COUNT
 	} from '#lib/constants.js';
-	import { resolve } from '$app/paths';
 	import {
 		ArrowDown01Icon,
 		ArrowLeft01Icon,
@@ -62,6 +61,7 @@
 		onPageChange: (nextOffset: number) => void;
 		onResetFilters: () => void;
 		onAddMonster: (monster: BuilderMonsterEntry) => void;
+		onInspectMonster: (monster: BuilderMonsterEntry) => void;
 	}
 
 	let {
@@ -90,7 +90,8 @@
 		onToggleSortColumn,
 		onPageChange,
 		onResetFilters,
-		onAddMonster
+		onAddMonster,
+		onInspectMonster
 	}: Props = $props();
 
 	let filtersOpen = $state(false);
@@ -442,14 +443,13 @@
 							<Card.Root class="py-3 transition-all hover:border-primary/50">
 								<Card.Header class="flex flex-col gap-2 px-3.5 py-0">
 									<div class="flex items-start justify-between gap-2">
-										<a
-											href={resolve(
-												`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
-											)}
+										<button
+											type="button"
+											onclick={() => onInspectMonster(m)}
 											class="min-w-0 text-left text-sm font-bold text-foreground hover:text-primary hover:underline"
 										>
 											{m.name}
-										</a>
+										</button>
 										<div class="flex shrink-0 items-center gap-1">
 											{#if inRosterCount > 0}
 												<Badge variant="default" class="px-1.5 py-0 font-mono text-[10px]">
@@ -486,11 +486,9 @@
 											<Button
 												variant="ghost"
 												size="icon-xs"
-												href={resolve(
-													`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
-												)}
-												aria-label={`View ${m.name} in Compendium`}
-												title="View in Compendium"
+												onclick={() => onInspectMonster(m)}
+												aria-label={`Inspect ${m.name} statblock`}
+												title="Inspect statblock"
 											>
 												<HugeiconsIcon icon={EyeIcon} strokeWidth={2} />
 											</Button>
@@ -567,14 +565,13 @@
 										<Table.Cell class="whitespace-normal">
 											<div class="flex flex-col gap-0.5">
 												<div class="flex flex-wrap items-center gap-1.5">
-													<a
-														href={resolve(
-															`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
-														)}
+													<button
+														type="button"
+														onclick={() => onInspectMonster(m)}
 														class="text-left font-bold text-foreground hover:text-primary hover:underline"
 													>
 														{m.name}
-													</a>
+													</button>
 													{#if inRosterCount > 0}
 														<Badge variant="default" class="px-1.5 py-0 font-mono text-[10px]">
 															&times;{inRosterCount}
@@ -603,11 +600,9 @@
 												<Button
 													variant="ghost"
 													size="icon-xs"
-													href={resolve(
-														`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
-													)}
-													aria-label={`View ${m.name} in Compendium`}
-													title="View in Compendium"
+													onclick={() => onInspectMonster(m)}
+													aria-label={`Inspect ${m.name} statblock`}
+													title="Inspect statblock"
 												>
 													<HugeiconsIcon icon={EyeIcon} strokeWidth={2} />
 												</Button>

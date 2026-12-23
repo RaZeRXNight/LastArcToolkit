@@ -6,6 +6,8 @@
 		type CampaignRecord,
 		type CharacterRecord
 	} from '#lib/campaigns/types.js';
+	import CompendiumEntrySheet from '#lib/characters/CompendiumEntrySheet.svelte';
+	import type { MonsterEntry } from '#lib/compendium/types.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -115,8 +117,20 @@
 	let errorMessage = $state<string | null>(null);
 	let statusMessage = $state<string | null>(null);
 
-	// Mobile Roster Drawer
+	// Mobile Roster Drawer & Monster Inspect Sheet
 	let mobileRosterOpen = $state(false);
+	let inspectMonsterSheetOpen = $state(false);
+	let inspectMonsterEntry = $state.raw<MonsterEntry | null>(null);
+
+	let inspectMonsterSourceName = $derived.by(() => {
+		if (!inspectMonsterEntry?.source_id) return null;
+		return books.find((b) => b.uuid === inspectMonsterEntry?.source_id)?.name ?? null;
+	});
+
+	function handleInspectMonster(monster: BuilderMonsterEntry) {
+		inspectMonsterEntry = monster;
+		inspectMonsterSheetOpen = true;
+	}
 
 	let difficulty = $state.raw<EncounterDifficulty>(createEmptyDifficulty(4, [1, 1, 1, 1]));
 	let calcController: AbortController | null = null;
@@ -127,6 +141,7 @@
 	let loadEncounterRevision = 0;
 	let encounterSelectionRevision = 0;
 	let stateRevision = 0;
+	let isMounted = true;
 
 	interface EncounterRequestSnapshot {
 		name: string;
@@ -289,7 +304,8 @@
 	}
 
 	function syncUrl() {
-		if (typeof window === 'undefined') return;
+		if (!isMounted || typeof window === 'undefined') return;
+		if (window.location.pathname !== resolve('/encounters')) return;
 		const url = new URL(window.location.href);
 		if (encounterId) url.searchParams.set('id', encounterId);
 		else url.searchParams.delete('id');
@@ -1209,6 +1225,8 @@
 		errorMessage = null;
 		statusMessage = null;
 		mobileRosterOpen = false;
+		inspectMonsterSheetOpen = false;
+		inspectMonsterEntry = null;
 		loadingBestiary = false;
 	}
 
@@ -1228,6 +1246,7 @@
 	});
 
 	onMount(() => {
+		isMounted = true;
 		const mediaQuery = window.matchMedia('(max-width: 767px)');
 		if (!userSelectedViewMode) {
 			viewMode = mediaQuery.matches ? 'cards' : 'table';
@@ -1238,7 +1257,21 @@
 			}
 		};
 		mediaQuery.addEventListener('change', handleMediaChange);
-		return () => mediaQuery.removeEventListener('change', handleMediaChange);
+		return () => {
+			isMounted = false;
+			invalidatePendingEncounterLoads();
+			workspaceController?.abort();
+			workspaceController = null;
+			abortController?.abort();
+			abortController = null;
+			calcController?.abort();
+			calcController = null;
+			if (debounceTimer) {
+				clearTimeout(debounceTimer);
+				debounceTimer = null;
+			}
+			mediaQuery.removeEventListener('change', handleMediaChange);
+		};
 	});
 </script>
 
@@ -1406,6 +1439,7 @@
 							onDeleteEncounter={() => void handleDeleteEncounter()}
 							onLoadEncounter={(id) => void handleLoadEncounter(id)}
 							onLaunchTracker={() => void handleLaunchTracker()}
+							onInspectMonster={handleInspectMonster}
 						/>
 					</div>
 
@@ -1484,6 +1518,7 @@
 								void loadBestiary();
 							}}
 							onAddMonster={handleAddMonster}
+							onInspectMonster={handleInspectMonster}
 						/>
 					</div>
 				</div>
@@ -1615,6 +1650,17 @@
 				mobileRosterOpen = false;
 				void handleLaunchTracker();
 			}}
+			onInspectMonster={(monster) => {
+				mobileRosterOpen = false;
+				handleInspectMonster(monster);
+			}}
 		/>
 	</Sheet.Content>
 </Sheet.Root>
+
+<CompendiumEntrySheet
+	bind:open={inspectMonsterSheetOpen}
+	type="monsters"
+	entry={inspectMonsterEntry}
+	sourceName={inspectMonsterSourceName}
+/>

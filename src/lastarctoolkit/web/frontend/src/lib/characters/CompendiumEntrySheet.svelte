@@ -60,6 +60,8 @@
 
 		if (matched) {
 			return {
+				id: matched.id,
+				source_id: matched.source_id,
 				name: clean,
 				description: matched.description,
 				prerequisites: matched.prerequisites,
@@ -79,14 +81,7 @@
 		return { name: clean };
 	}
 
-	const EQUIPAGE_BUILDER_ONLY_KEYS = new Set([
-		'id',
-		'source_id',
-		'cost_value',
-		'bulk_value',
-		'quantity',
-		'equipped'
-	]);
+	const EQUIPAGE_BUILDER_ONLY_KEYS = new Set(['cost_value', 'bulk_value', 'quantity', 'equipped']);
 
 	export function resolveEquipageCompendiumEntry(
 		item: CharacterEquipmentItem | EquipageOption,
@@ -119,6 +114,8 @@
 		const matched = options.magick.find((m) => m.name.toLowerCase() === low);
 		if (matched) {
 			return {
+				id: matched.id,
+				source_id: matched.source_id,
 				name: matched.name,
 				school: matched.school,
 				mp_cost: matched.mp_cost,
@@ -145,6 +142,8 @@
 		const matched = options.performances.find((p) => p.name.toLowerCase() === low);
 		if (matched) {
 			return {
+				id: matched.id,
+				source_id: matched.source_id,
 				name: matched.name,
 				description: matched.description,
 				check: matched.check,
@@ -186,9 +185,10 @@
 		open: boolean;
 		type: ElementType | null;
 		entry: CompendiumEntry | null;
+		sourceName?: string | null;
 	}
 
-	let { open = $bindable(false), type, entry }: Props = $props();
+	let { open = $bindable(false), type, entry, sourceName = null }: Props = $props();
 </script>
 
 <Sheet.Root bind:open>
@@ -200,7 +200,14 @@
 			</Sheet.Description>
 		</Sheet.Header>
 		{#if type && entry}
-			<CompendiumDetail {type} {entry} class="h-[calc(100dvh-3rem)] max-h-none" />
+			<CompendiumDetail
+				{type}
+				{entry}
+				{sourceName}
+				showOpenPageLink
+				padForSheetClose
+				class="h-[calc(100dvh-3rem)] max-h-none"
+			/>
 		{/if}
 	</Sheet.Content>
 </Sheet.Root>

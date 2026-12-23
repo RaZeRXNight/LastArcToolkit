@@ -1,11 +1,11 @@
 <script lang="ts">
+	import CompendiumItemLink from '#lib/compendium/CompendiumItemLink.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { cn } from '#lib/utils.js';
-	import { resolve } from '$app/paths';
 	import {
 		Cancel01Icon,
 		Delete02Icon,
@@ -46,16 +46,8 @@
 		onSortByInitiative
 	}: Props = $props();
 
-	let monsterStatblockHref = $derived(
-		refMonster
-			? resolve(
-					`/compendium?type=monsters&query=${encodeURIComponent(refMonster.name)}&item=${encodeURIComponent(refMonster.name)}`
-				)
-			: combatant.type === 'monster'
-				? resolve(
-						`/compendium?type=monsters&query=${encodeURIComponent(combatant.name.replace(/\s+#\d+$/, ''))}&item=${encodeURIComponent(combatant.name.replace(/\s+#\d+$/, ''))}`
-					)
-				: null
+	let monsterStatblockTarget = $derived(
+		refMonster ?? (combatant.type === 'monster' ? combatant.name.replace(/\s+#\d+$/, '') : null)
 	);
 
 	let editingHp = $state<string | null>(null);
@@ -260,11 +252,17 @@
 						<HugeiconsIcon icon={EyeIcon} strokeWidth={2} data-icon="inline-start" />
 						<span>Sheet</span>
 					</Button>
-				{:else if monsterStatblockHref}
-					<Button variant="outline" size="xs" href={monsterStatblockHref}>
+				{:else if monsterStatblockTarget}
+					<CompendiumItemLink
+						as="button"
+						variant="outline"
+						size="xs"
+						type="monsters"
+						target={monsterStatblockTarget}
+					>
 						<HugeiconsIcon icon={EyeIcon} strokeWidth={2} data-icon="inline-start" />
 						<span>Statblock</span>
-					</Button>
+					</CompendiumItemLink>
 				{/if}
 
 				<Button

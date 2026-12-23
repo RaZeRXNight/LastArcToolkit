@@ -260,6 +260,8 @@
 											type="button"
 											onclick={() =>
 												onOpenCompendiumEntry('races', {
+													id: race.id,
+													source_id: race.source_id,
 													name: race.name,
 													metadata: race.metadata,
 													traits: race.traits,
@@ -543,6 +545,8 @@
 												type="button"
 												onclick={() =>
 													onOpenCompendiumEntry('classes', {
+														id: cls.id,
+														source_id: cls.source_id,
 														name: cls.name,
 														description: cls.description,
 														progression: cls.progression,

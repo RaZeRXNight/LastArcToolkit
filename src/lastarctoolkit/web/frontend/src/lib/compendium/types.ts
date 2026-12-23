@@ -85,6 +85,60 @@ export interface MonsterStatistics {
 export interface CompendiumEntryMeta {
 	id?: number;
 	source_id?: string;
+	slug?: string;
+}
+
+export interface CompendiumNavEntry {
+	id: number;
+	name: string;
+	slug: string;
+	subtitle?: string;
+	category?: string;
+}
+
+export interface MagickSiblingEntry {
+	id: number;
+	name: string;
+	slug: string;
+	mp_cost: number;
+	school: string;
+}
+
+export interface HighArcanaCompatibilityItem {
+	id?: number;
+	name: string;
+	slug: string;
+	description?: string;
+	compatible: boolean;
+	reason: string;
+	effect_summary?: string;
+	note?: string;
+}
+
+export interface CompatibleSpellItem {
+	id?: number;
+	name: string;
+	slug: string;
+	school: string;
+	mp_cost: number;
+	time: string;
+	target: string;
+	compatible: boolean;
+	reason: string;
+	effect_summary?: string;
+	note?: string;
+}
+
+export interface CompendiumItemDetailResponse<T = CompendiumEntry> {
+	type: ElementType;
+	item: T;
+	source: { uuid: string; name: string } | null;
+	previous: CompendiumNavEntry | null;
+	next: CompendiumNavEntry | null;
+	related: CompendiumNavEntry[];
+	siblings?: MagickSiblingEntry[];
+	compatible_high_arcana?: HighArcanaCompatibilityItem[];
+	compatible_spells?: CompatibleSpellItem[];
 }
 
 export interface CompendiumBook {
@@ -290,6 +344,69 @@ export function formatMonsterAttack(attack: MonsterAttackEntry): string {
 	return parts.join(' ');
 }
 
+export interface ParsedReflexDefence {
+	value: string;
+	flatFooted: string | null;
+	note: string | null;
+}
+
+export function parseReflexDefence(raw: string | number | undefined | null): ParsedReflexDefence {
+	if (raw === undefined || raw === null) {
+		return { value: '—', flatFooted: null, note: null };
+	}
+	const trimmed = String(raw).trim();
+	if (!trimmed) {
+		return { value: '—', flatFooted: null, note: null };
+	}
+
+	const parenMatch = /^(.+?)\s*\(([^)]+)\)\s*$/.exec(trimmed);
+	if (!parenMatch) {
+		return { value: trimmed, flatFooted: null, note: null };
+	}
+
+	const baseValue = parenMatch[1].trim() || trimmed;
+	const inner = parenMatch[2].trim();
+
+	const ffPrefix = /^(?:flat[\s-]?footed|ff)\s*[:=]?\s*(.+)$/i.exec(inner);
+	if (ffPrefix) {
+		return { value: baseValue, flatFooted: ffPrefix[1].trim(), note: null };
+	}
+	const ffSuffix = /^(.+?)\s+(?:flat[\s-]?footed|ff)$/i.exec(inner);
+	if (ffSuffix) {
+		return { value: baseValue, flatFooted: ffSuffix[1].trim(), note: null };
+	}
+
+	return { value: baseValue, flatFooted: null, note: inner };
+}
+
+export type CompendiumItemTarget = string | { id?: number | null; name: string; slug?: string };
+
+export function slugifyEntryName(name: string): string {
+	return (
+		name
+			.trim()
+			.toLowerCase()
+			.replace(/[^a-z0-9]+/g, '-')
+			.replace(/^-+|-+$/g, '') || 'item'
+	);
+}
+
+export function getCompendiumItemSegment(target: CompendiumItemTarget): string {
+	if (typeof target === 'string') {
+		return slugifyEntryName(target);
+	}
+	return (
+		target.slug?.trim() ||
+		(target.id != null
+			? `${target.id}-${slugifyEntryName(target.name)}`
+			: slugifyEntryName(target.name))
+	);
+}
+
+export function buildCompendiumItemPath(type: ElementType, target: CompendiumItemTarget): string {
+	return `/compendium/${type}/${encodeURIComponent(getCompendiumItemSegment(target))}`;
+}
+
 export function getEntryKey(type: ElementType, entry: CompendiumEntry): string {
 	if (entry.id != null) {
 		return `${type}:id:${entry.id}`;
@@ -370,4 +487,31 @@ export async function fetchCompendium(
 		throw new Error(detail);
 	}
 	return response.json() as Promise<QueryResponse>;
+}
+
+export async function fetchCompendiumItemDetail<T = CompendiumEntry>(
+	type: ElementType,
+	identifier: string,
+	options: { source_id?: string | null; signal?: AbortSignal } = {}
+): Promise<CompendiumItemDetailResponse<T>> {
+	const search = new URLSearchParams();
+	if (options.source_id?.trim()) {
+		search.set('source_id', options.source_id.trim());
+	}
+	const qs = search.toString();
+	const url = `/v1/api/compendium/${encodeURIComponent(type)}/${encodeURIComponent(identifier)}${qs ? `?${qs}` : ''}`;
+	const response = await fetch(url, { signal: options.signal });
+	if (!response.ok) {
+		let detail = `Failed to load ${type} entry (${response.status})`;
+		try {
+			const payload = await response.json();
+			if (payload?.detail) detail = String(payload.detail);
+		} catch {
+			// keep fallback message
+		}
+		const err = new Error(detail) as Error & { status?: number };
+		err.status = response.status;
+		throw err;
+	}
+	return response.json() as Promise<CompendiumItemDetailResponse<T>>;
 }

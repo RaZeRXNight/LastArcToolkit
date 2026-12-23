@@ -1,12 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+	buildCompendiumItemPath,
 	CATEGORY_MAP,
 	COMPENDIUM_CATEGORIES,
 	fetchCompendium,
 	fetchCompendiumBooks,
+	fetchCompendiumItemDetail,
 	formatMonsterAttack,
 	getEntryKey,
-	isElementType
+	isElementType,
+	parseReflexDefence,
+	slugifyEntryName
 } from './types.js';
 
 describe('compendium helpers and query builder', () => {
@@ -149,6 +153,82 @@ describe('compendium helpers and query builder', () => {
 		expect(fetchSpy).toHaveBeenCalledWith('/v1/api/books', { signal: undefined });
 		expect(books).toHaveLength(2);
 		expect(books[0].name).toBe('Rules Cyclopedia');
+
+		fetchSpy.mockRestore();
+	});
+
+	it('parses Reflex defence values with optional flat-footed annotations', () => {
+		expect(parseReflexDefence('24 (flat-footed 20)')).toEqual({
+			value: '24',
+			flatFooted: '20',
+			note: null
+		});
+		expect(parseReflexDefence('14 (flat-footed 14)')).toEqual({
+			value: '14',
+			flatFooted: '14',
+			note: null
+		});
+		expect(parseReflexDefence('21 (19 flat-footed)')).toEqual({
+			value: '21',
+			flatFooted: '19',
+			note: null
+		});
+		expect(parseReflexDefence('18 (FF 15)')).toEqual({
+			value: '18',
+			flatFooted: '15',
+			note: null
+		});
+		expect(parseReflexDefence('22 (shielded)')).toEqual({
+			value: '22',
+			flatFooted: null,
+			note: 'shielded'
+		});
+		expect(parseReflexDefence('21')).toEqual({
+			value: '21',
+			flatFooted: null,
+			note: null
+		});
+		expect(parseReflexDefence(undefined)).toEqual({
+			value: '—',
+			flatFooted: null,
+			note: null
+		});
+	});
+
+	it('slugifies entry names and builds canonical compendium item paths', () => {
+		expect(slugifyEntryName("Berserker's Labrys")).toBe('berserker-s-labrys');
+		expect(slugifyEntryName('Chain Lightning')).toBe('chain-lightning');
+		expect(buildCompendiumItemPath('magick', { id: 12, name: 'Chain Lightning' })).toBe(
+			'/compendium/magick/12-chain-lightning'
+		);
+		expect(buildCompendiumItemPath('monsters', 'Owlbear Matriarch')).toBe(
+			'/compendium/monsters/owlbear-matriarch'
+		);
+	});
+
+	it('fetches single compendium item detail from /v1/api/compendium/{type}/{identifier}', async () => {
+		const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({
+					type: 'magick',
+					item: { id: 12, name: 'Chain Lightning', school: 'Red Magick', mp_cost: 16 },
+					source: { uuid: 'book-1', name: 'Core Rulebook' },
+					previous: null,
+					next: null,
+					related: [],
+					siblings: [],
+					compatible_high_arcana: []
+				}),
+				{ status: 200, headers: { 'Content-Type': 'application/json' } }
+			)
+		);
+
+		const detail = await fetchCompendiumItemDetail('magick', '12-chain-lightning');
+		expect(fetchSpy).toHaveBeenCalledWith('/v1/api/compendium/magick/12-chain-lightning', {
+			signal: undefined
+		});
+		expect(detail.item.name).toBe('Chain Lightning');
+		expect(detail.source?.name).toBe('Core Rulebook');
 
 		fetchSpy.mockRestore();
 	});
