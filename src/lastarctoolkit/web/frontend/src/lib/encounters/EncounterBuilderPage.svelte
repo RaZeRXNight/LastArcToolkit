@@ -1296,6 +1296,7 @@
 		</div>
 
 		<Tabs.Root
+			class="w-full sm:w-auto"
 			value={activeTab}
 			onValueChange={(val) => {
 				if (val === 'builder' || val === 'tracker') {
@@ -1304,16 +1305,18 @@
 				}
 			}}
 		>
-			<Tabs.List>
-				<Tabs.Trigger value="builder" class="gap-1.5 px-4">
-					<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4" />
-					<span>Encounter Builder</span>
+			<Tabs.List class="grid w-full grid-cols-2 sm:inline-flex sm:w-fit">
+				<Tabs.Trigger value="builder" class="min-w-0 gap-1.5 px-2.5 sm:px-4">
+					<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4 shrink-0" />
+					<span class="truncate sm:hidden">Builder</span>
+					<span class="hidden sm:inline">Encounter Builder</span>
 				</Tabs.Trigger>
-				<Tabs.Trigger value="tracker" class="gap-1.5 px-4">
-					<HugeiconsIcon icon={PlayIcon} strokeWidth={2} class="size-4" />
-					<span>Live Combat Tracker</span>
+				<Tabs.Trigger value="tracker" class="min-w-0 gap-1.5 px-2.5 sm:px-4">
+					<HugeiconsIcon icon={PlayIcon} strokeWidth={2} class="size-4 shrink-0" />
+					<span class="truncate sm:hidden">Tracker</span>
+					<span class="hidden sm:inline">Live Combat Tracker</span>
 					{#if stateData.combatants.length > 0}
-						<Badge variant="default" class="ms-1 px-1.5 py-0 text-[10px]">
+						<Badge variant="default" class="ms-1 shrink-0 px-1.5 py-0 text-[10px]">
 							{stateData.combatants.length}
 						</Badge>
 					{/if}

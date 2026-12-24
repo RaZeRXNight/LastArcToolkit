@@ -60,11 +60,11 @@
 	<!-- Top Banner / Title (Pinned) -->
 	<header
 		class={cn(
-			'flex shrink-0 items-start justify-between gap-4',
+			'flex shrink-0 flex-wrap items-start justify-between gap-3',
 			padForSheetClose && !onClose && 'pe-10'
 		)}
 	>
-		<div class="flex min-w-0 flex-col gap-2">
+		<div class="flex min-w-40 flex-1 flex-col gap-2">
 			<div class="flex flex-wrap items-center gap-2">
 				<Badge variant="default">{categoryMeta.singular}</Badge>
 				{#if type === 'monsters'}

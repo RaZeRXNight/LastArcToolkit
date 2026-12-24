@@ -112,10 +112,10 @@
 			type="button"
 			onclick={onOpenSourcesBackup}
 			aria-label={`Storage status: ${syncLabel}. Open vault backup`}
-			class="flex min-h-10 items-center gap-1.5 rounded-full border border-border/80 bg-card px-3 text-xs font-semibold text-foreground transition-colors hover:bg-muted/60"
+			class="flex min-h-10 items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted/60 sm:px-3"
 		>
-			<span class={cn('size-2 rounded-full', syncDotClass)}></span>
-			<span>{syncLabel}</span>
+			<span class={cn('size-2 shrink-0 rounded-full', syncDotClass)}></span>
+			<span class="hidden min-[400px]:inline">{syncLabel}</span>
 		</button>
 
 		<button

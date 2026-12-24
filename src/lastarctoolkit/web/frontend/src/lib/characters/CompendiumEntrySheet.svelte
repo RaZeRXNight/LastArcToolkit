@@ -192,7 +192,7 @@
 </script>
 
 <Sheet.Root bind:open>
-	<Sheet.Content side="right" class="w-full overflow-hidden p-6 sm:max-w-xl">
+	<Sheet.Content side="right" class="w-full max-w-full overflow-hidden p-4 sm:max-w-xl sm:p-6">
 		<Sheet.Header class="sr-only">
 			<Sheet.Title>{entry?.name ?? 'Compendium Entry'}</Sheet.Title>
 			<Sheet.Description>
@@ -206,7 +206,7 @@
 				{sourceName}
 				showOpenPageLink
 				padForSheetClose
-				class="h-[calc(100dvh-3rem)] max-h-none"
+				class="h-[calc(100dvh-2.5rem)] max-h-none sm:h-[calc(100dvh-3rem)]"
 			/>
 		{/if}
 	</Sheet.Content>
