@@ -17,7 +17,7 @@
 		Search01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import CompendiumCardGrid from './CompendiumCardGrid.svelte';
 	import CompendiumDetail from './CompendiumDetail.svelte';
 	import CompendiumTable from './CompendiumTable.svelte';
@@ -43,30 +43,49 @@
 		type SavedSourcesPreference
 	} from './url-state.js';
 
-	let activeType = $state<ElementType>('monsters');
-	let searchQuery = $state('');
-	let selectedSourceIds = $state<string[] | null>(null);
-	let savedSourcesPreference = $state<SavedSourcesPreference>({
-		...DEFAULT_SAVED_SOURCES_PREFERENCE
-	});
-	let books = $state.raw<CompendiumBook[]>([]);
-	let filters = $state<Record<string, string>>({});
-	let sortBy = $state('name');
-	let sortOrder = $state<'asc' | 'desc'>('asc');
-	let offset = $state(0);
+	interface CompendiumInitialData {
+		savedSourcesPreference: SavedSourcesPreference;
+		parsedState: CompendiumQueryState;
+		fetchSignature: string;
+		books: CompendiumBook[];
+		entries: CompendiumEntry[];
+		errorMessage: string | null;
+	}
+
+	interface Props {
+		initialData?: CompendiumInitialData;
+	}
+
+	let { initialData }: Props = $props();
+
+	const bootData = untrack(() => initialData);
+
+	let activeType = $state<ElementType>(bootData?.parsedState.type ?? 'monsters');
+	let searchQuery = $state(bootData?.parsedState.query ?? '');
+	let selectedSourceIds = $state<string[] | null>(bootData?.parsedState.sourceIds ?? null);
+	let savedSourcesPreference = $state<SavedSourcesPreference>(
+		bootData?.savedSourcesPreference ?? {
+			...DEFAULT_SAVED_SOURCES_PREFERENCE
+		}
+	);
+	let books = $state.raw<CompendiumBook[]>(bootData?.books ?? []);
+	let filters = $state<Record<string, string>>(bootData ? { ...bootData.parsedState.filters } : {});
+	let sortBy = $state(bootData?.parsedState.sortBy ?? 'name');
+	let sortOrder = $state<'asc' | 'desc'>(bootData?.parsedState.sortOrder ?? 'asc');
+	let offset = $state(bootData?.parsedState.offset ?? 0);
 	let viewMode = $state<'table' | 'cards'>(
 		typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
 			? 'cards'
 			: 'table'
 	);
 	let userSelectedViewMode = false;
-	let filtersOpen = $state(false);
+	let filtersOpen = $state(bootData ? Object.keys(bootData.parsedState.filters).length > 0 : false);
 
 	// Use $state.raw for API payloads since they are replaced wholesale
-	let entries = $state.raw<CompendiumEntry[]>([]);
-	let loading = $state(true);
-	let initialized = $state(false);
-	let errorMessage = $state<string | null>(null);
+	let entries = $state.raw<CompendiumEntry[]>(bootData?.entries ?? []);
+	let loading = $state(!bootData);
+	let initialized = $state(Boolean(bootData));
+	let errorMessage = $state<string | null>(bootData?.errorMessage ?? null);
 
 	let selectedKey = $state<string | null>(null);
 	let mobileSheetOpen = $state(false);
@@ -102,7 +121,8 @@
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 	let isMounted = true;
 	let queryRevision = 0;
-	let lastFetchedSignature: string | null = null;
+	let lastFetchedSignature: string | null =
+		bootData && !bootData.errorMessage ? bootData.fetchSignature : null;
 	let inFlightSignature: string | null = null;
 
 	function currentQueryState(): CompendiumQueryState {
@@ -188,7 +208,7 @@
 		}
 	}
 
-	async function loadEntries(state: CompendiumQueryState) {
+	async function loadEntries(state: CompendiumQueryState, options: { bypassCache?: boolean } = {}) {
 		cancelPendingFetch();
 
 		// Explicitly 0 sources enabled: skip API call and display empty source state
@@ -226,7 +246,7 @@
 					limit: PAGE_SIZE,
 					offset: state.offset
 				},
-				controller.signal
+				{ signal: controller.signal, bypassCache: options.bypassCache }
 			);
 
 			if (controller.signal.aborted || startRevision !== queryRevision || !isMounted) return;
@@ -529,6 +549,42 @@
 		}
 
 		const nextSignature = getQueryFetchSignature(nextState);
+		const preloaded = initialData;
+		if (preloaded && preloaded.books.length > 0 && books.length === 0) {
+			books = preloaded.books;
+		}
+		if (preloaded && preloaded.fetchSignature === nextSignature) {
+			cancelPendingFetch();
+			if (preloaded.errorMessage) {
+				errorMessage = preloaded.errorMessage;
+				loading = false;
+				initialized = true;
+				return;
+			}
+			errorMessage = null;
+			entries = preloaded.entries;
+			lastFetchedSignature = nextSignature;
+			loading = false;
+			initialized = true;
+			if (nextState.itemName || nextState.itemId) {
+				const match = findPreferredEntry(preloaded.entries, nextState.itemName, nextState.itemId);
+				if (!match && nextState.itemName && !nextState.query.trim()) {
+					void loadEntries(nextState);
+					return;
+				}
+				applySelectionFromEntries(
+					preloaded.entries,
+					nextState.type,
+					nextState.itemName,
+					nextState.itemId
+				);
+			} else {
+				selectedKey = null;
+				mobileSheetOpen = false;
+			}
+			return;
+		}
+
 		if (inFlightSignature === nextSignature) {
 			return;
 		}
@@ -540,6 +596,34 @@
 		void loadEntries(nextState);
 	}
 
+	function pruneStaleSavedSources(loadedBooks: CompendiumBook[]) {
+		if (savedSourcesPreference.remember && savedSourcesPreference.sourceIds !== null) {
+			const validSaved = collapseAllSourcesSelection(
+				resolveEffectiveSourceIds(savedSourcesPreference.sourceIds, loadedBooks),
+				loadedBooks
+			);
+			if (validSaved === null || validSaved.length !== savedSourcesPreference.sourceIds.length) {
+				const cleanedPref: SavedSourcesPreference = {
+					remember: true,
+					sourceIds: validSaved
+				};
+				savedSourcesPreference = cleanedPref;
+				saveSourcesPreference(cleanedPref);
+			}
+		}
+
+		if (selectedSourceIds !== null && selectedSourceIds.length > 0) {
+			const validCurrent = collapseAllSourcesSelection(
+				resolveEffectiveSourceIds(selectedSourceIds, loadedBooks),
+				loadedBooks
+			);
+			if (validCurrent === null || validCurrent.length !== selectedSourceIds.length) {
+				selectedSourceIds = validCurrent;
+				navigateToState({ ...currentQueryState(), sourceIds: validCurrent }, { replace: true });
+			}
+		}
+	}
+
 	afterNavigate(() => {
 		syncFromCurrentUrl();
 	});
@@ -549,44 +633,19 @@
 		savedSourcesPreference = loadSavedSourcesPreference();
 
 		const booksController = new AbortController();
-		void fetchCompendiumBooks(booksController.signal)
-			.then((loadedBooks) => {
-				if (!isMounted) return;
-				books = loadedBooks;
-
-				// Prune any stale saved source UUIDs that no longer exist in the database
-				if (savedSourcesPreference.remember && savedSourcesPreference.sourceIds !== null) {
-					const validSaved = collapseAllSourcesSelection(
-						resolveEffectiveSourceIds(savedSourcesPreference.sourceIds, loadedBooks),
-						loadedBooks
-					);
-					if (
-						validSaved === null ||
-						validSaved.length !== savedSourcesPreference.sourceIds.length
-					) {
-						const cleanedPref: SavedSourcesPreference = {
-							remember: true,
-							sourceIds: validSaved
-						};
-						savedSourcesPreference = cleanedPref;
-						saveSourcesPreference(cleanedPref);
-					}
-				}
-
-				if (selectedSourceIds !== null && selectedSourceIds.length > 0) {
-					const validCurrent = collapseAllSourcesSelection(
-						resolveEffectiveSourceIds(selectedSourceIds, loadedBooks),
-						loadedBooks
-					);
-					if (validCurrent === null || validCurrent.length !== selectedSourceIds.length) {
-						selectedSourceIds = validCurrent;
-						navigateToState({ ...currentQueryState(), sourceIds: validCurrent }, { replace: true });
-					}
-				}
-			})
-			.catch(() => {
-				// Non-fatal: compendium browsing still works without source book list
-			});
+		if (books.length > 0) {
+			pruneStaleSavedSources(books);
+		} else {
+			void fetchCompendiumBooks(booksController.signal)
+				.then((loadedBooks) => {
+					if (!isMounted) return;
+					books = loadedBooks;
+					pruneStaleSavedSources(loadedBooks);
+				})
+				.catch(() => {
+					// Non-fatal: compendium browsing still works without source book list
+				});
+		}
 
 		const mediaQuery = window.matchMedia('(max-width: 767px)');
 		if (!userSelectedViewMode) {
@@ -690,7 +749,7 @@
 					variant="outline"
 					size="xs"
 					disabled={loading}
-					onclick={() => void loadEntries(currentQueryState())}
+					onclick={() => void loadEntries(currentQueryState(), { bypassCache: true })}
 				>
 					Retry
 				</Button>

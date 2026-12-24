@@ -35,6 +35,13 @@
 
 	let { fullWidth = false }: Props = $props();
 
+	const CATEGORIES_BY_DOMAIN = Object.fromEntries(
+		COMPENDIUM_DOMAINS.map((domain) => [
+			domain.id,
+			COMPENDIUM_CATEGORIES.filter((c) => c.domain === domain.id)
+		])
+	);
+
 	let isDark = $state(true);
 	let isMobileNav = $state(false);
 	let navMenuValue = $state('');
@@ -117,7 +124,7 @@
 		}
 		const prefersDark = savedTheme ? savedTheme === 'dark' : true;
 		applyTheme(prefersDark);
-		void authState.refreshSession();
+		void authState.ensureSession();
 
 		const mediaQuery = window.matchMedia('(max-width: 767px), (hover: none)');
 		isMobileNav = mediaQuery.matches;
@@ -194,9 +201,7 @@
 						{#if mobileCompendiumOpen}
 							<div class="flex flex-col gap-1 pl-2">
 								{#each COMPENDIUM_DOMAINS as domain (domain.id)}
-									{@const domainCategories = COMPENDIUM_CATEGORIES.filter(
-										(c) => c.domain === domain.id
-									)}
+									{@const domainCategories = CATEGORIES_BY_DOMAIN[domain.id] ?? []}
 									{@const DomainIcon = DOMAIN_ICONS[domain.id]}
 									{@const isDomainActive = activeDomain === domain.id}
 									{@const isDomainOpen = mobileDomainId === domain.id}
@@ -425,9 +430,7 @@
 									class="flex w-full flex-col items-stretch justify-start gap-1 sm:w-80"
 								>
 									{#each COMPENDIUM_DOMAINS as domain (domain.id)}
-										{@const domainCategories = COMPENDIUM_CATEGORIES.filter(
-											(c) => c.domain === domain.id
-										)}
+										{@const domainCategories = CATEGORIES_BY_DOMAIN[domain.id] ?? []}
 										{@const DomainIcon = DOMAIN_ICONS[domain.id]}
 										{@const isDomainActive = activeDomain === domain.id}
 

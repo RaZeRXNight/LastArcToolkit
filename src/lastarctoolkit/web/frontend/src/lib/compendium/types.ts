@@ -1,3 +1,4 @@
+import { QueryCache } from '#lib/cache/queryCache.js';
 import {
 	CATEGORY_ICONS,
 	CATEGORY_MAP,
@@ -526,23 +527,72 @@ export function getEntryKey(type: ElementType, entry: CompendiumEntry): string {
 	return `${type}:${sourcePrefix}${entry.name}`;
 }
 
-export async function fetchCompendiumBooks(signal?: AbortSignal): Promise<CompendiumBook[]> {
-	const response = await fetch('/v1/api/books', { signal });
-	if (!response.ok) {
-		let detail = `Failed to load source books (${response.status})`;
-		try {
-			const payload = await response.json();
-			if (payload?.detail) detail = String(payload.detail);
-		} catch {
-			// keep fallback message
-		}
-		throw new Error(detail);
-	}
-	const payload = (await response.json()) as { count?: number; results?: CompendiumBook[] };
-	return payload.results ?? [];
+const BOOKS_CACHE_TTL_MS = 10 * 60 * 1000;
+const COMPENDIUM_QUERY_CACHE_TTL_MS = 5 * 60 * 1000;
+const COMPENDIUM_ITEM_CACHE_TTL_MS = 10 * 60 * 1000;
+
+const booksCache = new QueryCache<CompendiumBook[]>({
+	ttlMs: BOOKS_CACHE_TTL_MS,
+	maxEntries: 1
+});
+const compendiumQueryCache = new QueryCache<QueryResponse>({
+	ttlMs: COMPENDIUM_QUERY_CACHE_TTL_MS,
+	maxEntries: 100
+});
+const compendiumItemCache = new QueryCache<CompendiumItemDetailResponse>({
+	ttlMs: COMPENDIUM_ITEM_CACHE_TTL_MS,
+	maxEntries: 150
+});
+
+export function clearCompendiumCache(): void {
+	booksCache.clear();
+	compendiumQueryCache.clear();
+	compendiumItemCache.clear();
 }
 
-export async function fetchCompendium(
+export interface CompendiumFetchOptions {
+	signal?: AbortSignal;
+	fetch?: typeof fetch;
+	bypassCache?: boolean;
+}
+
+function normalizeFetchOptions(
+	signalOrOptions?: AbortSignal | CompendiumFetchOptions
+): CompendiumFetchOptions {
+	if (!signalOrOptions) return {};
+	if (typeof AbortSignal !== 'undefined' && signalOrOptions instanceof AbortSignal) {
+		return { signal: signalOrOptions };
+	}
+	return signalOrOptions as CompendiumFetchOptions;
+}
+
+export function fetchCompendiumBooks(
+	signalOrOptions?: AbortSignal | CompendiumFetchOptions
+): Promise<CompendiumBook[]> {
+	const opts = normalizeFetchOptions(signalOrOptions);
+	const fetchFn = opts.fetch ?? fetch;
+	return booksCache.getOrFetch(
+		'books',
+		async (signal) => {
+			const response = await fetchFn('/v1/api/books', { signal });
+			if (!response.ok) {
+				let detail = `Failed to load source books (${response.status})`;
+				try {
+					const payload = await response.json();
+					if (payload?.detail) detail = String(payload.detail);
+				} catch {
+					// keep fallback message
+				}
+				throw new Error(detail);
+			}
+			const payload = (await response.json()) as { count?: number; results?: CompendiumBook[] };
+			return payload.results ?? [];
+		},
+		{ signal: opts.signal, bypassCache: opts.bypassCache }
+	);
+}
+
+export function fetchCompendium(
 	params: {
 		type: ElementType;
 		query?: string;
@@ -554,17 +604,21 @@ export async function fetchCompendium(
 		limit?: number;
 		offset?: number;
 	},
-	signal?: AbortSignal
+	signalOrOptions?: AbortSignal | CompendiumFetchOptions
 ): Promise<QueryResponse> {
+	const opts = normalizeFetchOptions(signalOrOptions);
+	const fetchFn = opts.fetch ?? fetch;
 	const search = new URLSearchParams();
 	search.set('type', params.type);
 
 	if (params.query?.trim()) search.set('query', params.query.trim());
 	if (params.name?.trim()) search.set('name', params.name.trim());
 	if (Array.isArray(params.source_id)) {
-		for (const rawId of params.source_id) {
-			const cleaned = rawId.trim();
-			if (cleaned) search.append('source_id', cleaned);
+		const cleanedIds = [
+			...new Set(params.source_id.map((rawId) => rawId.trim()).filter(Boolean))
+		].sort();
+		for (const cleaned of cleanedIds) {
+			search.append('source_id', cleaned);
 		}
 	} else if (params.source_id?.trim()) {
 		search.set('source_id', params.source_id.trim());
@@ -575,50 +629,70 @@ export async function fetchCompendium(
 	if (params.offset != null && params.offset > 0) search.set('offset', String(params.offset));
 
 	if (params.filters) {
-		for (const [key, value] of Object.entries(params.filters)) {
+		for (const key of Object.keys(params.filters).sort()) {
+			const value = params.filters[key];
 			if (value && value.trim()) {
 				search.set(key, value.trim());
 			}
 		}
 	}
 
-	const response = await fetch(`/v1/api/query?${search.toString()}`, { signal });
-	if (!response.ok) {
-		let detail = `Failed to load ${params.type} (${response.status})`;
-		try {
-			const payload = await response.json();
-			if (payload?.detail) detail = String(payload.detail);
-		} catch {
-			// keep fallback message
-		}
-		throw new Error(detail);
-	}
-	return response.json() as Promise<QueryResponse>;
+	const url = `/v1/api/query?${search.toString()}`;
+	return compendiumQueryCache.getOrFetch(
+		url,
+		async (signal) => {
+			const response = await fetchFn(url, { signal });
+			if (!response.ok) {
+				let detail = `Failed to load ${params.type} (${response.status})`;
+				try {
+					const payload = await response.json();
+					if (payload?.detail) detail = String(payload.detail);
+				} catch {
+					// keep fallback message
+				}
+				throw new Error(detail);
+			}
+			return response.json() as Promise<QueryResponse>;
+		},
+		{ signal: opts.signal, bypassCache: opts.bypassCache }
+	);
 }
 
-export async function fetchCompendiumItemDetail<T = CompendiumEntry>(
+export function fetchCompendiumItemDetail<T = CompendiumEntry>(
 	type: ElementType,
 	identifier: string,
-	options: { source_id?: string | null; signal?: AbortSignal } = {}
+	options: {
+		source_id?: string | null;
+		signal?: AbortSignal;
+		fetch?: typeof fetch;
+		bypassCache?: boolean;
+	} = {}
 ): Promise<CompendiumItemDetailResponse<T>> {
+	const fetchFn = options.fetch ?? fetch;
 	const search = new URLSearchParams();
 	if (options.source_id?.trim()) {
 		search.set('source_id', options.source_id.trim());
 	}
 	const qs = search.toString();
 	const url = `/v1/api/compendium/${encodeURIComponent(type)}/${encodeURIComponent(identifier)}${qs ? `?${qs}` : ''}`;
-	const response = await fetch(url, { signal: options.signal });
-	if (!response.ok) {
-		let detail = `Failed to load ${type} entry (${response.status})`;
-		try {
-			const payload = await response.json();
-			if (payload?.detail) detail = String(payload.detail);
-		} catch {
-			// keep fallback message
-		}
-		const err = new Error(detail) as Error & { status?: number };
-		err.status = response.status;
-		throw err;
-	}
-	return response.json() as Promise<CompendiumItemDetailResponse<T>>;
+	return compendiumItemCache.getOrFetch(
+		url,
+		async (signal) => {
+			const response = await fetchFn(url, { signal });
+			if (!response.ok) {
+				let detail = `Failed to load ${type} entry (${response.status})`;
+				try {
+					const payload = await response.json();
+					if (payload?.detail) detail = String(payload.detail);
+				} catch {
+					// keep fallback message
+				}
+				const err = new Error(detail) as Error & { status?: number };
+				err.status = response.status;
+				throw err;
+			}
+			return response.json() as Promise<CompendiumItemDetailResponse>;
+		},
+		{ signal: options.signal, bypassCache: options.bypassCache }
+	) as Promise<CompendiumItemDetailResponse<T>>;
 }

@@ -3,14 +3,12 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { CATEGORY_MAP } from '#lib/constants.js';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
 	import { AlertCircleIcon, ArrowLeft01Icon, BookOpen01Icon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import { onDestroy } from 'svelte';
 	import {
-		fetchCompendiumItemDetail,
 		isElementType,
 		type CompendiumItemDetailResponse,
 		type ElementType,
@@ -24,17 +22,22 @@
 	interface Props {
 		rawType: string;
 		rawIdentifier: string;
+		detail?: CompendiumItemDetailResponse | null;
+		notFound?: boolean;
+		errorMessage?: string | null;
 	}
 
-	let { rawType, rawIdentifier }: Props = $props();
+	let {
+		rawType,
+		rawIdentifier,
+		detail = null,
+		notFound = false,
+		errorMessage = null
+	}: Props = $props();
 
 	let resolvedType = $derived<ElementType | null>(isElementType(rawType) ? rawType : null);
-	let sourceIdParam = $derived(page.url.searchParams.get('source_id'));
+	let effectiveNotFound = $derived(notFound || !resolvedType || !rawIdentifier?.trim());
 
-	let detail = $state.raw<CompendiumItemDetailResponse | null>(null);
-	let loading = $state(true);
-	let errorMessage = $state<string | null>(null);
-	let notFound = $state(false);
 	let copied = $state(false);
 	let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -60,54 +63,11 @@
 		});
 	}
 
-	$effect(() => {
-		const targetType = resolvedType;
-		const targetIdentifier = rawIdentifier?.trim() ?? '';
-		const targetSourceId = sourceIdParam;
-
-		if (!targetType || !targetIdentifier) {
-			detail = null;
-			loading = false;
-			notFound = true;
-			errorMessage = null;
-			return;
+	onDestroy(() => {
+		if (copyTimer) {
+			clearTimeout(copyTimer);
+			copyTimer = null;
 		}
-
-		const controller = new AbortController();
-		loading = true;
-		errorMessage = null;
-		notFound = false;
-
-		void fetchCompendiumItemDetail(targetType, targetIdentifier, {
-			source_id: targetSourceId,
-			signal: controller.signal
-		})
-			.then((res) => {
-				if (controller.signal.aborted) return;
-				detail = res;
-				notFound = false;
-			})
-			.catch((err) => {
-				if (err instanceof DOMException && err.name === 'AbortError') return;
-				if (controller.signal.aborted) return;
-				const status = (err as { status?: number })?.status;
-				if (status === 404) {
-					notFound = true;
-					detail = null;
-				} else {
-					errorMessage = err instanceof Error ? err.message : 'Unable to load compendium entry.';
-					detail = null;
-				}
-			})
-			.finally(() => {
-				if (!controller.signal.aborted) {
-					loading = false;
-				}
-			});
-
-		return () => {
-			controller.abort();
-		};
 	});
 </script>
 
@@ -117,12 +77,7 @@
 
 <div class="flex flex-1 flex-col justify-between">
 	<main class="mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-5 sm:px-6 sm:py-8">
-		{#if loading}
-			<Card.Root class="flex min-h-72 flex-col items-center justify-center gap-3 py-16">
-				<Spinner class="size-8 text-primary" />
-				<p class="text-sm text-muted-foreground">Loading compendium entry...</p>
-			</Card.Root>
-		{:else if notFound}
+		{#if effectiveNotFound}
 			<Card.Root class="py-12">
 				<Empty.Root>
 					<Empty.Header>

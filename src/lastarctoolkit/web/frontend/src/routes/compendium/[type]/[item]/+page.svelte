@@ -1,6 +1,14 @@
 <script lang="ts">
-	import { page } from '$app/state';
 	import CompendiumItemPage from '#lib/compendium/item/CompendiumItemPage.svelte';
+	import type { PageProps } from './$types';
+
+	let { data }: PageProps = $props();
 </script>
 
-<CompendiumItemPage rawType={page.params.type ?? ''} rawIdentifier={page.params.item ?? ''} />
+<CompendiumItemPage
+	rawType={data.rawType}
+	rawIdentifier={data.rawIdentifier}
+	detail={data.detail}
+	notFound={data.notFound}
+	errorMessage={data.errorMessage}
+/>

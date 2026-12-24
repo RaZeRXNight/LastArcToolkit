@@ -1,4 +1,5 @@
-import { authFetch } from '#lib/auth/client.svelte.js';
+import { authFetch, onAuthStateCleared } from '#lib/auth/client.svelte.js';
+import { QueryCache } from '#lib/cache/queryCache.js';
 import type {
 	ClassLevelPerk,
 	ClassTalentTree,
@@ -529,16 +530,27 @@ export interface CharacterFullRecord {
 }
 
 const OPTIONS_CACHE_TTL_MS = 5 * 60 * 1000;
-const optionsCache = new Map<
-	string,
-	{ timestamp: number; data: Partial<CharacterBuilderOptions> }
->();
-const optionsInFlight = new Map<string, Promise<Partial<CharacterBuilderOptions>>>();
+const optionsCache = new QueryCache<Partial<CharacterBuilderOptions>>({
+	ttlMs: OPTIONS_CACHE_TTL_MS,
+	maxEntries: 40
+});
 
 export function clearCharacterOptionsCache(): void {
 	optionsCache.clear();
-	optionsInFlight.clear();
 }
+
+export function invalidateCampaignCharacterOptions(campaignId?: string | null): void {
+	if (!campaignId) {
+		optionsCache.deleteWhere((key) => !key.startsWith('|'));
+		return;
+	}
+	const prefix = `${campaignId}|`;
+	optionsCache.deleteWhere((key) => key.startsWith(prefix));
+}
+
+onAuthStateCleared(() => {
+	invalidateCampaignCharacterOptions();
+});
 
 function buildOptionsCacheKey(params?: {
 	campaign_id?: string | null;
@@ -565,28 +577,18 @@ function buildOptionsCacheKey(params?: {
 	return `${camp}|${src}|${sec}`;
 }
 
-export async function fetchCharacterOptionsSection(
+export function fetchCharacterOptionsSection(
 	params?: {
 		campaign_id?: string | null;
 		source_id?: string | null;
 		source_ids?: readonly string[] | null;
 		sections?: CharacterOptionSection | CharacterOptionSection[] | null;
 		bypassCache?: boolean;
+		fetch?: typeof fetch;
 	},
 	signal?: AbortSignal
 ): Promise<Partial<CharacterBuilderOptions>> {
 	const cacheKey = buildOptionsCacheKey(params);
-	const now = Date.now();
-	if (!params?.bypassCache) {
-		const cached = optionsCache.get(cacheKey);
-		if (cached && now - cached.timestamp < OPTIONS_CACHE_TTL_MS) {
-			return cached.data;
-		}
-		if (!signal) {
-			const inflight = optionsInFlight.get(cacheKey);
-			if (inflight) return inflight;
-		}
-	}
 
 	const search = new URLSearchParams();
 	if (params?.campaign_id) search.set('campaign_id', params.campaign_id);
@@ -611,29 +613,20 @@ export async function fetchCharacterOptionsSection(
 	const qs = search.toString();
 	const url = qs ? `/v1/api/characters/options?${qs}` : '/v1/api/characters/options';
 
-	const requestPromise = (async () => {
-		const res = await authFetch(url, { signal });
-		const payload = await res.json().catch(() => ({}));
-		if (!res.ok) {
-			throw new Error(
-				payload?.detail ? String(payload.detail) : 'Failed to load character builder options.'
-			);
-		}
-		const typed = payload as Partial<CharacterBuilderOptions>;
-		optionsCache.set(cacheKey, { timestamp: Date.now(), data: typed });
-		return typed;
-	})();
-
-	if (!signal) {
-		optionsInFlight.set(cacheKey, requestPromise);
-		requestPromise.finally(() => {
-			if (optionsInFlight.get(cacheKey) === requestPromise) {
-				optionsInFlight.delete(cacheKey);
+	return optionsCache.getOrFetch(
+		cacheKey,
+		async (innerSignal) => {
+			const res = await authFetch(url, { signal: innerSignal }, params?.fetch);
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				throw new Error(
+					payload?.detail ? String(payload.detail) : 'Failed to load character builder options.'
+				);
 			}
-		});
-	}
-
-	return requestPromise;
+			return payload as Partial<CharacterBuilderOptions>;
+		},
+		{ signal, bypassCache: params?.bypassCache }
+	);
 }
 
 export async function fetchCharacterOptions(
@@ -641,6 +634,8 @@ export async function fetchCharacterOptions(
 		campaign_id?: string | null;
 		source_id?: string | null;
 		source_ids?: readonly string[] | null;
+		bypassCache?: boolean;
+		fetch?: typeof fetch;
 	},
 	signal?: AbortSignal
 ): Promise<CharacterBuilderOptions> {

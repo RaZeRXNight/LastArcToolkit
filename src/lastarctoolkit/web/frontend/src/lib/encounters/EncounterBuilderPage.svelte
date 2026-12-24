@@ -77,7 +77,7 @@
 
 	// Bestiary Catalog & Party Sources State
 	let monsters = $state.raw<BuilderMonsterEntry[]>([]);
-	let monsterCache = $state<Record<number, BuilderMonsterEntry>>({});
+	let monsterCache = $state.raw<Record<number, BuilderMonsterEntry>>({});
 	let books = $state.raw<BookSource[]>([]);
 	let campaigns = $state.raw<CampaignRecord[]>([]);
 	let userCharacters = $state.raw<CharacterRecord[]>([]);

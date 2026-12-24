@@ -1,4 +1,6 @@
-import { authFetch } from '#lib/auth/client.svelte.js';
+import { authFetch, onAuthStateCleared } from '#lib/auth/client.svelte.js';
+import { QueryCache } from '#lib/cache/queryCache.js';
+import { fetchCompendiumBooks, type CompendiumFetchOptions } from '#lib/compendium/types.js';
 import {
 	DEFAULT_INIT_DIE,
 	DIE_PATTERN,
@@ -512,17 +514,42 @@ export async function calculateEncounterApi(
 	return payload as EncounterDifficulty;
 }
 
-export async function fetchBooks(signal?: AbortSignal): Promise<BookSource[]> {
-	const res = await authFetch('/v1/api/books', { signal });
-	const payload = await res.json().catch(() => ({}));
-	if (!res.ok) {
-		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to load source books.');
-	}
-	const data = payload as { count?: number; results?: BookSource[] };
-	return data.results ?? [];
+const BUILDER_MONSTERS_CACHE_TTL_MS = 2 * 60 * 1000;
+const builderMonstersCache = new QueryCache<{ count: number; results: BuilderMonsterEntry[] }>({
+	ttlMs: BUILDER_MONSTERS_CACHE_TTL_MS,
+	maxEntries: 60
+});
+
+export function clearBuilderMonstersCache(): void {
+	builderMonstersCache.clear();
 }
 
-export async function fetchBuilderMonsters(
+export function invalidateCampaignBuilderMonsters(campaignId?: string | null): void {
+	if (!campaignId) {
+		builderMonstersCache.deleteWhere((key) => key.includes('campaign_id='));
+		return;
+	}
+	const encoded = `campaign_id=${encodeURIComponent(campaignId)}`;
+	builderMonstersCache.deleteWhere((key) => key.includes(encoded));
+}
+
+onAuthStateCleared(() => {
+	invalidateCampaignBuilderMonsters();
+});
+
+export async function fetchBooks(
+	signalOrOptions?: AbortSignal | CompendiumFetchOptions
+): Promise<BookSource[]> {
+	const books = await fetchCompendiumBooks(signalOrOptions);
+	return books.map((book) => ({
+		uuid: book.uuid,
+		name: book.name,
+		created_at: book.created_at ?? null,
+		last_updated: book.last_updated ?? null
+	}));
+}
+
+export function fetchBuilderMonsters(
 	params: {
 		campaign_id?: string | null;
 		source_id?: string | null;
@@ -536,6 +563,8 @@ export async function fetchBuilderMonsters(
 		sort_order?: 'asc' | 'desc';
 		limit?: number;
 		offset?: number;
+		bypassCache?: boolean;
+		fetch?: typeof fetch;
 	},
 	signal?: AbortSignal
 ): Promise<{ count: number; results: BuilderMonsterEntry[] }> {
@@ -553,12 +582,21 @@ export async function fetchBuilderMonsters(
 	search.set('limit', String(params.limit ?? PAGE_SIZE));
 	if (params.offset && params.offset > 0) search.set('offset', String(params.offset));
 
-	const res = await authFetch(`/v1/api/encounters/monsters?${search.toString()}`, { signal });
-	if (!res.ok) {
-		const payload = await res.json().catch(() => ({}));
-		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to load bestiary monsters.');
-	}
-	return (await res.json()) as { count: number; results: BuilderMonsterEntry[] };
+	const url = `/v1/api/encounters/monsters?${search.toString()}`;
+	return builderMonstersCache.getOrFetch(
+		url,
+		async (innerSignal) => {
+			const res = await authFetch(url, { signal: innerSignal }, params.fetch);
+			if (!res.ok) {
+				const payload = await res.json().catch(() => ({}));
+				throw new Error(
+					payload?.detail ? String(payload.detail) : 'Failed to load bestiary monsters.'
+				);
+			}
+			return (await res.json()) as { count: number; results: BuilderMonsterEntry[] };
+		},
+		{ signal, bypassCache: params.bypassCache }
+	);
 }
 
 export async function fetchEncounters(

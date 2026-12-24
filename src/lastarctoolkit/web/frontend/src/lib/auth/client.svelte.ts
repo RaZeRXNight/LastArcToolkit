@@ -25,12 +25,40 @@ export interface AuthPayload {
 	token?: string;
 }
 
-export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
+const authChangeListeners: (() => void)[] = [];
+
+export function onAuthStateCleared(listener: () => void): () => void {
+	if (!authChangeListeners.includes(listener)) {
+		authChangeListeners.push(listener);
+	}
+	return () => {
+		const idx = authChangeListeners.indexOf(listener);
+		if (idx >= 0) {
+			authChangeListeners.splice(idx, 1);
+		}
+	};
+}
+
+function notifyAuthStateCleared(): void {
+	for (const listener of [...authChangeListeners]) {
+		try {
+			listener();
+		} catch {
+			// Best-effort cache invalidation listener
+		}
+	}
+}
+
+export async function authFetch(
+	input: string,
+	init: RequestInit = {},
+	customFetch: typeof fetch = fetch
+): Promise<Response> {
 	const headers = new Headers(init.headers);
 	if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) {
 		headers.set('Content-Type', 'application/json');
 	}
-	return fetch(input, {
+	return customFetch(input, {
 		...init,
 		headers,
 		credentials: 'include'
@@ -48,6 +76,8 @@ class AuthClient {
 
 	isAuthenticated = $derived(this.user !== null);
 
+	private sessionPromise: Promise<AuthUser | null> | null = null;
+
 	openSheet(mode: 'sign-in' | 'sign-up' = 'sign-in') {
 		this.error = null;
 		this.sheetMode = mode;
@@ -58,28 +88,50 @@ class AuthClient {
 		this.sheetOpen = false;
 	}
 
-	async refreshSession(): Promise<AuthUser | null> {
-		this.loading = true;
-		try {
-			const res = await authFetch('/v1/api/auth/get-session');
-			if (!res.ok) {
-				this.user = null;
-				this.session = null;
-				return null;
-			}
-			const data = (await res.json()) as {
-				user: AuthUser | null;
-				session: AuthSessionData | null;
-			};
-			this.user = data.user ?? null;
-			this.session = data.session ?? null;
-			return this.user;
-		} catch {
-			return null;
-		} finally {
-			this.loading = false;
-			this.initialized = true;
+	ensureSession(customFetch?: typeof fetch): Promise<AuthUser | null> {
+		if (this.initialized) {
+			return Promise.resolve(this.user);
 		}
+		if (this.sessionPromise) {
+			return this.sessionPromise;
+		}
+		return this.refreshSession(customFetch);
+	}
+
+	async refreshSession(customFetch?: typeof fetch): Promise<AuthUser | null> {
+		if (this.sessionPromise) {
+			return this.sessionPromise;
+		}
+		this.loading = true;
+		const request = (async () => {
+			try {
+				const res = await authFetch('/v1/api/auth/get-session', {}, customFetch);
+				if (!res.ok) {
+					this.user = null;
+					this.session = null;
+					return null;
+				}
+				const data = (await res.json()) as {
+					user: AuthUser | null;
+					session: AuthSessionData | null;
+				};
+				this.user = data.user ?? null;
+				this.session = data.session ?? null;
+				return this.user;
+			} catch {
+				return null;
+			} finally {
+				this.loading = false;
+				this.initialized = true;
+			}
+		})();
+		this.sessionPromise = request;
+		void request.finally(() => {
+			if (this.sessionPromise === request) {
+				this.sessionPromise = null;
+			}
+		});
+		return request;
 	}
 
 	async signInEmail(params: { email: string; password: string }): Promise<AuthUser> {
@@ -150,6 +202,7 @@ class AuthClient {
 			}
 			this.user = null;
 			this.session = null;
+			notifyAuthStateCleared();
 		} catch (err) {
 			if (!this.error) {
 				this.error = err instanceof Error ? err.message : 'Unable to sign out.';

@@ -821,6 +821,17 @@
 	let autosaveTimer: ReturnType<typeof setTimeout> | null = null;
 	let lastSavedSignature = '';
 	let autosaveReady = false;
+	let autosaveEffectPrimed = false;
+
+	function computeAutosaveSignature(): string {
+		return JSON.stringify({
+			build: $state.snapshot(build),
+			level: sheet.level,
+			hp: sheet.stats.max_hp,
+			mp: sheet.stats.max_mp,
+			init: sheet.stats.init_die
+		});
+	}
 
 	function syncUrlLocalId(localId: string) {
 		if (typeof window === 'undefined') return;
@@ -860,20 +871,29 @@
 
 	$effect(() => {
 		if (!autosaveReady || loading) return;
-		const sig = JSON.stringify({
-			build,
-			level: sheet.level,
-			hp: sheet.stats.max_hp,
-			mp: sheet.stats.max_mp,
-			init: sheet.stats.init_die
-		});
-		if (sig === lastSavedSignature) return;
-		lastSavedSignature = sig;
+		// Track deep build mutations and derived combat totals without running JSON.stringify per keystroke
+		void $state.snapshot(build);
+		void sheet.level;
+		void sheet.stats.max_hp;
+		void sheet.stats.max_mp;
+		void sheet.stats.init_die;
 
-		// Skip autosaving a completely blank new character until the user enters a name or makes edits
+		if (!autosaveEffectPrimed) {
+			autosaveEffectPrimed = true;
+			return;
+		}
+
 		if (autosaveTimer) clearTimeout(autosaveTimer);
 		autosaveLabel = 'Saving locally...';
 		autosaveTimer = setTimeout(() => {
+			autosaveTimer = null;
+			const sig = computeAutosaveSignature();
+			if (sig === lastSavedSignature) {
+				autosaveLabel =
+					activeEnvelope?.syncStatus === 'synced' ? 'Cloud backed up' : 'Saved locally';
+				return;
+			}
+			lastSavedSignature = sig;
 			void persistLocalNow(true);
 		}, 450);
 	});
@@ -967,6 +987,7 @@
 		loading = true;
 		errorMessage = null;
 		autosaveReady = false;
+		autosaveEffectPrimed = false;
 
 		try {
 			await characterVault.init();
@@ -1068,13 +1089,7 @@
 		} finally {
 			if (version === optionsLoadVersion) {
 				loading = false;
-				lastSavedSignature = JSON.stringify({
-					build,
-					level: sheet.level,
-					hp: sheet.stats.max_hp,
-					mp: sheet.stats.max_mp,
-					init: sheet.stats.init_die
-				});
+				lastSavedSignature = computeAutosaveSignature();
 				autosaveReady = true;
 			}
 		}
