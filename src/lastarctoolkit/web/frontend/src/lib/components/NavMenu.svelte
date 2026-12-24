@@ -49,6 +49,10 @@
 
 	let activeType = $derived.by<ElementType | null>(() => {
 		if (!isCompendiumRoute) return null;
+		const segments = page.url.pathname.split('/').filter(Boolean);
+		if (segments.length >= 2 && isElementType(segments[1])) {
+			return segments[1];
+		}
 		const urlType = page.url.searchParams.get('type');
 		return isElementType(urlType) ? urlType : 'monsters';
 	});

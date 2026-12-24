@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CompendiumItemLink from '#lib/compendium/CompendiumItemLink.svelte';
 	import MonsterDetail from '#lib/compendium/detail/MonsterDetail.svelte';
 	import type { MonsterEntry } from '#lib/compendium/types.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -11,12 +12,11 @@
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
-	import { resolve } from '$app/paths';
 	import {
 		ArrowLeft01Icon,
 		ArrowRight01Icon,
+		ArrowUpRight01Icon,
 		DiceFaces05Icon,
-		EyeIcon,
 		FloppyDiskIcon,
 		PlusSignIcon,
 		RefreshIcon,
@@ -307,14 +307,13 @@
 					<div class="flex flex-wrap items-baseline gap-2">
 						<h3 class="text-lg font-bold tracking-tight text-foreground">
 							{#if selectedMonster}
-								<a
-									href={resolve(
-										`/compendium?type=monsters&query=${encodeURIComponent(selectedMonster.name)}&item=${encodeURIComponent(selectedMonster.name)}`
-									)}
+								<CompendiumItemLink
+									type="monsters"
+									target={selectedMonster}
 									class="hover:text-primary hover:underline"
 								>
 									{effectiveMonster.name}
-								</a>
+								</CompendiumItemLink>
 							{:else}
 								{effectiveMonster.name}
 							{/if}
@@ -329,15 +328,17 @@
 				</div>
 
 				{#if selectedMonster}
-					<a
-						href={resolve(
-							`/compendium?type=monsters&query=${encodeURIComponent(selectedMonster.name)}&item=${encodeURIComponent(selectedMonster.name)}`
-						)}
-						class="inline-flex items-center gap-1 text-xs font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
+					<CompendiumItemLink
+						as="button"
+						variant="outline"
+						size="xs"
+						type="monsters"
+						target={selectedMonster}
+						ariaLabel={`Open full page for ${selectedMonster.name}`}
 					>
-						<HugeiconsIcon icon={EyeIcon} strokeWidth={2} class="size-3.5" />
-						<span>Compendium</span>
-					</a>
+						<span>Open Page</span>
+						<HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} data-icon="inline-end" />
+					</CompendiumItemLink>
 				{/if}
 			</div>
 

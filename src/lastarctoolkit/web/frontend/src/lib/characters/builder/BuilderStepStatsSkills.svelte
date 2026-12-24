@@ -270,7 +270,7 @@
 	</Card.Root>
 {:else}
 	<Card.Root
-		class="h-[calc(100dvh-var(--nav-height)-17rem)] min-h-64 gap-3 rounded-2xl border-border/80 py-3.5 sm:gap-4 sm:py-5 lg:h-full lg:min-h-0"
+		class="gap-3 rounded-2xl border-border/80 py-3.5 sm:gap-4 sm:py-5 lg:h-full lg:min-h-0"
 	>
 		<Card.Header class="shrink-0 pb-0">
 			<div class="flex flex-wrap items-center justify-between gap-2">
@@ -298,8 +298,8 @@
 		</Card.Header>
 
 		<Card.Content class="flex min-h-0 flex-1 flex-col gap-2.5 sm:gap-3">
-			<div class="flex shrink-0 items-center justify-between gap-2">
-				<InputGroup.Root class="min-w-0 flex-1 sm:max-w-md">
+			<div class="flex shrink-0 flex-wrap items-center justify-between gap-2">
+				<InputGroup.Root class="min-w-40 flex-1 sm:max-w-md">
 					<InputGroup.Addon align="inline-start">
 						<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
 					</InputGroup.Addon>
@@ -328,7 +328,7 @@
 			<ScrollArea.Root
 				type="auto"
 				orientation="vertical"
-				class="min-h-0 flex-1 overflow-hidden pe-2.5 lg:pe-3"
+				class="min-h-0 flex-1 lg:overflow-hidden lg:pe-3"
 			>
 				<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
 					{#each filteredSkills as sk (sk.name)}

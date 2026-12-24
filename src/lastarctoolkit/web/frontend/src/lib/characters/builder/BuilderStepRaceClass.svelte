@@ -159,7 +159,10 @@
 										if (v) build.racial_attribute_choice = v as AttributeKey;
 									}}
 								>
-									<Select.Trigger id="racial-flex-attr" class="h-8 w-full bg-background text-xs">
+									<Select.Trigger
+										id="racial-flex-attr"
+										class="min-h-10 w-full bg-background text-xs sm:min-h-8"
+									>
 										<span>
 											+{raceRules.flexible_adjustment}
 											{ATTRIBUTE_NAMES[build.racial_attribute_choice]} ({ATTRIBUTE_ABBR[
@@ -198,7 +201,10 @@
 										}
 									}}
 								>
-									<Select.Trigger id="elven-heritage-def" class="h-8 w-full bg-background text-xs">
+									<Select.Trigger
+										id="elven-heritage-def"
+										class="min-h-10 w-full bg-background text-xs sm:min-h-8"
+									>
 										<span>
 											{build.elven_heritage_defence === 'fort'
 												? '+2 Fortitude (Dark Elf Heritage)'
@@ -260,6 +266,8 @@
 											type="button"
 											onclick={() =>
 												onOpenCompendiumEntry('races', {
+													id: race.id,
+													source_id: race.source_id,
 													name: race.name,
 													metadata: race.metadata,
 													traits: race.traits,
@@ -543,6 +551,8 @@
 												type="button"
 												onclick={() =>
 													onOpenCompendiumEntry('classes', {
+														id: cls.id,
+														source_id: cls.source_id,
 														name: cls.name,
 														description: cls.description,
 														progression: cls.progression,
@@ -643,7 +653,7 @@
 
 											<Card.Root
 												size="sm"
-												class="ml-auto flex-row flex-wrap items-center justify-end gap-1.5 rounded-3xl border border-border/80 bg-background/90 px-2 py-1.5 shadow-xs ring-0"
+												class="w-full flex-row flex-wrap items-center justify-end gap-1.5 rounded-3xl border border-border/80 bg-background/90 px-2 py-1.5 shadow-xs ring-0 sm:ml-auto sm:w-auto"
 											>
 												{#if isStarting}
 													<Badge variant="default" class="h-8 px-2.5 font-mono text-[11px]">

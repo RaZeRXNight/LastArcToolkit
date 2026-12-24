@@ -1,12 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+	buildCompendiumItemPath,
 	CATEGORY_MAP,
 	COMPENDIUM_CATEGORIES,
+	expandCompendiumEntityLinks,
 	fetchCompendium,
 	fetchCompendiumBooks,
+	fetchCompendiumItemDetail,
+	formatCommaSpacing,
 	formatMonsterAttack,
 	getEntryKey,
-	isElementType
+	isElementType,
+	normalizeCompendiumReferenceName,
+	parseReflexDefence,
+	slugifyEntryName
 } from './types.js';
 
 describe('compendium helpers and query builder', () => {
@@ -149,6 +156,131 @@ describe('compendium helpers and query builder', () => {
 		expect(fetchSpy).toHaveBeenCalledWith('/v1/api/books', { signal: undefined });
 		expect(books).toHaveLength(2);
 		expect(books[0].name).toBe('Rules Cyclopedia');
+
+		fetchSpy.mockRestore();
+	});
+
+	it('parses Reflex defence values with optional flat-footed annotations', () => {
+		expect(parseReflexDefence('24 (flat-footed 20)')).toEqual({
+			value: '24',
+			flatFooted: '20',
+			note: null
+		});
+		expect(parseReflexDefence('14 (flat-footed 14)')).toEqual({
+			value: '14',
+			flatFooted: '14',
+			note: null
+		});
+		expect(parseReflexDefence('21 (19 flat-footed)')).toEqual({
+			value: '21',
+			flatFooted: '19',
+			note: null
+		});
+		expect(parseReflexDefence('18 (FF 15)')).toEqual({
+			value: '18',
+			flatFooted: '15',
+			note: null
+		});
+		expect(parseReflexDefence('22 (shielded)')).toEqual({
+			value: '22',
+			flatFooted: null,
+			note: 'shielded'
+		});
+		expect(parseReflexDefence('21')).toEqual({
+			value: '21',
+			flatFooted: null,
+			note: null
+		});
+		expect(parseReflexDefence(undefined)).toEqual({
+			value: '—',
+			flatFooted: null,
+			note: null
+		});
+	});
+
+	it('slugifies entry names and builds canonical compendium item paths', () => {
+		expect(slugifyEntryName("Berserker's Labrys")).toBe('berserker-s-labrys');
+		expect(slugifyEntryName('Chain Lightning')).toBe('chain-lightning');
+		expect(buildCompendiumItemPath('magick', { id: 12, name: 'Chain Lightning' })).toBe(
+			'/compendium/magick/12-chain-lightning'
+		);
+		expect(buildCompendiumItemPath('monsters', 'Owlbear Matriarch')).toBe(
+			'/compendium/monsters/owlbear-matriarch'
+		);
+		expect(buildCompendiumItemPath('technicks', 'Weapon Proficiency (knives, staves)')).toBe(
+			'/compendium/technicks/weapon-proficiency'
+		);
+		expect(buildCompendiumItemPath('skills', 'Lore (taken individually)')).toBe(
+			'/compendium/skills/lore'
+		);
+	});
+
+	it('normalizes and expands parameterized technick, skill, and entity references', () => {
+		expect(
+			normalizeCompendiumReferenceName('technicks', 'Weapon Proficiency (knives, staves)')
+		).toBe('Weapon Proficiency');
+		expect(
+			normalizeCompendiumReferenceName('technicks', 'Skill Focus (persuasion, spellcraft)')
+		).toBe('Skill Focus');
+		expect(normalizeCompendiumReferenceName('technicks', 'Bardic Study*')).toBe('Bardic Study');
+		expect(normalizeCompendiumReferenceName('technicks', 'Armor Proficiency (Heavy)')).toBe(
+			'Armour Proficiency (heavy)'
+		);
+		expect(normalizeCompendiumReferenceName('skills', 'lore (terrestrial)')).toBe('lore');
+		expect(normalizeCompendiumReferenceName('skills', 'Light Wpn')).toBe('Light Weapon');
+		// Monster names with parenthetical titles must remain intact
+		expect(normalizeCompendiumReferenceName('monsters', 'Abaddon (The Fell Angel)')).toBe(
+			'Abaddon (The Fell Angel)'
+		);
+
+		expect(expandCompendiumEntityLinks('technicks', 'Weapon Proficiency (knives, staves)')).toEqual(
+			[
+				{
+					label: 'Weapon Proficiency (knives, staves)',
+					target: 'Weapon Proficiency'
+				}
+			]
+		);
+		expect(expandCompendiumEntityLinks('technicks', 'Armour Proficiency (light, heavy)')).toEqual([
+			{ label: 'Armour Proficiency (light)', target: 'Armour Proficiency (light)' },
+			{ label: 'Armour Proficiency (heavy)', target: 'Armour Proficiency (heavy)' }
+		]);
+		expect(expandCompendiumEntityLinks('technicks', 'Armor Proficiency (light, mystic)*')).toEqual([
+			{ label: 'Armour Proficiency (light)*', target: 'Armour Proficiency (light)' },
+			{ label: 'Armour Proficiency (mystic)*', target: 'Armour Proficiency (mystic)' }
+		]);
+	});
+
+	it('ensures comma-separated values include a trailing space without altering thousands separators', () => {
+		expect(formatCommaSpacing('Common,Giant,Celestial')).toBe('Common, Giant, Celestial');
+		expect(formatCommaSpacing('Common, Giant')).toBe('Common, Giant');
+		expect(formatCommaSpacing('1,200 XP and 13,800 gil')).toBe('1,200 XP and 13,800 gil');
+		expect(formatCommaSpacing('Knives,Staves')).toBe('Knives, Staves');
+	});
+
+	it('fetches single compendium item detail from /v1/api/compendium/{type}/{identifier}', async () => {
+		const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+			new Response(
+				JSON.stringify({
+					type: 'magick',
+					item: { id: 12, name: 'Chain Lightning', school: 'Red Magick', mp_cost: 16 },
+					source: { uuid: 'book-1', name: 'Core Rulebook' },
+					previous: null,
+					next: null,
+					related: [],
+					siblings: [],
+					compatible_high_arcana: []
+				}),
+				{ status: 200, headers: { 'Content-Type': 'application/json' } }
+			)
+		);
+
+		const detail = await fetchCompendiumItemDetail('magick', '12-chain-lightning');
+		expect(fetchSpy).toHaveBeenCalledWith('/v1/api/compendium/magick/12-chain-lightning', {
+			signal: undefined
+		});
+		expect(detail.item.name).toBe('Chain Lightning');
+		expect(detail.source?.name).toBe('Core Rulebook');
 
 		fetchSpy.mockRestore();
 	});

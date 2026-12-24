@@ -22,6 +22,7 @@
 		UserGroupIcon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import { onMount } from 'svelte';
 	import CampaignDetail from './CampaignDetail.svelte';
 	import CampaignList from './CampaignList.svelte';
 	import CampaignToolbar from './CampaignToolbar.svelte';
@@ -55,6 +56,8 @@
 	let busy = $state(false);
 	let errorMessage = $state<string | null>(null);
 	let statusMessage = $state<string | null>(null);
+	let isMounted = true;
+	let loadController: AbortController | null = null;
 
 	// Create Campaign Form State
 	let showCreateForm = $state(false);
@@ -92,11 +95,12 @@
 	);
 
 	function selectCampaign(campaign: CampaignRecord | null, openMobileDrawer = false) {
+		if (!isMounted) return;
 		selectedCampaignId = campaign?.campaign_id ?? null;
 		if (openMobileDrawer && campaign && typeof window !== 'undefined' && window.innerWidth < 1024) {
 			mobileSheetOpen = true;
 		}
-		if (typeof window !== 'undefined') {
+		if (typeof window !== 'undefined' && window.location.pathname === resolve('/campaigns')) {
 			const url = new URL(window.location.href);
 			if (campaign) url.searchParams.set('id', campaign.campaign_id);
 			else url.searchParams.delete('id');
@@ -109,14 +113,20 @@
 	}
 
 	async function loadAll(preferredCampaignId?: string | null) {
+		loadController?.abort();
+		const controller = new AbortController();
+		loadController = controller;
 		loading = true;
 		errorMessage = null;
 		try {
 			const [loadedCampaigns, loadedBooks, loadedChars] = await Promise.all([
-				fetchCampaigns(true),
-				fetchBooks(),
-				authState.isAuthenticated ? fetchUserCharacters() : Promise.resolve([])
+				fetchCampaigns(true, controller.signal),
+				fetchBooks(controller.signal),
+				authState.isAuthenticated ? fetchUserCharacters(controller.signal) : Promise.resolve([])
 			]);
+			if (controller.signal.aborted || loadController !== controller || !isMounted) {
+				return;
+			}
 			campaigns = loadedCampaigns;
 			books = loadedBooks;
 			userCharacters = loadedChars;
@@ -132,9 +142,13 @@
 				null;
 			selectCampaign(matched, Boolean(explicitMatch));
 		} catch (err) {
+			if (err instanceof DOMException && err.name === 'AbortError') return;
+			if (controller.signal.aborted || loadController !== controller || !isMounted) return;
 			errorMessage = err instanceof Error ? err.message : 'Failed to load campaigns.';
 		} finally {
-			loading = false;
+			if (loadController === controller && isMounted) {
+				loading = false;
+			}
 		}
 	}
 
@@ -423,6 +437,8 @@
 		if (!authState.initialized) return;
 		const currentUserId = authState.user?.id ?? null;
 		if (!currentUserId) {
+			loadController?.abort();
+			loadController = null;
 			lastAuthUserId = null;
 			campaigns = [];
 			books = [];
@@ -447,6 +463,15 @@
 			const initialId = params.get('id');
 			void loadAll(initialId);
 		}
+	});
+
+	onMount(() => {
+		isMounted = true;
+		return () => {
+			isMounted = false;
+			loadController?.abort();
+			loadController = null;
+		};
 	});
 </script>
 

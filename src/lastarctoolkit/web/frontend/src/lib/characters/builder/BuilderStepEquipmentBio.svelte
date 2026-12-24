@@ -257,18 +257,18 @@
 					<div class="grid max-h-28 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
 						{#each sheet.equipment.items as item, idx (`inv-${item.category}-${item.name}`)}
 							<div
-								class="flex items-center justify-between gap-1.5 rounded-lg border border-border bg-background px-2.5 py-1.5"
+								class="flex flex-col gap-2 rounded-lg border border-border bg-background px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-1.5 sm:py-1.5"
 							>
 								<div class="flex min-w-0 flex-col">
 									<div class="flex flex-wrap items-center gap-1">
 										<button
 											type="button"
 											onclick={() => onInspectEquipage(item)}
-											class="truncate text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+											class="min-w-0 text-left text-xs font-bold break-words text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary sm:truncate"
 										>
 											{item.name}
 										</button>
-										<Badge variant="outline" class="h-4 px-1 text-[9px]">
+										<Badge variant="outline" class="h-4 shrink-0 px-1 text-[9px]">
 											{item.category}
 										</Badge>
 									</div>
@@ -286,7 +286,7 @@
 									</span>
 								</div>
 
-								<div class="flex shrink-0 items-center gap-1">
+								<div class="flex shrink-0 items-center justify-end gap-1">
 									<Button
 										type="button"
 										variant={item.equipped ? 'default' : 'outline'}
@@ -333,23 +333,41 @@
 					}
 				}}
 			>
-				<Tabs.List class="shrink-0">
-					<Tabs.Trigger value="shop">
-						<HugeiconsIcon icon={Shield01Icon} strokeWidth={2} class="size-3.5" />
-						<span>Equipage Catalog ({filteredEquipage.length})</span>
+				<Tabs.List
+					class="flex h-auto w-full shrink-0 flex-wrap gap-1 sm:inline-flex sm:h-9 sm:w-fit sm:flex-nowrap sm:gap-0"
+				>
+					<Tabs.Trigger
+						value="shop"
+						class="min-w-0 flex-1 px-2.5 py-1.5 text-xs sm:flex-initial sm:px-3 sm:py-1 sm:text-sm"
+					>
+						<HugeiconsIcon icon={Shield01Icon} strokeWidth={2} class="size-3.5 shrink-0" />
+						<span class="truncate sm:hidden">Equipage ({filteredEquipage.length})</span>
+						<span class="hidden sm:inline">Equipage Catalog ({filteredEquipage.length})</span>
 					</Tabs.Trigger>
 					{#if hasSpellsTab}
-						<Tabs.Trigger value="spells">
-							<HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} class="size-3.5" />
-							<span>
+						<Tabs.Trigger
+							value="spells"
+							class="min-w-0 flex-1 px-2.5 py-1.5 text-xs sm:flex-initial sm:px-3 sm:py-1 sm:text-sm"
+						>
+							<HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} class="size-3.5 shrink-0" />
+							<span class="truncate sm:hidden">
+								Spells ({build.spells.length}/{sheet.spellbook.max_spells_known})
+							</span>
+							<span class="hidden sm:inline">
 								Known Spells ({build.spells.length}/{sheet.spellbook.max_spells_known})
 							</span>
 						</Tabs.Trigger>
 					{/if}
 					{#if hasPerformancesTab}
-						<Tabs.Trigger value="performances">
-							<HugeiconsIcon icon={MusicNote01Icon} strokeWidth={2} class="size-3.5" />
-							<span>
+						<Tabs.Trigger
+							value="performances"
+							class="min-w-0 flex-1 px-2.5 py-1.5 text-xs sm:flex-initial sm:px-3 sm:py-1 sm:text-sm"
+						>
+							<HugeiconsIcon icon={MusicNote01Icon} strokeWidth={2} class="size-3.5 shrink-0" />
+							<span class="truncate sm:hidden">
+								Perform. ({build.performances.length}/{sheet.spellbook.max_performances_known})
+							</span>
+							<span class="hidden sm:inline">
 								Performances ({build.performances.length}/{sheet.spellbook.max_performances_known})
 							</span>
 						</Tabs.Trigger>
@@ -405,7 +423,7 @@
 							bind:viewportRef={equipageViewport}
 							type="auto"
 							orientation="vertical"
-							class="h-[max(16rem,calc(100dvh-var(--nav-height)-23rem))] overflow-hidden pe-2.5 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
+							class="h-[max(20rem,55dvh)] overflow-hidden pe-2 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
 						>
 							<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
 								{#each visibleEquipage as item (item.id)}
@@ -520,7 +538,9 @@
 
 				{#if hasSpellsTab}
 					<Tabs.Content value="spells" class="flex min-h-0 flex-1 flex-col gap-2.5 pt-2">
-						<div class="flex shrink-0 flex-wrap items-center justify-between gap-2">
+						<div
+							class="flex shrink-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
+						>
 							<div class="flex flex-wrap items-center gap-2">
 								<p class="text-xs text-muted-foreground">
 									Arcane Study allows up to <strong class="font-mono text-foreground"
@@ -534,7 +554,7 @@
 									</Badge>
 								{/if}
 							</div>
-							<InputGroup.Root class="max-w-xs flex-1">
+							<InputGroup.Root class="w-full sm:max-w-xs sm:flex-1">
 								<InputGroup.Addon align="inline-start">
 									<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
 								</InputGroup.Addon>
@@ -548,7 +568,7 @@
 						<ScrollArea.Root
 							type="auto"
 							orientation="vertical"
-							class="h-[max(16rem,calc(100dvh-var(--nav-height)-23rem))] overflow-hidden pe-2.5 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
+							class="h-[max(20rem,55dvh)] overflow-hidden pe-2 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
 						>
 							<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
 								{#each filteredSpells as spell (spell.id)}
@@ -560,7 +580,7 @@
 										)}
 									>
 										<div class="flex min-w-0 flex-col">
-											<div class="flex items-center gap-1.5">
+											<div class="flex flex-wrap items-center gap-1.5">
 												<button
 													type="button"
 													onclick={() => onInspectMagick(spell)}
@@ -600,7 +620,9 @@
 
 				{#if hasPerformancesTab}
 					<Tabs.Content value="performances" class="flex min-h-0 flex-1 flex-col gap-2.5 pt-2">
-						<div class="flex shrink-0 flex-wrap items-center justify-between gap-2">
+						<div
+							class="flex shrink-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
+						>
 							<div class="flex flex-wrap items-center gap-2">
 								<p class="text-xs text-muted-foreground">
 									Bardic Study allows up to <strong class="font-mono text-foreground"
@@ -615,7 +637,7 @@
 									</Badge>
 								{/if}
 							</div>
-							<InputGroup.Root class="max-w-xs flex-1">
+							<InputGroup.Root class="w-full sm:max-w-xs sm:flex-1">
 								<InputGroup.Addon align="inline-start">
 									<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
 								</InputGroup.Addon>
@@ -629,7 +651,7 @@
 						<ScrollArea.Root
 							type="auto"
 							orientation="vertical"
-							class="h-[max(16rem,calc(100dvh-var(--nav-height)-23rem))] overflow-hidden pe-2.5 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
+							class="h-[max(20rem,55dvh)] overflow-hidden pe-2 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
 						>
 							<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
 								{#each filteredPerformances as perf (perf.id)}

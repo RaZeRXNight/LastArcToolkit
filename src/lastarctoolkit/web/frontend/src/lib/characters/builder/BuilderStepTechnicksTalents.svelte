@@ -238,7 +238,7 @@
 					{/each}
 				</div>
 
-				<div class="flex flex-wrap items-center gap-1">
+				<div class="flex flex-wrap items-center gap-1.5">
 					<span class="font-bold text-foreground">
 						Character ({sheet.technicks.character_selected.length}/{sheet.technicks
 							.character_slots_total}):
@@ -247,14 +247,17 @@
 						<span class="text-muted-foreground">None selected</span>
 					{:else}
 						{#each sheet.technicks.character_selected as ct, idx (`ct-${idx}-${ct}`)}
-							<Badge variant="default" class="h-5 gap-1 px-1.5 text-[10px]">
+							<Badge
+								variant="default"
+								class="h-6 gap-1 px-2 text-[11px] sm:h-5 sm:px-1.5 sm:text-[10px]"
+							>
 								<button type="button" onclick={() => onInspectTechnick(ct)} class="hover:underline">
 									{ct}
 								</button>
 								<button
 									type="button"
 									onclick={() => onRemoveTechnickAt(idx, 'character')}
-									class="ml-0.5 hover:opacity-80"
+									class="ml-0.5 rounded px-0.5 hover:bg-primary-foreground/20"
 									aria-label={`Remove ${ct}`}
 								>
 									×
@@ -262,17 +265,22 @@
 							</Badge>
 						{/each}
 					{/if}
+				</div>
 
-					{#if sheet.technicks.class_bonus_slots_total > 0 || sheet.technicks.class_bonus_selected.length > 0}
-						<span class="ml-2 font-bold text-foreground">
+				{#if sheet.technicks.class_bonus_slots_total > 0 || sheet.technicks.class_bonus_selected.length > 0}
+					<div class="flex flex-wrap items-center gap-1.5">
+						<span class="font-bold text-foreground">
 							Class Bonus ({sheet.technicks.class_bonus_selected.length}/{sheet.technicks
 								.class_bonus_slots_total}):
 						</span>
 						{#if sheet.technicks.class_bonus_selected.length === 0}
-							<span class="text-muted-foreground">None</span>
+							<span class="text-muted-foreground">None selected</span>
 						{:else}
 							{#each sheet.technicks.class_bonus_selected as bt, idx (`bt-${idx}-${bt}`)}
-								<Badge variant="secondary" class="h-5 gap-1 px-1.5 text-[10px]">
+								<Badge
+									variant="secondary"
+									class="h-6 gap-1 px-2 text-[11px] sm:h-5 sm:px-1.5 sm:text-[10px]"
+								>
 									<button
 										type="button"
 										onclick={() => onInspectTechnick(bt)}
@@ -283,7 +291,7 @@
 									<button
 										type="button"
 										onclick={() => onRemoveTechnickAt(idx, 'class_bonus')}
-										class="ml-0.5 hover:opacity-80"
+										class="ml-0.5 rounded px-0.5 hover:bg-secondary-foreground/20"
 										aria-label={`Remove ${bt}`}
 									>
 										×
@@ -291,30 +299,47 @@
 								</Badge>
 							{/each}
 						{/if}
-					{/if}
-				</div>
+					</div>
+				{/if}
 			</div>
 
 			<!-- Technick Pool Tabs & Search -->
-			<div class="flex shrink-0 flex-wrap items-center justify-between gap-2">
+			<div
+				class="flex shrink-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between"
+			>
 				{#if sheet.technicks.class_bonus_slots_total > 0}
 					<Tabs.Root
+						class="w-full sm:w-auto"
 						value={technickTab}
 						onValueChange={(v) => {
 							if (v === 'character' || v === 'class_bonus') technickTab = v;
 						}}
 					>
-						<Tabs.List>
-							<Tabs.Trigger value="character">Character Technicks (Any)</Tabs.Trigger>
-							<Tabs.Trigger value="class_bonus">
-								{selectedClass?.name ?? 'Class'} Bonus Technicks
+						<Tabs.List class="grid h-auto w-full grid-cols-2 sm:inline-flex sm:h-9 sm:w-fit">
+							<Tabs.Trigger
+								value="character"
+								class="min-w-0 px-2 py-1.5 text-xs sm:px-3 sm:py-1 sm:text-sm"
+							>
+								<span class="truncate sm:hidden">Character (Any)</span>
+								<span class="hidden sm:inline">Character Technicks (Any)</span>
+							</Tabs.Trigger>
+							<Tabs.Trigger
+								value="class_bonus"
+								class="min-w-0 px-2 py-1.5 text-xs sm:px-3 sm:py-1 sm:text-sm"
+							>
+								<span class="truncate sm:hidden">{selectedClass?.name ?? 'Class'} Bonus</span>
+								<span class="hidden sm:inline">
+									{selectedClass?.name ?? 'Class'} Bonus Technicks
+								</span>
 							</Tabs.Trigger>
 						</Tabs.List>
 					</Tabs.Root>
 				{/if}
 
-				<div class="flex flex-1 flex-wrap items-center justify-end gap-2">
-					<InputGroup.Root class="max-w-xs flex-1">
+				<div
+					class="flex w-full flex-col gap-2 sm:w-auto sm:flex-1 sm:flex-row sm:items-center sm:justify-end"
+				>
+					<InputGroup.Root class="w-full min-w-0 sm:max-w-xs sm:flex-1">
 						<InputGroup.Addon align="inline-start">
 							<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
 						</InputGroup.Addon>
@@ -329,6 +354,7 @@
 					<Toggle
 						variant="outline"
 						size="sm"
+						class="w-full shrink-0 justify-center sm:w-auto"
 						pressed={technickOnlyMet}
 						onPressedChange={(v) => (technickOnlyMet = v)}
 					>
@@ -347,7 +373,7 @@
 					bind:viewportRef={technickViewport}
 					type="auto"
 					orientation="vertical"
-					class="h-[max(16rem,calc(100dvh-var(--nav-height)-22rem))] overflow-hidden pe-2.5 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
+					class="h-[max(20rem,55dvh)] overflow-hidden pe-2 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
 				>
 					<div class="grid grid-cols-1 gap-2.5 p-0.5 sm:grid-cols-2">
 						{#each visibleTechnicks as tech (tech.id)}
@@ -382,11 +408,11 @@
 										<button
 											type="button"
 											onclick={() => onInspectTechnick(tech)}
-											class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+											class="min-w-0 text-left text-xs font-bold break-words text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
 										>
 											{tech.name}
 										</button>
-										<div class="flex items-center gap-1">
+										<div class="flex shrink-0 items-center gap-1">
 											{#if isAlreadyTaken}
 												<Badge variant="default" class="h-4 px-1.5 text-[10px]">Active</Badge>
 											{/if}
@@ -518,7 +544,7 @@
 
 		<Card.Content>
 			<div
-				class="flex max-h-[calc(100dvh-var(--nav-height)-18rem)] min-h-64 flex-col gap-4 overflow-y-auto pr-1"
+				class="flex flex-col gap-4 lg:max-h-[calc(100dvh-var(--nav-height)-18rem)] lg:min-h-64 lg:overflow-y-auto lg:pr-1"
 			>
 				{#each talentSectionsByClass as section (section.className)}
 					<div class="flex flex-col gap-3">

@@ -528,7 +528,7 @@ wheels = [
 
 [[package]]
 name = "lastarctoolkit"
-version = "0.1.0"
+version = "1.1.5"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi", extra = ["standard"] },

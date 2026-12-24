@@ -24,9 +24,11 @@
 {/if}
 
 {#if tech.description}
-	<section class="flex flex-col gap-2">
+	<section class="flex min-w-0 flex-col gap-2">
 		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Benefit</h3>
-		<p class="text-sm leading-relaxed whitespace-pre-line text-foreground/90">
+		<p
+			class="text-sm leading-relaxed text-wrap wrap-break-word whitespace-pre-line text-foreground/90"
+		>
 			{tech.description}
 		</p>
 	</section>

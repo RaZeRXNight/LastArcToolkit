@@ -758,6 +758,8 @@
 				onInspectRace={() => {
 					if (selectedRace) {
 						openCompendiumEntry('races', {
+							id: selectedRace.id,
+							source_id: selectedRace.source_id,
 							name: selectedRace.name,
 							metadata: selectedRace.metadata,
 							traits: selectedRace.traits,
@@ -772,6 +774,8 @@
 						selectedClass;
 					if (targetClass) {
 						openCompendiumEntry('classes', {
+							id: targetClass.id,
+							source_id: targetClass.source_id,
 							name: targetClass.name,
 							description: targetClass.description,
 							progression: targetClass.progression,
