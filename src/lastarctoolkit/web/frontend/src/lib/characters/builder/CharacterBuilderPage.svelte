@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isOfflineError, serverStatus } from '#lib/api/status.svelte.js';
 	import { authState } from '#lib/auth/client.svelte.js';
 	import { fetchCampaigns, type CampaignRecord } from '#lib/campaigns/types.js';
 	import BuilderMobileControls from '#lib/characters/builder/BuilderMobileControls.svelte';
@@ -78,8 +79,10 @@
 		ArrowLeft01Icon,
 		CheckmarkCircle02Icon,
 		CloudIcon,
+		CloudOffIcon,
 		CloudUploadIcon,
 		HardDriveIcon,
+		RefreshIcon,
 		SparklesIcon,
 		Tick02Icon
 	} from '@hugeicons/core-free-icons';
@@ -136,6 +139,7 @@
 
 	let loading = $state(true);
 	let deferredLoading = $state(false);
+	let catalogsOffline = $state(false);
 	let saving = $state(false);
 	let autosaveLabel = $state<string>('Not saved yet');
 	let errorMessage = $state<string | null>(null);
@@ -750,8 +754,12 @@
 			};
 		} catch (err) {
 			if (version !== optionsLoadVersion) return;
-			errorMessage =
-				err instanceof Error ? err.message : 'Failed to load extended builder catalogs.';
+			if (isOfflineError(err) || serverStatus.offline) {
+				catalogsOffline = true;
+			} else {
+				errorMessage =
+					err instanceof Error ? err.message : 'Failed to load extended builder catalogs.';
+			}
 		} finally {
 			if (version === optionsLoadVersion) {
 				deferredLoading = false;
@@ -765,9 +773,12 @@
 			const core = await fetchCharacterOptionsSection({
 				campaign_id: campId || undefined,
 				source_ids: srcIds,
-				sections: 'core'
+				sections: 'core',
+				bypassCache: catalogsOffline
 			});
 			if (version !== optionsLoadVersion) return;
+			catalogsOffline = false;
+			errorMessage = null;
 			options = {
 				...options,
 				races: core.races ?? [],
@@ -777,7 +788,11 @@
 			void loadDeferredOptions(campId, srcIds, version);
 		} catch (err) {
 			if (version !== optionsLoadVersion) return;
-			errorMessage = err instanceof Error ? err.message : 'Failed to load builder catalogs.';
+			if (isOfflineError(err) || serverStatus.offline) {
+				catalogsOffline = true;
+			} else {
+				errorMessage = err instanceof Error ? err.message : 'Failed to load builder catalogs.';
+			}
 		}
 	}
 
@@ -1027,19 +1042,30 @@
 			}
 			selectedSourceIds = initialSources;
 
-			// 3. Fetch core catalogs + campaigns in parallel; prefetch deferred catalogs
+			// 3. Fetch core catalogs + campaigns in parallel; degrade gracefully if server is offline
+			let coreFailedOffline = false;
 			const corePromise = fetchCharacterOptionsSection({
 				campaign_id: params.campId || undefined,
 				source_ids: initialSources,
 				sections: 'core'
+			}).catch((err) => {
+				if (isOfflineError(err) || serverStatus.offline) {
+					coreFailedOffline = true;
+					return { races: [], classes: [], skills: [] };
+				}
+				throw err;
 			});
 			const campaignsPromise = authState.isAuthenticated
 				? fetchCampaigns(true).catch(() => [] as CampaignRecord[])
 				: Promise.resolve([] as CampaignRecord[]);
-			const deferredPromise = loadDeferredOptions(params.campId, initialSources, version);
 
 			const [core, loadedCampaigns] = await Promise.all([corePromise, campaignsPromise]);
 			if (version !== optionsLoadVersion) return;
+
+			catalogsOffline = coreFailedOffline;
+			const deferredPromise = coreFailedOffline
+				? Promise.resolve()
+				: loadDeferredOptions(params.campId, initialSources, version);
 
 			const races = core.races ?? [];
 			const classes = core.classes ?? [];
@@ -1163,6 +1189,27 @@
 		}}
 		onFinishAndOpenSheet={() => void handleFinishAndOpenSheet()}
 	/>
+
+	{#if catalogsOffline}
+		<Alert.Root class="shrink-0">
+			<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
+			<Alert.Title>Offline Local Mode — Rulebook catalogs unavailable</Alert.Title>
+			<Alert.Description class="flex flex-wrap items-center justify-between gap-2">
+				<span>
+					Your locally stored character data is loaded from the browser vault and saves locally.
+					Rulebook race, class, spell, and equipage lists will load once the server is back online.
+				</span>
+				<Button
+					variant="outline"
+					size="xs"
+					onclick={() => void reloadOptions(selectedCampaignId || null, selectedSourceIds)}
+				>
+					<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+					<span>Retry Catalogs</span>
+				</Button>
+			</Alert.Description>
+		</Alert.Root>
+	{/if}
 
 	<!-- Desktop Builder Command Bar -->
 	<div

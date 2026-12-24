@@ -1,3 +1,9 @@
+import {
+	formatOfflineErrorMessage,
+	isOfflineHttpStatus,
+	serverStatus
+} from '#lib/api/status.svelte.js';
+
 export interface AuthUser {
 	id: string;
 	name: string;
@@ -58,11 +64,29 @@ export async function authFetch(
 	if (init.body && typeof init.body === 'string' && !headers.has('Content-Type')) {
 		headers.set('Content-Type', 'application/json');
 	}
-	return customFetch(input, {
-		...init,
-		headers,
-		credentials: 'include'
-	});
+	try {
+		const response = await customFetch(input, {
+			...init,
+			headers,
+			credentials: 'include'
+		});
+		if (response.ok || response.status < 500) {
+			serverStatus.markOnline();
+		} else if (response.status === 502 || response.status === 503 || response.status === 504) {
+			serverStatus.markOffline(formatOfflineErrorMessage());
+		} else if (response.status === 500) {
+			const contentType = response.headers.get('content-type') ?? '';
+			if (!contentType.includes('application/json')) {
+				serverStatus.markOffline(formatOfflineErrorMessage());
+			}
+		}
+		return response;
+	} catch (err) {
+		if (!(err instanceof DOMException && err.name === 'AbortError')) {
+			serverStatus.markOffline(formatOfflineErrorMessage());
+		}
+		throw err;
+	}
 }
 
 class AuthClient {
@@ -107,6 +131,10 @@ class AuthClient {
 			try {
 				const res = await authFetch('/v1/api/auth/get-session', {}, customFetch);
 				if (!res.ok) {
+					const contentType = res.headers.get('content-type') ?? '';
+					if (isOfflineHttpStatus(res.status, contentType.includes('application/json'))) {
+						serverStatus.markOffline(formatOfflineErrorMessage());
+					}
 					this.user = null;
 					this.session = null;
 					return null;

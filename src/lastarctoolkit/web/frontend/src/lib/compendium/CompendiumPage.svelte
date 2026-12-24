@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isOfflineError, serverStatus } from '#lib/api/status.svelte.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -13,6 +14,8 @@
 		ArrowLeft01Icon,
 		ArrowRight01Icon,
 		BookOpen01Icon,
+		CloudOffIcon,
+		HardDriveIcon,
 		RefreshIcon,
 		Search01Icon
 	} from '@hugeicons/core-free-icons';
@@ -116,6 +119,9 @@
 
 	let noSourcesEnabled = $derived(selectedSourceIds !== null && selectedSourceIds.length === 0);
 	let currentPage = $derived(Math.floor(offset / PAGE_SIZE) + 1);
+	let isOfflineErrorState = $derived(
+		Boolean(errorMessage && (isOfflineError(errorMessage) || serverStatus.offline))
+	);
 
 	let abortController: AbortController | null = null;
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -740,19 +746,29 @@
 
 	<!-- Error State -->
 	{#if errorMessage}
-		<Alert.Root variant="destructive">
-			<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-			<Alert.Title>Failed to query compendium</Alert.Title>
+		<Alert.Root variant={isOfflineErrorState ? 'default' : 'destructive'}>
+			<HugeiconsIcon icon={isOfflineErrorState ? CloudOffIcon : AlertCircleIcon} strokeWidth={2} />
+			<Alert.Title>
+				{isOfflineErrorState ? 'Compendium server offline' : 'Failed to query compendium'}
+			</Alert.Title>
 			<Alert.Description class="flex flex-wrap items-center justify-between gap-2">
 				<span>{errorMessage}</span>
-				<Button
-					variant="outline"
-					size="xs"
-					disabled={loading}
-					onclick={() => void loadEntries(currentQueryState(), { bypassCache: true })}
-				>
-					Retry
-				</Button>
+				<div class="flex flex-wrap items-center gap-2">
+					{#if isOfflineErrorState}
+						<Button variant="outline" size="xs" href={resolve('/characters')}>
+							<HugeiconsIcon icon={HardDriveIcon} strokeWidth={2} data-icon="inline-start" />
+							<span>Local Characters</span>
+						</Button>
+					{/if}
+					<Button
+						variant="outline"
+						size="xs"
+						disabled={loading}
+						onclick={() => void loadEntries(currentQueryState(), { bypassCache: true })}
+					>
+						Retry
+					</Button>
+				</div>
 			</Alert.Description>
 		</Alert.Root>
 	{/if}
@@ -790,7 +806,7 @@
 						</Empty.Content>
 					</Empty.Root>
 				</Card.Root>
-			{:else if initialized && !loading && entries.length === 0}
+			{:else if initialized && !loading && !errorMessage && entries.length === 0}
 				<Card.Root class="py-12">
 					<Empty.Root>
 						<Empty.Header>
@@ -819,8 +835,10 @@
 					{sortBy}
 					{sortOrder}
 					{loading}
+					offline={isOfflineErrorState}
 					onToggleSortColumn={toggleSortColumn}
 					onSelectEntry={handleSelectEntry}
+					onRetry={() => void loadEntries(currentQueryState(), { bypassCache: true })}
 				/>
 			{:else}
 				<CompendiumCardGrid

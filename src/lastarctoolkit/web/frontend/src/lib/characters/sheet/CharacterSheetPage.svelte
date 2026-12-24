@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isOfflineError, serverStatus } from '#lib/api/status.svelte.js';
 	import { authState } from '#lib/auth/client.svelte.js';
 	import {
 		ATTRIBUTES,
@@ -50,6 +51,7 @@
 	import {
 		AlertCircleIcon,
 		CheckmarkCircle02Icon,
+		CloudOffIcon,
 		Login01Icon,
 		UserIcon
 	} from '@hugeicons/core-free-icons';
@@ -73,6 +75,7 @@
 	let canEdit = $state(false);
 
 	let loading = $state(true);
+	let catalogsOffline = $state(false);
 	let saving = $state(false);
 	let errorMessage = $state<string | null>(null);
 	let statusMessage = $state<string | null>(null);
@@ -619,6 +622,7 @@
 					)
 				: undefined;
 
+			let optionsFailedOffline = false;
 			const deferredPromise = fetchCharacterOptionsSection({
 				sections: 'deferred',
 				source_ids: enabledSources
@@ -632,12 +636,24 @@
 						equipage: deferred.equipage ?? []
 					};
 				})
-				.catch(() => {});
+				.catch((err) => {
+					if (isOfflineError(err) || serverStatus.offline) {
+						optionsFailedOffline = true;
+						catalogsOffline = true;
+					}
+				});
 
 			const coreOpts = await fetchCharacterOptionsSection({
 				sections: 'core',
 				source_ids: enabledSources
-			}).catch(() => ({ races: [], classes: [], skills: [] }));
+			}).catch((err) => {
+				if (isOfflineError(err) || serverStatus.offline) {
+					optionsFailedOffline = true;
+				}
+				return { races: [], classes: [], skills: [] };
+			});
+
+			catalogsOffline = optionsFailedOffline;
 
 			const races = coreOpts.races ?? [];
 			const classes = coreOpts.classes ?? [];
@@ -724,6 +740,17 @@
 			</Empty.Root>
 		</Card.Root>
 	{:else}
+		{#if catalogsOffline}
+			<Alert.Root>
+				<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
+				<Alert.Title>Offline Local Sheet Mode</Alert.Title>
+				<Alert.Description>
+					Loaded from your browser vault. Live HP, MP, XP, gold, Break Gauge, and equipment changes
+					save directly to local storage while the server is offline.
+				</Alert.Description>
+			</Alert.Root>
+		{/if}
+
 		{#if errorMessage}
 			<Alert.Root variant="destructive">
 				<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />

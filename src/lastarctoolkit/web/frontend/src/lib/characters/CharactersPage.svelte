@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isOfflineError, serverStatus } from '#lib/api/status.svelte.js';
 	import { authState } from '#lib/auth/client.svelte.js';
 	import {
 		fetchCampaigns,
@@ -194,7 +195,12 @@
 				campaigns = [];
 			}
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to load characters.';
+			if (isOfflineError(err) || serverStatus.offline) {
+				// Local browser vault characters remain loaded and usable while offline
+				errorMessage = null;
+			} else {
+				errorMessage = err instanceof Error ? err.message : 'Failed to load characters.';
+			}
 		} finally {
 			loading = false;
 		}

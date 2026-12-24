@@ -1,11 +1,20 @@
 <script lang="ts">
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
 	import { DOT_FRAMES, LOADING_DOTS_INTERVAL_MS } from '#lib/constants.js';
 	import { cn } from '#lib/utils.js';
-	import { ArrowDown01Icon, ArrowUp01Icon, ArrowUpDownIcon } from '@hugeicons/core-free-icons';
+	import { resolve } from '$app/paths';
+	import {
+		ArrowDown01Icon,
+		ArrowUp01Icon,
+		ArrowUpDownIcon,
+		CloudOffIcon,
+		HardDriveIcon,
+		RefreshIcon
+	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import type { Snippet } from 'svelte';
 	import {
@@ -30,11 +39,13 @@
 		sortBy: string;
 		sortOrder: 'asc' | 'desc';
 		loading?: boolean;
+		offline?: boolean;
 		compact?: boolean;
 		class?: string;
 		rowAction?: Snippet<[CompendiumEntry]>;
 		onToggleSortColumn: (field: string) => void;
 		onSelectEntry: (entry: CompendiumEntry) => void;
+		onRetry?: () => void;
 	}
 
 	let {
@@ -44,11 +55,13 @@
 		sortBy,
 		sortOrder,
 		loading = false,
+		offline = false,
 		compact = false,
 		class: className,
 		rowAction,
 		onToggleSortColumn,
-		onSelectEntry
+		onSelectEntry,
+		onRetry
 	}: Props = $props();
 
 	let scrollContainerRef = $state<HTMLDivElement | null>(null);
@@ -377,6 +390,40 @@
 						{/if}
 					</Table.Row>
 				{/each}
+				{#if !loading && entries.length === 0 && offline}
+					<Table.Row class="hover:bg-transparent">
+						<Table.Cell colspan={6} class="py-12 text-center whitespace-normal">
+							<div class="mx-auto flex max-w-md flex-col items-center gap-3">
+								<div
+									class="flex size-10 items-center justify-center rounded-xl bg-amber-500/15 text-amber-700 dark:text-amber-300"
+								>
+									<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} class="size-5" />
+								</div>
+								<div class="flex flex-col gap-1">
+									<p class="font-serif text-base font-bold text-foreground">
+										Compendium Server Offline
+									</p>
+									<p class="text-xs leading-relaxed text-muted-foreground">
+										Rulebook table rows load from the Last Arc API server. You can retry when the
+										server is back online, or open your locally stored characters in the meantime.
+									</p>
+								</div>
+								<div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+									{#if onRetry}
+										<Button variant="outline" size="xs" onclick={onRetry}>
+											<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+											<span>Retry</span>
+										</Button>
+									{/if}
+									<Button variant="secondary" size="xs" href={resolve('/characters')}>
+										<HugeiconsIcon icon={HardDriveIcon} strokeWidth={2} data-icon="inline-start" />
+										<span>Local Characters</span>
+									</Button>
+								</div>
+							</div>
+						</Table.Cell>
+					</Table.Row>
+				{/if}
 			</Table.Body>
 		</table>
 	</div>

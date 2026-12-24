@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { serverStatus } from '#lib/api/status.svelte.js';
 	import { authState } from '#lib/auth/client.svelte.js';
+	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -17,8 +19,11 @@
 	import {
 		AlertCircleIcon,
 		CheckmarkCircle02Icon,
+		CloudOffIcon,
 		Globe02Icon,
+		HardDriveIcon,
 		Login01Icon,
+		RefreshIcon,
 		UserGroupIcon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
@@ -591,6 +596,48 @@
 	{#if !authState.initialized}
 		<Card.Root class="flex items-center justify-center py-16">
 			<Spinner class="size-8 text-primary" />
+		</Card.Root>
+	{:else if !authState.isAuthenticated && serverStatus.offline}
+		<Card.Root class="py-12">
+			<Empty.Root>
+				<Empty.Header>
+					<Empty.Media variant="icon">
+						<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
+					</Empty.Media>
+					<Empty.Title>Campaigns require a live server connection</Empty.Title>
+					<Empty.Description>
+						The Last Arc API server is currently offline. Shared campaigns and party sync will
+						resume automatically once reconnected — meanwhile your locally stored characters remain
+						ready in your browser vault.
+					</Empty.Description>
+				</Empty.Header>
+				<Empty.Content>
+					<div class="flex flex-wrap items-center justify-center gap-2">
+						<Button
+							variant="default"
+							size="sm"
+							disabled={serverStatus.checking}
+							onclick={async () => {
+								const online = await serverStatus.checkConnection();
+								if (online) {
+									await authState.refreshSession();
+								}
+							}}
+						>
+							<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+							<span>{serverStatus.checking ? 'Checking...' : 'Retry Connection'}</span>
+						</Button>
+						<Button variant="outline" size="sm" href={resolve('/characters')}>
+							<HugeiconsIcon icon={HardDriveIcon} strokeWidth={2} data-icon="inline-start" />
+							<span>
+								Local Characters{characterVault.localCount > 0
+									? ` (${characterVault.localCount})`
+									: ''}
+							</span>
+						</Button>
+					</div>
+				</Empty.Content>
+			</Empty.Root>
 		</Card.Root>
 	{:else if !authState.isAuthenticated}
 		<Card.Root class="py-12">

@@ -150,6 +150,105 @@ export function createEmptyDifficulty(
 	};
 }
 
+function parseCrNumeric(raw: string | number | null | undefined): number {
+	if (raw === null || raw === undefined) return 0;
+	if (typeof raw === 'number') return Number.isFinite(raw) ? Math.max(0, raw) : 0;
+	const cleaned = raw.trim();
+	const frac = /^(\d+)\s*\/\s*(\d+)$/.exec(cleaned);
+	if (frac) {
+		const denom = Number.parseInt(frac[2], 10);
+		return denom > 0 ? Number.parseInt(frac[1], 10) / denom : 0;
+	}
+	const parsed = Number.parseFloat(cleaned);
+	return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+}
+
+export function calculateEncounterLocally(params: {
+	player_count: number;
+	player_levels: number[];
+	monsters: EncounterMonsterItem[];
+}): EncounterDifficulty {
+	const base = createEmptyDifficulty(params.player_count, params.player_levels);
+	if (params.monsters.length === 0) return base;
+
+	let totalMonsters = 0;
+	let totalCr = 0;
+	let totalXp = 0;
+	let maxEnemyLevel = 0;
+	let minEnemyLevel = Number.POSITIVE_INFINITY;
+	const overleveled: string[] = [];
+	const underleveled: string[] = [];
+
+	for (const item of params.monsters) {
+		const qty = Math.max(0, Math.trunc(item.count || 0));
+		if (qty <= 0) continue;
+		totalMonsters += qty;
+		const cr = item.monster?.cr_value ?? parseCrNumeric(item.monster?.header?.cr);
+		totalCr += cr * qty;
+		const xp = item.monster?.xp_value ?? parseStatInt(item.monster?.header?.xp, 0);
+		totalXp += xp * qty;
+		const lvl = parseStatInt(item.monster?.header?.level, Math.round(cr));
+		if (lvl > 0) {
+			maxEnemyLevel = Math.max(maxEnemyLevel, lvl);
+			minEnemyLevel = Math.min(minEnemyLevel, lvl);
+			const label = item.custom_name?.trim() || item.monster?.name || `Monster #${item.monster_id}`;
+			if (lvl > base.effective_apl + 5) {
+				overleveled.push(`${label} (Lv ${lvl})`);
+			} else if (lvl < base.effective_apl - 5) {
+				underleveled.push(`${label} (Lv ${lvl})`);
+			}
+		}
+	}
+
+	if (totalMonsters === 0) return base;
+
+	const roundedTotalCr = Math.round(totalCr * 100) / 100;
+	const encounterScore = Math.round((totalCr / 3) * 100) / 100;
+	const aplDelta = Math.round((encounterScore - base.effective_apl) * 100) / 100;
+	const isBalanced = encounterScore <= base.max_balanced_score && overleveled.length === 0;
+
+	let difficulty: EncounterDifficulty['difficulty'];
+	if (encounterScore < base.effective_apl - 1) {
+		difficulty = 'trivial';
+	} else if (encounterScore < base.effective_apl) {
+		difficulty = 'easy';
+	} else if (encounterScore <= base.effective_apl + 1.5) {
+		difficulty = 'moderate';
+	} else if (encounterScore <= base.effective_apl + 3) {
+		difficulty = 'hard';
+	} else {
+		difficulty = 'deadly';
+	}
+
+	const warnings: string[] = [];
+	if (overleveled.length > 0) {
+		warnings.push(`Enemies exceed Effective APL + 5: ${overleveled.join(', ')}`);
+	}
+	if (encounterScore > base.max_balanced_score) {
+		warnings.push(
+			`Encounter Score (${encounterScore}) exceeds balanced cap (${base.max_balanced_score}).`
+		);
+	}
+
+	return {
+		...base,
+		total_monsters: totalMonsters,
+		total_cr: roundedTotalCr,
+		encounter_score: encounterScore,
+		effective_cr: roundedTotalCr,
+		apl_delta: aplDelta,
+		is_balanced: isBalanced,
+		max_enemy_level: maxEnemyLevel,
+		min_enemy_level: Number.isFinite(minEnemyLevel) ? minEnemyLevel : 0,
+		overleveled_enemies: overleveled,
+		underleveled_enemies: underleveled,
+		warnings,
+		total_xp: totalXp,
+		xp_per_player: Math.round(totalXp / base.player_count),
+		difficulty
+	};
+}
+
 export interface PartyCharacterCombatInput {
 	id: string;
 	name: string;

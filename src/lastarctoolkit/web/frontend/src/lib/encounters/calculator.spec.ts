@@ -6,6 +6,7 @@ import {
 	buildCombatantsFromRoster,
 	buildPartyCharacters,
 	calculateEncounterApi,
+	calculateEncounterLocally,
 	createEmptyDifficulty,
 	formatInitDie,
 	parseInitDie,
@@ -399,5 +400,49 @@ describe('Encounter Tracker & Client Helpers', () => {
 		expect(startRes.revision).toBe(3);
 		expect(putRes.revision).toBe(4);
 		expect(putRes.round_number).toBe(2);
+	});
+
+	it('calculates Last Arc APL and CR/3 encounter difficulty locally as an offline fallback', () => {
+		const diff = calculateEncounterLocally({
+			player_count: 4,
+			player_levels: [3, 3, 3, 3],
+			monsters: [
+				{
+					monster_id: 1,
+					count: 3,
+					monster: {
+						id: 1,
+						source_id: 'book-1',
+						name: 'Skeleton Knight',
+						header: { cr: '4', level: '4', xp: '600' }
+					}
+				}
+			]
+		});
+		expect(diff.effective_apl).toBe(3);
+		expect(diff.total_cr).toBe(12);
+		expect(diff.encounter_score).toBe(4);
+		expect(diff.is_balanced).toBe(true);
+		expect(diff.difficulty).toBe('moderate');
+		expect(diff.total_xp).toBe(1800);
+
+		const overleveled = calculateEncounterLocally({
+			player_count: 4,
+			player_levels: [1, 1, 1, 1],
+			monsters: [
+				{
+					monster_id: 2,
+					count: 1,
+					monster: {
+						id: 2,
+						source_id: 'book-1',
+						name: 'Ancient Wyrm',
+						header: { cr: '9', level: '10', xp: '3200' }
+					}
+				}
+			]
+		});
+		expect(overleveled.is_balanced).toBe(false);
+		expect(overleveled.overleveled_enemies).toContain('Ancient Wyrm (Lv 10)');
 	});
 });

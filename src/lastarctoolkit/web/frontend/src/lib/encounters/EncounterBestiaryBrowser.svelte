@@ -22,6 +22,7 @@
 		ArrowRight01Icon,
 		ArrowUp01Icon,
 		Cancel01Icon,
+		CloudOffIcon,
 		EyeIcon,
 		FilterHorizontalIcon,
 		GridViewIcon,
@@ -51,7 +52,9 @@
 		offset: number;
 		pageSize: number;
 		loading: boolean;
+		offline?: boolean;
 		onViewModeChange?: (mode: 'table' | 'cards') => void;
+		onRetry?: () => void;
 		onSearchChange: (val: string) => void;
 		onSourceChange: (val: string) => void;
 		onFilterChange: (key: 'cr' | 'monster_type' | 'size' | 'level', val: string) => void;
@@ -81,7 +84,9 @@
 		offset,
 		pageSize,
 		loading,
+		offline = false,
 		onViewModeChange,
+		onRetry,
 		onSearchChange,
 		onSourceChange,
 		onFilterChange,
@@ -414,7 +419,29 @@
 		{/if}
 
 		<!-- Monster Catalog Results (Table or Mobile-Friendly Cards) -->
-		{#if !loading && monsters.length === 0}
+		{#if !loading && monsters.length === 0 && offline}
+			<Empty.Root class="py-8">
+				<Empty.Header>
+					<Empty.Media variant="icon">
+						<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
+					</Empty.Media>
+					<Empty.Title>Bestiary catalog unavailable offline</Empty.Title>
+					<Empty.Description>
+						Connect to the Last Arc API server to search creatures. You can still configure party
+						levels, review APL thresholds, and run the Live Combat Tracker using your locally stored
+						characters.
+					</Empty.Description>
+				</Empty.Header>
+				{#if onRetry}
+					<Empty.Content>
+						<Button variant="outline" size="sm" onclick={onRetry}>
+							<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+							Retry Connection
+						</Button>
+					</Empty.Content>
+				{/if}
+			</Empty.Root>
+		{:else if !loading && monsters.length === 0}
 			<Empty.Root class="py-8">
 				<Empty.Header>
 					<Empty.Media variant="icon">

@@ -1,11 +1,20 @@
 <script lang="ts">
+	import { isOfflineError, serverStatus } from '#lib/api/status.svelte.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { CATEGORY_MAP } from '#lib/constants.js';
+	import { refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { AlertCircleIcon, ArrowLeft01Icon, BookOpen01Icon } from '@hugeicons/core-free-icons';
+	import {
+		AlertCircleIcon,
+		ArrowLeft01Icon,
+		BookOpen01Icon,
+		CloudOffIcon,
+		HardDriveIcon,
+		RefreshIcon
+	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onDestroy } from 'svelte';
 	import {
@@ -37,6 +46,20 @@
 
 	let resolvedType = $derived<ElementType | null>(isElementType(rawType) ? rawType : null);
 	let effectiveNotFound = $derived(notFound || !resolvedType || !rawIdentifier?.trim());
+	let isOffline = $derived(
+		Boolean(errorMessage && (isOfflineError(errorMessage) || serverStatus.offline))
+	);
+	let retrying = $state(false);
+
+	async function handleRetry() {
+		retrying = true;
+		try {
+			await serverStatus.checkConnection();
+			await refreshAll();
+		} finally {
+			retrying = false;
+		}
+	}
 
 	let copied = $state(false);
 	let copyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -100,6 +123,46 @@
 								Back to {resolvedType ? CATEGORY_MAP[resolvedType].label : 'Compendium'}
 							</span>
 						</Button>
+					</Empty.Content>
+				</Empty.Root>
+			</Card.Root>
+		{:else if errorMessage && isOffline}
+			<Card.Root class="py-12">
+				<Empty.Root>
+					<Empty.Header>
+						<Empty.Media variant="icon">
+							<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
+						</Empty.Media>
+						<Empty.Title>Server currently offline</Empty.Title>
+						<Empty.Description>
+							Unable to load this rulebook entry while the Last Arc API server is unreachable. Your
+							locally stored characters remain available in the browser vault.
+						</Empty.Description>
+					</Empty.Header>
+					<Empty.Content>
+						<div class="flex flex-wrap items-center justify-center gap-2">
+							<Button
+								variant="default"
+								size="sm"
+								disabled={retrying}
+								onclick={() => void handleRetry()}
+							>
+								<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+								<span>{retrying ? 'Retrying...' : 'Retry Connection'}</span>
+							</Button>
+							<Button variant="outline" size="sm" href={resolve('/characters')}>
+								<HugeiconsIcon icon={HardDriveIcon} strokeWidth={2} data-icon="inline-start" />
+								<span>Local Characters</span>
+							</Button>
+							<Button
+								variant="ghost"
+								size="sm"
+								href={resolve(resolvedType ? `/compendium?type=${resolvedType}` : '/compendium')}
+							>
+								<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} data-icon="inline-start" />
+								<span>Back to Compendium</span>
+							</Button>
+						</div>
 					</Empty.Content>
 				</Empty.Root>
 			</Card.Root>

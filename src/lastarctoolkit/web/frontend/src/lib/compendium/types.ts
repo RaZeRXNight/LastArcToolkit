@@ -1,3 +1,9 @@
+import {
+	createApiError,
+	formatOfflineErrorMessage,
+	isOfflineHttpStatus,
+	serverStatus
+} from '#lib/api/status.svelte.js';
 import { QueryCache } from '#lib/cache/queryCache.js';
 import {
 	CATEGORY_ICONS,
@@ -566,6 +572,49 @@ function normalizeFetchOptions(
 	return signalOrOptions as CompendiumFetchOptions;
 }
 
+async function fetchJsonWithOfflineCheck<T>(
+	fetchFn: typeof fetch,
+	url: string,
+	fallbackLabel: string,
+	signal?: AbortSignal
+): Promise<T> {
+	let response: Response;
+	try {
+		response = await fetchFn(url, { signal });
+	} catch (err) {
+		if (err instanceof DOMException && err.name === 'AbortError') {
+			throw err;
+		}
+		const msg = formatOfflineErrorMessage(fallbackLabel);
+		serverStatus.markOffline(msg);
+		throw createApiError(msg, { offline: true });
+	}
+
+	if (!response.ok) {
+		let detail: string | null = null;
+		try {
+			const payload = await response.json();
+			if (payload?.detail) detail = String(payload.detail);
+		} catch {
+			// non-JSON body (e.g. proxy 500/502/503/504)
+		}
+		const offline = isOfflineHttpStatus(response.status, Boolean(detail));
+		if (offline) {
+			const msg = formatOfflineErrorMessage(fallbackLabel);
+			serverStatus.markOffline(msg);
+			throw createApiError(msg, { status: response.status, offline: true });
+		}
+		serverStatus.reportResponse(response, Boolean(detail));
+		throw createApiError(detail ?? `${fallbackLabel} (${response.status})`, {
+			status: response.status,
+			offline: false
+		});
+	}
+
+	serverStatus.markOnline();
+	return response.json() as Promise<T>;
+}
+
 export function fetchCompendiumBooks(
 	signalOrOptions?: AbortSignal | CompendiumFetchOptions
 ): Promise<CompendiumBook[]> {
@@ -574,18 +623,10 @@ export function fetchCompendiumBooks(
 	return booksCache.getOrFetch(
 		'books',
 		async (signal) => {
-			const response = await fetchFn('/v1/api/books', { signal });
-			if (!response.ok) {
-				let detail = `Failed to load source books (${response.status})`;
-				try {
-					const payload = await response.json();
-					if (payload?.detail) detail = String(payload.detail);
-				} catch {
-					// keep fallback message
-				}
-				throw new Error(detail);
-			}
-			const payload = (await response.json()) as { count?: number; results?: CompendiumBook[] };
+			const payload = await fetchJsonWithOfflineCheck<{
+				count?: number;
+				results?: CompendiumBook[];
+			}>(fetchFn, '/v1/api/books', 'Failed to load source books', signal);
 			return payload.results ?? [];
 		},
 		{ signal: opts.signal, bypassCache: opts.bypassCache }
@@ -640,20 +681,13 @@ export function fetchCompendium(
 	const url = `/v1/api/query?${search.toString()}`;
 	return compendiumQueryCache.getOrFetch(
 		url,
-		async (signal) => {
-			const response = await fetchFn(url, { signal });
-			if (!response.ok) {
-				let detail = `Failed to load ${params.type} (${response.status})`;
-				try {
-					const payload = await response.json();
-					if (payload?.detail) detail = String(payload.detail);
-				} catch {
-					// keep fallback message
-				}
-				throw new Error(detail);
-			}
-			return response.json() as Promise<QueryResponse>;
-		},
+		(signal) =>
+			fetchJsonWithOfflineCheck<QueryResponse>(
+				fetchFn,
+				url,
+				`Failed to load ${params.type}`,
+				signal
+			),
 		{ signal: opts.signal, bypassCache: opts.bypassCache }
 	);
 }
@@ -677,22 +711,13 @@ export function fetchCompendiumItemDetail<T = CompendiumEntry>(
 	const url = `/v1/api/compendium/${encodeURIComponent(type)}/${encodeURIComponent(identifier)}${qs ? `?${qs}` : ''}`;
 	return compendiumItemCache.getOrFetch(
 		url,
-		async (signal) => {
-			const response = await fetchFn(url, { signal });
-			if (!response.ok) {
-				let detail = `Failed to load ${type} entry (${response.status})`;
-				try {
-					const payload = await response.json();
-					if (payload?.detail) detail = String(payload.detail);
-				} catch {
-					// keep fallback message
-				}
-				const err = new Error(detail) as Error & { status?: number };
-				err.status = response.status;
-				throw err;
-			}
-			return response.json() as Promise<CompendiumItemDetailResponse>;
-		},
+		(signal) =>
+			fetchJsonWithOfflineCheck<CompendiumItemDetailResponse>(
+				fetchFn,
+				url,
+				`Failed to load ${type} entry`,
+				signal
+			),
 		{ signal: options.signal, bypassCache: options.bypassCache }
 	) as Promise<CompendiumItemDetailResponse<T>>;
 }
