@@ -475,3 +475,172 @@ def test_compendium_item_and_high_arcana_api_endpoints(tmp_path) -> None:
     assert client.get("/v1/api/compendium/invalid-type/foo").status_code == 400
     assert client.get("/v1/api/compendium/monsters/nonexistent-beast").status_code == 404
     assert client.get("/v1/api/compendium/high-arcana/compatibility").status_code == 400
+
+
+def test_compendium_item_prefers_canonical_non_stub_over_monster_and_class_stubs(tmp_path) -> None:
+    """Parameterized/aliased links must resolve to full canonical entries instead of FK stubs."""
+
+    configure_database("sqlite://")
+    init_db()
+
+    with get_session() as session:
+        core_book = create_book(session, "Core Rulebook")
+        supp_book = create_book(session, "Bestiary Supplement")
+
+        create_skills(
+            session,
+            core_book,
+            [
+                {
+                    "name": "Lore",
+                    "attribute": "Int",
+                    "description": "Recall specialised knowledge across academic fields.",
+                },
+                {
+                    "name": "Perform",
+                    "attribute": "Chr",
+                    "description": "Entertain audiences and channel bardic performances.",
+                },
+                {
+                    "name": "Light Weapon",
+                    "attribute": "Agi",
+                    "description": "Attack with light and agile weapons.",
+                },
+            ],
+        )
+        create_technicks(
+            session,
+            core_book,
+            [
+                {
+                    "name": "Weapon Proficiency",
+                    "description": "Select one weapon group and ignore the -5 penalty.",
+                    "special": "May be taken multiple times.",
+                },
+                {
+                    "name": "Armour Proficiency (light)",
+                    "description": "Wear light armour without armour check penalties.",
+                },
+                {
+                    "name": "Armour Proficiency (heavy)",
+                    "description": "Wear heavy armour without armour check penalties.",
+                },
+                {
+                    "name": "Skill Focus",
+                    "description": "Gain a +5 bonus to checks with a chosen skill.",
+                },
+                {
+                    "name": "Bardic Study",
+                    "description": "Learn additional bardic performances.",
+                },
+            ],
+        )
+        # Create monster & class records that generate descriptionless FK stubs
+        create_classes(
+            session,
+            core_book,
+            [
+                {
+                    "name": "Bard",
+                    "description": "Inspiring performer.",
+                    "hit_points": "24+Vit",
+                    "class_skills": {
+                        "trained": "4 + Int",
+                        "skills": [
+                            "Lore (taken individually)",
+                            "Perform (taken individually)",
+                        ],
+                    },
+                    "starting_technicks": [
+                        "Armour Proficiency (light)",
+                        "Bardic Study*",
+                    ],
+                }
+            ],
+        )
+        create_monsters(
+            session,
+            supp_book,
+            [
+                {
+                    "name": "Acolyte",
+                    "header": {"cr": "2", "languages": "Common, Celestial"},
+                    "statistics": {
+                        "technicks": [
+                            "Weapon Proficiency (knives, staves)",
+                            "Skill Focus (persuasion, spellcraft)",
+                            "Armour Proficiency (light, heavy)",
+                        ],
+                        "skills": {
+                            "lore (terrestrial)": "+10",
+                            "perform (instrument)": "+12",
+                            "light wpn": "+8",
+                        },
+                    },
+                }
+            ],
+        )
+        session.commit()
+
+        from lastarctoolkit.database.query.technick import get_technick_by_name
+
+        stub_wp = get_technick_by_name(
+            session, "Weapon Proficiency (knives, staves)", source_id=supp_book.uuid
+        )
+        assert stub_wp is not None
+        assert stub_wp.description == ""
+        stub_wp_id = stub_wp.id
+        supp_uuid = str(supp_book.uuid)
+
+    app = create_app(frontend_dist_dir=tmp_path / "missing-dist")
+    client = TestClient(app)
+
+    # Slug matching a stub in the DB must resolve to the canonical non-stub entry
+    wp_resp = client.get("/v1/api/compendium/technicks/weapon-proficiency-knives-staves")
+    assert wp_resp.status_code == 200
+    assert wp_resp.json()["item"]["name"] == "Weapon Proficiency"
+    assert "weapon group" in wp_resp.json()["item"]["description"].lower()
+
+    # Even if scoped to the supplement book that only has the stub, fall back to canonical non-stub
+    wp_scoped = client.get(
+        "/v1/api/compendium/technicks/weapon-proficiency-knives-staves",
+        params={"source_id": supp_uuid},
+    )
+    assert wp_scoped.status_code == 200
+    assert wp_scoped.json()["item"]["name"] == "Weapon Proficiency"
+    assert wp_scoped.json()["item"]["description"] != ""
+
+    # Even direct lookup by the stub's numeric ID redirects to the canonical non-stub entry
+    wp_by_stub_id = client.get(f"/v1/api/compendium/technicks/{stub_wp_id}")
+    assert wp_by_stub_id.status_code == 200
+    assert wp_by_stub_id.json()["item"]["name"] == "Weapon Proficiency"
+    assert wp_by_stub_id.json()["item"]["description"] != ""
+
+    # Skill Focus, Armour Proficiency (US spelling & multi-qualifier), Bardic Study*
+    sf_resp = client.get("/v1/api/compendium/technicks/skill-focus-persuasion-spellcraft")
+    assert sf_resp.status_code == 200
+    assert sf_resp.json()["item"]["name"] == "Skill Focus"
+    assert sf_resp.json()["item"]["description"] != ""
+
+    armor_us = client.get("/v1/api/compendium/technicks/armor-proficiency-heavy")
+    assert armor_us.status_code == 200
+    assert armor_us.json()["item"]["name"] == "Armour Proficiency (heavy)"
+    assert armor_us.json()["item"]["description"] != ""
+
+    bardic_resp = client.get("/v1/api/compendium/technicks/bardic-study")
+    assert bardic_resp.status_code == 200
+    assert bardic_resp.json()["item"]["name"] == "Bardic Study"
+    assert bardic_resp.json()["item"]["description"] != ""
+
+    # Specialized skills & aliases resolve to canonical non-stub skills instead of FK stubs
+    for slug, expected_name in (
+        ("lore-taken-individually", "Lore"),
+        ("lore-terrestrial", "Lore"),
+        ("perform-taken-individually", "Perform"),
+        ("perform-instrument", "Perform"),
+        ("light-wpn", "Light Weapon"),
+    ):
+        resp = client.get(f"/v1/api/compendium/skills/{slug}")
+        assert resp.status_code == 200, f"Failed for {slug}: {resp.text}"
+        assert resp.json()["item"]["name"] == expected_name
+        assert resp.json()["item"]["description"] != ""

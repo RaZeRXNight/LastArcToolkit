@@ -3,12 +3,15 @@ import {
 	buildCompendiumItemPath,
 	CATEGORY_MAP,
 	COMPENDIUM_CATEGORIES,
+	expandCompendiumEntityLinks,
 	fetchCompendium,
 	fetchCompendiumBooks,
 	fetchCompendiumItemDetail,
+	formatCommaSpacing,
 	formatMonsterAttack,
 	getEntryKey,
 	isElementType,
+	normalizeCompendiumReferenceName,
 	parseReflexDefence,
 	slugifyEntryName
 } from './types.js';
@@ -204,6 +207,55 @@ describe('compendium helpers and query builder', () => {
 		expect(buildCompendiumItemPath('monsters', 'Owlbear Matriarch')).toBe(
 			'/compendium/monsters/owlbear-matriarch'
 		);
+		expect(buildCompendiumItemPath('technicks', 'Weapon Proficiency (knives, staves)')).toBe(
+			'/compendium/technicks/weapon-proficiency'
+		);
+		expect(buildCompendiumItemPath('skills', 'Lore (taken individually)')).toBe(
+			'/compendium/skills/lore'
+		);
+	});
+
+	it('normalizes and expands parameterized technick, skill, and entity references', () => {
+		expect(
+			normalizeCompendiumReferenceName('technicks', 'Weapon Proficiency (knives, staves)')
+		).toBe('Weapon Proficiency');
+		expect(
+			normalizeCompendiumReferenceName('technicks', 'Skill Focus (persuasion, spellcraft)')
+		).toBe('Skill Focus');
+		expect(normalizeCompendiumReferenceName('technicks', 'Bardic Study*')).toBe('Bardic Study');
+		expect(normalizeCompendiumReferenceName('technicks', 'Armor Proficiency (Heavy)')).toBe(
+			'Armour Proficiency (heavy)'
+		);
+		expect(normalizeCompendiumReferenceName('skills', 'lore (terrestrial)')).toBe('lore');
+		expect(normalizeCompendiumReferenceName('skills', 'Light Wpn')).toBe('Light Weapon');
+		// Monster names with parenthetical titles must remain intact
+		expect(normalizeCompendiumReferenceName('monsters', 'Abaddon (The Fell Angel)')).toBe(
+			'Abaddon (The Fell Angel)'
+		);
+
+		expect(expandCompendiumEntityLinks('technicks', 'Weapon Proficiency (knives, staves)')).toEqual(
+			[
+				{
+					label: 'Weapon Proficiency (knives, staves)',
+					target: 'Weapon Proficiency'
+				}
+			]
+		);
+		expect(expandCompendiumEntityLinks('technicks', 'Armour Proficiency (light, heavy)')).toEqual([
+			{ label: 'Armour Proficiency (light)', target: 'Armour Proficiency (light)' },
+			{ label: 'Armour Proficiency (heavy)', target: 'Armour Proficiency (heavy)' }
+		]);
+		expect(expandCompendiumEntityLinks('technicks', 'Armor Proficiency (light, mystic)*')).toEqual([
+			{ label: 'Armour Proficiency (light)*', target: 'Armour Proficiency (light)' },
+			{ label: 'Armour Proficiency (mystic)*', target: 'Armour Proficiency (mystic)' }
+		]);
+	});
+
+	it('ensures comma-separated values include a trailing space without altering thousands separators', () => {
+		expect(formatCommaSpacing('Common,Giant,Celestial')).toBe('Common, Giant, Celestial');
+		expect(formatCommaSpacing('Common, Giant')).toBe('Common, Giant');
+		expect(formatCommaSpacing('1,200 XP and 13,800 gil')).toBe('1,200 XP and 13,800 gil');
+		expect(formatCommaSpacing('Knives,Staves')).toBe('Knives, Staves');
 	});
 
 	it('fetches single compendium item detail from /v1/api/compendium/{type}/{identifier}', async () => {

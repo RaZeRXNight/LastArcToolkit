@@ -36,6 +36,21 @@ from lastarctoolkit.shared.high_arcana_logic import (
 
 _ID_SLUG_PATTERN = re.compile(r"^(?P<id>\d+)(?:-(?P<slug>.+))?$")
 _SLUG_STRIP_PATTERN = re.compile(r"[^a-z0-9]+")
+_FOOTNOTE_STRIP_PATTERN = re.compile(r"[*†]+$")
+_SKILL_SLUG_ALIASES: dict[str, str] = {
+    "light-wpn": "light-weapon",
+}
+
+_PREFIX_FALLBACK_TYPES = frozenset(
+    {
+        ElementType.skills,
+        ElementType.technicks,
+        ElementType.magick,
+        ElementType.performances,
+        ElementType.high_arcana,
+        ElementType.magick_schools,
+    }
+)
 
 _ELEMENT_MODEL_MAP: dict[ElementType, Any] = {
     ElementType.monsters: Monster,
@@ -58,6 +73,33 @@ def slugify_entry_name(name: str) -> str:
     return normalized or "item"
 
 
+def _expand_slug_variants(element_type: ElementType, slug: str) -> list[str]:
+    """Return ordered slug candidates covering spelling and abbreviation aliases."""
+
+    variants: list[str] = []
+
+    def _add(candidate: str) -> None:
+        if candidate and candidate not in variants:
+            variants.append(candidate)
+
+    _add(slug)
+
+    if element_type == ElementType.skills:
+        alias = _SKILL_SLUG_ALIASES.get(slug)
+        if alias:
+            _add(alias)
+        for short_prefix, canonical_prefix in _SKILL_SLUG_ALIASES.items():
+            if slug.startswith(f"{short_prefix}-"):
+                _add(f"{canonical_prefix}{slug[len(short_prefix):]}")
+
+    if "armor" in slug:
+        _add(re.sub(r"\barmor\b", "armour", slug))
+    if "armour" in slug:
+        _add(re.sub(r"\barmour\b", "armor", slug))
+
+    return variants
+
+
 def build_entry_slug_id(entry_id: int | None, name: str) -> str:
     """Build canonical ``{id}-{slug}`` URL segment when an ID is available."""
 
@@ -68,6 +110,17 @@ def build_entry_slug_id(entry_id: int | None, name: str) -> str:
 def _non_stub_predicate(element_type: ElementType) -> Any | None:
     """Return SQLAlchemy WHERE predicate excluding descriptionless reference stubs."""
 
+    if element_type == ElementType.classes:
+        return or_(
+            func.trim(func.coalesce(BaseClass.description, "")) != "",
+            func.trim(func.coalesce(BaseClass.hit_points, "")) != "",
+            func.trim(func.coalesce(BaseClass.mana_points, "")) != "",
+            func.trim(func.coalesce(BaseClass.defence_bonuses, "")) != "",
+            func.trim(func.coalesce(BaseClass.initiative, "")) != "",
+            func.trim(func.coalesce(BaseClass.starting_gold, "")) != "",
+            BaseClass.level_perks.any(),
+            BaseClass.talent_trees.any(),
+        )
     if element_type == ElementType.magick:
         return or_(
             func.trim(func.coalesce(Magick.description, "")) != "",
@@ -115,35 +168,36 @@ def _base_select_for_type(element_type: ElementType, *, include_stubs: bool = Fa
     return stmt
 
 
-def _find_record(
+def _is_non_stub_record(
     session: Session,
     element_type: ElementType,
-    identifier: str,
+    record: Any,
+) -> bool:
+    """Return whether *record* satisfies the non-stub predicate for *element_type*."""
+
+    predicate = _non_stub_predicate(element_type)
+    if predicate is None:
+        return True
+    model = _ELEMENT_MODEL_MAP[element_type]
+    found_id = session.scalar(
+        select(model.id).where(model.id == record.id, predicate)
+    )
+    return found_id is not None
+
+
+def _find_non_stub_match(
+    session: Session,
+    element_type: ElementType,
+    name_candidates: list[str],
+    target_slugs: list[str],
     *,
     source_id: UUID | None = None,
 ) -> Any | None:
-    """Resolve a single record by integer id, ``{id}-{slug}``, exact name, or slug."""
+    """Resolve a canonical non-stub record by exact name, exact slug, or prefix fallback."""
 
     model = _ELEMENT_MODEL_MAP[element_type]
-    cleaned = identifier.strip()
-    if not cleaned:
-        return None
 
-    # 1. Try integer ID or "{id}-{slug}" prefix
-    id_match = _ID_SLUG_PATTERN.match(cleaned)
-    fallback_slug: str | None = None
-    if id_match:
-        record_id = int(id_match.group("id"))
-        record = session.get(model, record_id)
-        if record is not None:
-            return record
-        fallback_slug = id_match.group("slug")
-
-    # 2. Try case-insensitive exact name match (preferring non-stub entries)
-    name_candidates = [cleaned]
-    if fallback_slug:
-        name_candidates.append(fallback_slug)
-
+    # 1. Case-insensitive exact name match on non-stub entries
     for candidate in name_candidates:
         stmt = _base_select_for_type(element_type, include_stubs=False).where(
             func.lower(model.name) == candidate.casefold()
@@ -154,36 +208,125 @@ def _find_record(
         if matched is not None:
             return matched
 
-    # 3. Try slug match across category entries (non-stubs first, then all)
-    target_slug = slugify_entry_name(fallback_slug or cleaned)
-    for include_stubs in (False, True):
-        stmt = _base_select_for_type(element_type, include_stubs=include_stubs)
-        if source_id is not None:
-            stmt = stmt.where(model.source_id == source_id)
-        rows = session.execute(
-            stmt.with_only_columns(model.id, model.name).order_by(model.id.asc())
-        ).all()
-        for row_id, row_name in rows:
-            if slugify_entry_name(row_name) == target_slug:
-                return session.get(model, row_id)
+    # 2. Exact slug match on non-stub entries (including spelling/alias variants)
+    stmt = _base_select_for_type(element_type, include_stubs=False)
+    if source_id is not None:
+        stmt = stmt.where(model.source_id == source_id)
+    rows = session.execute(
+        stmt.with_only_columns(model.id, model.name).order_by(model.id.asc())
+    ).all()
 
-    # 4. Fallback for specialized skills/technicks (e.g. "lore-arcana" -> "Lore",
-    # "perform-sing" -> "Perform", "weapon-focus-longsword" -> "Weapon Focus").
-    if element_type in (ElementType.skills, ElementType.technicks):
-        stmt = _base_select_for_type(element_type, include_stubs=False)
-        if source_id is not None:
-            stmt = stmt.where(model.source_id == source_id)
-        rows = session.execute(
-            stmt.with_only_columns(model.id, model.name).order_by(model.id.asc())
-        ).all()
+    slug_set = set(target_slugs)
+    for row_id, row_name in rows:
+        if slugify_entry_name(row_name) in slug_set:
+            return session.get(model, row_id)
+
+    # 3. Specialized / parameterized prefix fallback on non-stub entries
+    # (e.g. "weapon-proficiency-knives-staves" -> "Weapon Proficiency",
+    # "skill-focus-persuasion-spellcraft" -> "Skill Focus",
+    # "lore-terrestrial" -> "Lore", "perform-instrument" -> "Perform").
+    if element_type in _PREFIX_FALLBACK_TYPES:
         best_match: tuple[int, int] | None = None
         for row_id, row_name in rows:
             row_slug = slugify_entry_name(row_name)
-            if target_slug.startswith(f"{row_slug}-"):
-                if best_match is None or len(row_slug) > best_match[0]:
-                    best_match = (len(row_slug), row_id)
+            for target_slug in target_slugs:
+                if target_slug.startswith(f"{row_slug}-"):
+                    if best_match is None or len(row_slug) > best_match[0]:
+                        best_match = (len(row_slug), row_id)
         if best_match is not None:
             return session.get(model, best_match[1])
+
+    return None
+
+
+def _find_record(
+    session: Session,
+    element_type: ElementType,
+    identifier: str,
+    *,
+    source_id: UUID | None = None,
+) -> Any | None:
+    """Resolve a single record by integer id, ``{id}-{slug}``, exact name, or slug.
+
+    Non-stub canonical entries (including prefix fallbacks for specialized
+    references such as ``Weapon Proficiency (knives, staves)`` or
+    ``Lore (terrestrial)``) are always preferred over descriptionless FK stubs.
+    """
+
+    model = _ELEMENT_MODEL_MAP[element_type]
+    cleaned = identifier.strip()
+    if not cleaned:
+        return None
+
+    # 1. Try integer ID or "{id}-{slug}" prefix
+    id_match = _ID_SLUG_PATTERN.match(cleaned)
+    fallback_slug: str | None = None
+    stub_by_id: Any | None = None
+    if id_match:
+        record_id = int(id_match.group("id"))
+        record = session.get(model, record_id)
+        if record is not None:
+            if _is_non_stub_record(session, element_type, record):
+                return record
+            # If the ID pointed at a descriptionless FK stub, attempt to resolve
+            # its canonical non-stub record before falling back to the stub.
+            stub_by_id = record
+            cleaned = record.name
+        else:
+            fallback_slug = id_match.group("slug")
+
+    # 2. Prepare candidate names and normalized slug variants
+    raw_names = [cleaned]
+    stripped_footnote = _FOOTNOTE_STRIP_PATTERN.sub("", cleaned).strip()
+    if stripped_footnote and stripped_footnote not in raw_names:
+        raw_names.append(stripped_footnote)
+    if fallback_slug and fallback_slug not in raw_names:
+        raw_names.append(fallback_slug)
+
+    base_slug = slugify_entry_name(fallback_slug or stripped_footnote or cleaned)
+    target_slugs = _expand_slug_variants(element_type, base_slug)
+
+    # 3. Prefer non-stub matches (scoped to source_id first, then across all sources)
+    effective_source_id = (
+        source_id
+        if source_id is not None
+        else (getattr(stub_by_id, "source_id", None) if stub_by_id is not None else None)
+    )
+    if effective_source_id is not None:
+        matched = _find_non_stub_match(
+            session,
+            element_type,
+            raw_names,
+            target_slugs,
+            source_id=effective_source_id,
+        )
+        if matched is not None:
+            return matched
+
+    matched = _find_non_stub_match(
+        session,
+        element_type,
+        raw_names,
+        target_slugs,
+        source_id=None,
+    )
+    if matched is not None:
+        return matched
+
+    # 4. Last resort: return an exact stub match only when no canonical non-stub exists
+    if stub_by_id is not None:
+        return stub_by_id
+
+    stmt = _base_select_for_type(element_type, include_stubs=True)
+    if source_id is not None:
+        stmt = stmt.where(model.source_id == source_id)
+    rows = session.execute(
+        stmt.with_only_columns(model.id, model.name).order_by(model.id.asc())
+    ).all()
+    slug_set = set(target_slugs)
+    for row_id, row_name in rows:
+        if slugify_entry_name(row_name) in slug_set:
+            return session.get(model, row_id)
 
     return None
 

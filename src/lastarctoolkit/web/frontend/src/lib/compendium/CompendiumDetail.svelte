@@ -175,7 +175,9 @@
 			{:else}
 				{@const simple = entry as NamedDescription}
 				{#if simple.description}
-					<p class="text-sm leading-relaxed whitespace-pre-line text-foreground/90">
+					<p
+						class="text-sm leading-relaxed text-wrap wrap-break-word whitespace-pre-line text-foreground/90"
+					>
 						{simple.description}
 					</p>
 				{/if}

@@ -381,6 +381,111 @@ export function parseReflexDefence(raw: string | number | undefined | null): Par
 
 export type CompendiumItemTarget = string | { id?: number | null; name: string; slug?: string };
 
+export interface ResolvedCompendiumLink {
+	label: string;
+	target: string;
+}
+
+const SKILL_LINK_ALIASES: Record<string, string> = {
+	'light wpn': 'Light Weapon'
+};
+
+const PARENTHETICAL_STRIP_TYPES = new Set<ElementType>([
+	'technicks',
+	'skills',
+	'magick',
+	'high_arcana',
+	'performances',
+	'classes'
+]);
+
+const ARMOUR_PROFICIENCY_PATTERN = /^armou?r\s+proficiency\s*\(([^)]+)\)$/i;
+const TRAILING_FOOTNOTE_PATTERN = /[*†]+$/;
+const TRAILING_PARENTHETICAL_PATTERN = /^(.+?)\s*\(([^)]+)\)$/;
+
+export function formatCommaSpacing(value: string): string {
+	return value.replace(/,(?=\S)(?!\d{3}\b)/g, ', ');
+}
+
+export function normalizeCompendiumReferenceName(type: ElementType, rawName: string): string {
+	const trimmed = rawName.trim();
+	if (!trimmed) return trimmed;
+	if (!PARENTHETICAL_STRIP_TYPES.has(type)) {
+		return trimmed;
+	}
+
+	const withoutFootnote = trimmed.replace(TRAILING_FOOTNOTE_PATTERN, '').trim();
+	if (!withoutFootnote) return trimmed;
+
+	if (type === 'technicks') {
+		const armourMatch = ARMOUR_PROFICIENCY_PATTERN.exec(withoutFootnote);
+		if (armourMatch) {
+			const qualifiers = armourMatch[1]
+				.split(/\s*(?:,|\/|\band\b|&)\s*/i)
+				.map((part) => part.trim())
+				.filter(Boolean);
+			if (qualifiers.length > 0) {
+				return `Armour Proficiency (${qualifiers[0].toLowerCase()})`;
+			}
+		}
+	}
+
+	const parenMatch = TRAILING_PARENTHETICAL_PATTERN.exec(withoutFootnote);
+	const baseName = parenMatch ? parenMatch[1].trim() : withoutFootnote;
+
+	if (type === 'skills') {
+		const alias = SKILL_LINK_ALIASES[baseName.toLowerCase()];
+		if (alias) return alias;
+	}
+
+	if (type === 'technicks') {
+		return baseName.replace(/\barmor\b/gi, 'Armour');
+	}
+
+	return baseName || withoutFootnote;
+}
+
+export function expandCompendiumEntityLinks(
+	type: ElementType,
+	rawName: string
+): ResolvedCompendiumLink[] {
+	const trimmed = rawName.trim();
+	if (!trimmed) return [];
+
+	if (type === 'technicks') {
+		const withoutFootnote = trimmed.replace(TRAILING_FOOTNOTE_PATTERN, '').trim();
+		const footnote = trimmed.slice(withoutFootnote.length);
+		const armourMatch = ARMOUR_PROFICIENCY_PATTERN.exec(withoutFootnote);
+		if (armourMatch) {
+			const qualifiers = armourMatch[1]
+				.split(/\s*(?:,|\/|\band\b|&)\s*/i)
+				.map((part) => part.trim())
+				.filter(Boolean);
+			if (qualifiers.length > 1) {
+				return qualifiers.map((qualifier) => ({
+					label: `Armour Proficiency (${qualifier})${footnote}`,
+					target: `Armour Proficiency (${qualifier.toLowerCase()})`
+				}));
+			}
+			if (qualifiers.length === 1) {
+				return [
+					{
+						label: trimmed,
+						target: `Armour Proficiency (${qualifiers[0].toLowerCase()})`
+					}
+				];
+			}
+		}
+	}
+
+	return [
+		{
+			label: formatCommaSpacing(trimmed),
+			target: normalizeCompendiumReferenceName(type, trimmed)
+		}
+	];
+}
+
 export function slugifyEntryName(name: string): string {
 	return (
 		name
@@ -404,7 +509,9 @@ export function getCompendiumItemSegment(target: CompendiumItemTarget): string {
 }
 
 export function buildCompendiumItemPath(type: ElementType, target: CompendiumItemTarget): string {
-	return `/compendium/${type}/${encodeURIComponent(getCompendiumItemSegment(target))}`;
+	const resolved =
+		typeof target === 'string' ? normalizeCompendiumReferenceName(type, target) : target;
+	return `/compendium/${type}/${encodeURIComponent(getCompendiumItemSegment(resolved))}`;
 }
 
 export function getEntryKey(type: ElementType, entry: CompendiumEntry): string {

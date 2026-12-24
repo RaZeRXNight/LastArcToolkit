@@ -19,18 +19,19 @@
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import CompendiumItemLink from '../CompendiumItemLink.svelte';
 	import { formatKeyLabel } from '../detail/DetailPrimitives.svelte';
-	import type {
-		ClassEntry,
-		CompendiumEntry,
-		CompendiumNavEntry,
-		CompatibleSpellItem,
-		ElementType,
-		EquipageEntry,
-		HighArcanaEntry,
-		PerformanceEntry,
-		RaceEntry,
-		SkillEntry,
-		TechnickEntry
+	import {
+		expandCompendiumEntityLinks,
+		type ClassEntry,
+		type CompendiumEntry,
+		type CompendiumNavEntry,
+		type CompatibleSpellItem,
+		type ElementType,
+		type EquipageEntry,
+		type HighArcanaEntry,
+		type PerformanceEntry,
+		type RaceEntry,
+		type SkillEntry,
+		type TechnickEntry
 	} from '../types.js';
 
 	interface Props {
@@ -166,6 +167,31 @@
 	let technickItem = $derived(type === 'technicks' ? (entry as TechnickEntry) : null);
 	let performanceItem = $derived(type === 'performances' ? (entry as PerformanceEntry) : null);
 	let highArcanaItem = $derived(type === 'high_arcana' ? (entry as HighArcanaEntry) : null);
+
+	let equipageMagickLinks = $derived(
+		(equipageItem?.magicks ?? []).flatMap((name) => expandCompendiumEntityLinks('magick', name))
+	);
+	let classSkillLinks = $derived(
+		(classItem?.class_skills?.skills ?? []).flatMap((name) =>
+			expandCompendiumEntityLinks('skills', name)
+		)
+	);
+	let classStartingTechnickLinks = $derived(
+		(classItem?.starting_technicks ?? []).flatMap((name) =>
+			expandCompendiumEntityLinks('technicks', name)
+		)
+	);
+	let classBonusTechnickLinks = $derived(
+		(classItem?.bonus_technicks ?? []).flatMap((name) =>
+			expandCompendiumEntityLinks('technicks', name)
+		)
+	);
+	let raceTechnickLinks = $derived(
+		(raceItem?.technicks ?? []).flatMap((name) => expandCompendiumEntityLinks('technicks', name))
+	);
+	let skillClassLinks = $derived(
+		(skillItem?.classes ?? []).flatMap((name) => expandCompendiumEntityLinks('classes', name))
+	);
 
 	let visibleMobileSpecs = $derived(showAllMobileSpecs ? specRows : specRows.slice(0, 6));
 	let hasHiddenMobileSpecs = $derived(specRows.length > 6);
@@ -386,7 +412,7 @@
 					</section>
 				{/if}
 
-				{#if equipageItem.magicks && equipageItem.magicks.length > 0}
+				{#if equipageMagickLinks.length > 0}
 					<section class="flex flex-col gap-2 border-t border-border pt-5">
 						<h2
 							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
@@ -394,13 +420,13 @@
 							Associated Magick
 						</h2>
 						<div class="flex flex-wrap gap-2">
-							{#each equipageItem.magicks as spellName (spellName)}
+							{#each equipageMagickLinks as link, idx (`${link.target}-${link.label}-${idx}`)}
 								<CompendiumItemLink
 									type="magick"
-									target={spellName}
-									class="rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+									target={link.target}
+									class="rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
 								>
-									{spellName}
+									{link.label}
 								</CompendiumItemLink>
 							{/each}
 						</div>
@@ -424,7 +450,7 @@
 					</section>
 				{/if}
 
-				{#if classItem.class_skills?.skills && classItem.class_skills.skills.length > 0}
+				{#if classSkillLinks.length > 0}
 					<section class="flex flex-col gap-2 border-t border-border pt-5">
 						<h2
 							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
@@ -432,22 +458,22 @@
 							Class Skills
 						</h2>
 						<div class="flex flex-wrap gap-1.5">
-							{#each classItem.class_skills.skills as skillName (skillName)}
+							{#each classSkillLinks as link, idx (`${link.target}-${link.label}-${idx}`)}
 								<CompendiumItemLink
 									type="skills"
-									target={skillName}
-									class="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+									target={link.target}
+									class="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
 								>
-									{skillName}
+									{link.label}
 								</CompendiumItemLink>
 							{/each}
 						</div>
 					</section>
 				{/if}
 
-				{#if (classItem.starting_technicks && classItem.starting_technicks.length > 0) || (classItem.bonus_technicks && classItem.bonus_technicks.length > 0)}
+				{#if classStartingTechnickLinks.length > 0 || classBonusTechnickLinks.length > 0}
 					<section class="grid grid-cols-1 gap-4 border-t border-border pt-5 sm:grid-cols-2">
-						{#if classItem.starting_technicks && classItem.starting_technicks.length > 0}
+						{#if classStartingTechnickLinks.length > 0}
 							<div class="flex flex-col gap-2">
 								<h2
 									class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
@@ -455,19 +481,19 @@
 									Starting Technicks
 								</h2>
 								<div class="flex flex-wrap gap-1.5">
-									{#each classItem.starting_technicks as tech (tech)}
+									{#each classStartingTechnickLinks as link, idx (`${link.target}-${link.label}-${idx}`)}
 										<CompendiumItemLink
 											type="technicks"
-											target={tech}
-											class="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+											target={link.target}
+											class="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
 										>
-											{tech}
+											{link.label}
 										</CompendiumItemLink>
 									{/each}
 								</div>
 							</div>
 						{/if}
-						{#if classItem.bonus_technicks && classItem.bonus_technicks.length > 0}
+						{#if classBonusTechnickLinks.length > 0}
 							<div class="flex flex-col gap-2">
 								<h2
 									class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
@@ -475,13 +501,13 @@
 									Bonus Technicks
 								</h2>
 								<div class="flex flex-wrap gap-1.5">
-									{#each classItem.bonus_technicks as tech (tech)}
+									{#each classBonusTechnickLinks as link, idx (`${link.target}-${link.label}-${idx}`)}
 										<CompendiumItemLink
 											type="technicks"
-											target={tech}
-											class="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+											target={link.target}
+											class="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
 										>
-											{tech}
+											{link.label}
 										</CompendiumItemLink>
 									{/each}
 								</div>
@@ -587,7 +613,7 @@
 					</section>
 				{/if}
 
-				{#if raceItem.technicks && raceItem.technicks.length > 0}
+				{#if raceTechnickLinks.length > 0}
 					<section class="flex flex-col gap-2 border-t border-border pt-5">
 						<h2
 							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
@@ -595,13 +621,13 @@
 							Racial Technicks
 						</h2>
 						<div class="flex flex-wrap gap-2">
-							{#each raceItem.technicks as techName (techName)}
+							{#each raceTechnickLinks as link, idx (`${link.target}-${link.label}-${idx}`)}
 								<CompendiumItemLink
 									type="technicks"
-									target={techName}
-									class="rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+									target={link.target}
+									class="rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
 								>
-									{techName}
+									{link.label}
 								</CompendiumItemLink>
 							{/each}
 						</div>
@@ -663,7 +689,7 @@
 					</section>
 				{/if}
 
-				{#if skillItem.classes && skillItem.classes.length > 0}
+				{#if skillClassLinks.length > 0}
 					<section class="flex flex-col gap-2 border-t border-border pt-5">
 						<h2
 							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
@@ -671,13 +697,13 @@
 							Class Skill For
 						</h2>
 						<div class="flex flex-wrap gap-2">
-							{#each skillItem.classes as className (className)}
+							{#each skillClassLinks as link, idx (`${link.target}-${link.label}-${idx}`)}
 								<CompendiumItemLink
 									type="classes"
-									target={className}
-									class="rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+									target={link.target}
+									class="rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
 								>
-									{className}
+									{link.label}
 								</CompendiumItemLink>
 							{/each}
 						</div>

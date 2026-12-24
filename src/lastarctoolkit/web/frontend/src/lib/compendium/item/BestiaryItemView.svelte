@@ -13,6 +13,8 @@
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import CompendiumItemLink from '../CompendiumItemLink.svelte';
 	import {
+		expandCompendiumEntityLinks,
+		formatCommaSpacing,
 		formatMonsterAttack,
 		parseReflexDefence,
 		type CompendiumNavEntry,
@@ -77,28 +79,50 @@
 		});
 	});
 
-	let hasSpellcasting = $derived(
-		Boolean(
-			(off.spells && off.spells.length > 0) ||
-			(off.high_arcana && off.high_arcana.length > 0) ||
-			(off.performances && off.performances.length > 0)
+	let spellLinks = $derived(
+		(off.spells ?? []).flatMap((spellName) => expandCompendiumEntityLinks('magick', spellName))
+	);
+	let highArcanaLinks = $derived(
+		(off.high_arcana ?? []).flatMap((arcanaName) =>
+			expandCompendiumEntityLinks('high_arcana', arcanaName)
 		)
+	);
+	let performanceLinks = $derived(
+		(off.performances ?? []).flatMap((perfName) =>
+			expandCompendiumEntityLinks('performances', perfName)
+		)
+	);
+	let skillLinks = $derived(
+		Object.entries(stats.skills ?? {}).flatMap(([skillName, mod]) =>
+			expandCompendiumEntityLinks('skills', skillName).map((link) => ({ ...link, mod }))
+		)
+	);
+	let technickLinks = $derived(
+		(stats.technicks ?? []).flatMap((techName) =>
+			expandCompendiumEntityLinks('technicks', techName)
+		)
+	);
+
+	let hasSpellcasting = $derived(
+		spellLinks.length > 0 || highArcanaLinks.length > 0 || performanceLinks.length > 0
 	);
 
 	let hasAffinities = $derived(
 		immunityPills.length > 0 || resistancePills.length > 0 || weaknessPills.length > 0
 	);
 
-	let hasSensesBlock = $derived(Boolean(h.senses || h.languages || h.behavior));
+	let hasSensesOrBehavior = $derived(Boolean(h.senses || h.behavior));
 
 	let hasSkillsOrTraits = $derived(
 		Boolean(
-			(stats.skills && Object.keys(stats.skills).length > 0) ||
-			(stats.technicks && stats.technicks.length > 0) ||
+			skillLinks.length > 0 ||
+			technickLinks.length > 0 ||
 			(stats.talents && stats.talents.length > 0) ||
 			(stats.class_features && stats.class_features.length > 0)
 		)
 	);
+
+	const COMMA_SEP = ', ';
 
 	function handlePrint() {
 		if (typeof window !== 'undefined') {
@@ -165,6 +189,14 @@
 				class="shrink-0 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground hover:border-primary hover:text-foreground"
 			>
 				Attributes
+			</a>
+		{/if}
+		{#if h.languages}
+			<a
+				href="#bestiary-languages"
+				class="shrink-0 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground hover:border-primary hover:text-foreground"
+			>
+				Languages
 			</a>
 		{/if}
 		<a
@@ -269,8 +301,8 @@
 					<div
 						class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 font-mono text-xs tabular-nums"
 					>
-						<span class="text-foreground">
-							{h.speed ? `Speed: ${h.speed}` : 'Speed: —'}
+						<span class="min-w-0 text-wrap wrap-break-word text-foreground">
+							{h.speed ? `Speed: ${formatCommaSpacing(h.speed)}` : 'Speed: —'}
 						</span>
 						{#if h.xp}
 							<span class="font-semibold text-secondary dark:text-accent">XP {h.xp}</span>
@@ -278,10 +310,12 @@
 					</div>
 				{/if}
 
-				<!-- 5-Column Defence Grid (with parsed Reflex flat-footed support) -->
-				<div class="grid grid-cols-5 gap-1.5 border-t border-border pt-3 text-center">
+				<!-- 5-Stat Defence Row (wraps evenly when values are long) -->
+				<div
+					class="flex flex-wrap items-stretch justify-evenly gap-1.5 border-t border-border pt-3 text-center"
+				>
 					<div
-						class="flex flex-col items-center justify-center rounded-md border border-border bg-muted/40 px-1 py-2"
+						class="flex min-w-13 flex-1 flex-col items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40 px-1.5 py-2"
 						title={parsedReflex.flatFooted
 							? `Reflex ${parsedReflex.value} (flat-footed ${parsedReflex.flatFooted})`
 							: parsedReflex.note
@@ -293,7 +327,9 @@
 						>
 							Ref
 						</span>
-						<span class="font-mono text-sm font-bold text-foreground tabular-nums">
+						<span
+							class="font-mono text-sm font-bold text-wrap wrap-break-word text-foreground tabular-nums"
+						>
 							{parsedReflex.value}
 						</span>
 						{#if parsedReflex.flatFooted}
@@ -304,57 +340,65 @@
 							</span>
 						{:else if parsedReflex.note}
 							<span
-								class="mt-0.5 max-w-full truncate font-mono text-[10px] leading-none text-muted-foreground"
+								class="mt-0.5 max-w-full font-mono text-[10px] leading-tight text-wrap wrap-break-word text-muted-foreground"
 							>
 								{parsedReflex.note}
 							</span>
 						{/if}
 					</div>
 					<div
-						class="flex flex-col items-center justify-center rounded-md border border-border bg-muted/40 px-1 py-2"
+						class="flex min-w-13 flex-1 flex-col items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40 px-1.5 py-2"
 					>
 						<span
 							class="block text-[10px] font-semibold tracking-wider text-muted-foreground uppercase"
 						>
 							Fort
 						</span>
-						<span class="font-mono text-sm font-bold text-foreground tabular-nums">
+						<span
+							class="font-mono text-sm font-bold text-wrap wrap-break-word text-foreground tabular-nums"
+						>
 							{def.fort || '—'}
 						</span>
 					</div>
 					<div
-						class="flex flex-col items-center justify-center rounded-md border border-border bg-muted/40 px-1 py-2"
+						class="flex min-w-13 flex-1 flex-col items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40 px-1.5 py-2"
 					>
 						<span
 							class="block text-[10px] font-semibold tracking-wider text-muted-foreground uppercase"
 						>
 							Will
 						</span>
-						<span class="font-mono text-sm font-bold text-foreground tabular-nums">
+						<span
+							class="font-mono text-sm font-bold text-wrap wrap-break-word text-foreground tabular-nums"
+						>
 							{def.will || '—'}
 						</span>
 					</div>
 					<div
-						class="flex flex-col items-center justify-center rounded-md border border-border bg-muted/40 px-1 py-2"
+						class="flex min-w-13 flex-1 flex-col items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40 px-1.5 py-2"
 					>
 						<span
 							class="block text-[10px] font-semibold tracking-wider text-muted-foreground uppercase"
 						>
 							DR
 						</span>
-						<span class="font-mono text-sm font-bold text-secondary tabular-nums dark:text-accent">
+						<span
+							class="font-mono text-sm font-bold text-wrap wrap-break-word text-secondary tabular-nums dark:text-accent"
+						>
 							{def.dr || '0'}
 						</span>
 					</div>
 					<div
-						class="flex flex-col items-center justify-center rounded-md border border-border bg-muted/40 px-1 py-2"
+						class="flex min-w-13 flex-1 flex-col items-center justify-center overflow-hidden rounded-md border border-border bg-muted/40 px-1.5 py-2"
 					>
 						<span
 							class="block text-[10px] font-semibold tracking-wider text-muted-foreground uppercase"
 						>
 							Thr
 						</span>
-						<span class="font-mono text-sm font-bold text-foreground tabular-nums">
+						<span
+							class="font-mono text-sm font-bold text-wrap wrap-break-word text-foreground tabular-nums"
+						>
 							{def.threshold || '—'}
 						</span>
 					</div>
@@ -398,42 +442,55 @@
 				</section>
 			{/if}
 
-			<!-- Senses, Languages & Behavior -->
-			{#if hasSensesBlock}
+			<!-- Senses & Behavior -->
+			{#if hasSensesOrBehavior}
 				<section
-					aria-label="Senses, Languages and Behavior"
+					aria-label="Senses and Behavior"
 					class="flex flex-col divide-y divide-border rounded-md border border-border bg-card px-4 py-1"
 				>
 					{#if h.senses}
-						<div class="flex flex-col gap-0.5 py-2.5">
+						<div class="flex min-w-0 flex-col gap-0.5 py-2.5">
 							<span
 								class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
 							>
 								Senses
 							</span>
-							<span class="text-sm text-foreground">{h.senses}</span>
-						</div>
-					{/if}
-					{#if h.languages}
-						<div class="flex flex-col gap-0.5 py-2.5">
-							<span
-								class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
-							>
-								Languages
+							<span class="text-sm text-wrap wrap-break-word text-foreground">
+								{formatCommaSpacing(h.senses)}
 							</span>
-							<span class="text-sm text-foreground">{h.languages}</span>
 						</div>
 					{/if}
 					{#if h.behavior}
-						<div class="flex flex-col gap-0.5 py-2.5">
+						<div class="flex min-w-0 flex-col gap-0.5 py-2.5">
 							<span
 								class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
 							>
 								Behavior
 							</span>
-							<span class="text-sm text-muted-foreground">{h.behavior}</span>
+							<span class="text-sm text-wrap wrap-break-word text-muted-foreground">
+								{formatCommaSpacing(h.behavior)}
+							</span>
 						</div>
 					{/if}
+				</section>
+			{/if}
+
+			<!-- Languages -->
+			{#if h.languages}
+				<section
+					id="bestiary-languages"
+					aria-labelledby="bestiary-languages-heading"
+					class="flex flex-col gap-2 rounded-md border border-border bg-card p-4"
+				>
+					<h2
+						id="bestiary-languages-heading"
+						class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
+					>
+						Languages
+					</h2>
+					<p class="text-sm leading-relaxed text-wrap wrap-break-word text-foreground">
+						{formatCommaSpacing(h.languages)}
+					</p>
 				</section>
 			{/if}
 		</aside>
@@ -495,117 +552,116 @@
 
 				<!-- Known Spells, High Arcana & Performances -->
 				{#if hasSpellcasting}
-					<div class="grid grid-cols-1 gap-4 border-t border-border pt-3.5 md:grid-cols-2">
-						{#if off.spells && off.spells.length > 0}
-							<div class="flex flex-col gap-1.5">
-								<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+					<div
+						class="flex flex-col gap-3 border-t border-border pt-3.5 sm:flex-row sm:flex-wrap sm:justify-evenly"
+					>
+						{#if spellLinks.length > 0}
+							<div class="flex min-w-44 flex-1 flex-col gap-1">
+								<span
+									class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+								>
 									Known Spells{off.spell_check ? ` (${off.spell_check})` : ''}
 								</span>
-								<div class="flex flex-wrap gap-1.5">
-									{#each off.spells as spellName, idx (`${spellName}-${idx}`)}
-										<CompendiumItemLink
+								<p class="text-sm leading-relaxed text-wrap wrap-break-word text-foreground">
+									{#each spellLinks as link, idx (`${link.target}-${link.label}-${idx}`)}<CompendiumItemLink
 											type="magick"
-											target={spellName}
-											class="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
-										>
-											{spellName}
-										</CompendiumItemLink>
-									{/each}
-								</div>
+											target={link.target}
+											class="font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
+											>{link.label}</CompendiumItemLink
+										>{#if idx < spellLinks.length - 1}<span class="text-muted-foreground"
+												>{COMMA_SEP}</span
+											>{/if}{/each}
+								</p>
 							</div>
 						{/if}
 
-						{#if off.high_arcana && off.high_arcana.length > 0}
-							<div class="flex flex-col gap-1.5">
-								<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+						{#if highArcanaLinks.length > 0}
+							<div class="flex min-w-44 flex-1 flex-col gap-1">
+								<span
+									class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+								>
 									High Arcana
 								</span>
-								<div class="flex flex-wrap gap-1.5">
-									{#each off.high_arcana as arcanaName, idx (`${arcanaName}-${idx}`)}
-										<CompendiumItemLink
+								<p class="text-sm leading-relaxed text-wrap wrap-break-word text-foreground">
+									{#each highArcanaLinks as link, idx (`${link.target}-${link.label}-${idx}`)}<CompendiumItemLink
 											type="high_arcana"
-											target={arcanaName}
-											class="rounded-full border border-secondary/40 bg-secondary/15 px-2.5 py-0.5 text-xs font-medium text-secondary transition-colors hover:border-primary hover:text-primary dark:border-accent/40 dark:bg-accent/15 dark:text-accent"
-										>
-											{arcanaName}
-										</CompendiumItemLink>
-									{/each}
-								</div>
+											target={link.target}
+											class="font-medium text-secondary underline decoration-secondary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary dark:text-accent dark:decoration-accent/40 dark:hover:text-primary"
+											>{link.label}</CompendiumItemLink
+										>{#if idx < highArcanaLinks.length - 1}<span class="text-muted-foreground"
+												>{COMMA_SEP}</span
+											>{/if}{/each}
+								</p>
 							</div>
 						{/if}
 
-						{#if off.performances && off.performances.length > 0}
-							<div class="flex flex-col gap-1.5 md:col-span-2">
-								<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+						{#if performanceLinks.length > 0}
+							<div class="flex min-w-44 flex-1 flex-col gap-1">
+								<span
+									class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+								>
 									Performances{off.performance_check ? ` (${off.performance_check})` : ''}
 								</span>
-								<div class="flex flex-wrap gap-1.5">
-									{#each off.performances as perfName, idx (`${perfName}-${idx}`)}
-										<CompendiumItemLink
+								<p class="text-sm leading-relaxed text-wrap wrap-break-word text-foreground">
+									{#each performanceLinks as link, idx (`${link.target}-${link.label}-${idx}`)}<CompendiumItemLink
 											type="performances"
-											target={perfName}
-											class="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
-										>
-											{perfName}
-										</CompendiumItemLink>
-									{/each}
-								</div>
+											target={link.target}
+											class="font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
+											>{link.label}</CompendiumItemLink
+										>{#if idx < performanceLinks.length - 1}<span class="text-muted-foreground"
+												>{COMMA_SEP}</span
+											>{/if}{/each}
+								</p>
 							</div>
 						{/if}
 					</div>
 				{/if}
 
-				<!-- Immunities, Resistances & Weaknesses (Individual Pills) -->
+				<!-- Immunities, Resistances & Weaknesses -->
 				{#if hasAffinities}
-					<div class="grid grid-cols-1 gap-4 border-t border-border pt-3.5 sm:grid-cols-3">
+					<div
+						class="flex flex-col gap-3 border-t border-border pt-3.5 sm:flex-row sm:flex-wrap sm:justify-evenly"
+					>
 						{#if immunityPills.length > 0}
-							<div class="flex flex-col gap-1.5">
-								<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+							<div class="flex min-w-40 flex-1 flex-col gap-1">
+								<span
+									class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+								>
 									Immunities
 								</span>
-								<div class="flex flex-wrap gap-1.5">
-									{#each immunityPills as item, idx (`${item}-${idx}`)}
-										<span
-											class="rounded-full border border-primary/40 bg-primary/15 px-2.5 py-0.5 text-xs font-medium text-primary"
-										>
-											{item}
-										</span>
-									{/each}
-								</div>
+								<p
+									class="text-sm leading-relaxed font-medium text-wrap wrap-break-word text-primary"
+								>
+									{formatCommaSpacing(immunityPills.join(', '))}
+								</p>
 							</div>
 						{/if}
 
 						{#if resistancePills.length > 0}
-							<div class="flex flex-col gap-1.5">
-								<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+							<div class="flex min-w-40 flex-1 flex-col gap-1">
+								<span
+									class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+								>
 									Resistances
 								</span>
-								<div class="flex flex-wrap gap-1.5">
-									{#each resistancePills as item, idx (`${item}-${idx}`)}
-										<span
-											class="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-xs font-medium text-foreground"
-										>
-											{item}
-										</span>
-									{/each}
-								</div>
+								<p class="text-sm leading-relaxed text-wrap wrap-break-word text-foreground">
+									{formatCommaSpacing(resistancePills.join(', '))}
+								</p>
 							</div>
 						{/if}
 
 						{#if weaknessPills.length > 0}
-							<div class="flex flex-col gap-1.5">
-								<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+							<div class="flex min-w-40 flex-1 flex-col gap-1">
+								<span
+									class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+								>
 									Weaknesses
 								</span>
-								<div class="flex flex-wrap gap-1.5">
-									{#each weaknessPills as item, idx (`${item}-${idx}`)}
-										<span
-											class="rounded-full border border-destructive/40 bg-destructive/10 px-2.5 py-0.5 text-xs font-medium text-destructive"
-										>
-											{item}
-										</span>
-									{/each}
-								</div>
+								<p
+									class="text-sm leading-relaxed font-medium text-wrap wrap-break-word text-destructive"
+								>
+									{formatCommaSpacing(weaknessPills.join(', '))}
+								</p>
 							</div>
 						{/if}
 					</div>
@@ -642,66 +698,76 @@
 
 				{#if hasSkillsOrTraits}
 					<div
-						class="grid grid-cols-1 gap-4 md:grid-cols-2 {monster.abilities?.length
+						class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:justify-evenly {monster.abilities
+							?.length
 							? 'border-t border-border pt-3.5'
 							: ''}"
 					>
-						{#if stats.skills && Object.keys(stats.skills).length > 0}
-							<div class="flex flex-col gap-1.5">
-								<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+						{#if skillLinks.length > 0}
+							<div class="flex min-w-44 flex-1 flex-col gap-1">
+								<span
+									class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+								>
 									Skills
 								</span>
-								<div class="flex flex-wrap gap-1.5">
-									{#each Object.entries(stats.skills) as [skillName, mod] (skillName)}
-										<CompendiumItemLink
+								<p class="text-sm leading-relaxed text-wrap wrap-break-word text-foreground">
+									{#each skillLinks as link, idx (`${link.target}-${link.label}-${idx}`)}<CompendiumItemLink
 											type="skills"
-											target={skillName}
-											class="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 font-mono text-xs font-medium text-secondary transition-colors hover:border-primary hover:text-primary dark:text-accent"
-										>
-											{skillName}
-											{mod}
-										</CompendiumItemLink>
-									{/each}
-								</div>
+											target={link.target}
+											class="font-medium text-secondary underline decoration-secondary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary dark:text-accent dark:decoration-accent/40 dark:hover:text-primary"
+											>{link.label}
+											<span class="font-mono text-xs tabular-nums">{link.mod}</span
+											></CompendiumItemLink
+										>{#if idx < skillLinks.length - 1}<span class="text-muted-foreground"
+												>{COMMA_SEP}</span
+											>{/if}{/each}
+								</p>
 							</div>
 						{/if}
 
-						{#if (stats.technicks && stats.technicks.length > 0) || (stats.talents && stats.talents.length > 0) || (stats.class_features && stats.class_features.length > 0)}
-							<div class="flex flex-col gap-2.5">
-								<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-									Technicks, Talents &amp; Class Features
+						{#if technickLinks.length > 0}
+							<div class="flex min-w-44 flex-1 flex-col gap-1">
+								<span
+									class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+								>
+									Technicks
 								</span>
-								<div class="flex flex-wrap gap-1.5">
-									{#if stats.technicks && stats.technicks.length > 0}
-										{#each stats.technicks as techName, idx (`${techName}-${idx}`)}
-											<CompendiumItemLink
-												type="technicks"
-												target={techName}
-												class="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
-											>
-												{techName}
-											</CompendiumItemLink>
-										{/each}
-									{/if}
-									{#if stats.talents && stats.talents.length > 0}
-										{#each stats.talents as talentName, idx (`${talentName}-${idx}`)}
-											<span
-												class="rounded-full border border-secondary/40 bg-secondary/15 px-2.5 py-0.5 text-xs font-medium text-secondary dark:border-accent/40 dark:bg-accent/15 dark:text-accent"
-											>
-												{talentName}
-											</span>
-										{/each}
-									{/if}
-									{#if stats.class_features && stats.class_features.length > 0}
-										{#each stats.class_features as featureName, idx (`${featureName}-${idx}`)}
-											<span
-												class="rounded-full border border-border bg-muted/30 px-2.5 py-0.5 text-xs font-medium text-muted-foreground"
-											>
-												{featureName}
-											</span>
-										{/each}
-									{/if}
-								</div>
+								<p class="text-sm leading-relaxed text-wrap wrap-break-word text-foreground">
+									{#each technickLinks as link, idx (`${link.target}-${link.label}-${idx}`)}<CompendiumItemLink
+											type="technicks"
+											target={link.target}
+											class="font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
+											>{link.label}</CompendiumItemLink
+										>{#if idx < technickLinks.length - 1}<span class="text-muted-foreground"
+												>{COMMA_SEP}</span
+											>{/if}{/each}
+								</p>
+							</div>
+						{/if}
+
+						{#if stats.talents && stats.talents.length > 0}
+							<div class="flex min-w-44 flex-1 flex-col gap-1">
+								<span
+									class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+								>
+									Talents
+								</span>
+								<p class="text-sm leading-relaxed text-wrap wrap-break-word text-foreground/90">
+									{formatCommaSpacing(stats.talents.join(', '))}
+								</p>
+							</div>
+						{/if}
+
+						{#if stats.class_features && stats.class_features.length > 0}
+							<div class="flex min-w-44 flex-1 flex-col gap-1">
+								<span
+									class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase"
+								>
+									Class Features
+								</span>
+								<p class="text-sm leading-relaxed text-wrap wrap-break-word text-foreground/90">
+									{formatCommaSpacing(stats.class_features.join(', '))}
+								</p>
 							</div>
 						{/if}
 					</div>

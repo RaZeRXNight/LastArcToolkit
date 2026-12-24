@@ -22,22 +22,24 @@
 	});
 </script>
 
-<section class="grid grid-cols-1 gap-2 sm:grid-cols-3">
-	{@render statPill('Category', item.category)}
-	{@render statPill('Cost', item.cost ? `${item.cost} gil` : '—')}
-	{@render statPill('Availability', item.availability)}
-	{@render statPill('Bulk', item.bulk)}
+<section class="flex min-w-0 flex-wrap items-stretch justify-evenly gap-2">
+	{@render statPill('Category', item.category, 'min-w-28 flex-1')}
+	{@render statPill('Cost', item.cost ? `${item.cost} gil` : '—', 'min-w-28 flex-1')}
+	{@render statPill('Availability', item.availability, 'min-w-28 flex-1')}
+	{@render statPill('Bulk', item.bulk, 'min-w-28 flex-1')}
 	{#each extraProps as [label, val] (label)}
-		{@render statPill(label, val)}
+		{@render statPill(label, val, 'min-w-28 flex-1')}
 	{/each}
 </section>
 
 {#if item.description}
-	<section class="flex flex-col gap-2">
+	<section class="flex min-w-0 flex-col gap-2">
 		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
 			Description
 		</h3>
-		<p class="text-sm leading-relaxed whitespace-pre-line text-foreground/90">
+		<p
+			class="text-sm leading-relaxed text-wrap wrap-break-word whitespace-pre-line text-foreground/90"
+		>
 			{item.description}
 		</p>
 	</section>
@@ -48,9 +50,9 @@
 {/if}
 
 {#if item.cursed_item}
-	<div class="rounded-lg border border-destructive/40 bg-destructive/10 p-3">
+	<div class="overflow-hidden rounded-lg border border-destructive/40 bg-destructive/10 p-3">
 		<span class="text-xs font-bold tracking-wider text-destructive uppercase">Cursed Item</span>
-		<p class="mt-1 text-sm text-foreground">{item.cursed_item}</p>
+		<p class="mt-1 text-sm text-wrap wrap-break-word text-foreground">{item.cursed_item}</p>
 	</div>
 {/if}
 

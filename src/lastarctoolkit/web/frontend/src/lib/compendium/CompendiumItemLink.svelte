@@ -5,6 +5,7 @@
 	import type { HTMLAnchorAttributes } from 'svelte/elements';
 	import {
 		getCompendiumItemSegment,
+		normalizeCompendiumReferenceName,
 		type CompendiumItemTarget,
 		type ElementType
 	} from './types.js';
@@ -37,7 +38,10 @@
 		children
 	}: Props = $props();
 
-	let segment = $derived(getCompendiumItemSegment(target));
+	let resolvedTarget = $derived(
+		typeof target === 'string' ? normalizeCompendiumReferenceName(type, target) : target
+	);
+	let segment = $derived(getCompendiumItemSegment(resolvedTarget));
 </script>
 
 {#if as === 'button'}
