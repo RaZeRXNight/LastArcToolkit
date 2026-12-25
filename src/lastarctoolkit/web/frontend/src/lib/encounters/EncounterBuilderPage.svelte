@@ -1335,7 +1335,7 @@
 	<title>{encounterName} — Last Arc Encounter Builder & Tracker</title>
 </svelte:head>
 
-<main class="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6">
+<main class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-5 px-4 py-6 sm:px-6">
 	<!-- Page Header + Mode Switcher -->
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<div class="flex flex-col gap-0.5">
