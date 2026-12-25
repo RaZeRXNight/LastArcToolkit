@@ -139,9 +139,9 @@
 	class="sticky top-0 z-30 h-(--nav-height) border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
 >
 	<div
-		class="relative mx-auto flex h-full w-full max-w-7xl items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6"
+		class="relative mx-auto flex h-full w-full max-w-7xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-6 lg:gap-4"
 	>
-		<div class="flex min-w-0 items-center gap-2.5 sm:gap-6">
+		<div class="flex min-w-0 items-center gap-2.5 md:gap-3 lg:gap-6">
 			<div bind:this={mobileMenuRef} class="md:hidden">
 				<Button
 					bind:ref={mobileToggleRef}
@@ -375,14 +375,16 @@
 			<a
 				href={resolve('/')}
 				onclick={closeNavMenus}
-				class="flex min-w-0 items-center gap-2.5 outline-none"
+				class="flex min-w-0 shrink-0 items-center gap-2 outline-none sm:gap-2.5"
 			>
 				<div
 					class="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs sm:size-9"
 				>
 					<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-4 sm:size-5" />
 				</div>
-				<span class="truncate text-base font-bold tracking-tight text-foreground">
+				<span
+					class="truncate text-sm font-bold tracking-tight whitespace-nowrap text-foreground sm:text-base"
+				>
 					Last Arc Tool Kit
 				</span>
 			</a>
@@ -404,7 +406,7 @@
 						class="static sm:relative"
 					>
 						<NavigationMenu.Trigger
-							class={cn('gap-1.5', isCompendiumRoute && 'bg-muted/60 font-bold')}
+							class={cn('gap-1.5 px-2 lg:px-3', isCompendiumRoute && 'bg-muted/60 font-bold')}
 						>
 							<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-4" />
 							<span>Compendium</span>
@@ -554,7 +556,7 @@
 							active={page.url.pathname.startsWith('/characters')}
 							onclick={closeNavMenus}
 							class={cn(
-								'flex items-center gap-1.5 px-3 py-2 text-sm font-medium',
+								'flex items-center gap-1.5 px-2 py-2 text-sm font-medium lg:px-3',
 								page.url.pathname.startsWith('/characters') && 'bg-muted/60 font-bold'
 							)}
 						>
@@ -569,7 +571,7 @@
 							active={page.url.pathname.startsWith('/encounters')}
 							onclick={closeNavMenus}
 							class={cn(
-								'flex items-center gap-1.5 px-3 py-2 text-sm font-medium',
+								'flex items-center gap-1.5 px-2 py-2 text-sm font-medium lg:px-3',
 								page.url.pathname.startsWith('/encounters') && 'bg-muted/60 font-bold'
 							)}
 						>
@@ -584,7 +586,7 @@
 							active={page.url.pathname.startsWith('/campaigns')}
 							onclick={closeNavMenus}
 							class={cn(
-								'flex items-center gap-1.5 px-3 py-2 text-sm font-medium',
+								'flex items-center gap-1.5 px-2 py-2 text-sm font-medium lg:px-3',
 								page.url.pathname.startsWith('/campaigns') && 'bg-muted/60 font-bold'
 							)}
 						>
