@@ -174,7 +174,11 @@
 	let activeEnvelope = $derived(activeLocalId ? characterVault.getByLocalId(activeLocalId) : null);
 
 	let syncStatus = $derived<CharacterSyncStatus | 'unsaved'>(
-		activeEnvelope?.syncStatus ?? 'unsaved'
+		!authState.isAuthenticated
+			? activeEnvelope
+				? 'local_only'
+				: 'unsaved'
+			: (activeEnvelope?.syncStatus ?? 'unsaved')
 	);
 
 	let selectedRace = $derived(
@@ -905,7 +909,9 @@
 			const sig = computeAutosaveSignature();
 			if (sig === lastSavedSignature) {
 				autosaveLabel =
-					activeEnvelope?.syncStatus === 'synced' ? 'Cloud backed up' : 'Saved locally';
+					authState.isAuthenticated && activeEnvelope?.syncStatus === 'synced'
+						? 'Cloud backed up'
+						: 'Saved locally';
 				return;
 			}
 			lastSavedSignature = sig;
@@ -963,6 +969,7 @@
 
 			if (
 				authState.isAuthenticated &&
+				!serverStatus.offline &&
 				(characterVault.meta.autoCloudBackup || Boolean(selectedCampaignId))
 			) {
 				try {
@@ -1094,7 +1101,9 @@
 				}
 				build = extracted;
 				autosaveLabel =
-					resolvedLocalEnv.syncStatus === 'synced' ? 'Cloud backed up' : 'Saved locally';
+					authState.isAuthenticated && resolvedLocalEnv.syncStatus === 'synced'
+						? 'Cloud backed up'
+						: 'Saved locally';
 				if (!params.campId && existingRecord.campaigns && existingRecord.campaigns.length > 0) {
 					selectedCampaignId = existingRecord.campaigns[0].campaign_id;
 				}

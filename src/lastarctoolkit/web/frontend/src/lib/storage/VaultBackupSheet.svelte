@@ -158,7 +158,7 @@
 	}
 
 	async function handleBackupActiveHero() {
-		if (!activeLocalId) return;
+		if (!activeLocalId || !authState.isAuthenticated) return;
 		busy = true;
 		errorMessage = null;
 		feedbackMessage = null;
@@ -176,6 +176,7 @@
 	}
 
 	async function handleSyncAllCloud() {
+		if (!authState.isAuthenticated) return;
 		busy = true;
 		errorMessage = null;
 		feedbackMessage = null;

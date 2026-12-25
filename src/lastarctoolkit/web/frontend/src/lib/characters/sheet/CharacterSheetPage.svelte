@@ -288,8 +288,9 @@
 
 	let isCloudSynced = $derived(
 		Boolean(
-			(activeEnvelope && activeEnvelope.cloudId && activeEnvelope.syncStatus === 'synced') ||
-			(!activeLocalId && activeCloudId)
+			authState.isAuthenticated &&
+			((activeEnvelope && activeEnvelope.cloudId && activeEnvelope.syncStatus === 'synced') ||
+				(!activeLocalId && activeCloudId))
 		)
 	);
 
@@ -298,15 +299,17 @@
 			return 'Offline · Saved Locally';
 		}
 		if (activeEnvelope) {
-			if (activeEnvelope.cloudId && activeEnvelope.syncStatus === 'synced') {
-				return 'Saved Locally · Cloud Backed Up';
-			}
-			if (activeEnvelope.cloudId) {
-				return 'Saved Locally · Cloud Pending';
+			if (authState.isAuthenticated) {
+				if (activeEnvelope.cloudId && activeEnvelope.syncStatus === 'synced') {
+					return 'Saved Locally · Cloud Backed Up';
+				}
+				if (activeEnvelope.cloudId) {
+					return 'Saved Locally · Cloud Pending';
+				}
 			}
 			return 'Saved Locally in Vault';
 		}
-		if (activeCloudId) {
+		if (authState.isAuthenticated && activeCloudId) {
 			return 'Cloud Character';
 		}
 		return 'Local Sheet';
@@ -435,7 +438,12 @@
 						existingRecord: character
 					});
 					character = env.record;
-					if (activeCloudId && authState.isAuthenticated && characterVault.meta.autoCloudBackup) {
+					if (
+						activeCloudId &&
+						authState.isAuthenticated &&
+						!serverStatus.offline &&
+						characterVault.meta.autoCloudBackup
+					) {
 						try {
 							const synced = await characterVault.backupCharacterToCloud(env.localId);
 							character = synced.record;

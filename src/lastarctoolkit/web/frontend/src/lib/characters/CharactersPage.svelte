@@ -251,6 +251,7 @@
 	}
 
 	async function handleAssignCampaign(item: RosterItem) {
+		if (!authState.isAuthenticated) return;
 		const targetCampaignId = assignTargetByChar[item.record.id];
 		if (!targetCampaignId) return;
 		busy = true;
@@ -659,13 +660,15 @@
 									<Badge variant="default" class="font-mono">Lv {char.level}</Badge>
 									{#if item.envelope}
 										<Badge variant="outline" class="font-mono text-[10px]">
-											{item.envelope.syncStatus === 'synced'
-												? 'Backed Up'
-												: item.envelope.syncStatus === 'local_modified'
-													? 'Unsynced'
-													: item.envelope.syncStatus === 'cloud_conflict'
-														? 'Conflict'
-														: 'Local'}
+											{!authState.isAuthenticated
+												? 'Local'
+												: item.envelope.syncStatus === 'synced'
+													? 'Backed Up'
+													: item.envelope.syncStatus === 'local_modified'
+														? 'Unsynced'
+														: item.envelope.syncStatus === 'cloud_conflict'
+															? 'Conflict'
+															: 'Local'}
 										</Badge>
 									{/if}
 									{#if sheet.progression.can_level_up}
