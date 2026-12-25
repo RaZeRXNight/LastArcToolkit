@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isOfflineError, serverStatus } from '#lib/api/status.svelte.js';
 	import { authState } from '#lib/auth/client.svelte.js';
 	import {
 		fetchCampaigns,
@@ -12,17 +13,20 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
+	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
 		AlertCircleIcon,
 		CheckmarkCircle02Icon,
+		CloudOffIcon,
+		HardDriveIcon,
 		Login01Icon,
 		PlayIcon,
+		RefreshIcon,
 		Sword01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
@@ -36,6 +40,7 @@
 		buildCombatantsFromRoster,
 		buildPartyCharacters,
 		calculateEncounterApi,
+		calculateEncounterLocally,
 		createEmptyDifficulty,
 		createEncounterApi,
 		deleteEncounterApi,
@@ -77,7 +82,7 @@
 
 	// Bestiary Catalog & Party Sources State
 	let monsters = $state.raw<BuilderMonsterEntry[]>([]);
-	let monsterCache = $state<Record<number, BuilderMonsterEntry>>({});
+	let monsterCache = $state.raw<Record<number, BuilderMonsterEntry>>({});
 	let books = $state.raw<BookSource[]>([]);
 	let campaigns = $state.raw<CampaignRecord[]>([]);
 	let userCharacters = $state.raw<CharacterRecord[]>([]);
@@ -112,6 +117,7 @@
 	let userSelectedViewMode = false;
 
 	let loadingBestiary = $state(true);
+	let bestiaryOffline = $state(false);
 	let savingEncounter = $state(false);
 	let savingState = $state(false);
 	let errorMessage = $state<string | null>(null);
@@ -225,16 +231,30 @@
 					init_bonus: cc.character!.init_bonus
 				})) ?? [];
 
+		const localVaultCharacters: PartyCharacterCombatInput[] = characterVault.envelopes.map(
+			(env) => ({
+				id: env.cloudId ?? env.localId,
+				name: env.record.name,
+				level: env.record.level,
+				max_hp: env.record.max_hp ?? env.record.computed?.stats.max_hp ?? null,
+				max_mp: env.record.max_mp ?? env.record.computed?.stats.max_mp ?? null,
+				init_bonus: env.record.init_bonus ?? env.record.computed?.stats.init_die ?? null,
+				agi: env.record.computed?.attributes.agi ?? null
+			})
+		);
+
 		const ownCharacters: PartyCharacterCombatInput[] = activeCampaign
 			? []
-			: userCharacters.map((c) => ({
-					id: c.id,
-					name: c.name,
-					level: c.level,
-					max_hp: c.max_hp,
-					max_mp: c.max_mp,
-					init_bonus: c.init_bonus
-				}));
+			: userCharacters.length > 0
+				? userCharacters.map((c) => ({
+						id: c.id,
+						name: c.name,
+						level: c.level,
+						max_hp: c.max_hp,
+						max_mp: c.max_mp,
+						init_bonus: c.init_bonus
+					}))
+				: localVaultCharacters;
 
 		return buildPartyCharacters({
 			playerCount,
@@ -298,8 +318,16 @@
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (calcController !== controller || !isSameAccount(expectedUserId)) return;
-			errorMessage =
-				err instanceof Error ? err.message : 'Failed to calculate encounter difficulty.';
+			// Fall back to deterministic local Last Arc APL + CR/3 calculation when offline or unauthenticated
+			difficulty = calculateEncounterLocally({
+				player_count: playerCount,
+				player_levels: playerLevels,
+				monsters: roster
+			});
+			if (!isOfflineError(err) && !serverStatus.offline && authState.isAuthenticated) {
+				errorMessage =
+					err instanceof Error ? err.message : 'Failed to calculate encounter difficulty.';
+			}
 		}
 	}
 
@@ -355,6 +383,7 @@
 				return;
 			}
 			monsters = res.results;
+			bestiaryOffline = false;
 			const nextCache = { ...monsterCache };
 			for (const m of res.results) {
 				nextCache[m.id] = m;
@@ -363,7 +392,12 @@
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (abortController !== controller || !isSameAccount(expectedUserId)) return;
-			errorMessage = err instanceof Error ? err.message : 'Failed to load bestiary.';
+			if (isOfflineError(err) || serverStatus.offline) {
+				bestiaryOffline = true;
+				monsters = [];
+			} else {
+				errorMessage = err instanceof Error ? err.message : 'Failed to load bestiary.';
+			}
 		} finally {
 			if (abortController === controller && isSameAccount(expectedUserId)) {
 				loadingBestiary = false;
@@ -598,6 +632,10 @@
 	}
 
 	async function handleSaveEncounter(): Promise<EncounterRecord | null> {
+		if (serverStatus.offline) {
+			errorMessage = 'Cannot save encounters while the server is offline.';
+			return null;
+		}
 		if (!authState.isAuthenticated) {
 			authState.openSheet('sign-in');
 			return null;
@@ -1068,7 +1106,6 @@
 	async function initFromUrl() {
 		if (typeof window === 'undefined') return;
 		const expectedUserId = getActiveUserId();
-		if (!expectedUserId) return;
 		workspaceController?.abort();
 		const controller = new AbortController();
 		workspaceController = controller;
@@ -1083,19 +1120,34 @@
 		}
 
 		try {
+			await characterVault.init();
+			if (
+				controller.signal.aborted ||
+				workspaceController !== controller ||
+				!isSameAccount(expectedUserId)
+			) {
+				return;
+			}
+
 			let booksErrorMessage: string | null = null;
 			const booksPromise = fetchBooks(controller.signal).catch((err): BookSource[] => {
 				if (err instanceof DOMException && err.name === 'AbortError') {
 					throw err;
 				}
-				booksErrorMessage = err instanceof Error ? err.message : 'Failed to load source books.';
+				if (!isOfflineError(err) && !serverStatus.offline) {
+					booksErrorMessage = err instanceof Error ? err.message : 'Failed to load source books.';
+				}
 				return [];
 			});
 
 			const [loadedBooks, loadedCampaigns, loadedUserCharacters] = await Promise.all([
 				booksPromise,
-				fetchCampaigns(true, controller.signal),
-				fetchUserCharacters(controller.signal)
+				expectedUserId
+					? fetchCampaigns(true, controller.signal).catch(() => [] as CampaignRecord[])
+					: Promise.resolve([] as CampaignRecord[]),
+				expectedUserId
+					? fetchUserCharacters(controller.signal).catch(() => [] as CharacterRecord[])
+					: Promise.resolve([] as CharacterRecord[])
 			]);
 			if (
 				controller.signal.aborted ||
@@ -1112,6 +1164,11 @@
 			campaigns = loadedCampaigns;
 			userCharacters = loadedUserCharacters;
 
+			const fallbackPartyLevels =
+				loadedUserCharacters.length > 0
+					? loadedUserCharacters.map((c) => c.level)
+					: characterVault.envelopes.map((e) => e.record.level);
+
 			if (urlCampaignId) {
 				selectedCampaignId = urlCampaignId;
 				const camp = loadedCampaigns.find((c) => c.campaign_id === urlCampaignId);
@@ -1126,11 +1183,11 @@
 						customLevelsMode = activeChars.some((c) => c.level !== activeChars[0].level);
 					}
 				}
-			} else if (!urlEncounterId && loadedUserCharacters.length > 0) {
-				playerCount = Math.max(playerCount, loadedUserCharacters.length);
+			} else if (!urlEncounterId && fallbackPartyLevels.length > 0) {
+				playerCount = Math.max(playerCount, fallbackPartyLevels.length);
 				playerLevels = Array.from(
 					{ length: playerCount },
-					(_, idx) => loadedUserCharacters[idx]?.level ?? partyLevel
+					(_, idx) => fallbackPartyLevels[idx] ?? partyLevel
 				);
 				partyLevel = playerLevels[0] ?? 1;
 				customLevelsMode = playerLevels.some((l) => l !== playerLevels[0]);
@@ -1143,8 +1200,8 @@
 
 			await Promise.all([
 				loadBestiary(),
-				refreshSavedEncounters(),
-				urlEncounterId ? handleLoadEncounter(urlEncounterId) : Promise.resolve()
+				expectedUserId ? refreshSavedEncounters() : Promise.resolve(),
+				expectedUserId && urlEncounterId ? handleLoadEncounter(urlEncounterId) : Promise.resolve()
 			]);
 			if (
 				!controller.signal.aborted &&
@@ -1164,7 +1221,10 @@
 			) {
 				return;
 			}
-			errorMessage = err instanceof Error ? err.message : 'Failed to initialize encounter builder.';
+			if (!isOfflineError(err) && !serverStatus.offline) {
+				errorMessage =
+					err instanceof Error ? err.message : 'Failed to initialize encounter builder.';
+			}
 		}
 	}
 
@@ -1177,7 +1237,7 @@
 		}
 	});
 
-	let lastAuthUserId: string | null = null;
+	let lastAuthKey: string | null = null;
 
 	function resetWorkspaceState() {
 		invalidatePendingEncounterLoads();
@@ -1228,18 +1288,14 @@
 		inspectMonsterSheetOpen = false;
 		inspectMonsterEntry = null;
 		loadingBestiary = false;
+		bestiaryOffline = false;
 	}
 
 	$effect(() => {
 		if (!authState.initialized) return;
-		const currentUserId = authState.user?.id ?? null;
-		if (!currentUserId) {
-			lastAuthUserId = null;
-			resetWorkspaceState();
-			return;
-		}
-		if (currentUserId !== lastAuthUserId) {
-			lastAuthUserId = currentUserId;
+		const authKey = authState.user?.id ?? '__local__';
+		if (authKey !== lastAuthKey) {
+			lastAuthKey = authKey;
 			resetWorkspaceState();
 			void initFromUrl();
 		}
@@ -1346,33 +1402,61 @@
 		<Card.Root class="flex items-center justify-center py-16">
 			<Spinner class="size-8 text-primary" />
 		</Card.Root>
-	{:else if !authState.isAuthenticated}
-		<Card.Root class="py-12">
-			<Empty.Root>
-				<Empty.Header>
-					<Empty.Media variant="icon">
-						<HugeiconsIcon icon={Login01Icon} strokeWidth={2} />
-					</Empty.Media>
-					<Empty.Title>Sign in to access the Encounter Architect &amp; Tracker</Empty.Title>
-					<Empty.Description>
-						Authentication is required to build, save, and run encounters or link campaign party
-						rosters.
-					</Empty.Description>
-				</Empty.Header>
-				<Empty.Content>
-					<div class="flex flex-wrap items-center justify-center gap-2">
-						<Button variant="default" size="sm" onclick={() => authState.openSheet('sign-in')}>
-							<HugeiconsIcon icon={Login01Icon} strokeWidth={2} data-icon="inline-start" />
-							<span>Sign In</span>
-						</Button>
-						<Button variant="outline" size="sm" onclick={() => authState.openSheet('sign-up')}>
-							<span>Create Account</span>
-						</Button>
-					</div>
-				</Empty.Content>
-			</Empty.Root>
-		</Card.Root>
 	{:else}
+		{#if !authState.isAuthenticated}
+			<Alert.Root>
+				<HugeiconsIcon icon={serverStatus.offline ? CloudOffIcon : Login01Icon} strokeWidth={2} />
+				<Alert.Title>
+					{serverStatus.offline
+						? 'Offline Local Mode — Encounter Architect & Combat Tracker'
+						: 'Guest / Local Preview Mode'}
+				</Alert.Title>
+				<Alert.Description class="flex flex-wrap items-center justify-between gap-2">
+					<span>
+						{#if serverStatus.offline}
+							Party combatants can use your locally stored characters ({characterVault.localCount} in
+							browser vault) and local APL rules. Bestiary lookup and cloud encounter saving resume when
+							the server reconnects.
+						{:else}
+							Browse the bestiary, balance encounters, and run the Live Combat Tracker with your
+							local vault characters. Sign in to save encounters or link campaigns.
+						{/if}
+					</span>
+					<div class="flex flex-wrap items-center gap-2">
+						{#if serverStatus.offline}
+							<Button variant="outline" size="xs" href={resolve('/characters')}>
+								<HugeiconsIcon icon={HardDriveIcon} strokeWidth={2} data-icon="inline-start" />
+								<span>Local Characters</span>
+							</Button>
+							<Button
+								variant="outline"
+								size="xs"
+								disabled={serverStatus.checking}
+								onclick={async () => {
+									const online = await serverStatus.checkConnection();
+									if (online) {
+										await authState.refreshSession();
+										await initFromUrl();
+									}
+								}}
+							>
+								<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+								<span>Retry</span>
+							</Button>
+						{:else}
+							<Button variant="default" size="xs" onclick={() => authState.openSheet('sign-in')}>
+								<HugeiconsIcon icon={Login01Icon} strokeWidth={2} data-icon="inline-start" />
+								<span>Sign In</span>
+							</Button>
+							<Button variant="outline" size="xs" onclick={() => authState.openSheet('sign-up')}>
+								<span>Create Account</span>
+							</Button>
+						{/if}
+					</div>
+				</Alert.Description>
+			</Alert.Root>
+		{/if}
+
 		<div class="flex min-w-0 flex-col gap-4">
 			{#if activeTab === 'builder'}
 				<!-- Party Configuration & Last Arc Difficulty Gauge -->
@@ -1469,6 +1553,8 @@
 							{offset}
 							pageSize={PAGE_SIZE}
 							loading={loadingBestiary}
+							offline={bestiaryOffline || serverStatus.offline}
+							onRetry={() => void initFromUrl()}
 							onSearchChange={(val) => {
 								searchQuery = val;
 								scheduleBestiaryLoad();

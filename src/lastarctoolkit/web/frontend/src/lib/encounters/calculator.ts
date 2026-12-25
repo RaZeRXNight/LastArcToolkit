@@ -1,4 +1,6 @@
-import { authFetch } from '#lib/auth/client.svelte.js';
+import { authFetch, onAuthStateCleared } from '#lib/auth/client.svelte.js';
+import { QueryCache } from '#lib/cache/queryCache.js';
+import { fetchCompendiumBooks, type CompendiumFetchOptions } from '#lib/compendium/types.js';
 import {
 	DEFAULT_INIT_DIE,
 	DIE_PATTERN,
@@ -145,6 +147,105 @@ export function createEmptyDifficulty(
 			hard: Math.round(hardCr * 200),
 			deadly: Math.round(deadlyCr * 200)
 		}
+	};
+}
+
+function parseCrNumeric(raw: string | number | null | undefined): number {
+	if (raw === null || raw === undefined) return 0;
+	if (typeof raw === 'number') return Number.isFinite(raw) ? Math.max(0, raw) : 0;
+	const cleaned = raw.trim();
+	const frac = /^(\d+)\s*\/\s*(\d+)$/.exec(cleaned);
+	if (frac) {
+		const denom = Number.parseInt(frac[2], 10);
+		return denom > 0 ? Number.parseInt(frac[1], 10) / denom : 0;
+	}
+	const parsed = Number.parseFloat(cleaned);
+	return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+}
+
+export function calculateEncounterLocally(params: {
+	player_count: number;
+	player_levels: number[];
+	monsters: EncounterMonsterItem[];
+}): EncounterDifficulty {
+	const base = createEmptyDifficulty(params.player_count, params.player_levels);
+	if (params.monsters.length === 0) return base;
+
+	let totalMonsters = 0;
+	let totalCr = 0;
+	let totalXp = 0;
+	let maxEnemyLevel = 0;
+	let minEnemyLevel = Number.POSITIVE_INFINITY;
+	const overleveled: string[] = [];
+	const underleveled: string[] = [];
+
+	for (const item of params.monsters) {
+		const qty = Math.max(0, Math.trunc(item.count || 0));
+		if (qty <= 0) continue;
+		totalMonsters += qty;
+		const cr = item.monster?.cr_value ?? parseCrNumeric(item.monster?.header?.cr);
+		totalCr += cr * qty;
+		const xp = item.monster?.xp_value ?? parseStatInt(item.monster?.header?.xp, 0);
+		totalXp += xp * qty;
+		const lvl = parseStatInt(item.monster?.header?.level, Math.round(cr));
+		if (lvl > 0) {
+			maxEnemyLevel = Math.max(maxEnemyLevel, lvl);
+			minEnemyLevel = Math.min(minEnemyLevel, lvl);
+			const label = item.custom_name?.trim() || item.monster?.name || `Monster #${item.monster_id}`;
+			if (lvl > base.effective_apl + 5) {
+				overleveled.push(`${label} (Lv ${lvl})`);
+			} else if (lvl < base.effective_apl - 5) {
+				underleveled.push(`${label} (Lv ${lvl})`);
+			}
+		}
+	}
+
+	if (totalMonsters === 0) return base;
+
+	const roundedTotalCr = Math.round(totalCr * 100) / 100;
+	const encounterScore = Math.round((totalCr / 3) * 100) / 100;
+	const aplDelta = Math.round((encounterScore - base.effective_apl) * 100) / 100;
+	const isBalanced = encounterScore <= base.max_balanced_score && overleveled.length === 0;
+
+	let difficulty: EncounterDifficulty['difficulty'];
+	if (encounterScore < base.effective_apl - 1) {
+		difficulty = 'trivial';
+	} else if (encounterScore < base.effective_apl) {
+		difficulty = 'easy';
+	} else if (encounterScore <= base.effective_apl + 1.5) {
+		difficulty = 'moderate';
+	} else if (encounterScore <= base.effective_apl + 3) {
+		difficulty = 'hard';
+	} else {
+		difficulty = 'deadly';
+	}
+
+	const warnings: string[] = [];
+	if (overleveled.length > 0) {
+		warnings.push(`Enemies exceed Effective APL + 5: ${overleveled.join(', ')}`);
+	}
+	if (encounterScore > base.max_balanced_score) {
+		warnings.push(
+			`Encounter Score (${encounterScore}) exceeds balanced cap (${base.max_balanced_score}).`
+		);
+	}
+
+	return {
+		...base,
+		total_monsters: totalMonsters,
+		total_cr: roundedTotalCr,
+		encounter_score: encounterScore,
+		effective_cr: roundedTotalCr,
+		apl_delta: aplDelta,
+		is_balanced: isBalanced,
+		max_enemy_level: maxEnemyLevel,
+		min_enemy_level: Number.isFinite(minEnemyLevel) ? minEnemyLevel : 0,
+		overleveled_enemies: overleveled,
+		underleveled_enemies: underleveled,
+		warnings,
+		total_xp: totalXp,
+		xp_per_player: Math.round(totalXp / base.player_count),
+		difficulty
 	};
 }
 
@@ -512,17 +613,42 @@ export async function calculateEncounterApi(
 	return payload as EncounterDifficulty;
 }
 
-export async function fetchBooks(signal?: AbortSignal): Promise<BookSource[]> {
-	const res = await authFetch('/v1/api/books', { signal });
-	const payload = await res.json().catch(() => ({}));
-	if (!res.ok) {
-		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to load source books.');
-	}
-	const data = payload as { count?: number; results?: BookSource[] };
-	return data.results ?? [];
+const BUILDER_MONSTERS_CACHE_TTL_MS = 2 * 60 * 1000;
+const builderMonstersCache = new QueryCache<{ count: number; results: BuilderMonsterEntry[] }>({
+	ttlMs: BUILDER_MONSTERS_CACHE_TTL_MS,
+	maxEntries: 60
+});
+
+export function clearBuilderMonstersCache(): void {
+	builderMonstersCache.clear();
 }
 
-export async function fetchBuilderMonsters(
+export function invalidateCampaignBuilderMonsters(campaignId?: string | null): void {
+	if (!campaignId) {
+		builderMonstersCache.deleteWhere((key) => key.includes('campaign_id='));
+		return;
+	}
+	const encoded = `campaign_id=${encodeURIComponent(campaignId)}`;
+	builderMonstersCache.deleteWhere((key) => key.includes(encoded));
+}
+
+onAuthStateCleared(() => {
+	invalidateCampaignBuilderMonsters();
+});
+
+export async function fetchBooks(
+	signalOrOptions?: AbortSignal | CompendiumFetchOptions
+): Promise<BookSource[]> {
+	const books = await fetchCompendiumBooks(signalOrOptions);
+	return books.map((book) => ({
+		uuid: book.uuid,
+		name: book.name,
+		created_at: book.created_at ?? null,
+		last_updated: book.last_updated ?? null
+	}));
+}
+
+export function fetchBuilderMonsters(
 	params: {
 		campaign_id?: string | null;
 		source_id?: string | null;
@@ -536,6 +662,8 @@ export async function fetchBuilderMonsters(
 		sort_order?: 'asc' | 'desc';
 		limit?: number;
 		offset?: number;
+		bypassCache?: boolean;
+		fetch?: typeof fetch;
 	},
 	signal?: AbortSignal
 ): Promise<{ count: number; results: BuilderMonsterEntry[] }> {
@@ -553,12 +681,21 @@ export async function fetchBuilderMonsters(
 	search.set('limit', String(params.limit ?? PAGE_SIZE));
 	if (params.offset && params.offset > 0) search.set('offset', String(params.offset));
 
-	const res = await authFetch(`/v1/api/encounters/monsters?${search.toString()}`, { signal });
-	if (!res.ok) {
-		const payload = await res.json().catch(() => ({}));
-		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to load bestiary monsters.');
-	}
-	return (await res.json()) as { count: number; results: BuilderMonsterEntry[] };
+	const url = `/v1/api/encounters/monsters?${search.toString()}`;
+	return builderMonstersCache.getOrFetch(
+		url,
+		async (innerSignal) => {
+			const res = await authFetch(url, { signal: innerSignal }, params.fetch);
+			if (!res.ok) {
+				const payload = await res.json().catch(() => ({}));
+				throw new Error(
+					payload?.detail ? String(payload.detail) : 'Failed to load bestiary monsters.'
+				);
+			}
+			return (await res.json()) as { count: number; results: BuilderMonsterEntry[] };
+		},
+		{ signal, bypassCache: params.bypassCache }
+	);
 }
 
 export async function fetchEncounters(

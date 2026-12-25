@@ -1,7 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	buildCompendiumItemPath,
 	CATEGORY_MAP,
+	clearCompendiumCache,
 	COMPENDIUM_CATEGORIES,
 	expandCompendiumEntityLinks,
 	fetchCompendium,
@@ -17,6 +18,9 @@ import {
 } from './types.js';
 
 describe('compendium helpers and query builder', () => {
+	beforeEach(() => {
+		clearCompendiumCache();
+	});
 	it('validates all 9 compendium element types', () => {
 		expect(COMPENDIUM_CATEGORIES).toHaveLength(9);
 		for (const cat of COMPENDIUM_CATEGORIES) {
@@ -281,6 +285,71 @@ describe('compendium helpers and query builder', () => {
 		});
 		expect(detail.item.name).toBe('Chain Lightning');
 		expect(detail.source?.name).toBe('Core Rulebook');
+
+		fetchSpy.mockRestore();
+	});
+
+	it('caches repeated books and query requests and supports bypassCache', async () => {
+		const fetchSpy = vi
+			.spyOn(globalThis, 'fetch')
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						count: 1,
+						results: [{ uuid: 'book-1', name: 'Core Rulebook' }]
+					}),
+					{ status: 200, headers: { 'Content-Type': 'application/json' } }
+				)
+			)
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						type: 'monsters',
+						count: 1,
+						results: [{ id: 1, name: 'Owlbear' }]
+					}),
+					{ status: 200, headers: { 'Content-Type': 'application/json' } }
+				)
+			)
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({
+						type: 'monsters',
+						count: 1,
+						results: [{ id: 1, name: 'Owlbear Refreshed' }]
+					}),
+					{ status: 200, headers: { 'Content-Type': 'application/json' } }
+				)
+			);
+
+		const books1 = await fetchCompendiumBooks();
+		const books2 = await fetchCompendiumBooks();
+		expect(books1).toEqual(books2);
+		expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+		const q1 = await fetchCompendium({
+			type: 'monsters',
+			source_id: ['b-2', 'b-1'],
+			filters: { size: 'Large', cr: '4' }
+		});
+		const q2 = await fetchCompendium({
+			type: 'monsters',
+			source_id: ['b-1', 'b-2'],
+			filters: { cr: '4', size: 'Large' }
+		});
+		expect(q1).toEqual(q2);
+		expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+		const q3 = await fetchCompendium(
+			{
+				type: 'monsters',
+				source_id: ['b-1', 'b-2'],
+				filters: { cr: '4', size: 'Large' }
+			},
+			{ bypassCache: true }
+		);
+		expect(q3.results[0].name).toBe('Owlbear Refreshed');
+		expect(fetchSpy).toHaveBeenCalledTimes(3);
 
 		fetchSpy.mockRestore();
 	});

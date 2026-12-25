@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isOfflineError, serverStatus } from '#lib/api/status.svelte.js';
 	import { authState } from '#lib/auth/client.svelte.js';
 	import {
 		fetchCampaigns,
@@ -81,12 +82,22 @@
 		envelope: LocalCharacterEnvelope | null;
 	}
 
+	let envelopesByCloudId = $derived.by(() => {
+		const map: Record<string, LocalCharacterEnvelope> = Object.create(null);
+		for (const env of characterVault.envelopes) {
+			if (env.cloudId) {
+				map[env.cloudId] = env;
+			}
+		}
+		return map;
+	});
+
 	let rosterItems = $derived.by<RosterItem[]>(() => {
 		if (campaignFilter !== 'all' && authState.isAuthenticated) {
 			return cloudCharacters.map((rec) => ({
 				key: rec.id,
 				record: rec,
-				envelope: characterVault.getByCloudId(rec.id)
+				envelope: envelopesByCloudId[rec.id] ?? null
 			}));
 		}
 		const items: RosterItem[] = characterVault.envelopes.map((env) => ({
@@ -94,11 +105,8 @@
 			record: env.record,
 			envelope: env
 		}));
-		const seenCloudIds = new Set(
-			characterVault.envelopes.map((e) => e.cloudId).filter((id): id is string => Boolean(id))
-		);
 		for (const rec of cloudCharacters) {
-			if (!seenCloudIds.has(rec.id)) {
+			if (!envelopesByCloudId[rec.id]) {
 				items.push({ key: rec.id, record: rec, envelope: null });
 			}
 		}
@@ -159,6 +167,13 @@
 		return calculateCharacterSheet(extractBuildDataFromRecord(record));
 	}
 
+	let filteredRosterWithSheets = $derived(
+		filteredRoster.map((item) => ({
+			...item,
+			sheet: getSheet(item.record)
+		}))
+	);
+
 	async function loadCharactersAndCampaigns(targetCampaignFilter = campaignFilter) {
 		loading = true;
 		errorMessage = null;
@@ -180,7 +195,12 @@
 				campaigns = [];
 			}
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to load characters.';
+			if (isOfflineError(err) || serverStatus.offline) {
+				// Local browser vault characters remain loaded and usable while offline
+				errorMessage = null;
+			} else {
+				errorMessage = err instanceof Error ? err.message : 'Failed to load characters.';
+			}
 		} finally {
 			loading = false;
 		}
@@ -620,9 +640,9 @@
 		</Card.Root>
 	{:else}
 		<div class="grid grid-cols-1 gap-4 md:grid-cols-2">
-			{#each filteredRoster as item (item.key)}
+			{#each filteredRosterWithSheets as item (item.key)}
 				{@const char = item.record}
-				{@const sheet = getSheet(char)}
+				{@const sheet = item.sheet}
 				<Card.Root class="flex flex-col justify-between border border-border/80">
 					<Card.Header class="pb-3">
 						<div class="flex flex-wrap items-start justify-between gap-2">

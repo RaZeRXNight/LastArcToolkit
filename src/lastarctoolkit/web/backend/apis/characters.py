@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from lastarctoolkit.database.query.campaign import (
@@ -45,6 +45,13 @@ from lastarctoolkit.web.backend.apis.auth import (
     CurrentUserDep,
     DbSessionDep,
     OptionalUserDep,
+)
+from lastarctoolkit.web.backend.apis.caching import (
+    build_weak_etag,
+    check_not_modified,
+    get_catalog_fingerprint,
+    set_private_no_cache,
+    set_public_cache_headers,
 )
 
 router = APIRouter(prefix="/v1/api/characters", tags=["characters"])
@@ -143,6 +150,8 @@ def _parse_source_id_list(values: list[str] | None) -> list[UUID] | None:
 
 @router.get("/options")
 def get_character_options_endpoint(
+    request: Request,
+    response: Response,
     user: OptionalUserDep,
     session: DbSessionDep,
     campaign_id: Annotated[
@@ -172,7 +181,7 @@ def get_character_options_endpoint(
             )
         ),
     ] = None,
-) -> dict[str, Any]:
+) -> Any:
     """Return races, classes, skills, technicks, spells, performances, and equipage for the Character Builder."""
 
     source_ids: list[UUID] | None = None
@@ -221,14 +230,38 @@ def get_character_options_endpoint(
         else None
     )
 
+    public_etag: str | None = None
+    if campaign_id is None:
+        public_etag = build_weak_etag(
+            get_catalog_fingerprint(session),
+            "character-options",
+            {
+                "source_ids": (
+                    sorted(str(sid) for sid in source_ids)
+                    if source_ids is not None
+                    else None
+                ),
+                "sections": sorted(parsed_sections) if parsed_sections else None,
+            },
+        )
+        not_modified = check_not_modified(request, etag=public_etag)
+        if not_modified is not None:
+            return not_modified
+
     try:
-        return get_character_builder_options(
+        payload = get_character_builder_options(
             session,
             source_ids=source_ids,
             sections=parsed_sections,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if campaign_id is not None:
+        set_private_no_cache(response)
+    elif public_etag is not None:
+        set_public_cache_headers(response, etag=public_etag)
+    return payload
 
 
 @router.post("/calculate")

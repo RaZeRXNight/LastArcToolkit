@@ -1,16 +1,23 @@
 <script lang="ts">
+	import { isOfflineError, serverStatus } from '#lib/api/status.svelte.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
-	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { CATEGORY_MAP } from '#lib/constants.js';
+	import { refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { page } from '$app/state';
-	import { AlertCircleIcon, ArrowLeft01Icon, BookOpen01Icon } from '@hugeicons/core-free-icons';
-	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import {
-		fetchCompendiumItemDetail,
+		AlertCircleIcon,
+		ArrowLeft01Icon,
+		BookOpen01Icon,
+		CloudOffIcon,
+		HardDriveIcon,
+		RefreshIcon
+	} from '@hugeicons/core-free-icons';
+	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import { onDestroy } from 'svelte';
+	import {
 		isElementType,
 		type CompendiumItemDetailResponse,
 		type ElementType,
@@ -24,17 +31,36 @@
 	interface Props {
 		rawType: string;
 		rawIdentifier: string;
+		detail?: CompendiumItemDetailResponse | null;
+		notFound?: boolean;
+		errorMessage?: string | null;
 	}
 
-	let { rawType, rawIdentifier }: Props = $props();
+	let {
+		rawType,
+		rawIdentifier,
+		detail = null,
+		notFound = false,
+		errorMessage = null
+	}: Props = $props();
 
 	let resolvedType = $derived<ElementType | null>(isElementType(rawType) ? rawType : null);
-	let sourceIdParam = $derived(page.url.searchParams.get('source_id'));
+	let effectiveNotFound = $derived(notFound || !resolvedType || !rawIdentifier?.trim());
+	let isOffline = $derived(
+		Boolean(errorMessage && (isOfflineError(errorMessage) || serverStatus.offline))
+	);
+	let retrying = $state(false);
 
-	let detail = $state.raw<CompendiumItemDetailResponse | null>(null);
-	let loading = $state(true);
-	let errorMessage = $state<string | null>(null);
-	let notFound = $state(false);
+	async function handleRetry() {
+		retrying = true;
+		try {
+			await serverStatus.checkConnection();
+			await refreshAll();
+		} finally {
+			retrying = false;
+		}
+	}
+
 	let copied = $state(false);
 	let copyTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -60,54 +86,11 @@
 		});
 	}
 
-	$effect(() => {
-		const targetType = resolvedType;
-		const targetIdentifier = rawIdentifier?.trim() ?? '';
-		const targetSourceId = sourceIdParam;
-
-		if (!targetType || !targetIdentifier) {
-			detail = null;
-			loading = false;
-			notFound = true;
-			errorMessage = null;
-			return;
+	onDestroy(() => {
+		if (copyTimer) {
+			clearTimeout(copyTimer);
+			copyTimer = null;
 		}
-
-		const controller = new AbortController();
-		loading = true;
-		errorMessage = null;
-		notFound = false;
-
-		void fetchCompendiumItemDetail(targetType, targetIdentifier, {
-			source_id: targetSourceId,
-			signal: controller.signal
-		})
-			.then((res) => {
-				if (controller.signal.aborted) return;
-				detail = res;
-				notFound = false;
-			})
-			.catch((err) => {
-				if (err instanceof DOMException && err.name === 'AbortError') return;
-				if (controller.signal.aborted) return;
-				const status = (err as { status?: number })?.status;
-				if (status === 404) {
-					notFound = true;
-					detail = null;
-				} else {
-					errorMessage = err instanceof Error ? err.message : 'Unable to load compendium entry.';
-					detail = null;
-				}
-			})
-			.finally(() => {
-				if (!controller.signal.aborted) {
-					loading = false;
-				}
-			});
-
-		return () => {
-			controller.abort();
-		};
 	});
 </script>
 
@@ -117,12 +100,7 @@
 
 <div class="flex flex-1 flex-col justify-between">
 	<main class="mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-5 sm:px-6 sm:py-8">
-		{#if loading}
-			<Card.Root class="flex min-h-72 flex-col items-center justify-center gap-3 py-16">
-				<Spinner class="size-8 text-primary" />
-				<p class="text-sm text-muted-foreground">Loading compendium entry...</p>
-			</Card.Root>
-		{:else if notFound}
+		{#if effectiveNotFound}
 			<Card.Root class="py-12">
 				<Empty.Root>
 					<Empty.Header>
@@ -145,6 +123,46 @@
 								Back to {resolvedType ? CATEGORY_MAP[resolvedType].label : 'Compendium'}
 							</span>
 						</Button>
+					</Empty.Content>
+				</Empty.Root>
+			</Card.Root>
+		{:else if errorMessage && isOffline}
+			<Card.Root class="py-12">
+				<Empty.Root>
+					<Empty.Header>
+						<Empty.Media variant="icon">
+							<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
+						</Empty.Media>
+						<Empty.Title>Server currently offline</Empty.Title>
+						<Empty.Description>
+							Unable to load this rulebook entry while the Last Arc API server is unreachable. Your
+							locally stored characters remain available in the browser vault.
+						</Empty.Description>
+					</Empty.Header>
+					<Empty.Content>
+						<div class="flex flex-wrap items-center justify-center gap-2">
+							<Button
+								variant="default"
+								size="sm"
+								disabled={retrying}
+								onclick={() => void handleRetry()}
+							>
+								<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+								<span>{retrying ? 'Retrying...' : 'Retry Connection'}</span>
+							</Button>
+							<Button variant="outline" size="sm" href={resolve('/characters')}>
+								<HugeiconsIcon icon={HardDriveIcon} strokeWidth={2} data-icon="inline-start" />
+								<span>Local Characters</span>
+							</Button>
+							<Button
+								variant="ghost"
+								size="sm"
+								href={resolve(resolvedType ? `/compendium?type=${resolvedType}` : '/compendium')}
+							>
+								<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} data-icon="inline-start" />
+								<span>Back to Compendium</span>
+							</Button>
+						</div>
 					</Empty.Content>
 				</Empty.Root>
 			</Card.Root>

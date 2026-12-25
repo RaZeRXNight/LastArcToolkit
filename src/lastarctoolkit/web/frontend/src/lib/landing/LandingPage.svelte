@@ -5,6 +5,7 @@
 	import { isElementType, type ElementType } from '#lib/compendium/types.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import { CATEGORY_MAP, COMPENDIUM_CATEGORIES } from '#lib/constants.js';
+	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		ArrowRight01Icon,
@@ -27,7 +28,7 @@
 			: 'Search Monsters, Races, Classes, Equipage, Magick...'
 	);
 
-	const coreModules = [
+	let coreModules = $derived([
 		{
 			id: 'compendium',
 			eyebrow: '9 Categories',
@@ -40,11 +41,14 @@
 		},
 		{
 			id: 'characters',
-			eyebrow: 'Living Sheets',
+			eyebrow:
+				characterVault.localCount > 0
+					? `${characterVault.localCount} Local ${characterVault.localCount === 1 ? 'Hero' : 'Heroes'} · Offline Ready`
+					: 'Local Vault · Offline Ready',
 			title: 'Characters',
 			description:
-				'Guided Character Builder and living character sheets with real-time HP, MP, defences, and gear tracking.',
-			cta: 'Open Roster',
+				'Guided Character Builder and living character sheets stored locally in your browser vault with real-time HP, MP, defences, and gear tracking.',
+			cta: characterVault.localCount > 0 ? 'Open Local Roster' : 'Open Roster',
 			href: '/characters' as const,
 			icon: UserIcon
 		},
@@ -68,7 +72,7 @@
 			href: '/campaigns' as const,
 			icon: UserGroupIcon
 		}
-	] as const;
+	] as const);
 
 	function selectCategoryPill(type: ElementType) {
 		selectedType = selectedType === type ? null : type;
@@ -87,6 +91,7 @@
 	}
 
 	onMount(() => {
+		void characterVault.init();
 		const urlType = page.url.searchParams.get('type');
 		if (isElementType(urlType)) {
 			const qs = page.url.searchParams.toString();

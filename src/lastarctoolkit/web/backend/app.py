@@ -11,7 +11,6 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 
 from lastarctoolkit.database import init_db
 from lastarctoolkit.shared.settings import settings
@@ -21,6 +20,11 @@ from lastarctoolkit.web.backend.apis import (
     characters_router,
     compendium_router,
     encounters_router,
+)
+from lastarctoolkit.web.backend.apis.caching import (
+    IMMUTABLE_ASSET_CACHE_CONTROL,
+    NO_CACHE_CONTROL,
+    STATIC_ASSET_CACHE_CONTROL,
 )
 
 DEFAULT_FRONTEND_DIST_DIR = Path(
@@ -80,17 +84,11 @@ def create_app(
     fastapi_app.include_router(characters_router)
     fastapi_app.include_router(encounters_router)
 
-    assets_dir = dist_dir / "assets"
-    if assets_dir.is_dir():
-        fastapi_app.mount(
-            "/assets",
-            StaticFiles(directory=str(assets_dir)),
-            name="assets",
-        )
+    resolved_dist_dir = dist_dir.resolve()
 
     @fastapi_app.get("/{full_path:path}", include_in_schema=False)
     def serve_spa(full_path: str) -> Any:
-        """Serve static files or fallback to the Svelte SPA index.html."""
+        """Serve static files with appropriate cache headers or fallback to index.html."""
 
         normalized_path = full_path.strip("/")
         if (
@@ -104,12 +102,25 @@ def create_app(
         if dist_dir.is_dir():
             if full_path:
                 candidate = (dist_dir / full_path).resolve()
-                if candidate.is_file() and candidate.is_relative_to(dist_dir.resolve()):
-                    return FileResponse(candidate)
+                if candidate.is_file() and candidate.is_relative_to(resolved_dist_dir):
+                    rel_path = candidate.relative_to(resolved_dist_dir).as_posix()
+                    if rel_path.startswith("_app/immutable/"):
+                        cache_control = IMMUTABLE_ASSET_CACHE_CONTROL
+                    elif rel_path in {"index.html", "_app/version.json"}:
+                        cache_control = NO_CACHE_CONTROL
+                    else:
+                        cache_control = STATIC_ASSET_CACHE_CONTROL
+                    return FileResponse(
+                        candidate,
+                        headers={"Cache-Control": cache_control},
+                    )
 
             index_file = dist_dir / "index.html"
             if index_file.is_file():
-                return FileResponse(index_file)
+                return FileResponse(
+                    index_file,
+                    headers={"Cache-Control": NO_CACHE_CONTROL},
+                )
 
         return JSONResponse(
             status_code=200,

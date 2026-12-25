@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Path, Query, Request
+from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
 
 from lastarctoolkit.database.query.compendium_item import (
     get_compendium_item_detail,
@@ -28,6 +28,13 @@ from lastarctoolkit.shared.database_query import (
     resolve_element_type,
 )
 from lastarctoolkit.web.backend.apis.auth import DbSessionDep
+from lastarctoolkit.web.backend.apis.caching import (
+    PUBLIC_SCHEMA_CACHE_CONTROL,
+    build_weak_etag,
+    check_not_modified,
+    get_catalog_fingerprint,
+    set_public_cache_headers,
+)
 
 router = APIRouter(prefix="/v1/api", tags=["compendium"])
 compendium_router = router
@@ -106,11 +113,14 @@ def _coerce_filter_value(key: str, raw_value: str | None) -> Any:
 
 
 @router.get("/query/schema")
-def get_query_schema() -> dict[str, Any]:
+def get_query_schema(
+    request: Request,
+    response: Response,
+) -> Any:
     """Return available element types and their supported filters and sort fields."""
 
     registry = get_element_query_registry()
-    return {
+    payload = {
         "pagination": {
             "default_limit": DEFAULT_QUERY_LIMIT,
             "max_limit": MAX_QUERY_LIMIT,
@@ -125,11 +135,26 @@ def get_query_schema() -> dict[str, Any]:
             for spec in registry.values()
         },
     }
+    etag = build_weak_etag("schema", "query-schema", payload)
+    not_modified = check_not_modified(
+        request,
+        etag=etag,
+        cache_control=PUBLIC_SCHEMA_CACHE_CONTROL,
+    )
+    if not_modified is not None:
+        return not_modified
+    set_public_cache_headers(
+        response,
+        etag=etag,
+        cache_control=PUBLIC_SCHEMA_CACHE_CONTROL,
+    )
+    return payload
 
 
 @router.get("/query")
 def query_endpoint(
     request: Request,
+    response: Response,
     session: DbSessionDep,
     element_type: Annotated[
         str | None,
@@ -250,7 +275,7 @@ def query_endpoint(
         str | None,
         Query(description="Number of entries to skip before returning results."),
     ] = None,
-) -> dict[str, Any]:
+) -> Any:
     """Query compendium elements using the shared master query dispatcher."""
 
     raw_type = element_type or request.query_params.get("element_type")
@@ -315,6 +340,22 @@ def query_endpoint(
             sort_order.strip().lower() if sort_order and sort_order.strip() else "asc"
         )
 
+        etag = build_weak_etag(
+            get_catalog_fingerprint(session),
+            "query",
+            {
+                "type": resolved_type.value,
+                "filters": filters,
+                "sort_by": resolved_sort_by,
+                "sort_order": resolved_sort_order,
+                "limit": parsed_limit,
+                "offset": parsed_offset,
+            },
+        )
+        not_modified = check_not_modified(request, etag=etag)
+        if not_modified is not None:
+            return not_modified
+
         results = query_elements(
             resolved_type,
             filters=filters,
@@ -329,6 +370,7 @@ def query_endpoint(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
+    set_public_cache_headers(response, etag=etag)
     return {
         "type": resolved_type.value,
         "count": len(results),
@@ -338,6 +380,8 @@ def query_endpoint(
 
 @router.get("/compendium/high-arcana/compatibility")
 def high_arcana_compatibility_endpoint(
+    request: Request,
+    response: Response,
     session: DbSessionDep,
     spell_id: Annotated[
         int | None,
@@ -351,12 +395,24 @@ def high_arcana_compatibility_endpoint(
         str | None,
         Query(description="Optional Book UUID scope."),
     ] = None,
-) -> dict[str, Any]:
+) -> Any:
     """Calculate compatibility between High Arcana and Magick spells."""
 
     try:
         parsed_source = _parse_uuid_param("source_id", source_id)
-        return get_high_arcana_compatibility_payload(
+        etag = build_weak_etag(
+            get_catalog_fingerprint(session),
+            "high-arcana-compat",
+            {
+                "spell_id": spell_id,
+                "high_arcana_id": high_arcana_id,
+                "source_id": parsed_source,
+            },
+        )
+        not_modified = check_not_modified(request, etag=etag)
+        if not_modified is not None:
+            return not_modified
+        payload = get_high_arcana_compatibility_payload(
             session,
             spell_id=spell_id,
             high_arcana_id=high_arcana_id,
@@ -367,9 +423,14 @@ def high_arcana_compatibility_endpoint(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    set_public_cache_headers(response, etag=etag)
+    return payload
+
 
 @router.get("/compendium/{element_type}/{identifier}")
 def compendium_item_endpoint(
+    request: Request,
+    response: Response,
     session: DbSessionDep,
     element_type: Annotated[
         str,
@@ -383,14 +444,27 @@ def compendium_item_endpoint(
         str | None,
         Query(description="Optional Book UUID to disambiguate duplicate names."),
     ] = None,
-) -> dict[str, Any]:
+) -> Any:
     """Retrieve a single Compendium entry with adjacent, related, and High Arcana context."""
 
     try:
+        resolved_type = resolve_element_type(element_type)
         parsed_source = _parse_uuid_param("source_id", source_id)
+        etag = build_weak_etag(
+            get_catalog_fingerprint(session),
+            "compendium-item",
+            {
+                "type": resolved_type.value,
+                "identifier": identifier.strip(),
+                "source_id": parsed_source,
+            },
+        )
+        not_modified = check_not_modified(request, etag=etag)
+        if not_modified is not None:
+            return not_modified
         detail = get_compendium_item_detail(
             session,
-            element_type,
+            resolved_type.value,
             identifier,
             source_id=parsed_source,
         )
@@ -400,6 +474,7 @@ def compendium_item_endpoint(
     if detail is None:
         raise HTTPException(status_code=404, detail="Compendium entry not found.")
 
+    set_public_cache_headers(response, etag=etag)
     return detail
 
 

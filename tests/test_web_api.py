@@ -1269,3 +1269,164 @@ def test_character_builder_options_calculate_roll_and_campaign_sheet_visibility(
     assert camp_chars_res.json()["results"][0]["name"] == "Balk Fenzor"
 
 
+def test_spa_static_cache_control_headers(tmp_path: Path) -> None:
+    """SvelteKit immutable assets get 1-year immutable headers; index.html and version.json use no-cache."""
+
+    dist_dir = tmp_path / "dist"
+    immutable_dir = dist_dir / "_app" / "immutable" / "chunks"
+    immutable_dir.mkdir(parents=True)
+    (dist_dir / "index.html").write_text("<!doctype html><title>LastArc</title>")
+    (dist_dir / "robots.txt").write_text("User-agent: *\nAllow: /\n")
+    (dist_dir / "_app" / "version.json").write_text('{"version":"1"}')
+    (immutable_dir / "app.abc123.js").write_text("export default 1;")
+
+    built_app = create_app(frontend_dist_dir=dist_dir)
+    client = TestClient(built_app)
+
+    chunk_res = client.get("/_app/immutable/chunks/app.abc123.js")
+    assert chunk_res.status_code == 200
+    assert chunk_res.headers["cache-control"] == "public, max-age=31536000, immutable"
+
+    version_res = client.get("/_app/version.json")
+    assert version_res.status_code == 200
+    assert version_res.headers["cache-control"] == "no-cache"
+
+    index_res = client.get("/")
+    assert index_res.status_code == 200
+    assert index_res.headers["cache-control"] == "no-cache"
+
+    fallback_res = client.get("/compendium")
+    assert fallback_res.status_code == 200
+    assert fallback_res.headers["cache-control"] == "no-cache"
+
+    robots_res = client.get("/robots.txt")
+    assert robots_res.status_code == 200
+    assert robots_res.headers["cache-control"] == "public, max-age=3600"
+
+
+def test_compendium_http_etag_caching_and_book_invalidation() -> None:
+    """Read-only rulebook endpoints emit weak ETags, return 304 on match, and invalidate on new books."""
+
+    _seed_sample_db()
+    client = TestClient(app)
+
+    # 1. /v1/api/query/schema
+    schema_res = client.get("/v1/api/query/schema")
+    assert schema_res.status_code == 200
+    schema_etag = schema_res.headers["etag"]
+    assert schema_etag.startswith('W/"')
+    assert "public" in schema_res.headers["cache-control"]
+    schema_304 = client.get("/v1/api/query/schema", headers={"If-None-Match": schema_etag})
+    assert schema_304.status_code == 304
+
+    # 2. /v1/api/books
+    books_res = client.get("/v1/api/books")
+    assert books_res.status_code == 200
+    books_etag = books_res.headers["etag"]
+    assert "stale-while-revalidate" in books_res.headers["cache-control"]
+    assert (
+        client.get("/v1/api/books", headers={"If-None-Match": books_etag}).status_code
+        == 304
+    )
+
+    # 3. /v1/api/query
+    query_res = client.get("/v1/api/query", params={"type": "monsters", "sort_by": "name"})
+    assert query_res.status_code == 200
+    query_etag = query_res.headers["etag"]
+    assert (
+        client.get(
+            "/v1/api/query",
+            params={"type": "monsters", "sort_by": "name"},
+            headers={"If-None-Match": query_etag},
+        ).status_code
+        == 304
+    )
+
+    # 4. /v1/api/compendium/{type}/{id}
+    first_monster_id = query_res.json()["results"][0]["id"]
+    item_res = client.get(f"/v1/api/compendium/monsters/{first_monster_id}")
+    assert item_res.status_code == 200
+    item_etag = item_res.headers["etag"]
+    assert (
+        client.get(
+            f"/v1/api/compendium/monsters/{first_monster_id}",
+            headers={"If-None-Match": item_etag},
+        ).status_code
+        == 304
+    )
+
+    # 5. /v1/api/characters/options (public when no campaign_id)
+    opts_res = client.get("/v1/api/characters/options", params={"sections": "core"})
+    assert opts_res.status_code == 200
+    opts_etag = opts_res.headers["etag"]
+    assert "public" in opts_res.headers["cache-control"]
+    assert (
+        client.get(
+            "/v1/api/characters/options",
+            params={"sections": "core"},
+            headers={"If-None-Match": opts_etag},
+        ).status_code
+        == 304
+    )
+
+    # Wildcard If-None-Match must never bypass 400/404 validation
+    assert (
+        client.get(
+            "/v1/api/query",
+            params={"type": "monsters", "limit": "999"},
+            headers={"If-None-Match": "*"},
+        ).status_code
+        == 400
+    )
+    assert (
+        client.get(
+            "/v1/api/compendium/monsters/999999",
+            headers={"If-None-Match": "*"},
+        ).status_code
+        == 404
+    )
+
+    # Adding another book must invalidate the catalog fingerprint and produce a new ETag
+    populate_database(
+        {"monsters": [{"name": "Crystal Dragon", "header": {"cr": "12"}}]},
+        source_name="Expansion Bestiary",
+    )
+    refreshed_books = client.get("/v1/api/books", headers={"If-None-Match": books_etag})
+    assert refreshed_books.status_code == 200
+    assert refreshed_books.headers["etag"] != books_etag
+    assert refreshed_books.json()["count"] == 2
+
+
+def test_campaign_scoped_character_options_are_private_no_cache() -> None:
+    """GET /v1/api/characters/options with campaign_id must never emit public cache headers."""
+
+    _seed_sample_db()
+    client = TestClient(app)
+
+    sign_up = client.post(
+        "/v1/api/auth/sign-up/email",
+        json={
+            "email": "cache-gm@example.com",
+            "password": "securepassword123",
+            "name": "Cache GM",
+        },
+    )
+    assert sign_up.status_code == 201
+
+    camp_res = client.post(
+        "/v1/api/campaigns",
+        json={"name": "Private Campaign", "public": False},
+    )
+    assert camp_res.status_code == 201
+    campaign_id = camp_res.json()["campaign_id"]
+
+    opts_res = client.get(
+        "/v1/api/characters/options",
+        params={"campaign_id": campaign_id, "sections": "core"},
+    )
+    assert opts_res.status_code == 200
+    assert opts_res.headers["cache-control"] == "private, no-cache"
+    assert "etag" not in opts_res.headers
+
+
+
