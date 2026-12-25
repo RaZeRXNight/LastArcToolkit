@@ -24,8 +24,11 @@
 	import SheetCombatTab from '#lib/characters/sheet/SheetCombatTab.svelte';
 	import SheetEquipageTab from '#lib/characters/sheet/SheetEquipageTab.svelte';
 	import SheetMagickTab from '#lib/characters/sheet/SheetMagickTab.svelte';
+	import SheetMobileBottomNav from '#lib/characters/sheet/SheetMobileBottomNav.svelte';
+	import SheetMobileHeader from '#lib/characters/sheet/SheetMobileHeader.svelte';
 	import SheetSidebar, { type SheetSection } from '#lib/characters/sheet/SheetSidebar.svelte';
 	import SheetTalentsTechnicksTab from '#lib/characters/sheet/SheetTalentsTechnicksTab.svelte';
+	import SheetUtilityBar from '#lib/characters/sheet/SheetUtilityBar.svelte';
 	import SheetVitalsDrawers from '#lib/characters/sheet/SheetVitalsDrawers.svelte';
 	import {
 		fetchCharacterById,
@@ -39,7 +42,13 @@
 		type MagickOption,
 		type PerformanceOption
 	} from '#lib/characters/types.js';
+	import {
+		createSingleCharacterExport,
+		slugifyFilename,
+		triggerJsonDownload
+	} from '#lib/storage/backup.js';
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
+	import { VAULT_SCHEMA_VERSION } from '#lib/storage/types.js';
 	import type { CompendiumEntry, ElementType, EquipageEntry } from '#lib/compendium/types.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -274,6 +283,113 @@
 			return matched ?? { id: 0, source_id: '', name: pName, description: '' };
 		});
 	});
+
+	let activeEnvelope = $derived(activeLocalId ? characterVault.getByLocalId(activeLocalId) : null);
+
+	let isCloudSynced = $derived(
+		Boolean(
+			(activeEnvelope && activeEnvelope.cloudId && activeEnvelope.syncStatus === 'synced') ||
+			(!activeLocalId && activeCloudId)
+		)
+	);
+
+	let syncLabel = $derived.by(() => {
+		if (catalogsOffline || serverStatus.offline) {
+			return 'Offline · Saved Locally';
+		}
+		if (activeEnvelope) {
+			if (activeEnvelope.cloudId && activeEnvelope.syncStatus === 'synced') {
+				return 'Saved Locally · Cloud Backed Up';
+			}
+			if (activeEnvelope.cloudId) {
+				return 'Saved Locally · Cloud Pending';
+			}
+			return 'Saved Locally in Vault';
+		}
+		if (activeCloudId) {
+			return 'Cloud Character';
+		}
+		return 'Local Sheet';
+	});
+
+	let enabledSourcesCount = $derived.by<number | null>(() => {
+		const raw = character?.data?.enabled_source_ids;
+		if (!Array.isArray(raw)) return null;
+		const valid = raw.filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
+		return valid.length > 0 ? valid.length : null;
+	});
+
+	let builderQueryString = $derived.by(() => {
+		if (!character) return '';
+		if (activeLocalId) {
+			return character.id && character.id !== activeLocalId
+				? `id=${encodeURIComponent(character.id)}&local_id=${encodeURIComponent(activeLocalId)}`
+				: `local_id=${encodeURIComponent(activeLocalId)}`;
+		}
+		return `id=${encodeURIComponent(character.id)}`;
+	});
+
+	let desktopTabs = $derived.by(() => {
+		if (!sheet) return [];
+		return [
+			{ id: 'combat' as const, label: 'Combat & Skills' },
+			{ id: 'equipment' as const, label: `Equipage (${sheet.equipment.items.length})` },
+			{
+				id: 'talents_technicks' as const,
+				label: `Talents & Technicks (${resolvedTalents.length + resolvedTechnicks.length})`
+			},
+			{
+				id: 'magick' as const,
+				label: `Magick & Performances (${resolvedSpells.length + resolvedPerformances.length})`
+			},
+			{ id: 'bio' as const, label: 'Bio & Notes' }
+		];
+	});
+
+	let activeDesktopTab = $derived<Exclude<SheetSection, 'skills'>>(
+		activeSection === 'skills' ? 'combat' : activeSection
+	);
+
+	function handleDesktopTabKeydown(e: KeyboardEvent, idx: number) {
+		if (desktopTabs.length === 0) return;
+		let nextIdx: number | null = null;
+		if (e.key === 'ArrowRight') nextIdx = (idx + 1) % desktopTabs.length;
+		else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + desktopTabs.length) % desktopTabs.length;
+		else if (e.key === 'Home') nextIdx = 0;
+		else if (e.key === 'End') nextIdx = desktopTabs.length - 1;
+		if (nextIdx === null) return;
+		e.preventDefault();
+		const targetTab = desktopTabs[nextIdx];
+		activeSection = targetTab.id;
+		const el = document.getElementById(`sheet-tab-${targetTab.id}`);
+		el?.focus();
+	}
+
+	async function handleExportJson() {
+		if (!character) return;
+		try {
+			if (activeLocalId) {
+				const { filename } = await characterVault.exportSingleCharacterFile(activeLocalId);
+				statusMessage = `Exported ${filename}.`;
+				return;
+			}
+			const now = new Date().toISOString();
+			const payload = createSingleCharacterExport({
+				localId: character.id,
+				cloudId: activeCloudId,
+				schemaVersion: VAULT_SCHEMA_VERSION,
+				syncStatus: 'synced',
+				localUpdatedAt: character.updated_at ?? now,
+				cloudUpdatedAt: character.updated_at ?? now,
+				record: character
+			});
+			const filename = `${slugifyFilename(character.name)}.lastarc-character.json`;
+			triggerJsonDownload(filename, payload);
+			statusMessage = `Exported ${filename}.`;
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : 'Unable to export character JSON.';
+		}
+	}
 
 	function resolveWeaponAttack(weapon: CharacterEquipmentItem) {
 		if (!sheet) {
@@ -696,12 +812,14 @@
 	<title>{character?.name ?? 'Character Sheet'} — Last Arc Toolkit</title>
 </svelte:head>
 
-<main class="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6">
-	{#if !authState.initialized || loading}
+{#if !authState.initialized || loading}
+	<main class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-4 py-6 sm:px-6">
 		<Card.Root class="flex items-center justify-center py-20">
 			<Spinner class="size-8 text-primary" />
 		</Card.Root>
-	{:else if requiresAuthForCloudOnly}
+	</main>
+{:else if requiresAuthForCloudOnly}
+	<main class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-4 py-6 sm:px-6">
 		<Card.Root class="py-12">
 			<Empty.Root>
 				<Empty.Header>
@@ -715,14 +833,16 @@
 					</Empty.Description>
 				</Empty.Header>
 				<Empty.Content>
-					<div class="flex items-center gap-2">
+					<div class="flex flex-wrap items-center justify-center gap-2">
 						<Button onclick={() => authState.openSheet('sign-in')}>Sign In</Button>
 						<Button variant="outline" href={resolve('/characters')}>Back to Characters</Button>
 					</div>
 				</Empty.Content>
 			</Empty.Root>
 		</Card.Root>
-	{:else if !character || !sheet || !build}
+	</main>
+{:else if !character || !sheet || !build}
+	<main class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-4 py-6 sm:px-6">
 		<Card.Root class="py-12">
 			<Empty.Root>
 				<Empty.Header>
@@ -739,7 +859,86 @@
 				</Empty.Content>
 			</Empty.Root>
 		</Card.Root>
-	{:else}
+	</main>
+{:else}
+	<!-- Desktop Sheet Utility Bar -->
+	<SheetUtilityBar
+		{sheet}
+		{builderQueryString}
+		{canEdit}
+		{saving}
+		{syncLabel}
+		isOffline={catalogsOffline || serverStatus.offline}
+		{isCloudSynced}
+		{enabledSourcesCount}
+		onExportJson={() => void handleExportJson()}
+		onTriggerFullRest={triggerFullRest}
+	/>
+
+	<!-- Mobile Compact Sticky Header + Pinned Quick-Vitals Strip -->
+	<SheetMobileHeader
+		{character}
+		{sheet}
+		{selectedRace}
+		{selectedClass}
+		{builderQueryString}
+		{canEdit}
+		{saving}
+		{syncLabel}
+		isOffline={catalogsOffline || serverStatus.offline}
+		{isCloudSynced}
+		{breakPenalties}
+		{effectiveSpeed}
+		{effectiveDefences}
+		onInspectRace={() => {
+			if (selectedRace) {
+				openCompendiumEntry('races', {
+					id: selectedRace.id,
+					source_id: selectedRace.source_id,
+					name: selectedRace.name,
+					metadata: selectedRace.metadata,
+					traits: selectedRace.traits,
+					technicks: selectedRace.technicks
+				});
+			}
+		}}
+		onInspectClass={(classId, className) => {
+			const targetClass =
+				(classId != null ? options.classes.find((c) => c.id === classId) : undefined) ??
+				(className ? options.classes.find((c) => c.name === className) : undefined) ??
+				selectedClass;
+			if (targetClass) {
+				openCompendiumEntry('classes', {
+					id: targetClass.id,
+					source_id: targetClass.source_id,
+					name: targetClass.name,
+					description: targetClass.description,
+					progression: targetClass.progression,
+					class_skills: targetClass.class_skills,
+					hit_points: targetClass.hit_points,
+					mana_points: targetClass.mana_points,
+					defence_bonuses: targetClass.defence_bonuses,
+					initiative: targetClass.initiative,
+					starting_technicks: targetClass.starting_technicks,
+					bonus_technicks: targetClass.bonus_technicks,
+					talent_trees: targetClass.talent_trees,
+					starting_gold: targetClass.starting_gold
+				});
+			}
+		}}
+		onExportJson={() => void handleExportJson()}
+		onTriggerFullRest={triggerFullRest}
+		onOpenHpSheet={() => (hpSheetOpen = true)}
+		onOpenMpSheet={() => (mpSheetOpen = true)}
+		onOpenBreakSheet={() => (breakSheetOpen = true)}
+		onOpenXpSheet={() => (xpSheetOpen = true)}
+		onOpenEquipageTab={() => (activeSection = 'equipment')}
+	/>
+
+	<!-- 12-Column Split-Rail Living Character Sheet -->
+	<main
+		class="mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col gap-4 px-4 py-4 pb-24 sm:px-6 lg:py-6 lg:pb-8"
+	>
 		{#if catalogsOffline}
 			<Alert.Root>
 				<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
@@ -766,22 +965,17 @@
 			</Alert.Root>
 		{/if}
 
-		<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-[21rem_minmax(0,1fr)]">
+		<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+			<!-- Left 4-Col Desktop Sticky Ledger -->
 			<SheetSidebar
 				{character}
-				localId={activeLocalId}
 				{sheet}
 				{selectedRace}
 				{selectedClass}
 				{canEdit}
-				{saving}
 				{breakPenalties}
 				{effectiveSpeed}
 				{effectiveDefences}
-				{activeSection}
-				talentsTechnicksCount={resolvedTalents.length + resolvedTechnicks.length}
-				magickPerformancesCount={resolvedSpells.length + resolvedPerformances.length}
-				onSelectSection={(sec) => (activeSection = sec)}
 				onInspectRace={() => {
 					if (selectedRace) {
 						openCompendiumEntry('races', {
@@ -818,89 +1012,168 @@
 						});
 					}
 				}}
-				onTriggerFullRest={triggerFullRest}
 				onAdjustHp={adjustHp}
+				onTriggerSecondWind={triggerSecondWind}
 				onAdjustMp={adjustMp}
 				onCycleHeroPoints={cycleHeroPoints}
+				onSetBreakGauge={setBreakGauge}
 				onOpenHpSheet={() => (hpSheetOpen = true)}
 				onOpenMpSheet={() => (mpSheetOpen = true)}
 				onOpenBreakSheet={() => (breakSheetOpen = true)}
 				onOpenXpSheet={() => (xpSheetOpen = true)}
+				onOpenEquipageTab={() => (activeSection = 'equipment')}
 			/>
 
+			<!-- Right 8-Col Play Stage -->
 			<section
 				aria-label="Character Sheet Workspace"
-				class={cn(
-					'flex min-w-0 flex-col gap-3.5',
-					activeSection === 'combat' && 'lg:h-[calc(100dvh-var(--nav-height)-2rem)] lg:min-h-144'
-				)}
+				class="flex min-w-0 flex-col gap-5 lg:col-span-8"
 			>
-				{#if activeSection === 'combat'}
-					<SheetCombatTab
-						{sheet}
-						{canEdit}
-						{maxAttributeScore}
-						{breakPenalties}
-						{toggleableEffects}
-						{visibleSkills}
-						{skillsTrainedOnlyFilter}
-						{resolveWeaponAttack}
-						onSelectWeaponSkill={(wpnKey, skillName) => {
-							weaponSkillOverrides = { ...weaponSkillOverrides, [wpnKey]: skillName };
-						}}
-						onToggleSituationalEffect={toggleSituationalEffect}
-						onToggleSkillsFilter={(v) => (skillsTrainedOnlyFilter = v)}
-						onOpenBreakSheet={() => (breakSheetOpen = true)}
-						onOpenEquipageTab={() => (activeSection = 'equipment')}
-						onInspectEquipage={inspectEquipage}
-						onInspectSkill={inspectSkill}
-					/>
-				{:else if activeSection === 'equipment'}
-					<SheetEquipageTab
-						{sheet}
-						{canEdit}
-						{effectsBySource}
-						onAdjustGold={adjustGold}
-						onSetGold={setGold}
-						onOpenBuySheet={() => (buyEquipmentSheetOpen = true)}
-						onInspectEquipage={inspectEquipage}
-						onAdjustQuantity={adjustEquipmentQuantity}
-						onToggleEquip={toggleEquipItem}
-						onRemoveItem={removeEquipmentItem}
-						onToggleSituationalEffect={toggleSituationalEffect}
-					/>
-				{:else if activeSection === 'talents_technicks'}
-					<SheetTalentsTechnicksTab
-						{resolvedTalents}
-						{resolvedTechnicks}
-						{selectedRace}
-						{effectsBySource}
-						{canEdit}
-						onInspectTechnick={inspectTechnick}
-						onToggleSituationalEffect={toggleSituationalEffect}
-					/>
-				{:else if activeSection === 'magick'}
-					<SheetMagickTab
-						{resolvedSpells}
-						{resolvedPerformances}
-						onInspectMagick={inspectMagick}
-						onInspectPerformance={inspectPerformance}
-					/>
-				{:else if activeSection === 'bio'}
-					<SheetBioTab
-						bio={sheet.bio}
-						bind:notes={build.bio.notes}
-						{canEdit}
-						onNotesBlur={() => void persistSheetState()}
-					/>
+				<!-- Desktop Horizontal Section Tabs -->
+				<div
+					role="tablist"
+					aria-label="Sheet Sections"
+					class="hidden items-center gap-1.5 overflow-x-auto border-b border-border pb-2.5 lg:flex"
+				>
+					{#each desktopTabs as tab, idx (tab.id)}
+						{@const isSelected = activeDesktopTab === tab.id}
+						<button
+							type="button"
+							role="tab"
+							id={`sheet-tab-${tab.id}`}
+							aria-selected={isSelected}
+							tabindex={isSelected ? 0 : -1}
+							onclick={() => (activeSection = tab.id)}
+							onkeydown={(e) => handleDesktopTabKeydown(e, idx)}
+							class={cn(
+								'relative shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors',
+								isSelected
+									? 'border border-secondary bg-secondary text-secondary-foreground dark:border-accent dark:bg-secondary'
+									: 'border border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+							)}
+						>
+							{tab.label}
+						</button>
+					{/each}
+				</div>
+
+				<!-- Mobile Abilities Sub-Switcher (Talents/Technicks vs Magick/Performances) -->
+				{#if activeSection === 'talents_technicks' || activeSection === 'magick'}
+					<div
+						role="tablist"
+						aria-label="Abilities Sections"
+						class="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-card p-1 lg:hidden"
+					>
+						<button
+							type="button"
+							role="tab"
+							aria-selected={activeSection === 'talents_technicks'}
+							onclick={() => (activeSection = 'talents_technicks')}
+							class={cn(
+								'min-h-10 min-w-0 truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
+								activeSection === 'talents_technicks'
+									? 'bg-secondary text-secondary-foreground'
+									: 'text-muted-foreground hover:text-foreground'
+							)}
+						>
+							Talents &amp; Tech ({resolvedTalents.length + resolvedTechnicks.length})
+						</button>
+						<button
+							type="button"
+							role="tab"
+							aria-selected={activeSection === 'magick'}
+							onclick={() => (activeSection = 'magick')}
+							class={cn(
+								'min-h-10 min-w-0 truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
+								activeSection === 'magick'
+									? 'bg-secondary text-secondary-foreground'
+									: 'text-muted-foreground hover:text-foreground'
+							)}
+						>
+							Magick &amp; Perf ({resolvedSpells.length + resolvedPerformances.length})
+						</button>
+					</div>
 				{/if}
+
+				<!-- Active Section Content -->
+				<div
+					role="tabpanel"
+					aria-labelledby={`sheet-tab-${activeDesktopTab}`}
+					class="flex min-w-0 flex-col gap-5"
+				>
+					{#if activeSection === 'combat' || activeSection === 'skills'}
+						<SheetCombatTab
+							{sheet}
+							{canEdit}
+							{saving}
+							mobileTab={activeSection === 'skills' ? 'skills' : 'combat'}
+							{maxAttributeScore}
+							{breakPenalties}
+							{toggleableEffects}
+							{visibleSkills}
+							{skillsTrainedOnlyFilter}
+							{resolveWeaponAttack}
+							onSelectWeaponSkill={(wpnKey, skillName) => {
+								weaponSkillOverrides = { ...weaponSkillOverrides, [wpnKey]: skillName };
+							}}
+							onToggleSituationalEffect={toggleSituationalEffect}
+							onToggleSkillsFilter={(v) => (skillsTrainedOnlyFilter = v)}
+							onTriggerSecondWind={triggerSecondWind}
+							onCycleHeroPoints={cycleHeroPoints}
+							onTriggerFullRest={triggerFullRest}
+							onOpenBreakSheet={() => (breakSheetOpen = true)}
+							onOpenEquipageTab={() => (activeSection = 'equipment')}
+							onOpenSkillsTab={() => (activeSection = 'skills')}
+							onInspectEquipage={inspectEquipage}
+							onInspectSkill={inspectSkill}
+						/>
+					{:else if activeSection === 'equipment'}
+						<SheetEquipageTab
+							{sheet}
+							{canEdit}
+							{effectsBySource}
+							onAdjustGold={adjustGold}
+							onSetGold={setGold}
+							onOpenBuySheet={() => (buyEquipmentSheetOpen = true)}
+							onInspectEquipage={inspectEquipage}
+							onAdjustQuantity={adjustEquipmentQuantity}
+							onToggleEquip={toggleEquipItem}
+							onRemoveItem={removeEquipmentItem}
+							onToggleSituationalEffect={toggleSituationalEffect}
+						/>
+					{:else if activeSection === 'talents_technicks'}
+						<SheetTalentsTechnicksTab
+							{resolvedTalents}
+							{resolvedTechnicks}
+							{selectedRace}
+							{effectsBySource}
+							{canEdit}
+							onInspectTechnick={inspectTechnick}
+							onToggleSituationalEffect={toggleSituationalEffect}
+						/>
+					{:else if activeSection === 'magick'}
+						<SheetMagickTab
+							{resolvedSpells}
+							{resolvedPerformances}
+							onInspectMagick={inspectMagick}
+							onInspectPerformance={inspectPerformance}
+						/>
+					{:else if activeSection === 'bio'}
+						<SheetBioTab
+							bio={sheet.bio}
+							bind:notes={build.bio.notes}
+							{canEdit}
+							onNotesBlur={() => void persistSheetState()}
+						/>
+					{/if}
+				</div>
 			</section>
 		</div>
 
 		<SheetVitalsDrawers
 			{sheet}
 			{canEdit}
-			characterId={character.id}
+			{builderQueryString}
 			bind:hpSheetOpen
 			bind:mpSheetOpen
 			bind:breakSheetOpen
@@ -929,5 +1202,8 @@
 			type={compendiumSheetType}
 			entry={compendiumSheetEntry}
 		/>
-	{/if}
-</main>
+	</main>
+
+	<!-- Mobile Fixed Bottom Navigation Bar (5 Tabs) -->
+	<SheetMobileBottomNav {activeSection} onSelectSection={(sec) => (activeSection = sec)} />
+{/if}

@@ -15,7 +15,7 @@
 		$props();
 </script>
 
-<Card.Root class="rounded-2xl border-border/80">
+<Card.Root class="min-w-0 rounded-xl border-border/80">
 	<Card.Header class="pb-3">
 		<Card.Title class="font-serif text-xl font-bold">Magick &amp; Performances</Card.Title>
 		<Card.Description class="text-xs">
@@ -24,16 +24,14 @@
 	</Card.Header>
 
 	<Card.Content>
-		<div
-			class="flex max-h-[calc(100dvh-var(--nav-height)-11rem)] min-h-80 flex-col gap-5 overflow-y-auto pr-1"
-		>
+		<div class="flex flex-col gap-5">
 			{#if resolvedSpells.length === 0 && resolvedPerformances.length === 0}
-				<Empty.Root class="py-12">
+				<Empty.Root class="py-10">
 					<Empty.Header>
 						<Empty.Title>No spells or performances learned</Empty.Title>
 						<Empty.Description>
 							Characters with Arcane Study or Bardic Study can select their learned spells and
-							performances in Step 9 of the Character Builder.
+							performances in the Character Builder.
 						</Empty.Description>
 					</Empty.Header>
 				</Empty.Root>
@@ -45,23 +43,25 @@
 						</span>
 						<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
 							{#each resolvedSpells as spell (spell.name)}
-								<div class="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 p-3">
-									<div class="flex flex-wrap items-center justify-between gap-2">
+								<div
+									class="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/80 bg-muted/20 p-3.5"
+								>
+									<div class="flex flex-wrap items-start justify-between gap-2">
 										<button
 											type="button"
 											onclick={() => onInspectMagick(spell)}
-											class="text-left text-sm font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+											class="min-w-0 flex-1 text-left text-sm font-bold break-words text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
 										>
 											{spell.name}
 										</button>
-										<div class="flex items-center gap-1.5">
+										<div class="flex shrink-0 flex-wrap items-center gap-1">
 											{#if spell.school}
 												<Badge variant="outline" class="text-[10px]">
 													{spell.school}
 												</Badge>
 											{/if}
 											{#if spell.mp_cost != null}
-												<Badge variant="default" class="font-mono text-[10px]">
+												<Badge variant="default" class="font-mono text-[10px] tabular-nums">
 													{spell.mp_cost} MP
 												</Badge>
 											{/if}
@@ -73,13 +73,15 @@
 										</div>
 									</div>
 									{#if spell.description}
-										<p class="text-xs text-muted-foreground">{spell.description}</p>
+										<p class="text-xs leading-relaxed break-words text-muted-foreground">
+											{spell.description}
+										</p>
 									{/if}
 									{#if (spell.dc_effects ?? []).length > 0}
 										<div class="flex flex-col gap-1 border-t border-border/50 pt-1.5 text-xs">
 											{#each spell.dc_effects ?? [] as eff (eff.dc)}
-												<div>
-													<strong class="font-mono text-primary">DC {eff.dc}:</strong>
+												<div class="break-words">
+													<strong class="font-mono text-primary tabular-nums">DC {eff.dc}:</strong>
 													<span class="text-muted-foreground"> {eff.description}</span>
 												</div>
 											{/each}
@@ -98,24 +100,28 @@
 						</span>
 						<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
 							{#each resolvedPerformances as perf (perf.name)}
-								<div class="flex flex-col gap-1.5 rounded-xl border border-border bg-muted/20 p-3">
+								<div
+									class="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/80 bg-muted/20 p-3.5"
+								>
 									<div>
 										<button
 											type="button"
 											onclick={() => onInspectPerformance(perf)}
-											class="text-left text-sm font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+											class="text-left text-sm font-bold break-words text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
 										>
 											{perf.name}
 										</button>
 									</div>
 									{#if perf.description}
-										<p class="text-xs text-muted-foreground">{perf.description}</p>
+										<p class="text-xs leading-relaxed break-words text-muted-foreground">
+											{perf.description}
+										</p>
 									{/if}
 									{#if (perf.dc_effects ?? []).length > 0}
 										<div class="flex flex-col gap-1 border-t border-border/50 pt-1.5 text-xs">
 											{#each perf.dc_effects ?? [] as eff (eff.dc)}
-												<div>
-													<strong class="font-mono text-primary">DC {eff.dc}:</strong>
+												<div class="break-words">
+													<strong class="font-mono text-primary tabular-nums">DC {eff.dc}:</strong>
 													<span class="text-muted-foreground"> {eff.description}</span>
 												</div>
 											{/each}
