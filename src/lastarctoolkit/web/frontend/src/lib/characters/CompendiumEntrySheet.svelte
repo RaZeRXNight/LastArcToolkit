@@ -103,9 +103,11 @@
 		const lowCat = (item.category ?? '').trim().toLowerCase();
 
 		const matched =
+			(item.id != null ? options.equipage.find((e) => e.id === item.id) : undefined) ??
 			options.equipage.find(
 				(e) => e.name.toLowerCase() === lowName && e.category.toLowerCase() === lowCat
-			) ?? options.equipage.find((e) => e.name.toLowerCase() === lowName);
+			) ??
+			options.equipage.find((e) => e.name.toLowerCase() === lowName);
 
 		const sourceObj = matched ?? item;
 		const cleaned: Record<string, unknown> = {};

@@ -24,7 +24,8 @@
 		syncLabel: string;
 		isOffline: boolean;
 		isCloudSynced: boolean;
-		enabledSourcesCount: number | null;
+		sourceScopeLabel: string | null;
+		enabledSourceNames: string[];
 		onExportJson: () => void;
 		onTriggerFullRest: () => void;
 	}
@@ -37,7 +38,8 @@
 		syncLabel,
 		isOffline,
 		isCloudSynced,
-		enabledSourcesCount,
+		sourceScopeLabel,
+		enabledSourceNames,
 		onExportJson,
 		onTriggerFullRest
 	}: Props = $props();
@@ -75,19 +77,19 @@
 				<span class="truncate">{saving ? 'Saving changes...' : syncLabel}</span>
 			</span>
 
-			{#if enabledSourcesCount !== null}
+			{#if sourceScopeLabel}
 				<span
-					class="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground"
+					title={enabledSourceNames.length > 0
+						? `Enabled sources: ${enabledSourceNames.join(', ')}`
+						: 'No source books enabled for this character'}
+					class="inline-flex max-w-56 shrink-0 items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground"
 				>
 					<HugeiconsIcon
 						icon={BookOpen01Icon}
 						strokeWidth={2}
 						class="size-3.5 shrink-0 text-secondary dark:text-accent"
 					/>
-					<span class="tabular-nums">
-						Sources: {enabledSourcesCount}
-						{enabledSourcesCount === 1 ? 'book' : 'books'}
-					</span>
+					<span class="truncate tabular-nums">{sourceScopeLabel}</span>
 				</span>
 			{/if}
 

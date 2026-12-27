@@ -26,8 +26,12 @@
 		entries: CompendiumEntry[];
 		selectedKey: string | null;
 		loading?: boolean;
+		preserveScroll?: boolean;
+		scrollResetKey?: string | number;
+		viewportRef?: HTMLElement | null;
 		class?: string;
 		cardAction?: Snippet<[CompendiumEntry]>;
+		footer?: Snippet;
 		onSelectEntry: (entry: CompendiumEntry) => void;
 	}
 
@@ -36,15 +40,21 @@
 		entries,
 		selectedKey,
 		loading = false,
+		preserveScroll = false,
+		scrollResetKey,
+		viewportRef = $bindable<HTMLElement | null>(null),
 		class: className,
 		cardAction,
+		footer,
 		onSelectEntry
 	}: Props = $props();
 
-	let viewportRef = $state<HTMLElement | null>(null);
-
 	$effect(() => {
-		void entries;
+		if (preserveScroll) {
+			void scrollResetKey;
+		} else {
+			void entries;
+		}
 		viewportRef?.scrollTo({ top: 0, left: 0 });
 	});
 
@@ -268,6 +278,9 @@
 				</Card.Root>
 			{/each}
 		</div>
+		{#if footer}
+			{@render footer()}
+		{/if}
 	</ScrollArea.Root>
 
 	{#if loading}

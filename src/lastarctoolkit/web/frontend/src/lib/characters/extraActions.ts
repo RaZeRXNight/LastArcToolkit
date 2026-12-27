@@ -115,3 +115,37 @@ export function extractAvailableSkillActions(
 export function countAvailableSkillActions(groups: readonly SkillActionGroup[]): number {
 	return groups.reduce((sum, group) => sum + group.actions.length, 0);
 }
+
+export const SKILL_ACTION_DESCRIPTION_PREVIEW_LIMIT = 200;
+
+export interface TruncatedDescriptionResult {
+	text: string;
+	isTruncated: boolean;
+}
+
+/**
+ * Truncate long skill action descriptions (over ~200 characters) cleanly on a word boundary
+ * with an ellipsis so long rules text can expand behind a "Read more" toggle.
+ */
+export function truncateSkillActionDescription(
+	description: string,
+	maxLength = SKILL_ACTION_DESCRIPTION_PREVIEW_LIMIT
+): TruncatedDescriptionResult {
+	const trimmed = description.trim();
+	if (trimmed.length <= maxLength) {
+		return { text: trimmed, isTruncated: false };
+	}
+
+	const slice = trimmed.slice(0, maxLength);
+	const lastSpace = slice.lastIndexOf(' ');
+	const cutIndex = lastSpace >= Math.floor(maxLength * 0.75) ? lastSpace : maxLength;
+	const truncated = slice
+		.slice(0, cutIndex)
+		.replace(/[\s.,;:!?-]+$/, '')
+		.trimEnd();
+
+	return {
+		text: `${truncated || slice.trimEnd()}...`,
+		isTruncated: true
+	};
+}

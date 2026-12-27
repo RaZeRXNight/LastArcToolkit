@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { calculateCharacterSheet } from './calculator.js';
-import { countAvailableSkillActions, extractAvailableSkillActions } from './extraActions.js';
+import {
+	countAvailableSkillActions,
+	extractAvailableSkillActions,
+	SKILL_ACTION_DESCRIPTION_PREVIEW_LIMIT,
+	truncateSkillActionDescription
+} from './extraActions.js';
 import type { SkillOption } from './types.js';
 
 const SAMPLE_SKILLS_CATALOG: SkillOption[] = [
@@ -109,5 +114,38 @@ describe('Extra Actions extraction from character skills', () => {
 		const lore = groups.find((g) => g.skill.name === 'Lore (Arcane)');
 		expect(lore).toBeDefined();
 		expect(lore?.actions.map((a) => a.name)).toEqual(['Monster Lore']);
+	});
+});
+
+describe('Skill action description truncation', () => {
+	it('does not truncate descriptions at or under 200 characters', () => {
+		const shortText = 'Move across a narrow or slippery surface without falling.';
+		expect(truncateSkillActionDescription(shortText)).toEqual({
+			text: shortText,
+			isTruncated: false
+		});
+
+		const exactLimit = 'a'.repeat(SKILL_ACTION_DESCRIPTION_PREVIEW_LIMIT);
+		expect(truncateSkillActionDescription(exactLimit)).toEqual({
+			text: exactLimit,
+			isTruncated: false
+		});
+	});
+
+	it('truncates descriptions over 200 characters cleanly with an ellipsis on a word boundary', () => {
+		const longText =
+			'When attempting to move across a narrow ledge, icy floor, or swaying tightrope, make an Acrobatics check against the surface DC. On a success you move at half speed without losing footing, and on a failure by 5 or more you fall prone immediately.';
+		const result = truncateSkillActionDescription(longText);
+		expect(result.isTruncated).toBe(true);
+		expect(result.text.endsWith('...')).toBe(true);
+		expect(result.text.length).toBeLessThanOrEqual(SKILL_ACTION_DESCRIPTION_PREVIEW_LIMIT + 3);
+		expect(longText.startsWith(result.text.slice(0, -3))).toBe(true);
+	});
+
+	it('handles unbroken strings longer than the preview limit without losing content', () => {
+		const token = 'x'.repeat(240);
+		const result = truncateSkillActionDescription(token);
+		expect(result.isTruncated).toBe(true);
+		expect(result.text).toBe(`${'x'.repeat(SKILL_ACTION_DESCRIPTION_PREVIEW_LIMIT)}...`);
 	});
 });

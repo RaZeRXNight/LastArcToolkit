@@ -2,8 +2,10 @@
 	import type {
 		CharacterEffect,
 		CharacterEquipmentItem,
-		ComputedCharacterSheet
+		ComputedCharacterSheet,
+		EquipageOption
 	} from '#lib/characters/types.js';
+	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -12,6 +14,8 @@
 	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import { cn } from '#lib/utils.js';
 	import {
+		AlertCircleIcon,
+		BookOpen01Icon,
 		Delete02Icon,
 		MinusSignIcon,
 		PlusSignIcon,
@@ -23,6 +27,12 @@
 		sheet: ComputedCharacterSheet;
 		canEdit: boolean;
 		effectsBySource: Record<string, CharacterEffect[]>;
+		sourceRestricted: boolean;
+		sourceScopeLabel: string | null;
+		enabledSourceNames: string[];
+		noSourcesEnabled: boolean;
+		allowedEquipage: EquipageOption[];
+		equipageCatalogLoaded: boolean;
 		onAdjustGold: (delta: number) => void;
 		onSetGold: (value: number) => void;
 		onOpenBuySheet: () => void;
@@ -37,6 +47,12 @@
 		sheet,
 		canEdit,
 		effectsBySource,
+		sourceRestricted,
+		sourceScopeLabel,
+		enabledSourceNames,
+		noSourcesEnabled,
+		allowedEquipage,
+		equipageCatalogLoaded,
 		onAdjustGold,
 		onSetGold,
 		onOpenBuySheet,
@@ -46,6 +62,24 @@
 		onRemoveItem,
 		onToggleSituationalEffect
 	}: Props = $props();
+
+	let allowedEquipageLookup = $derived.by(() => {
+		const ids: Record<number, true> = {};
+		const nameCatKeys: Record<string, true> = {};
+		for (const opt of allowedEquipage) {
+			if (opt.id != null) ids[opt.id] = true;
+			nameCatKeys[`${opt.category.trim().toLowerCase()}:${opt.name.trim().toLowerCase()}`] = true;
+		}
+		return { ids, nameCatKeys };
+	});
+
+	function isItemOutsideCharacterSources(item: CharacterEquipmentItem): boolean {
+		if (!sourceRestricted || !equipageCatalogLoaded) return false;
+		if (noSourcesEnabled) return true;
+		if (item.id != null && allowedEquipageLookup.ids[item.id]) return false;
+		const key = `${(item.category ?? '').trim().toLowerCase()}:${item.name.trim().toLowerCase()}`;
+		return !allowedEquipageLookup.nameCatKeys[key];
+	}
 </script>
 
 <Card.Root
@@ -54,9 +88,23 @@
 	<Card.Header class="shrink-0 border-b border-border/70 bg-card/90 px-4 py-3.5 sm:px-5">
 		<div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
 			<div class="min-w-0">
-				<Card.Title class="font-serif text-xl font-bold">
-					Equipage ({sheet.equipment.items.length})
-				</Card.Title>
+				<div class="flex flex-wrap items-center gap-2">
+					<Card.Title class="font-serif text-xl font-bold">
+						Equipage ({sheet.equipment.items.length})
+					</Card.Title>
+					{#if sourceScopeLabel}
+						<Badge
+							variant={noSourcesEnabled ? 'destructive' : 'outline'}
+							title={enabledSourceNames.length > 0
+								? `Equipment catalog scoped to: ${enabledSourceNames.join(', ')}`
+								: 'No source books enabled for this character'}
+							class="max-w-52 gap-1 font-mono text-[10px]"
+						>
+							<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-3 shrink-0" />
+							<span class="truncate">{sourceScopeLabel}</span>
+						</Badge>
+					{/if}
+				</div>
 				<Card.Description class="font-mono text-xs tabular-nums">
 					Bulk:
 					<strong class="text-foreground">
@@ -125,6 +173,16 @@
 	<Card.Content class="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
 		<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 overflow-hidden">
 			<div class="flex flex-col gap-2.5 p-4 sm:p-5">
+				{#if noSourcesEnabled}
+					<Alert.Root>
+						<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+						<Alert.Title>No source books enabled</Alert.Title>
+						<Alert.Description>
+							This character currently has 0 enabled source books. Enable one or more rulebooks in
+							the Character Builder to browse and buy equipage.
+						</Alert.Description>
+					</Alert.Root>
+				{/if}
 				{#if sheet.equipment.items.length === 0}
 					<Empty.Root class="py-10">
 						<Empty.Header>
@@ -150,6 +208,7 @@
 				{:else}
 					{#each sheet.equipment.items as item, idx (`sheet-eq-${item.category}-${item.name}`)}
 						{@const itemEffects = effectsBySource[`equipage:${item.name.toLowerCase()}`] ?? []}
+						{@const outsideSources = isItemOutsideCharacterSources(item)}
 						<div
 							class="flex flex-col justify-between gap-2.5 rounded-xl border border-border/80 bg-muted/20 p-3.5 sm:flex-row sm:items-center"
 						>
@@ -166,6 +225,15 @@
 									<Badge variant="outline" class="shrink-0 text-[10px]">{item.category}</Badge>
 									{#if item.equipped}
 										<Badge variant="default" class="shrink-0 text-[10px]">Equipped</Badge>
+									{/if}
+									{#if outsideSources}
+										<Badge
+											variant="outline"
+											title="This item is not in the character's currently enabled source books."
+											class="shrink-0 border-amber-500/50 bg-amber-500/10 text-[10px] text-amber-800 dark:text-amber-300"
+										>
+											Outside Sources
+										</Badge>
 									{/if}
 								</div>
 

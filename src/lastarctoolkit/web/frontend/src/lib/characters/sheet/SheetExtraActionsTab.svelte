@@ -2,6 +2,7 @@
 	import { formatSignedModifier, type BreakGaugePenalties } from '#lib/characters/calculator.js';
 	import {
 		countAvailableSkillActions,
+		truncateSkillActionDescription,
 		type SkillActionGroup
 	} from '#lib/characters/extraActions.js';
 	import type { ComputedSkillEntry } from '#lib/characters/types.js';
@@ -14,6 +15,7 @@
 	import { cn } from '#lib/utils.js';
 	import { Cancel01Icon, Compass01Icon, Search01Icon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 
 	interface Props {
 		actionGroups: SkillActionGroup[];
@@ -25,6 +27,15 @@
 
 	let searchQuery = $state('');
 	let trainingFilter = $state<'all' | 'trained' | 'untrained'>('all');
+	const expandedActionIds = new SvelteSet<string>();
+
+	function toggleActionExpanded(actionId: string) {
+		if (expandedActionIds.has(actionId)) {
+			expandedActionIds.delete(actionId);
+		} else {
+			expandedActionIds.add(actionId);
+		}
+	}
 
 	let totalActionCount = $derived(countAvailableSkillActions(actionGroups));
 
@@ -237,9 +248,23 @@
 											{/if}
 										</div>
 										{#if action.description}
-											<p class="text-xs leading-relaxed break-words text-muted-foreground">
-												{action.description}
-											</p>
+											{@const preview = truncateSkillActionDescription(action.description)}
+											{@const isExpanded = expandedActionIds.has(action.id)}
+											<div class="flex flex-col items-start gap-1">
+												<p class="text-xs leading-relaxed break-words text-muted-foreground">
+													{isExpanded || !preview.isTruncated ? action.description : preview.text}
+												</p>
+												{#if preview.isTruncated}
+													<button
+														type="button"
+														aria-expanded={isExpanded}
+														onclick={() => toggleActionExpanded(action.id)}
+														class="text-xs font-semibold text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary/80 hover:decoration-primary"
+													>
+														{isExpanded ? 'Show less' : 'Read more'}
+													</button>
+												{/if}
+											</div>
 										{/if}
 									</div>
 								{/each}

@@ -200,10 +200,10 @@
 	{/if}
 {/snippet}
 
-{#snippet equippedItemControls(item: CharacterEquipmentItem, alwaysShowDeduct = false)}
+{#snippet equippedItemControls(item: CharacterEquipmentItem, isOtherEquipped = false)}
 	{#if canEdit}
-		<div class="flex shrink-0 items-center gap-1">
-			{#if alwaysShowDeduct || item.quantity > 1}
+		<div class="flex shrink-0 items-center gap-1.5">
+			{#if isOtherEquipped}
 				<Button
 					type="button"
 					variant="outline"
@@ -211,8 +211,21 @@
 					disabled={saving}
 					onclick={() => onDeductItem(item)}
 					title={item.quantity > 1
-						? `Deduct 1 × ${item.name} (${item.quantity - 1} left)`
-						: `Deduct last ${item.name} (removes from Equipage)`}
+						? `Use 1 × ${item.name} (${item.quantity - 1} left)`
+						: `Use last ${item.name} (removes from Equipage)`}
+					aria-label={`Use ${item.name}`}
+					class="h-6 px-2 text-[11px] font-semibold"
+				>
+					Use
+				</Button>
+			{:else if item.quantity > 1}
+				<Button
+					type="button"
+					variant="outline"
+					size="xs"
+					disabled={saving}
+					onclick={() => onDeductItem(item)}
+					title={`Deduct 1 × ${item.name} (${item.quantity - 1} left)`}
 					aria-label={`Deduct 1 ${item.name}`}
 					class="h-6 px-1.5 font-mono text-[10px]"
 				>
@@ -222,13 +235,13 @@
 			{/if}
 			<Button
 				type="button"
-				variant="ghost"
+				variant="secondary"
 				size="xs"
 				disabled={saving}
 				onclick={() => onUnequipItem(item)}
 				title={`Unequip ${item.name}`}
 				aria-label={`Unequip ${item.name}`}
-				class="h-6 px-2 text-[10px] text-muted-foreground hover:text-foreground"
+				class="h-6 px-2 text-[11px] font-semibold"
 			>
 				Unequip
 			</Button>

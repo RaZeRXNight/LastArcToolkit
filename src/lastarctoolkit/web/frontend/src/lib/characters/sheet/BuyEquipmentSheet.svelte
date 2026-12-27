@@ -7,6 +7,7 @@
 	import CompendiumToolbar from '#lib/compendium/CompendiumToolbar.svelte';
 	import {
 		fetchCompendium,
+		getEntryKey,
 		type CompendiumEntry,
 		type EquipageEntry
 	} from '#lib/compendium/types.js';
@@ -17,23 +18,28 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { CATEGORY_MAP, PAGE_SIZE } from '#lib/constants.js';
 	import {
 		AlertCircleIcon,
 		ArrowLeft01Icon,
-		ArrowRight01Icon,
+		BookOpen01Icon,
 		GiftIcon,
 		PlusSignIcon,
 		RefreshIcon,
 		Search01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 
 	interface Props {
 		open: boolean;
 		currentGold: number;
 		ownedEquipment: CharacterEquipmentItem[];
+		enabledSourceIds?: string[] | null;
+		sourceScopeLabel?: string | null;
+		enabledSourceNames?: string[];
+		bookNameById?: Record<string, string>;
 		onBuyItem: (item: EquipageEntry) => void;
 		onGiveItem: (item: EquipageEntry) => void;
 	}
@@ -42,19 +48,24 @@
 		open = $bindable(false),
 		currentGold,
 		ownedEquipment,
+		enabledSourceIds = null,
+		sourceScopeLabel = null,
+		enabledSourceNames = [],
+		bookNameById = {},
 		onBuyItem,
 		onGiveItem
 	}: Props = $props();
 
 	const activeType = 'equipage' as const;
 	const activeCategory = CATEGORY_MAP.equipage;
+	const SCROLL_LOAD_THRESHOLD = 0.9;
+	const SCROLL_LOAD_DEBOUNCE_MS = 180;
 
 	let searchQuery = $state('');
 	let filters = $state<Record<string, string>>({});
 	let filtersOpen = $state(false);
 	let sortBy = $state('name');
 	let sortOrder = $state<'asc' | 'desc'>('asc');
-	let offset = $state(0);
 	let viewMode = $state<'table' | 'cards'>(
 		typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
 			? 'cards'
@@ -62,14 +73,34 @@
 	);
 
 	let entries = $state.raw<CompendiumEntry[]>([]);
+	let nextOffset = $state(0);
+	let hasMore = $state(false);
 	let loading = $state(false);
+	let loadingMore = $state(false);
 	let initialized = $state(false);
 	let errorMessage = $state<string | null>(null);
 	let selectedEntry = $state.raw<EquipageEntry | null>(null);
+	let scrollResetKey = $state(0);
+
+	let tableViewport = $state<HTMLElement | null>(null);
+	let cardViewport = $state<HTMLElement | null>(null);
+	let activeViewport = $derived(viewMode === 'table' ? tableViewport : cardViewport);
 
 	let abortController: AbortController | null = null;
 	let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+	let loadMoreTimer: ReturnType<typeof setTimeout> | null = null;
 	let queryRevision = 0;
+	let loadedSourceScopeKey: string | null = null;
+
+	let noSourcesEnabled = $derived(enabledSourceIds !== null && enabledSourceIds.length === 0);
+
+	let sourceScopeKey = $derived(
+		enabledSourceIds === null ? 'all' : [...enabledSourceIds].sort().join(',')
+	);
+
+	let selectedEntrySourceName = $derived(
+		selectedEntry?.source_id ? (bookNameById[selectedEntry.source_id] ?? null) : null
+	);
 
 	let activeFilterList = $derived.by(() => {
 		const list: { key: string; label: string; value: string; displayValue: string }[] = [];
@@ -97,6 +128,13 @@
 		return ownedCounts[key] ?? 0;
 	}
 
+	function clearLoadMoreTimer() {
+		if (loadMoreTimer) {
+			clearTimeout(loadMoreTimer);
+			loadMoreTimer = null;
+		}
+	}
+
 	function invalidatePendingQuery() {
 		queryRevision += 1;
 		abortController?.abort();
@@ -105,26 +143,59 @@
 			clearTimeout(debounceTimer);
 			debounceTimer = null;
 		}
+		clearLoadMoreTimer();
+		loading = false;
+		loadingMore = false;
 	}
 
-	async function loadEntries() {
-		abortController?.abort();
+	function hasReachedLoadThreshold(el: HTMLElement): boolean {
+		const maxScroll = el.scrollHeight - el.clientHeight;
+		if (maxScroll <= 0) return true;
+		return el.scrollTop / maxScroll >= SCROLL_LOAD_THRESHOLD;
+	}
+
+	async function loadEntries(append = false) {
+		if (noSourcesEnabled) {
+			invalidatePendingQuery();
+			entries = [];
+			nextOffset = 0;
+			hasMore = false;
+			errorMessage = null;
+			initialized = true;
+			loadedSourceScopeKey = sourceScopeKey;
+			return;
+		}
+
+		if (append) {
+			if (!hasMore || loading || loadingMore) return;
+		} else {
+			abortController?.abort();
+			clearLoadMoreTimer();
+		}
+
 		const controller = new AbortController();
 		abortController = controller;
 		const startRevision = queryRevision;
+		const requestOffset = append ? nextOffset : 0;
 
-		loading = true;
+		if (append) {
+			loadingMore = true;
+		} else {
+			loading = true;
+			scrollResetKey += 1;
+		}
 
 		try {
 			const response = await fetchCompendium(
 				{
 					type: activeType,
 					query: searchQuery,
+					source_id: enabledSourceIds ?? undefined,
 					filters,
 					sort_by: sortBy,
 					sort_order: sortOrder,
 					limit: PAGE_SIZE,
-					offset
+					offset: requestOffset
 				},
 				controller.signal
 			);
@@ -132,7 +203,21 @@
 			if (controller.signal.aborted || startRevision !== queryRevision) return;
 
 			errorMessage = null;
-			entries = response.results;
+			loadedSourceScopeKey = sourceScopeKey;
+
+			if (append) {
+				const existingKeys = new Set(entries.map((item) => getEntryKey(activeType, item)));
+				const fresh = response.results.filter(
+					(item) => !existingKeys.has(getEntryKey(activeType, item))
+				);
+				entries = fresh.length > 0 ? [...entries, ...fresh] : entries;
+				nextOffset = requestOffset + response.results.length;
+				hasMore = response.results.length >= PAGE_SIZE && fresh.length > 0;
+			} else {
+				entries = response.results;
+				nextOffset = response.results.length;
+				hasMore = response.results.length >= PAGE_SIZE;
+			}
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (startRevision !== queryRevision) return;
@@ -141,58 +226,72 @@
 			if (abortController === controller) {
 				abortController = null;
 				loading = false;
+				loadingMore = false;
 				initialized = true;
 			}
 		}
+	}
+
+	function resetAndLoad() {
+		invalidatePendingQuery();
+		nextOffset = 0;
+		hasMore = false;
+		void loadEntries(false);
 	}
 
 	function scheduleLoad() {
 		invalidatePendingQuery();
 		debounceTimer = setTimeout(() => {
 			debounceTimer = null;
-			offset = 0;
-			void loadEntries();
+			nextOffset = 0;
+			hasMore = false;
+			void loadEntries(false);
 		}, 220);
+	}
+
+	function scheduleLoadMore() {
+		if (!hasMore || loading || loadingMore || loadMoreTimer !== null || noSourcesEnabled) return;
+		loadMoreTimer = setTimeout(() => {
+			loadMoreTimer = null;
+			void loadEntries(true);
+		}, SCROLL_LOAD_DEBOUNCE_MS);
+	}
+
+	function loadMoreNow() {
+		clearLoadMoreTimer();
+		void loadEntries(true);
 	}
 
 	function updateFilter(key: string, value: string, immediate = false) {
 		filters[key] = value;
 		if (immediate) {
-			invalidatePendingQuery();
-			offset = 0;
-			void loadEntries();
+			resetAndLoad();
 		} else {
 			scheduleLoad();
 		}
 	}
 
 	function clearSearch() {
-		invalidatePendingQuery();
 		searchQuery = '';
-		offset = 0;
-		void loadEntries();
+		resetAndLoad();
 	}
 
 	function clearAllFilters() {
-		invalidatePendingQuery();
 		searchQuery = '';
 		filters = {};
-		offset = 0;
-		void loadEntries();
+		resetAndLoad();
 	}
 
 	function toggleSortColumn(field: string) {
 		const supported = activeCategory.sortFields.some((s) => s.value === field);
 		if (!supported) return;
-		invalidatePendingQuery();
 		if (sortBy === field) {
 			sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
 		} else {
 			sortBy = field;
 			sortOrder = 'asc';
 		}
-		offset = 0;
-		void loadEntries();
+		resetAndLoad();
 	}
 
 	function handleSelectEntry(entry: CompendiumEntry) {
@@ -200,17 +299,46 @@
 	}
 
 	$effect(() => {
+		const currentScope = sourceScopeKey;
 		if (!open) return;
 		untrack(() => {
-			if (!initialized && !loading) {
-				void loadEntries();
+			if (!initialized || loadedSourceScopeKey !== currentScope) {
+				resetAndLoad();
 			}
 		});
 		return () => {
 			invalidatePendingQuery();
-			loading = false;
 		};
 	});
+
+	$effect(() => {
+		const el = activeViewport;
+		if (!open || !el || selectedEntry) return;
+		const handleScroll = () => {
+			if (!hasMore || loading || loadingMore) return;
+			if (hasReachedLoadThreshold(el)) {
+				scheduleLoadMore();
+			}
+		};
+		el.addEventListener('scroll', handleScroll, { passive: true });
+		return () => el.removeEventListener('scroll', handleScroll);
+	});
+
+	$effect(() => {
+		const el = activeViewport;
+		const currentCount = entries.length;
+		const canLoadMore = hasMore;
+		const busy = loading || loadingMore;
+		if (!open || !el || selectedEntry || !canLoadMore || busy || currentCount === 0) return;
+		const rafId = requestAnimationFrame(() => {
+			if (el.clientHeight > 0 && el.scrollHeight <= el.clientHeight + 8) {
+				scheduleLoadMore();
+			}
+		});
+		return () => cancelAnimationFrame(rafId);
+	});
+
+	onDestroy(invalidatePendingQuery);
 </script>
 
 {#snippet buyAction(entry: CompendiumEntry)}
@@ -252,6 +380,24 @@
 	</div>
 {/snippet}
 
+{#snippet endlessScrollFooter()}
+	{#if entries.length > 0}
+		<div
+			class="flex items-center justify-center gap-2 border-t border-border/60 px-3 py-2.5 text-xs text-muted-foreground"
+		>
+			{#if loadingMore}
+				<Spinner class="size-4 text-primary" />
+				<span>Loading more equipage...</span>
+			{:else if hasMore}
+				<span>Showing {entries.length} items</span>
+				<Button type="button" variant="outline" size="xs" onclick={loadMoreNow}>Load more</Button>
+			{:else}
+				<span>Showing all {entries.length} items</span>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
 <Sheet.Root
 	bind:open
 	onOpenChange={(isOpen) => {
@@ -266,7 +412,21 @@
 	>
 		<Sheet.Header class="shrink-0">
 			<div class="flex flex-wrap items-center justify-between gap-2 pe-8">
-				<Sheet.Title class="font-serif text-xl font-bold">Buy Equipment</Sheet.Title>
+				<div class="flex min-w-0 flex-wrap items-center gap-2">
+					<Sheet.Title class="font-serif text-xl font-bold">Buy Equipment</Sheet.Title>
+					{#if sourceScopeLabel}
+						<Badge
+							variant={noSourcesEnabled ? 'destructive' : 'outline'}
+							title={enabledSourceNames.length > 0
+								? `Filtered to character sources: ${enabledSourceNames.join(', ')}`
+								: 'No source books enabled for this character'}
+							class="max-w-48 gap-1 font-mono text-[10px]"
+						>
+							<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-3 shrink-0" />
+							<span class="truncate">{sourceScopeLabel}</span>
+						</Badge>
+					{/if}
+				</div>
 				<Badge
 					variant="secondary"
 					class="rounded-full px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums"
@@ -331,6 +491,7 @@
 			<CompendiumDetail
 				type={activeType}
 				entry={selectedEntry}
+				sourceName={selectedEntrySourceName}
 				showOpenPageLink
 				openPageInNewTab
 				class="h-auto max-h-none min-h-0 flex-1"
@@ -356,16 +517,12 @@
 							scheduleLoad();
 						}}
 						onSortByChange={(val) => {
-							invalidatePendingQuery();
 							sortBy = val;
-							offset = 0;
-							void loadEntries();
+							resetAndLoad();
 						}}
 						onToggleSortOrder={() => {
-							invalidatePendingQuery();
 							sortOrder = sortOrder === 'asc' ? 'desc' : 'asc';
-							offset = 0;
-							void loadEntries();
+							resetAndLoad();
 						}}
 						onUpdateFilter={updateFilter}
 						onClearSearch={clearSearch}
@@ -382,8 +539,8 @@
 							<Button
 								variant="outline"
 								size="xs"
-								disabled={loading}
-								onclick={() => void loadEntries()}
+								disabled={loading || loadingMore}
+								onclick={() => void loadEntries(entries.length > 0)}
 							>
 								Retry
 							</Button>
@@ -391,7 +548,22 @@
 					</Alert.Root>
 				{/if}
 
-				{#if initialized && !loading && entries.length === 0}
+				{#if noSourcesEnabled}
+					<Card.Root class="flex flex-1 items-center justify-center py-8">
+						<Empty.Root>
+							<Empty.Header>
+								<Empty.Media variant="icon">
+									<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} />
+								</Empty.Media>
+								<Empty.Title>No source books enabled</Empty.Title>
+								<Empty.Description>
+									This character currently has 0 enabled source books. Enable one or more rulebooks
+									in the Character Builder to browse and buy equipage.
+								</Empty.Description>
+							</Empty.Header>
+						</Empty.Root>
+					</Card.Root>
+				{:else if initialized && !loading && entries.length === 0}
 					<Card.Root class="flex flex-1 items-center justify-center py-8">
 						<Empty.Root>
 							<Empty.Header>
@@ -400,8 +572,8 @@
 								</Empty.Media>
 								<Empty.Title>No equipage found</Empty.Title>
 								<Empty.Description>
-									No items matched your search or filter criteria. Try broadening your query or
-									resetting filters.
+									No items matched your search or filter criteria within your enabled source books.
+									Try broadening your query or resetting filters.
 								</Empty.Description>
 							</Empty.Header>
 							<Empty.Content>
@@ -414,6 +586,7 @@
 					</Card.Root>
 				{:else if viewMode === 'table'}
 					<CompendiumTable
+						bind:viewportRef={tableViewport}
 						{activeType}
 						{entries}
 						selectedKey={null}
@@ -421,57 +594,28 @@
 						{sortOrder}
 						{loading}
 						compact
+						preserveScroll
+						{scrollResetKey}
 						class="h-auto max-h-none min-h-0 flex-1"
 						rowAction={buyAction}
+						footer={endlessScrollFooter}
 						onToggleSortColumn={toggleSortColumn}
 						onSelectEntry={handleSelectEntry}
 					/>
 				{:else}
 					<CompendiumCardGrid
+						bind:viewportRef={cardViewport}
 						{activeType}
 						{entries}
 						selectedKey={null}
 						{loading}
+						preserveScroll
+						{scrollResetKey}
 						class="h-auto max-h-none min-h-0 flex-1"
 						cardAction={buyAction}
+						footer={endlessScrollFooter}
 						onSelectEntry={handleSelectEntry}
 					/>
-				{/if}
-
-				{#if entries.length > 0 || offset > 0}
-					<div class="flex shrink-0 items-center justify-between gap-4 pt-1">
-						<span class="text-xs text-muted-foreground">
-							Showing {offset + 1}–{offset + entries.length}
-						</span>
-						<div class="flex items-center gap-2">
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={offset === 0 || loading}
-								onclick={() => {
-									invalidatePendingQuery();
-									offset = Math.max(0, offset - PAGE_SIZE);
-									void loadEntries();
-								}}
-							>
-								<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} data-icon="inline-start" />
-								Previous
-							</Button>
-							<Button
-								variant="outline"
-								size="sm"
-								disabled={entries.length < PAGE_SIZE || loading}
-								onclick={() => {
-									invalidatePendingQuery();
-									offset += PAGE_SIZE;
-									void loadEntries();
-								}}
-							>
-								Next
-								<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} data-icon="inline-end" />
-							</Button>
-						</div>
-					</div>
 				{/if}
 			</div>
 		{/if}

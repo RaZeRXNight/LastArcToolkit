@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { isOfflineError, serverStatus } from '#lib/api/status.svelte.js';
 	import { authState } from '#lib/auth/client.svelte.js';
+	import { fetchCampaignById } from '#lib/campaigns/types.js';
 	import {
 		ATTRIBUTES,
 		applyEquipmentAcquisition,
@@ -24,6 +25,13 @@
 		countAvailableSkillActions,
 		extractAvailableSkillActions
 	} from '#lib/characters/extraActions.js';
+	import {
+		extractCharacterSourceIds,
+		formatSourceScopeLabel,
+		getEnabledSourceNames,
+		isSourceScopeRestricted,
+		resolveSheetSourceIds
+	} from '#lib/characters/sourceScope.js';
 	import BuyEquipmentSheet from '#lib/characters/sheet/BuyEquipmentSheet.svelte';
 	import SheetBioTab from '#lib/characters/sheet/SheetBioTab.svelte';
 	import SheetCombatTab from '#lib/characters/sheet/SheetCombatTab.svelte';
@@ -55,7 +63,13 @@
 	} from '#lib/storage/backup.js';
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { VAULT_SCHEMA_VERSION } from '#lib/storage/types.js';
-	import type { CompendiumEntry, ElementType, EquipageEntry } from '#lib/compendium/types.js';
+	import {
+		fetchCompendiumBooks,
+		type CompendiumBook,
+		type CompendiumEntry,
+		type ElementType,
+		type EquipageEntry
+	} from '#lib/compendium/types.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -85,6 +99,10 @@
 		performances: [],
 		equipage: []
 	});
+	let books = $state.raw<CompendiumBook[]>([]);
+	let campaignSourceIds = $state.raw<string[] | null>(null);
+	let deferredLoaded = $state(false);
+	let loadVersion = 0;
 
 	let build = $state<CharacterBuildData | null>(null);
 	let canEdit = $state(false);
@@ -328,12 +346,25 @@
 		return 'Local Sheet';
 	});
 
-	let enabledSourcesCount = $derived.by<number | null>(() => {
-		const raw = character?.data?.enabled_source_ids;
-		if (!Array.isArray(raw)) return null;
-		const valid = raw.filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
-		return valid.length > 0 ? valid.length : null;
-	});
+	let bookNameById = $derived(
+		Object.fromEntries(books.map((b) => [b.uuid, b.name])) as Record<string, string>
+	);
+
+	let characterSourceIds = $derived(extractCharacterSourceIds(character?.data));
+
+	let effectiveSourceIds = $derived(resolveSheetSourceIds(characterSourceIds, campaignSourceIds));
+
+	let sourceRestricted = $derived(isSourceScopeRestricted(effectiveSourceIds, books));
+
+	let enabledSourceNames = $derived(getEnabledSourceNames(effectiveSourceIds, books));
+
+	let sourceScopeLabel = $derived(formatSourceScopeLabel(effectiveSourceIds, books));
+
+	let noSourcesEnabled = $derived(effectiveSourceIds !== null && effectiveSourceIds.length === 0);
+
+	let compendiumSheetSourceName = $derived(
+		compendiumSheetEntry?.source_id ? (bookNameById[compendiumSheetEntry.source_id] ?? null) : null
+	);
 
 	let builderQueryString = $derived.by(() => {
 		if (!character) return '';
@@ -722,11 +753,14 @@
 	function buildEquipmentItemFromEntry(entry: EquipageEntry): CharacterEquipmentItem {
 		const lowName = entry.name.trim().toLowerCase();
 		const lowCat = (entry.category ?? '').trim().toLowerCase();
-		const matchedOption = options.equipage.find(
-			(e) => e.name.toLowerCase() === lowName && e.category.toLowerCase() === lowCat
-		);
+		const matchedOption =
+			(entry.id != null ? options.equipage.find((e) => e.id === entry.id) : undefined) ??
+			options.equipage.find(
+				(e) => e.name.toLowerCase() === lowName && e.category.toLowerCase() === lowCat
+			);
 		return {
-			id: matchedOption?.id,
+			id: entry.id ?? matchedOption?.id,
+			source_id: entry.source_id ?? matchedOption?.source_id,
 			name: entry.name,
 			category: entry.category,
 			cost: entry.cost,
@@ -794,11 +828,24 @@
 	}
 
 	async function loadCharacterSheet(localId: string | null, cloudId: string | null) {
+		const version = ++loadVersion;
 		loading = true;
+		deferredLoaded = false;
 		errorMessage = null;
 		requiresAuthForCloudOnly = false;
+		campaignSourceIds = null;
+		options = {
+			races: [],
+			classes: [],
+			skills: [],
+			technicks: [],
+			magick: [],
+			performances: [],
+			equipage: []
+		};
 		try {
 			await characterVault.init();
+			if (version !== loadVersion) return;
 
 			const localEnv =
 				(localId ? characterVault.getByLocalId(localId) : null) ??
@@ -818,21 +865,46 @@
 					return;
 				}
 				loadedChar = await fetchCharacterById(cloudId);
+				if (version !== loadVersion) return;
 				activeCloudId = loadedChar.id;
 			}
 
-			const enabledSources = Array.isArray(loadedChar.data?.enabled_source_ids)
-				? (loadedChar.data.enabled_source_ids as unknown[]).filter(
-						(s): s is string => typeof s === 'string'
-					)
-				: undefined;
+			const enabledSources = extractCharacterSourceIds(loadedChar.data);
+			const activeCampaignId =
+				loadedChar.campaigns?.find((c) => c.active)?.campaign_id ??
+				loadedChar.campaigns?.[0]?.campaign_id ??
+				null;
+
+			const booksPromise = fetchCompendiumBooks()
+				.then((loadedBooks) => {
+					if (version === loadVersion) {
+						books = loadedBooks;
+					}
+				})
+				.catch(() => {
+					// Best-effort book names lookup
+				});
+
+			const campaignPromise = activeCampaignId
+				? fetchCampaignById(activeCampaignId)
+						.then((campaign) => {
+							if (version === loadVersion) {
+								campaignSourceIds = campaign.sources.filter((s) => s.enabled).map((s) => s.book_id);
+							}
+						})
+						.catch(() => {
+							// Best-effort campaign source lookup when offline or unauthorized
+						})
+				: Promise.resolve();
 
 			let optionsFailedOffline = false;
 			const deferredPromise = fetchCharacterOptionsSection({
+				campaign_id: activeCampaignId,
 				sections: 'deferred',
 				source_ids: enabledSources
 			})
 				.then((deferred) => {
+					if (version !== loadVersion) return;
 					options = {
 						...options,
 						technicks: deferred.technicks ?? [],
@@ -840,8 +912,10 @@
 						performances: deferred.performances ?? [],
 						equipage: deferred.equipage ?? []
 					};
+					deferredLoaded = true;
 				})
 				.catch((err) => {
+					if (version !== loadVersion) return;
 					if (isOfflineError(err) || serverStatus.offline) {
 						optionsFailedOffline = true;
 						catalogsOffline = true;
@@ -849,6 +923,7 @@
 				});
 
 			const coreOpts = await fetchCharacterOptionsSection({
+				campaign_id: activeCampaignId,
 				sections: 'core',
 				source_ids: enabledSources
 			}).catch((err) => {
@@ -857,6 +932,7 @@
 				}
 				return { races: [], classes: [], skills: [] };
 			});
+			if (version !== loadVersion) return;
 
 			catalogsOffline = optionsFailedOffline;
 
@@ -869,11 +945,16 @@
 				? true
 				: Boolean(loadedChar.can_edit ?? loadedChar.user_id === authState.user?.id);
 			build = extractBuildDataFromRecord(loadedChar, { races, classes });
+			void booksPromise;
+			void campaignPromise;
 			void deferredPromise;
 		} catch (err) {
+			if (version !== loadVersion) return;
 			errorMessage = err instanceof Error ? err.message : 'Unable to load character sheet.';
 		} finally {
-			loading = false;
+			if (version === loadVersion) {
+				loading = false;
+			}
 		}
 	}
 
@@ -963,7 +1044,8 @@
 				{syncLabel}
 				isOffline={catalogsOffline || serverStatus.offline}
 				{isCloudSynced}
-				{enabledSourcesCount}
+				{sourceScopeLabel}
+				{enabledSourceNames}
 				onExportJson={() => void handleExportJson()}
 				onTriggerFullRest={triggerFullRest}
 			/>
@@ -981,6 +1063,8 @@
 			{syncLabel}
 			isOffline={catalogsOffline || serverStatus.offline}
 			{isCloudSynced}
+			{sourceScopeLabel}
+			{enabledSourceNames}
 			{breakPenalties}
 			{effectiveSpeed}
 			{effectiveDefences}
@@ -1275,6 +1359,12 @@
 								{sheet}
 								{canEdit}
 								{effectsBySource}
+								{sourceRestricted}
+								{sourceScopeLabel}
+								{enabledSourceNames}
+								{noSourcesEnabled}
+								allowedEquipage={options.equipage}
+								equipageCatalogLoaded={deferredLoaded && !catalogsOffline}
 								onAdjustGold={adjustGold}
 								onSetGold={setGold}
 								onOpenBuySheet={() => (buyEquipmentSheetOpen = true)}
@@ -1337,6 +1427,10 @@
 					bind:open={buyEquipmentSheetOpen}
 					currentGold={sheet.play_state.gold_current}
 					ownedEquipment={sheet.equipment.items}
+					enabledSourceIds={effectiveSourceIds}
+					{sourceScopeLabel}
+					{enabledSourceNames}
+					{bookNameById}
 					onBuyItem={buyEquipmentItem}
 					onGiveItem={giveEquipmentItem}
 				/>
@@ -1346,6 +1440,7 @@
 				bind:open={compendiumSheetOpen}
 				type={compendiumSheetType}
 				entry={compendiumSheetEntry}
+				sourceName={compendiumSheetSourceName}
 				openPageInNewTab={compendiumSheetType === 'equipage'}
 			/>
 		</main>

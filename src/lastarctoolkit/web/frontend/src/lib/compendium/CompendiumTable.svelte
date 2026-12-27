@@ -41,8 +41,12 @@
 		loading?: boolean;
 		offline?: boolean;
 		compact?: boolean;
+		preserveScroll?: boolean;
+		scrollResetKey?: string | number;
+		viewportRef?: HTMLElement | null;
 		class?: string;
 		rowAction?: Snippet<[CompendiumEntry]>;
+		footer?: Snippet;
 		onToggleSortColumn: (field: string) => void;
 		onSelectEntry: (entry: CompendiumEntry) => void;
 		onRetry?: () => void;
@@ -57,18 +61,24 @@
 		loading = false,
 		offline = false,
 		compact = false,
+		preserveScroll = false,
+		scrollResetKey,
+		viewportRef = $bindable<HTMLElement | null>(null),
 		class: className,
 		rowAction,
+		footer,
 		onToggleSortColumn,
 		onSelectEntry,
 		onRetry
 	}: Props = $props();
 
-	let scrollContainerRef = $state<HTMLDivElement | null>(null);
-
 	$effect(() => {
-		void entries;
-		scrollContainerRef?.scrollTo({ top: 0, left: 0 });
+		if (preserveScroll) {
+			void scrollResetKey;
+		} else {
+			void entries;
+		}
+		viewportRef?.scrollTo({ top: 0, left: 0 });
 	});
 
 	let dotStep = $state(0);
@@ -133,7 +143,7 @@
 	)}
 >
 	<!-- Single unified responsive table with sticky header so columns always resize and align cleanly -->
-	<div bind:this={scrollContainerRef} class="relative min-h-0 w-full min-w-0 flex-1 overflow-auto">
+	<div bind:this={viewportRef} class="relative min-h-0 w-full min-w-0 flex-1 overflow-auto">
 		<table data-slot="table" class="w-full caption-bottom border-collapse text-sm">
 			<Table.Header
 				class="sticky top-0 z-10 border-b border-border bg-muted/95 backdrop-blur-xs [&_tr]:border-b-0"
@@ -426,6 +436,9 @@
 				{/if}
 			</Table.Body>
 		</table>
+		{#if footer}
+			{@render footer()}
+		{/if}
 	</div>
 
 	{#if loading}

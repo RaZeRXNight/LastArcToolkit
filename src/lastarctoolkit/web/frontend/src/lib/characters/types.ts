@@ -216,6 +216,7 @@ export interface CharacterBuilderOptions {
 
 export interface CharacterEquipmentItem {
 	id?: number;
+	source_id?: string;
 	name: string;
 	category: string;
 	cost?: string;
