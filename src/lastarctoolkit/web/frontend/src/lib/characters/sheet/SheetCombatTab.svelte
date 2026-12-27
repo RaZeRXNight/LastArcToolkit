@@ -28,6 +28,7 @@
 		CircleIcon,
 		Diamond01Icon,
 		HandFistIcon,
+		MinusSignIcon,
 		Shield01Icon,
 		ShoppingBag01Icon
 	} from '@hugeicons/core-free-icons';
@@ -56,6 +57,8 @@
 		onOpenSkillsTab: () => void;
 		onInspectEquipage: (item: CharacterEquipmentItem) => void;
 		onInspectSkill: (skill: ComputedSkillEntry) => void;
+		onUnequipItem: (item: CharacterEquipmentItem) => void;
+		onDeductItem: (item: CharacterEquipmentItem) => void;
 	}
 
 	let {
@@ -80,7 +83,9 @@
 		onOpenEquipageTab,
 		onOpenSkillsTab,
 		onInspectEquipage,
-		onInspectSkill
+		onInspectSkill,
+		onUnequipItem,
+		onDeductItem
 	}: Props = $props();
 
 	let secondWindRemaining = $derived(
@@ -191,6 +196,42 @@
 					</Badge>
 				{/if}
 			{/each}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet equippedItemControls(item: CharacterEquipmentItem, alwaysShowDeduct = false)}
+	{#if canEdit}
+		<div class="flex shrink-0 items-center gap-1">
+			{#if alwaysShowDeduct || item.quantity > 1}
+				<Button
+					type="button"
+					variant="outline"
+					size="xs"
+					disabled={saving}
+					onclick={() => onDeductItem(item)}
+					title={item.quantity > 1
+						? `Deduct 1 × ${item.name} (${item.quantity - 1} left)`
+						: `Deduct last ${item.name} (removes from Equipage)`}
+					aria-label={`Deduct 1 ${item.name}`}
+					class="h-6 px-1.5 font-mono text-[10px]"
+				>
+					<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2.2} data-icon="inline-start" />
+					<span>1</span>
+				</Button>
+			{/if}
+			<Button
+				type="button"
+				variant="ghost"
+				size="xs"
+				disabled={saving}
+				onclick={() => onUnequipItem(item)}
+				title={`Unequip ${item.name}`}
+				aria-label={`Unequip ${item.name}`}
+				class="h-6 px-2 text-[10px] text-muted-foreground hover:text-foreground"
+			>
+				Unequip
+			</Button>
 		</div>
 	{/if}
 {/snippet}
@@ -308,7 +349,7 @@
 									onclick={() => onInspectEquipage(wpn)}
 									class="min-w-0 text-left font-serif text-base leading-snug font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
 								>
-									{wpn.name}
+									{wpn.name}{wpn.quantity > 1 ? ` ×${wpn.quantity}` : ''}
 								</button>
 								<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">
 									{handLabel}
@@ -350,25 +391,18 @@
 							</span>
 						</div>
 
-						{#if (atk.applied_weapon_effects?.length ?? 0) > 0 || atk.skill_options.length > 1}
+						{#if (atk.applied_weapon_effects?.length ?? 0) > 0 || atk.skill_options.length > 1 || canEdit}
 							<div
 								class="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2"
 							>
-								{#if (atk.applied_weapon_effects?.length ?? 0) > 0}
-									<div class="flex flex-wrap items-center gap-1">
-										{#each atk.applied_weapon_effects ?? [] as effLabel (effLabel)}
-											<Badge
-												variant="secondary"
-												class="rounded-full px-2 py-0 font-mono text-[10px]"
-											>
-												{effLabel}
-											</Badge>
-										{/each}
-									</div>
-								{/if}
+								<div class="flex flex-wrap items-center gap-1">
+									{#each atk.applied_weapon_effects ?? [] as effLabel (effLabel)}
+										<Badge variant="secondary" class="rounded-full px-2 py-0 font-mono text-[10px]">
+											{effLabel}
+										</Badge>
+									{/each}
 
-								{#if atk.skill_options.length > 1}
-									<div class="flex flex-wrap items-center gap-1">
+									{#if atk.skill_options.length > 1}
 										{#each atk.skill_options as opt (opt.skill_name)}
 											{@const effectiveOptMod = opt.attack_mod + breakPenalties.roll_penalty}
 											<button
@@ -387,8 +421,10 @@
 												{formatSignedModifier(effectiveOptMod)}
 											</button>
 										{/each}
-									</div>
-								{/if}
+									{/if}
+								</div>
+
+								{@render equippedItemControls(wpn)}
 							</div>
 						{/if}
 					</div>
@@ -431,8 +467,8 @@
 						<div
 							class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground tabular-nums"
 						>
-							<span>{shd.category}</span>
-							<span>1H · Shield</span>
+							<span>{shd.category} · 1H Shield</span>
+							{@render equippedItemControls(shd)}
 						</div>
 
 						{@render itemEffectPills(shd)}
@@ -549,15 +585,18 @@
 							<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">Armour</Badge>
 						</div>
 						<div
-							class="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-muted-foreground tabular-nums"
+							class="flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-muted-foreground tabular-nums"
 						>
-							<span class="font-semibold text-secondary dark:text-accent">
-								DR {sheet.stats.damage_reduction}
-							</span>
-							{#if arm.reflex_bonus}
-								<span>· +{arm.reflex_bonus} Ref</span>
-							{/if}
-							<span>· ACP -{sheet.equipment.effective_acp}</span>
+							<div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+								<span class="font-semibold text-secondary dark:text-accent">
+									DR {sheet.stats.damage_reduction}
+								</span>
+								{#if arm.reflex_bonus}
+									<span>· +{arm.reflex_bonus} Ref</span>
+								{/if}
+								<span>· ACP -{sheet.equipment.effective_acp}</span>
+							</div>
+							{@render equippedItemControls(arm)}
 						</div>
 						{@render itemEffectPills(arm)}
 					</div>
@@ -616,6 +655,11 @@
 									{tome.effect || tome.description}
 								</p>
 							{/if}
+							{#if canEdit}
+								<div class="flex justify-end pt-0.5">
+									{@render equippedItemControls(tome)}
+								</div>
+							{/if}
 						</div>
 					{/each}
 				{:else}
@@ -672,6 +716,11 @@
 									{acc.effect || acc.description}
 								</p>
 							{/if}
+							{#if canEdit}
+								<div class="flex justify-end pt-0.5">
+									{@render equippedItemControls(acc)}
+								</div>
+							{/if}
 						</div>
 					{:else}
 						<button
@@ -715,16 +764,19 @@
 						{#each sheet.equipment.equipped_other as item, idx (`other-${item.category}-${item.name}-${idx}`)}
 							<li class="flex flex-col gap-1 px-3 py-2">
 								<div class="flex flex-wrap items-center justify-between gap-2">
-									<button
-										type="button"
-										onclick={() => onInspectEquipage(item)}
-										class="min-w-0 flex-1 text-left text-xs font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 hover:text-primary"
-									>
-										{item.name}{item.quantity > 1 ? ` ×${item.quantity}` : ''}
-									</button>
-									<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">
-										{item.slot ? item.slot : item.category}
-									</Badge>
+									<div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+										<button
+											type="button"
+											onclick={() => onInspectEquipage(item)}
+											class="min-w-0 text-left text-xs font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 hover:text-primary"
+										>
+											{item.name}{item.quantity > 1 ? ` ×${item.quantity}` : ''}
+										</button>
+										<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">
+											{item.slot ? item.slot : item.category}
+										</Badge>
+									</div>
+									{@render equippedItemControls(item, true)}
 								</div>
 								{@render itemEffectPills(item)}
 								{#if item.effect || item.description}

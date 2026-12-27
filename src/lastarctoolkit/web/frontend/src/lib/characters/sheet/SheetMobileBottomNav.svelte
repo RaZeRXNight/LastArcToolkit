@@ -18,6 +18,9 @@
 	let { activeSection, onSelectSection }: Props = $props();
 
 	let activeMobileTab = $derived.by<'combat' | 'skills' | 'equipment' | 'abilities' | 'bio'>(() => {
+		if (activeSection === 'actions') {
+			return 'combat';
+		}
 		if (activeSection === 'talents_technicks' || activeSection === 'magick') {
 			return 'abilities';
 		}
@@ -52,6 +55,10 @@
 					if (tab.id === 'abilities') {
 						if (activeSection !== 'talents_technicks' && activeSection !== 'magick') {
 							onSelectSection('talents_technicks');
+						}
+					} else if (tab.id === 'combat') {
+						if (activeSection !== 'combat' && activeSection !== 'actions') {
+							onSelectSection('combat');
 						}
 					} else {
 						onSelectSection(tab.target);

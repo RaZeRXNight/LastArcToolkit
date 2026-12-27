@@ -15,7 +15,7 @@
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 
 	export type SheetSection =
-		'combat' | 'skills' | 'equipment' | 'talents_technicks' | 'magick' | 'bio';
+		'combat' | 'actions' | 'skills' | 'equipment' | 'talents_technicks' | 'magick' | 'bio';
 
 	interface Props {
 		character: CharacterFullRecord;

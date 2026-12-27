@@ -20,10 +20,15 @@
 		resolveSkillCompendiumEntry,
 		resolveTechnickCompendiumEntry
 	} from '#lib/characters/CompendiumEntrySheet.svelte';
+	import {
+		countAvailableSkillActions,
+		extractAvailableSkillActions
+	} from '#lib/characters/extraActions.js';
 	import BuyEquipmentSheet from '#lib/characters/sheet/BuyEquipmentSheet.svelte';
 	import SheetBioTab from '#lib/characters/sheet/SheetBioTab.svelte';
 	import SheetCombatTab from '#lib/characters/sheet/SheetCombatTab.svelte';
 	import SheetEquipageTab from '#lib/characters/sheet/SheetEquipageTab.svelte';
+	import SheetExtraActionsTab from '#lib/characters/sheet/SheetExtraActionsTab.svelte';
 	import SheetMagickTab from '#lib/characters/sheet/SheetMagickTab.svelte';
 	import SheetMobileBottomNav from '#lib/characters/sheet/SheetMobileBottomNav.svelte';
 	import SheetMobileHeader from '#lib/characters/sheet/SheetMobileHeader.svelte';
@@ -203,6 +208,13 @@
 		return skillsTrainedOnlyFilter ? sheet.skills.list.filter((s) => s.trained) : sheet.skills.list;
 	});
 
+	let availableSkillActionGroups = $derived.by(() => {
+		if (!sheet) return [];
+		return extractAvailableSkillActions(sheet.skills.list, options.skills);
+	});
+
+	let availableSkillActionCount = $derived(countAvailableSkillActions(availableSkillActionGroups));
+
 	let resolvedTalents = $derived.by(() => {
 		if (!sheet) return [];
 		const activeClassOpts =
@@ -337,6 +349,7 @@
 		if (!sheet) return [];
 		return [
 			{ id: 'combat' as const, label: 'Combat & Skills' },
+			{ id: 'actions' as const, label: `Extra Actions (${availableSkillActionCount})` },
 			{ id: 'equipment' as const, label: `Equipage (${sheet.equipment.items.length})` },
 			{
 				id: 'talents_technicks' as const,
@@ -652,6 +665,52 @@
 		preserveCurrentGoldInPlayState();
 		build.equipment = build.equipment.filter((_, idx) => idx !== index);
 		statusMessage = `Removed ${target.name} from Equipage.`;
+		void persistSheetState();
+	}
+
+	function findEquippedItemIndex(item: CharacterEquipmentItem): number {
+		if (!build) return -1;
+		const lowName = item.name.trim().toLowerCase();
+		const lowCat = (item.category ?? '').trim().toLowerCase();
+		const byIdAndEquipped =
+			item.id != null ? build.equipment.findIndex((e) => e.equipped && e.id === item.id) : -1;
+		if (byIdAndEquipped >= 0) return byIdAndEquipped;
+		return build.equipment.findIndex(
+			(e) =>
+				e.equipped &&
+				e.name.trim().toLowerCase() === lowName &&
+				(e.category ?? '').trim().toLowerCase() === lowCat
+		);
+	}
+
+	function unequipEquipmentItem(item: CharacterEquipmentItem) {
+		if (!build || !canEdit) return;
+		const idx = findEquippedItemIndex(item);
+		if (idx < 0) return;
+		const target = build.equipment[idx];
+		const updated = [...build.equipment];
+		updated[idx] = { ...target, equipped: false };
+		build.equipment = updated;
+		statusMessage = `Unequipped ${target.name}.`;
+		void persistSheetState();
+	}
+
+	function deductEquipmentItem(item: CharacterEquipmentItem) {
+		if (!build || !sheet || !canEdit) return;
+		const idx = findEquippedItemIndex(item);
+		if (idx < 0) return;
+		const target = build.equipment[idx];
+		preserveCurrentGoldInPlayState();
+		if (target.quantity > 1) {
+			const nextQty = target.quantity - 1;
+			const updated = [...build.equipment];
+			updated[idx] = { ...target, quantity: nextQty };
+			build.equipment = updated;
+			statusMessage = `Deducted 1 × ${target.name} (${nextQty} remaining).`;
+		} else {
+			build.equipment = build.equipment.filter((_, i) => i !== idx);
+			statusMessage = `Used last ${target.name} (removed from Equipage).`;
+		}
 		void persistSheetState();
 	}
 
@@ -1094,6 +1153,44 @@
 						{/each}
 					</div>
 
+					<!-- Mobile Combat Sub-Switcher (Combat vs Extra Actions) -->
+					{#if activeSection === 'combat' || activeSection === 'actions'}
+						<div
+							role="tablist"
+							aria-label="Combat Sections"
+							class="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-card p-1 lg:hidden"
+						>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={activeSection === 'combat'}
+								onclick={() => (activeSection = 'combat')}
+								class={cn(
+									'min-h-10 min-w-0 truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
+									activeSection === 'combat'
+										? 'bg-secondary text-secondary-foreground'
+										: 'text-muted-foreground hover:text-foreground'
+								)}
+							>
+								Combat &amp; Gear
+							</button>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={activeSection === 'actions'}
+								onclick={() => (activeSection = 'actions')}
+								class={cn(
+									'min-h-10 min-w-0 truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
+									activeSection === 'actions'
+										? 'bg-secondary text-secondary-foreground'
+										: 'text-muted-foreground hover:text-foreground'
+								)}
+							>
+								Extra Actions ({availableSkillActionCount})
+							</button>
+						</div>
+					{/if}
+
 					<!-- Mobile Abilities Sub-Switcher (Talents/Technicks vs Magick/Performances) -->
 					{#if activeSection === 'talents_technicks' || activeSection === 'magick'}
 						<div
@@ -1163,6 +1260,14 @@
 								onOpenEquipageTab={() => (activeSection = 'equipment')}
 								onOpenSkillsTab={() => (activeSection = 'skills')}
 								onInspectEquipage={inspectEquipage}
+								onInspectSkill={inspectSkill}
+								onUnequipItem={unequipEquipmentItem}
+								onDeductItem={deductEquipmentItem}
+							/>
+						{:else if activeSection === 'actions'}
+							<SheetExtraActionsTab
+								actionGroups={availableSkillActionGroups}
+								{breakPenalties}
 								onInspectSkill={inspectSkill}
 							/>
 						{:else if activeSection === 'equipment'}
