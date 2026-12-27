@@ -23,7 +23,8 @@
 	} from '#lib/characters/CompendiumEntrySheet.svelte';
 	import {
 		countAvailableSkillActions,
-		extractAvailableSkillActions
+		extractAvailableSkillActions,
+		type ExtraActionsAttributeFilter
 	} from '#lib/characters/extraActions.js';
 	import {
 		extractCharacterSourceIds,
@@ -115,7 +116,13 @@
 
 	let skillsTrainedOnlyFilter = $state(false);
 	let activeSection = $state<SheetSection>('combat');
+	let extraActionsAttributeFilter = $state<ExtraActionsAttributeFilter>('all');
 	let weaponSkillOverrides = $state<Record<string, string>>({});
+
+	function openExtraActions(attribute: ExtraActionsAttributeFilter = 'all') {
+		extraActionsAttributeFilter = attribute;
+		activeSection = 'actions';
+	}
 
 	let hpSheetOpen = $state(false);
 	let mpSheetOpen = $state(false);
@@ -834,6 +841,7 @@
 		errorMessage = null;
 		requiresAuthForCloudOnly = false;
 		campaignSourceIds = null;
+		extraActionsAttributeFilter = 'all';
 		options = {
 			races: [],
 			classes: [],
@@ -1343,6 +1351,7 @@
 								onOpenBreakSheet={() => (breakSheetOpen = true)}
 								onOpenEquipageTab={() => (activeSection = 'equipment')}
 								onOpenSkillsTab={() => (activeSection = 'skills')}
+								onOpenExtraActions={openExtraActions}
 								onInspectEquipage={inspectEquipage}
 								onInspectSkill={inspectSkill}
 								onUnequipItem={unequipEquipmentItem}
@@ -1350,9 +1359,15 @@
 							/>
 						{:else if activeSection === 'actions'}
 							<SheetExtraActionsTab
+								{sheet}
 								actionGroups={availableSkillActionGroups}
 								{breakPenalties}
+								{effectiveSpeed}
+								{canEdit}
+								{saving}
+								bind:attributeFilter={extraActionsAttributeFilter}
 								onInspectSkill={inspectSkill}
+								onTriggerSecondWind={triggerSecondWind}
 							/>
 						{:else if activeSection === 'equipment'}
 							<SheetEquipageTab

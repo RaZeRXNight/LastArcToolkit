@@ -168,7 +168,7 @@
 			<button
 				type="button"
 				onclick={onOpenHpSheet}
-				class="flex min-h-11 min-w-0 flex-col justify-between gap-1 rounded-lg border border-primary/50 bg-card px-2.5 py-1.5 text-left transition-colors hover:border-primary"
+				class="flex min-h-11 min-w-0 flex-col justify-between gap-1 rounded-lg border border-primary/50 bg-card px-2.5 py-1.5 text-left transition-all duration-150 hover:border-primary hover:bg-muted/35 hover:shadow-xs"
 			>
 				<div class="flex w-full items-center justify-between gap-1">
 					<span class="text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
@@ -189,7 +189,7 @@
 			<button
 				type="button"
 				onclick={onOpenMpSheet}
-				class="flex min-h-11 min-w-0 flex-col justify-between gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-left transition-colors hover:border-teal-500/60"
+				class="flex min-h-11 min-w-0 flex-col justify-between gap-1 rounded-lg border border-border bg-card px-2.5 py-1.5 text-left transition-all duration-150 hover:border-teal-500/60 hover:bg-muted/35 hover:shadow-xs"
 			>
 				<div class="flex w-full items-center justify-between gap-1">
 					<span class="text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
@@ -213,12 +213,12 @@
 				type="button"
 				onclick={onOpenBreakSheet}
 				class={cn(
-					'flex min-h-11 min-w-0 items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-left transition-colors',
+					'flex min-h-11 min-w-0 items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-left transition-all duration-150 hover:shadow-xs',
 					sheet.play_state.break_gauge <= -3
-						? 'border-destructive bg-destructive/15 text-destructive'
+						? 'border-destructive bg-destructive/15 text-destructive hover:bg-destructive/20'
 						: sheet.play_state.break_gauge < 0
-							? 'border-primary bg-primary/15 text-primary'
-							: 'border-border bg-card text-foreground hover:border-primary/50'
+							? 'border-primary bg-primary/15 text-primary hover:bg-primary/20'
+							: 'border-border bg-card text-foreground hover:border-primary/50 hover:bg-muted/35'
 				)}
 			>
 				<span class="truncate text-[11px] font-bold tracking-wider uppercase">Break</span>

@@ -8,6 +8,7 @@
 		getWeaponHandsRequired,
 		type BreakGaugePenalties
 	} from '#lib/characters/calculator.js';
+	import type { ExtraActionsAttributeFilter } from '#lib/characters/extraActions.js';
 	import type {
 		AttributeKey,
 		CharacterEffect,
@@ -26,6 +27,7 @@
 		BookOpen01Icon,
 		CheckmarkCircle02Icon,
 		CircleIcon,
+		Compass01Icon,
 		Diamond01Icon,
 		HandFistIcon,
 		MinusSignIcon,
@@ -55,6 +57,7 @@
 		onOpenBreakSheet: () => void;
 		onOpenEquipageTab: () => void;
 		onOpenSkillsTab: () => void;
+		onOpenExtraActions: (attribute?: ExtraActionsAttributeFilter) => void;
 		onInspectEquipage: (item: CharacterEquipmentItem) => void;
 		onInspectSkill: (skill: ComputedSkillEntry) => void;
 		onUnequipItem: (item: CharacterEquipmentItem) => void;
@@ -82,6 +85,7 @@
 		onOpenBreakSheet,
 		onOpenEquipageTab,
 		onOpenSkillsTab,
+		onOpenExtraActions,
 		onInspectEquipage,
 		onInspectSkill,
 		onUnequipItem,
@@ -257,9 +261,9 @@
 			disabled={!canEdit || saving || secondWindRemaining <= 0}
 			onclick={onTriggerSecondWind}
 			class={cn(
-				'flex min-h-12 min-w-0 flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center transition-colors',
+				'flex min-h-12 min-w-0 flex-col items-center justify-center rounded-xl border px-2 py-1.5 text-center transition-all duration-150',
 				canEdit && secondWindRemaining > 0
-					? 'border-secondary/60 bg-secondary text-secondary-foreground hover:opacity-90'
+					? 'border-secondary/60 bg-secondary text-secondary-foreground hover:opacity-90 hover:shadow-xs'
 					: 'cursor-not-allowed border-border bg-muted/50 text-muted-foreground opacity-60'
 			)}
 		>
@@ -274,8 +278,10 @@
 			disabled={!canEdit || saving}
 			onclick={onCycleHeroPoints}
 			class={cn(
-				'flex min-h-12 min-w-0 flex-col items-center justify-center rounded-xl border border-border bg-card px-2 py-1.5 text-center transition-colors',
-				canEdit ? 'hover:border-primary/60' : 'cursor-default opacity-80'
+				'flex min-h-12 min-w-0 flex-col items-center justify-center rounded-xl border border-border bg-card px-2 py-1.5 text-center transition-all duration-150',
+				canEdit
+					? 'hover:border-primary/60 hover:bg-muted/35 hover:shadow-xs'
+					: 'cursor-default opacity-80'
 			)}
 		>
 			<span class="max-w-full truncate text-xs font-semibold text-foreground">Hero Pts</span>
@@ -289,8 +295,10 @@
 			disabled={!canEdit || saving}
 			onclick={onTriggerFullRest}
 			class={cn(
-				'flex min-h-12 min-w-0 flex-col items-center justify-center rounded-xl border border-border bg-card px-2 py-1.5 text-center transition-colors',
-				canEdit ? 'hover:border-primary/60' : 'cursor-not-allowed opacity-60'
+				'flex min-h-12 min-w-0 flex-col items-center justify-center rounded-xl border border-border bg-card px-2 py-1.5 text-center transition-all duration-150',
+				canEdit
+					? 'hover:border-primary/60 hover:bg-muted/35 hover:shadow-xs'
+					: 'cursor-not-allowed opacity-60'
 			)}
 		>
 			<span class="max-w-full truncate text-xs font-semibold text-foreground">Full Rest</span>
@@ -842,30 +850,47 @@
 <!-- MOBILE COMPACT KEY ATTRIBUTES & TRAINED SKILLS PREVIEW (Combat tab only, < lg) -->
 {#if mobileTab === 'combat'}
 	<section aria-label="Key Attributes and Trained Skills" class="flex flex-col gap-2.5 lg:hidden">
-		<div class="flex items-center justify-between gap-2">
+		<div class="flex flex-wrap items-center justify-between gap-2">
 			<h2 class="text-xs font-bold tracking-wider text-muted-foreground uppercase">
 				Key Attributes &amp; Trained Skills
 			</h2>
-			<button
-				type="button"
-				onclick={onOpenSkillsTab}
-				class="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-secondary hover:underline dark:text-accent"
-			>
-				<span>All Skills</span>
-				<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} class="size-3.5" />
-			</button>
+			<div class="flex shrink-0 items-center gap-2">
+				<Button
+					type="button"
+					variant="outline"
+					size="xs"
+					onclick={() => onOpenExtraActions('all')}
+					class="h-7 px-2.5 text-[11px] font-semibold"
+				>
+					<HugeiconsIcon icon={Compass01Icon} strokeWidth={2} data-icon="inline-start" />
+					<span>Extra Actions</span>
+				</Button>
+				<button
+					type="button"
+					onclick={onOpenSkillsTab}
+					class="group/allskills inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs font-semibold text-secondary transition-all duration-150 hover:bg-muted/50 hover:underline dark:text-accent"
+				>
+					<span>All Skills</span>
+					<HugeiconsIcon
+						icon={ArrowRight01Icon}
+						strokeWidth={2}
+						class="size-3.5 transition-transform duration-150 motion-safe:group-hover/allskills:translate-x-0.5"
+					/>
+				</button>
+			</div>
 		</div>
 
-		<!-- Compact 6-Attribute Strip -->
+		<!-- Compact 6-Attribute Strip (click attribute to jump to Extra Actions filtered by attribute) -->
 		<div class="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
 			{#each ATTRIBUTES as attrKey (attrKey)}
 				{@const d = sheet.attributes_detail[attrKey]}
 				{@const isPeak = d.final === maxAttributeScore && d.final > 10}
 				<button
 					type="button"
-					onclick={onOpenSkillsTab}
+					onclick={() => onOpenExtraActions(attrKey)}
+					title={`View ${ATTRIBUTE_NAMES[attrKey]} actions in Extra Actions`}
 					class={cn(
-						'flex min-w-0 flex-col items-center justify-center rounded-lg border bg-card px-2 py-1.5 text-center transition-colors hover:border-primary/50',
+						'flex min-w-0 flex-col items-center justify-center rounded-lg border bg-card px-2 py-1.5 text-center transition-all duration-150 hover:border-primary/60 hover:bg-muted/35 hover:shadow-xs',
 						isPeak ? 'border-secondary dark:border-accent' : 'border-border/80'
 					)}
 				>
@@ -895,15 +920,25 @@
 					{@const isPeak = attr.final === maxAttributeScore && attr.final > 10}
 					<div class="flex flex-col gap-1.5 rounded-xl border border-border/80 bg-card p-3">
 						<div class="flex items-center justify-between gap-2 border-b border-border/70 pb-1.5">
-							<span
+							<button
+								type="button"
+								onclick={() => onOpenExtraActions(group.attrKey)}
+								title={`View ${ATTRIBUTE_NAMES[group.attrKey]} actions in Extra Actions`}
 								class={cn(
-									'font-serif text-sm font-bold',
+									'group/attr inline-flex min-w-0 items-center gap-1 text-left font-serif text-sm font-bold underline decoration-primary/30 underline-offset-4 transition-all duration-150 hover:text-primary hover:decoration-primary',
 									isPeak ? 'text-secondary dark:text-accent' : 'text-foreground'
 								)}
 							>
-								{ATTRIBUTE_ABBR[group.attrKey]}
-								{attr.final}
-							</span>
+								<span>
+									{ATTRIBUTE_ABBR[group.attrKey]}
+									{attr.final}
+								</span>
+								<HugeiconsIcon
+									icon={ArrowRight01Icon}
+									strokeWidth={2}
+									class="size-3.5 shrink-0 opacity-60 transition-transform duration-150 group-hover/attr:opacity-100 motion-safe:group-hover/attr:translate-x-0.5"
+								/>
+							</button>
 							<span
 								class={cn(
 									'font-mono text-sm font-bold tabular-nums',
@@ -916,11 +951,13 @@
 
 						{#each group.skills as sk (sk.name)}
 							{@const effectiveSkillMod = sk.modifier + breakPenalties.roll_penalty}
-							<div class="flex items-center justify-between gap-2 text-xs">
+							<div
+								class="flex items-center justify-between gap-2 rounded-lg px-2 py-1 text-xs transition-colors duration-150 hover:bg-muted/50 active:bg-muted/70"
+							>
 								<button
 									type="button"
 									onclick={() => onInspectSkill(sk)}
-									class="min-w-0 truncate text-left font-medium text-foreground hover:text-primary"
+									class="min-w-0 flex-1 truncate text-left font-medium text-foreground underline decoration-primary/30 underline-offset-4 transition-all duration-150 hover:text-primary hover:decoration-primary motion-safe:hover:translate-x-0.5"
 								>
 									{sk.name}
 									<span class="text-muted-foreground">
@@ -974,17 +1011,30 @@
 			</span>
 		</div>
 
-		<label
-			class="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-full border border-border bg-background/70 px-3 py-1 text-xs font-semibold text-foreground transition-colors hover:border-primary/50"
-		>
-			<input
-				type="checkbox"
-				checked={skillsTrainedOnlyFilter}
-				onchange={(e) => onToggleSkillsFilter((e.currentTarget as HTMLInputElement).checked)}
-				class="size-3.5 rounded border-border bg-background text-primary focus:ring-0"
-			/>
-			<span>Trained Only</span>
-		</label>
+		<div class="flex flex-wrap items-center gap-2">
+			<Button
+				type="button"
+				variant="outline"
+				size="xs"
+				onclick={() => onOpenExtraActions('all')}
+				class="h-7 px-2.5 text-xs font-semibold"
+			>
+				<HugeiconsIcon icon={Compass01Icon} strokeWidth={2} data-icon="inline-start" />
+				<span>Extra Actions</span>
+			</Button>
+
+			<label
+				class="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-full border border-border bg-background/70 px-3 py-1 text-xs font-semibold text-foreground transition-colors hover:border-primary/50"
+			>
+				<input
+					type="checkbox"
+					checked={skillsTrainedOnlyFilter}
+					onchange={(e) => onToggleSkillsFilter((e.currentTarget as HTMLInputElement).checked)}
+					class="size-3.5 rounded border-border bg-background text-primary focus:ring-0"
+				/>
+				<span>Trained Only</span>
+			</label>
+		</div>
 	</div>
 
 	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 overflow-hidden">
@@ -1000,18 +1050,28 @@
 						isPeak ? 'border-secondary/80 dark:border-accent/70' : 'border-border/80'
 					)}
 				>
-					<!-- Attribute Header -->
+					<!-- Attribute Header (click attribute name to open Extra Actions filtered to this attribute) -->
 					<div class="flex items-baseline justify-between gap-2 border-b border-border/70 pb-1.5">
 						<div class="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-							<span
+							<button
+								type="button"
+								onclick={() => onOpenExtraActions(attrKey)}
+								title={`Open ${ATTRIBUTE_NAMES[attrKey]} actions in Extra Actions`}
 								class={cn(
-									'font-serif text-base font-bold',
+									'group/attr inline-flex items-center gap-1 text-left font-serif text-base font-bold underline decoration-primary/30 underline-offset-4 transition-all duration-150 hover:text-primary hover:decoration-primary',
 									isPeak ? 'text-secondary dark:text-accent' : 'text-foreground'
 								)}
 							>
-								{ATTRIBUTE_ABBR[attrKey]}
-								{d.final}
-							</span>
+								<span>
+									{ATTRIBUTE_ABBR[attrKey]}
+									{d.final}
+								</span>
+								<HugeiconsIcon
+									icon={ArrowRight01Icon}
+									strokeWidth={2}
+									class="size-3.5 shrink-0 opacity-60 transition-transform duration-150 group-hover/attr:opacity-100 motion-safe:group-hover/attr:translate-x-0.5"
+								/>
+							</button>
 							<span class="font-mono text-[11px] text-muted-foreground tabular-nums">
 								Cap {d.cap}
 							</span>
@@ -1071,7 +1131,7 @@
 										<button
 											type="button"
 											onclick={() => onInspectSkill(sk)}
-											class="min-w-0 text-left font-medium break-words text-foreground underline decoration-primary/30 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+											class="min-w-0 text-left font-medium break-words text-foreground underline decoration-primary/30 underline-offset-4 transition-all duration-150 hover:text-primary hover:decoration-primary motion-safe:hover:translate-x-0.5"
 										>
 											{sk.name}
 										</button>

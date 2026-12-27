@@ -65,7 +65,7 @@
 					}
 				}}
 				class={cn(
-					'flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 transition-colors',
+					'flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg px-1 py-1 transition-all duration-150 active:bg-muted/70',
 					isActive
 						? 'bg-primary/10 font-bold text-primary'
 						: 'text-muted-foreground hover:bg-muted/50 hover:text-foreground'

@@ -194,4 +194,31 @@
 		@apply bg-background text-foreground;
 		letter-spacing: var(--tracking-normal);
 	}
+	:where(button:not(:disabled), a[data-slot='button']:not([aria-disabled='true'])) {
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+		transition:
+			color 150ms ease-out,
+			background-color 150ms ease-out,
+			border-color 150ms ease-out,
+			text-decoration-color 150ms ease-out,
+			box-shadow 150ms ease-out,
+			opacity 150ms ease-out,
+			scale 150ms ease-out,
+			translate 150ms ease-out;
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		:where(button:not(:disabled), a[data-slot='button']:not([aria-disabled='true'])):active {
+			scale: 0.97;
+		}
+		@media (hover: hover) {
+			:where(button:not(:disabled), a[data-slot='button']:not([aria-disabled='true'])):hover {
+				translate: 0 -1px;
+			}
+			:where(button:not(:disabled), a[data-slot='button']:not([aria-disabled='true'])):active {
+				translate: 0 0;
+				scale: 0.97;
+			}
+		}
+	}
 }

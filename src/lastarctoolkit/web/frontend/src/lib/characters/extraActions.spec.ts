@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { calculateCharacterSheet } from './calculator.js';
 import {
+	buildGeneralCombatActions,
 	countAvailableSkillActions,
 	extractAvailableSkillActions,
+	groupSkillActionGroupsByAttribute,
 	SKILL_ACTION_DESCRIPTION_PREVIEW_LIMIT,
 	truncateSkillActionDescription
 } from './extraActions.js';
@@ -147,5 +149,47 @@ describe('Skill action description truncation', () => {
 		const result = truncateSkillActionDescription(token);
 		expect(result.isTruncated).toBe(true);
 		expect(result.text).toBe(`${'x'.repeat(SKILL_ACTION_DESCRIPTION_PREVIEW_LIMIT)}...`);
+	});
+});
+
+describe('Attribute sectioning and General Actions cheat sheet', () => {
+	it('groups skill action groups in canonical attribute order with accurate action counts', () => {
+		const sheet = calculateCharacterSheet(
+			{
+				level: 4,
+				attribute_method: 'manual',
+				base_attributes: { str: 14, vit: 12, agi: 16, int: 14, mnd: 10, chr: 10 },
+				trained_skills: ['Acrobatics', 'Alchemy']
+			},
+			{ skillsCatalog: SAMPLE_SKILLS_CATALOG }
+		);
+
+		const groups = extractAvailableSkillActions(sheet.skills.list, SAMPLE_SKILLS_CATALOG);
+		const sections = groupSkillActionGroupsByAttribute(groups);
+
+		expect(sections.map((s) => s.attribute)).toEqual(['str', 'agi', 'int']);
+		expect(sections.map((s) => s.abbr)).toEqual(['STR', 'AGI', 'INT']);
+		expect(sections.find((s) => s.attribute === 'str')?.actionCount).toBe(1);
+		expect(sections.find((s) => s.attribute === 'agi')?.actionCount).toBe(4);
+		expect(sections.find((s) => s.attribute === 'int')?.actionCount).toBe(2);
+	});
+
+	it('builds the General Actions cheat sheet with live Second Wind and speed values', () => {
+		const general = buildGeneralCombatActions({
+			speed: 6,
+			secondWindHeal: 12,
+			secondWindRemaining: 1,
+			secondWindMax: 2
+		});
+
+		expect(general.length).toBeGreaterThanOrEqual(8);
+		const sw = general.find((a) => a.id === 'general::second-wind');
+		const disengage = general.find((a) => a.id === 'general::disengage');
+		const move = general.find((a) => a.id === 'general::move');
+
+		expect(sw?.description).toContain('12 HP');
+		expect(sw?.description).toContain('1/2');
+		expect(disengage).toBeDefined();
+		expect(move?.description).toContain('6 squares');
 	});
 });
