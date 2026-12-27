@@ -6,6 +6,15 @@
 	import BuilderStepEquipmentBio from '#lib/characters/builder/BuilderStepEquipmentBio.svelte';
 	import BuilderStepGenerateAssign from '#lib/characters/builder/BuilderStepGenerateAssign.svelte';
 	import BuilderStepRaceClass from '#lib/characters/builder/BuilderStepRaceClass.svelte';
+	import {
+		applyAddMulticlass,
+		applyAdjustClassLevel,
+		applyRemoveClass,
+		applySelectStartingClass,
+		applySetMulticlassStartingTechnick,
+		applyTotalLevel,
+		type ClassAllocationState
+	} from '#lib/characters/builder/classAllocation.js';
 	import BuilderStepRail, { BUILDER_STEPS } from '#lib/characters/builder/BuilderStepRail.svelte';
 	import BuilderStepStatsSkills from '#lib/characters/builder/BuilderStepStatsSkills.svelte';
 	import BuilderStepTechnicksTalents from '#lib/characters/builder/BuilderStepTechnicksTalents.svelte';
@@ -545,41 +554,19 @@
 			: [...build.bonus_languages, lang];
 	}
 
+	function applyClassAllocation(next: ClassAllocationState, prune = false) {
+		build.classes = next.classes;
+		build.class_id = next.class_id;
+		build.class_name = next.class_name;
+		build.level = next.level;
+		if (prune) {
+			pruneInvalidClassSelections(next.classes);
+		}
+	}
+
 	function setTotalLevel(rawLevel: number) {
-		if (Number.isNaN(rawLevel)) return;
-		const nextTotal = Math.min(20, Math.max(1, Math.trunc(rawLevel)));
-		if (build.classes.length <= 1) {
-			build.level = nextTotal;
-			if (build.classes.length === 1) {
-				build.classes = [{ ...build.classes[0], level: nextTotal }];
-			} else if (build.class_id != null || build.class_name) {
-				build.classes = [
-					{
-						class_id: build.class_id,
-						class_name: build.class_name,
-						level: nextTotal,
-						starting_technick_choice: null
-					}
-				];
-			}
-			return;
-		}
-		const currentTotal = build.classes.reduce((sum, c) => sum + c.level, 0);
-		let diff = nextTotal - currentTotal;
-		const updated = build.classes.map((c) => ({ ...c }));
-		if (diff > 0) {
-			updated[updated.length - 1].level += diff;
-		} else if (diff < 0) {
-			let toRemove = -diff;
-			for (let i = updated.length - 1; i >= 0 && toRemove > 0; i -= 1) {
-				const reducible = Math.max(0, updated[i].level - 1);
-				const take = Math.min(reducible, toRemove);
-				updated[i].level -= take;
-				toRemove -= take;
-			}
-		}
-		build.classes = updated;
-		build.level = updated.reduce((sum, c) => sum + c.level, 0);
+		const next = applyTotalLevel(build, rawLevel);
+		if (next) applyClassAllocation(next);
 	}
 
 	function pruneInvalidClassSelections(nextClasses: CharacterBuildData['classes']) {
@@ -608,109 +595,30 @@
 	}
 
 	function selectStartingClass(cls: (typeof options.classes)[number]) {
-		const existingIdx = build.classes.findIndex((c) => matchesClassEntry(c, cls));
-		let nextClasses: CharacterBuildData['classes'];
-		if (existingIdx === 0) {
-			return;
-		} else if (existingIdx > 0) {
-			const promoted = { ...build.classes[existingIdx], starting_technick_choice: null };
-			nextClasses = [promoted, ...build.classes.filter((_, idx) => idx !== existingIdx)];
-		} else if (build.classes.length > 0) {
-			nextClasses = [
-				{
-					class_id: cls.id,
-					class_name: cls.name,
-					level: build.classes[0].level,
-					starting_technick_choice: null
-				},
-				...build.classes.slice(1)
-			];
-		} else {
-			nextClasses = [
-				{
-					class_id: cls.id,
-					class_name: cls.name,
-					level: Math.max(1, build.level),
-					starting_technick_choice: null
-				}
-			];
-		}
-		build.classes = nextClasses;
-		build.class_id = nextClasses[0].class_id;
-		build.class_name = nextClasses[0].class_name;
-		build.level = nextClasses.reduce((sum, c) => sum + c.level, 0);
-		pruneInvalidClassSelections(nextClasses);
+		const next = applySelectStartingClass(build, cls);
+		applyClassAllocation(next, true);
 	}
 
 	function addMulticlass(cls: (typeof options.classes)[number]) {
-		if (build.classes.some((c) => matchesClassEntry(c, cls))) return;
-		const baseList =
-			build.classes.length > 0
-				? build.classes.map((c) => ({ ...c }))
-				: build.class_id != null || build.class_name
-					? [
-							{
-								class_id: build.class_id,
-								class_name: build.class_name,
-								level: Math.max(1, build.level),
-								starting_technick_choice: null
-							}
-						]
-					: [];
-
-		if (baseList.length === 0) {
-			selectStartingClass(cls);
-			return;
-		}
-
-		const currentTotal = baseList.reduce((sum, c) => sum + c.level, 0);
-		if (currentTotal >= 20) {
-			const donor = baseList.find((c) => c.level > 1);
-			if (!donor) return;
-			donor.level -= 1;
-		}
-
-		const nextClasses = [
-			...baseList,
-			{ class_id: cls.id, class_name: cls.name, level: 1, starting_technick_choice: null }
-		];
-		build.classes = nextClasses;
-		build.class_id = nextClasses[0].class_id;
-		build.class_name = nextClasses[0].class_name;
-		build.level = nextClasses.reduce((sum, c) => sum + c.level, 0);
+		const next = applyAddMulticlass(build, cls);
+		if (next) applyClassAllocation(next);
 	}
 
 	function adjustClassLevel(index: number, delta: number) {
-		if (index < 0 || index >= build.classes.length) return;
-		const currentTotal = build.classes.reduce((sum, c) => sum + c.level, 0);
-		const target = build.classes[index];
-		if (delta > 0 && currentTotal >= 20) return;
-		if (delta < 0 && target.level <= 1) return;
-		const nextClasses = build.classes.map((c, idx) =>
-			idx === index ? { ...c, level: c.level + delta } : c
-		);
-		build.classes = nextClasses;
-		build.level = nextClasses.reduce((sum, c) => sum + c.level, 0);
+		const next = applyAdjustClassLevel(build, index, delta);
+		if (next) applyClassAllocation(next);
 	}
 
-	function removeMulticlass(index: number) {
-		if (index <= 0 || index >= build.classes.length) return;
-		const nextClasses = build.classes.filter((_, idx) => idx !== index);
-		build.classes = nextClasses;
-		build.class_id = nextClasses[0]?.class_id ?? null;
-		build.class_name = nextClasses[0]?.class_name ?? null;
-		build.level = Math.max(
-			1,
-			nextClasses.reduce((sum, c) => sum + c.level, 0)
-		);
-		pruneInvalidClassSelections(nextClasses);
+	function removeClass(index: number) {
+		const next = applyRemoveClass(build, index);
+		if (next) applyClassAllocation(next, true);
 	}
 
 	function setMulticlassStartingTechnick(index: number, technickName: string) {
-		if (index <= 0 || index >= build.classes.length) return;
-		build.classes = build.classes.map((c, idx) =>
-			idx === index ? { ...c, starting_technick_choice: technickName } : c
-		);
+		const nextClasses = applySetMulticlassStartingTechnick(build, index, technickName);
+		if (nextClasses) {
+			build.classes = nextClasses;
+		}
 	}
 
 	function setBuilderXp(rawValue: number) {
@@ -1437,7 +1345,7 @@
 						onSelectStartingClass={selectStartingClass}
 						onAddMulticlass={addMulticlass}
 						onAdjustClassLevel={adjustClassLevel}
-						onRemoveMulticlass={removeMulticlass}
+						onRemoveClass={removeClass}
 						onSetMulticlassStartingTechnick={setMulticlassStartingTechnick}
 					/>
 				{:else if currentStep === 5 || currentStep === 6}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ClassLevelControls from '#lib/characters/builder/ClassLevelControls.svelte';
 	import {
 		ATTRIBUTES,
 		ATTRIBUTE_ABBR,
@@ -26,7 +27,7 @@
 	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { cn } from '#lib/utils.js';
-	import { Cancel01Icon, MinusSignIcon, PlusSignIcon } from '@hugeicons/core-free-icons';
+	import { PlusSignIcon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 
 	interface Props {
@@ -45,7 +46,7 @@
 		onSelectStartingClass: (cls: ClassOption) => void;
 		onAddMulticlass: (cls: ClassOption) => void;
 		onAdjustClassLevel: (index: number, delta: number) => void;
-		onRemoveMulticlass: (index: number) => void;
+		onRemoveClass: (index: number) => void;
 		onSetMulticlassStartingTechnick: (index: number, technickName: string) => void;
 	}
 
@@ -65,7 +66,7 @@
 		onSelectStartingClass,
 		onAddMulticlass,
 		onAdjustClassLevel,
-		onRemoveMulticlass,
+		onRemoveClass,
 		onSetMulticlassStartingTechnick
 	}: Props = $props();
 
@@ -111,6 +112,93 @@
 	}
 </script>
 
+{#snippet racialChoiceFields(rules: RaceRules, idPrefix: string)}
+	<Field.FieldGroup class="flex flex-col gap-2.5">
+		{#if rules.flexible_adjustment !== 0}
+			<Field.Field>
+				<Field.FieldLabel for={`${idPrefix}-flex-attr`} class="text-xs">
+					Attribute Bonus (+{rules.flexible_adjustment} to any one attribute)
+				</Field.FieldLabel>
+				<Select.Root
+					type="single"
+					value={build.racial_attribute_choice}
+					onValueChange={(v) => {
+						if (v) build.racial_attribute_choice = v as AttributeKey;
+					}}
+				>
+					<Select.Trigger
+						id={`${idPrefix}-flex-attr`}
+						class="min-h-10 w-full bg-background text-xs sm:min-h-8"
+					>
+						<span class="truncate">
+							+{rules.flexible_adjustment}
+							{ATTRIBUTE_NAMES[build.racial_attribute_choice]} ({ATTRIBUTE_ABBR[
+								build.racial_attribute_choice
+							]})
+						</span>
+					</Select.Trigger>
+					<Select.Content>
+						<Select.Group>
+							{#each ATTRIBUTES as attrKey (attrKey)}
+								<Select.Item
+									value={attrKey}
+									label={`+${rules.flexible_adjustment} ${ATTRIBUTE_NAMES[attrKey]}`}
+								>
+									+{rules.flexible_adjustment}
+									{ATTRIBUTE_NAMES[attrKey]} ({ATTRIBUTE_ABBR[attrKey]})
+								</Select.Item>
+							{/each}
+						</Select.Group>
+					</Select.Content>
+				</Select.Root>
+			</Field.Field>
+		{/if}
+
+		{#if rules.has_elven_heritage}
+			<Field.Field>
+				<Field.FieldLabel for={`${idPrefix}-elven-heritage`} class="text-xs">
+					Elven Heritage (+2 to one defence)
+				</Field.FieldLabel>
+				<Select.Root
+					type="single"
+					value={build.elven_heritage_defence}
+					onValueChange={(v) => {
+						if (v === 'fort' || v === 'ref' || v === 'will') {
+							build.elven_heritage_defence = v as DefenceKey;
+						}
+					}}
+				>
+					<Select.Trigger
+						id={`${idPrefix}-elven-heritage`}
+						class="min-h-10 w-full bg-background text-xs sm:min-h-8"
+					>
+						<span class="truncate">
+							{build.elven_heritage_defence === 'fort'
+								? '+2 Fortitude (Dark Elf Heritage)'
+								: build.elven_heritage_defence === 'ref'
+									? '+2 Reflex (Wood Elf Heritage)'
+									: '+2 Will (High Elf Heritage)'}
+						</span>
+					</Select.Trigger>
+					<Select.Content>
+						<Select.Group>
+							<Select.Item value="will" label="+2 Will (High Elf Heritage)">
+								+2 Will (High Elf Heritage)
+							</Select.Item>
+							<Select.Item value="ref" label="+2 Reflex (Wood Elf Heritage)">
+								+2 Reflex (Wood Elf Heritage)
+							</Select.Item>
+							<Select.Item value="fort" label="+2 Fortitude (Dark Elf Heritage)">
+								+2 Fortitude (Dark Elf Heritage)
+							</Select.Item>
+						</Select.Group>
+					</Select.Content>
+				</Select.Root>
+			</Field.Field>
+		{/if}
+	</Field.FieldGroup>
+{/snippet}
+
 {#if step === 2}
 	<Card.Root class="rounded-2xl border-border/80 lg:h-full lg:min-h-0">
 		<Card.Header class="shrink-0 pb-3">
@@ -138,99 +226,17 @@
 					Your current race (<strong>{build.race_name}</strong>) is from a disabled source book.
 					Your selection is preserved, or pick an enabled race below.
 				</div>
-			{/if}
-			{#if raceRules.flexible_adjustment !== 0 || raceRules.has_elven_heritage}
-				<div
-					class="flex shrink-0 flex-col gap-2 rounded-xl border border-primary/50 bg-primary/10 p-3"
-				>
-					<span class="text-xs font-bold text-foreground">
-						{selectedRace?.name} Racial Choices
-					</span>
-					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-						{#if raceRules.flexible_adjustment !== 0}
-							<Field.Field>
-								<Field.FieldLabel for="racial-flex-attr" class="text-xs">
-									Racial Attribute Adjustment (+{raceRules.flexible_adjustment} to any one attribute)
-								</Field.FieldLabel>
-								<Select.Root
-									type="single"
-									value={build.racial_attribute_choice}
-									onValueChange={(v) => {
-										if (v) build.racial_attribute_choice = v as AttributeKey;
-									}}
-								>
-									<Select.Trigger
-										id="racial-flex-attr"
-										class="min-h-10 w-full bg-background text-xs sm:min-h-8"
-									>
-										<span>
-											+{raceRules.flexible_adjustment}
-											{ATTRIBUTE_NAMES[build.racial_attribute_choice]} ({ATTRIBUTE_ABBR[
-												build.racial_attribute_choice
-											]})
-										</span>
-									</Select.Trigger>
-									<Select.Content>
-										<Select.Group>
-											{#each ATTRIBUTES as attrKey (attrKey)}
-												<Select.Item
-													value={attrKey}
-													label={`+${raceRules.flexible_adjustment} ${ATTRIBUTE_NAMES[attrKey]}`}
-												>
-													+{raceRules.flexible_adjustment}
-													{ATTRIBUTE_NAMES[attrKey]} ({ATTRIBUTE_ABBR[attrKey]})
-												</Select.Item>
-											{/each}
-										</Select.Group>
-									</Select.Content>
-								</Select.Root>
-							</Field.Field>
-						{/if}
 
-						{#if raceRules.has_elven_heritage}
-							<Field.Field>
-								<Field.FieldLabel for="elven-heritage-def" class="text-xs">
-									Elven Heritage (+2 to a single defence of your choice)
-								</Field.FieldLabel>
-								<Select.Root
-									type="single"
-									value={build.elven_heritage_defence}
-									onValueChange={(v) => {
-										if (v === 'fort' || v === 'ref' || v === 'will') {
-											build.elven_heritage_defence = v as DefenceKey;
-										}
-									}}
-								>
-									<Select.Trigger
-										id="elven-heritage-def"
-										class="min-h-10 w-full bg-background text-xs sm:min-h-8"
-									>
-										<span>
-											{build.elven_heritage_defence === 'fort'
-												? '+2 Fortitude (Dark Elf Heritage)'
-												: build.elven_heritage_defence === 'ref'
-													? '+2 Reflex (Wood Elf Heritage)'
-													: '+2 Will (High Elf Heritage)'}
-										</span>
-									</Select.Trigger>
-									<Select.Content>
-										<Select.Group>
-											<Select.Item value="will" label="+2 Will (High Elf Heritage)">
-												+2 Will (High Elf Heritage)
-											</Select.Item>
-											<Select.Item value="ref" label="+2 Reflex (Wood Elf Heritage)">
-												+2 Reflex (Wood Elf Heritage)
-											</Select.Item>
-											<Select.Item value="fort" label="+2 Fortitude (Dark Elf Heritage)">
-												+2 Fortitude (Dark Elf Heritage)
-											</Select.Item>
-										</Select.Group>
-									</Select.Content>
-								</Select.Root>
-							</Field.Field>
-						{/if}
+				{#if raceRules.flexible_adjustment !== 0 || raceRules.has_elven_heritage}
+					<div
+						class="flex shrink-0 flex-col gap-2 rounded-xl border border-primary/50 bg-primary/10 p-3"
+					>
+						<span class="text-xs font-bold text-foreground">
+							{selectedRace?.name ?? build.race_name} Racial Choices
+						</span>
+						{@render racialChoiceFields(raceRules, 'outside-racial')}
 					</div>
-				</div>
+				{/if}
 			{/if}
 
 			{#if races.length === 0}
@@ -250,17 +256,19 @@
 						{#each races as race (race.id)}
 							{@const rRules = parseRaceRules(race)}
 							{@const isSelected = selectedRace?.id === race.id}
+							{@const hasRacialChoices =
+								rRules.flexible_adjustment !== 0 || rRules.has_elven_heritage}
 							{@const sourceLabel = bookNameById[race.source_id]}
 							{@const visionTag = getRaceVisionTag(race, rRules)}
 							<div
 								class={cn(
-									'flex flex-col justify-between gap-3 rounded-2xl border p-3.5 text-left transition-colors',
+									'flex min-w-0 flex-col justify-between gap-3 rounded-2xl border p-3.5 text-left transition-colors',
 									isSelected
 										? 'border-primary bg-primary/10 ring-1 ring-primary'
 										: 'border-border bg-card hover:bg-muted/40'
 								)}
 							>
-								<div class="flex flex-col gap-2">
+								<div class="flex min-w-0 flex-col gap-2">
 									<div class="flex flex-col gap-0.5">
 										<button
 											type="button"
@@ -273,7 +281,7 @@
 													traits: race.traits,
 													technicks: race.technicks
 												})}
-											class="self-start text-left font-serif text-base font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+											class="self-start text-left font-serif text-base font-bold break-words text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
 										>
 											{race.name}
 										</button>
@@ -299,12 +307,25 @@
 									</div>
 								</div>
 
-								<div class="flex flex-col gap-2">
+								<div class="flex min-w-0 flex-col gap-2.5">
 									{#if race.metadata?.attribute_caps}
 										<div
 											class="border-t border-border/50 pt-1.5 font-mono text-[10px] text-muted-foreground"
 										>
 											Caps: {race.metadata.attribute_caps}
+										</div>
+									{/if}
+
+									{#if isSelected && hasRacialChoices}
+										<div
+											class="flex flex-col gap-2 rounded-xl border border-primary/40 bg-background/70 p-2.5"
+										>
+											<span
+												class="text-[11px] font-bold tracking-wider text-muted-foreground uppercase"
+											>
+												Racial Adjustments
+											</span>
+											{@render racialChoiceFields(rRules, `race-${race.id}`)}
 										</div>
 									{/if}
 
@@ -344,7 +365,7 @@
 						Choose Your Class &amp; Multiclassing
 					</Card.Title>
 				</div>
-				<Badge variant="default" class="font-mono">
+				<Badge variant="default" class="font-mono tabular-nums">
 					Total Lv {sheet.level} / 20
 				</Badge>
 			</div>
@@ -391,14 +412,14 @@
 								{#each sheet.classes as clsEntry, idx (`${clsEntry.class_id ?? clsEntry.class_name}-${idx}`)}
 									<div
 										class={cn(
-											'flex flex-col gap-2.5 rounded-2xl border p-3.5 transition-colors',
+											'flex min-w-0 flex-col gap-2.5 rounded-2xl border p-3.5 transition-colors',
 											idx === 0 ? 'border-primary/70 bg-primary/8' : 'border-border/80 bg-card/80'
 										)}
 									>
 										<div class="flex flex-wrap items-center justify-between gap-2.5">
-											<div class="flex flex-col gap-1">
+											<div class="flex min-w-0 flex-1 flex-col gap-1">
 												<div class="flex flex-wrap items-center gap-1.5">
-													<span class="font-serif text-base font-bold text-foreground">
+													<span class="font-serif text-base font-bold break-words text-foreground">
 														{clsEntry.class_name}
 													</span>
 													<Badge variant={idx === 0 ? 'default' : 'secondary'} class="text-[10px]">
@@ -410,7 +431,7 @@
 														</Badge>
 													{/if}
 												</div>
-												<span class="font-mono text-[11px] text-muted-foreground">
+												<span class="font-mono text-[11px] text-muted-foreground tabular-nums">
 													{#if idx === 0}
 														Lv 1 Base HP/MP &amp; Initiative ·
 													{/if}
@@ -423,46 +444,13 @@
 												</span>
 											</div>
 
-											<div class="flex items-center gap-2">
-												<Button
-													type="button"
-													variant="outline"
-													size="icon"
-													class="size-10 rounded-full sm:size-8"
-													disabled={clsEntry.level <= 1}
-													onclick={() => onAdjustClassLevel(idx, -1)}
-													aria-label={`Decrease ${clsEntry.class_name} level`}
-												>
-													<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
-												</Button>
-												<span class="w-11 text-center font-mono text-sm font-bold text-foreground">
-													Lv {clsEntry.level}
-												</span>
-												<Button
-													type="button"
-													variant="outline"
-													size="icon"
-													class="size-10 rounded-full sm:size-8"
-													disabled={sheet.level >= 20}
-													onclick={() => onAdjustClassLevel(idx, 1)}
-													aria-label={`Increase ${clsEntry.class_name} level`}
-												>
-													<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
-												</Button>
-
-												{#if idx > 0}
-													<Button
-														type="button"
-														variant="ghost"
-														size="icon"
-														class="size-10 text-muted-foreground hover:text-destructive sm:size-8"
-														onclick={() => onRemoveMulticlass(idx)}
-														aria-label={`Remove ${clsEntry.class_name} multiclass`}
-													>
-														<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
-													</Button>
-												{/if}
-											</div>
+											<ClassLevelControls
+												className={clsEntry.class_name ?? 'Class'}
+												level={clsEntry.level}
+												totalLevel={sheet.level}
+												onAdjustLevel={(delta) => onAdjustClassLevel(idx, delta)}
+												onRemove={() => onRemoveClass(idx)}
+											/>
 										</div>
 
 										{#if idx > 0 && clsEntry.available_starting_technicks.length > 0}
@@ -533,11 +521,12 @@
 								{@const isStarting =
 									classIdx === 0 || (classIdx === -1 && selectedClass?.id === cls.id)}
 								{@const isMulticlassed = classIdx > 0}
+								{@const resolvedIdx = classIdx >= 0 ? classIdx : isStarting ? 0 : -1}
 								{@const activeEntry = classIdx >= 0 ? sheet.classes[classIdx] : null}
 								{@const sourceLabel = bookNameById[cls.source_id]}
 								<div
 									class={cn(
-										'flex flex-col justify-between gap-2.5 rounded-2xl border p-3.5 text-left transition-colors',
+										'flex min-w-0 flex-col justify-between gap-2.5 rounded-2xl border p-3.5 text-left transition-colors',
 										isStarting
 											? 'border-primary bg-primary/10 ring-1 ring-primary'
 											: isMulticlassed
@@ -545,7 +534,7 @@
 												: 'border-border bg-card hover:bg-muted/40'
 									)}
 								>
-									<div class="flex flex-col gap-2">
+									<div class="flex min-w-0 flex-col gap-2">
 										<div class="flex flex-wrap items-center gap-1.5">
 											<button
 												type="button"
@@ -566,7 +555,7 @@
 														talent_trees: cls.talent_trees,
 														starting_gold: cls.starting_gold
 													})}
-												class="text-left font-serif text-base font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+												class="text-left font-serif text-base font-bold break-words text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
 											>
 												{cls.name}
 											</button>
@@ -653,51 +642,73 @@
 
 											<Card.Root
 												size="sm"
-												class="w-full flex-row flex-wrap items-center justify-end gap-1.5 rounded-3xl border border-border/80 bg-background/90 px-2 py-1.5 shadow-xs ring-0 sm:ml-auto sm:w-auto"
+												class="w-full flex-row flex-wrap items-center justify-between gap-2 rounded-2xl border border-border/80 bg-background/90 px-2.5 py-1.5 shadow-xs ring-0 sm:ml-auto sm:w-auto sm:justify-end"
 											>
-												{#if isStarting}
-													<Badge variant="default" class="h-8 px-2.5 font-mono text-[11px]">
-														Primary Lv {activeEntry?.level ?? sheet.level}
+												{#if isStarting && resolvedIdx >= 0}
+													<Badge variant="default" class="h-7 px-2.5 font-mono text-[11px]">
+														Primary
 													</Badge>
-												{:else if isMulticlassed}
-													<Badge variant="secondary" class="h-8 px-2.5 font-mono text-[11px]">
-														Multiclass Lv {activeEntry?.level ?? 1}
-													</Badge>
-													<Button
-														type="button"
-														variant="outline"
-														size="sm"
-														class="min-h-9"
-														onclick={() => onSelectStartingClass(cls)}
-													>
-														Make Primary
-													</Button>
-												{:else}
-													<Button
-														type="button"
-														variant="outline"
-														size="sm"
-														class="min-h-9"
-														onclick={() => onSelectStartingClass(cls)}
-													>
-														Set Primary
-													</Button>
-													{#if selectedClass}
+													<ClassLevelControls
+														className={cls.name}
+														level={activeEntry?.level ?? sheet.level}
+														totalLevel={sheet.level}
+														compact={true}
+														onAdjustLevel={(delta) => onAdjustClassLevel(resolvedIdx, delta)}
+														onRemove={() => onRemoveClass(resolvedIdx)}
+													/>
+												{:else if isMulticlassed && resolvedIdx >= 0}
+													<div class="flex flex-wrap items-center gap-1.5">
+														<Badge variant="secondary" class="h-7 px-2.5 font-mono text-[11px]">
+															Multiclass
+														</Badge>
 														<Button
 															type="button"
-															variant="secondary"
+															variant="outline"
+															size="xs"
+															class="min-h-8 sm:min-h-7"
+															onclick={() => onSelectStartingClass(cls)}
+														>
+															Make Primary
+														</Button>
+													</div>
+													<ClassLevelControls
+														className={cls.name}
+														level={activeEntry?.level ?? 1}
+														totalLevel={sheet.level}
+														compact={true}
+														onAdjustLevel={(delta) => onAdjustClassLevel(resolvedIdx, delta)}
+														onRemove={() => onRemoveClass(resolvedIdx)}
+													/>
+												{:else}
+													<div
+														class="flex w-full flex-wrap items-center justify-end gap-1.5 sm:w-auto"
+													>
+														<Button
+															type="button"
+															variant="outline"
 															size="sm"
 															class="min-h-9"
-															onclick={() => onAddMulticlass(cls)}
+															onclick={() => onSelectStartingClass(cls)}
 														>
-															<HugeiconsIcon
-																icon={PlusSignIcon}
-																strokeWidth={2}
-																data-icon="inline-start"
-															/>
-															<span>Add</span>
+															Set Primary
 														</Button>
-													{/if}
+														{#if selectedClass}
+															<Button
+																type="button"
+																variant="secondary"
+																size="sm"
+																class="min-h-9"
+																onclick={() => onAddMulticlass(cls)}
+															>
+																<HugeiconsIcon
+																	icon={PlusSignIcon}
+																	strokeWidth={2}
+																	data-icon="inline-start"
+																/>
+																<span>Add</span>
+															</Button>
+														{/if}
+													</div>
 												{/if}
 											</Card.Root>
 										</div>
