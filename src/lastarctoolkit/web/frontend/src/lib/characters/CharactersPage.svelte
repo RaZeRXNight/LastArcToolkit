@@ -20,8 +20,14 @@
 		type CharacterFullRecord,
 		type ComputedCharacterSheet
 	} from '#lib/characters/types.js';
+	import DeleteCharacterDialog from '#lib/characters/DeleteCharacterDialog.svelte';
+	import {
+		createSingleCharacterExport,
+		slugifyFilename,
+		triggerJsonDownload
+	} from '#lib/storage/backup.js';
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
-	import type { LocalCharacterEnvelope } from '#lib/storage/types.js';
+	import { VAULT_SCHEMA_VERSION, type LocalCharacterEnvelope } from '#lib/storage/types.js';
 	import VaultBackupSheet from '#lib/storage/VaultBackupSheet.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -61,6 +67,9 @@
 
 	let loading = $state(true);
 	let busy = $state(false);
+	let deleteDialogOpen = $state(false);
+	let deleteDialogSession = $state(0);
+	let pendingDeleteItem = $state.raw<RosterItem | null>(null);
 
 	let showQuickCreate = $state(false);
 	let quickName = $state('');
@@ -269,9 +278,67 @@
 		}
 	}
 
-	async function handleDeleteCharacter(item: RosterItem) {
+	let pendingDeleteStorageScope = $derived.by<'local' | 'cloud' | 'both'>(() => {
+		if (!pendingDeleteItem) return 'local';
+		if (pendingDeleteItem.envelope) {
+			return authState.isAuthenticated && pendingDeleteItem.envelope.cloudId ? 'both' : 'local';
+		}
+		return 'cloud';
+	});
+
+	function openDeleteCharacterDialog(item: RosterItem) {
+		pendingDeleteItem = item;
+		deleteDialogSession += 1;
+		deleteDialogOpen = true;
+	}
+
+	async function exportRosterCharacterJson(
+		item: RosterItem,
+		options?: { silent?: boolean }
+	): Promise<string | null> {
+		try {
+			if (item.envelope) {
+				const { filename } = await characterVault.exportSingleCharacterFile(item.envelope.localId);
+				if (!options?.silent) {
+					toast.success(`Exported ${filename}.`);
+				}
+				return filename;
+			}
+			const now = new Date().toISOString();
+			const payload = createSingleCharacterExport({
+				localId: item.record.id,
+				cloudId: item.record.id,
+				schemaVersion: VAULT_SCHEMA_VERSION,
+				syncStatus: 'synced',
+				localUpdatedAt: item.record.updated_at ?? now,
+				cloudUpdatedAt: item.record.updated_at ?? now,
+				record: item.record
+			});
+			const filename = `${slugifyFilename(item.record.name)}.lastarc-character.json`;
+			triggerJsonDownload(filename, payload);
+			if (!options?.silent) {
+				toast.success(`Exported ${filename}.`);
+			}
+			return filename;
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Unable to export character JSON.');
+			return null;
+		}
+	}
+
+	async function handleConfirmDeleteCharacter(options: { backupFirst: boolean }) {
+		const item = pendingDeleteItem;
+		if (!item) return;
 		busy = true;
 		try {
+			let exportedFilename: string | null = null;
+			if (options.backupFirst) {
+				exportedFilename = await exportRosterCharacterJson(item, { silent: true });
+				if (!exportedFilename) {
+					return;
+				}
+			}
+
 			if (item.envelope) {
 				await characterVault.deleteLocalCharacter(item.envelope.localId, {
 					alsoDeleteCloud: authState.isAuthenticated && Boolean(item.envelope.cloudId)
@@ -283,7 +350,14 @@
 				await deleteCharacterFullApi(item.record.id);
 				cloudCharacters = cloudCharacters.filter((c) => c.id !== item.record.id);
 			}
-			toast.success(`Deleted character "${item.record.name}".`);
+
+			deleteDialogOpen = false;
+			pendingDeleteItem = null;
+			if (exportedFilename) {
+				toast.success(`Backed up ${exportedFilename} and deleted "${item.record.name}".`);
+			} else {
+				toast.success(`Deleted character "${item.record.name}".`);
+			}
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to delete character.');
 		} finally {
@@ -832,7 +906,7 @@
 								variant="ghost"
 								size="icon-xs"
 								disabled={busy}
-								onclick={() => void handleDeleteCharacter(item)}
+								onclick={() => openDeleteCharacterDialog(item)}
 								aria-label={`Delete ${char.name}`}
 							>
 								<HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
@@ -845,6 +919,18 @@
 			{/each}
 		</div>
 	{/if}
+
+	<DeleteCharacterDialog
+		bind:open={deleteDialogOpen}
+		session={deleteDialogSession}
+		characterName={pendingDeleteItem?.record.name ?? 'Character'}
+		characterLevel={pendingDeleteItem?.record.level ?? 1}
+		storageScope={pendingDeleteStorageScope}
+		{busy}
+		onBackupJson={() =>
+			pendingDeleteItem ? exportRosterCharacterJson(pendingDeleteItem) : Promise.resolve(null)}
+		onConfirmDelete={handleConfirmDeleteCharacter}
+	/>
 
 	<VaultBackupSheet
 		bind:open={vaultBackupOpen}
