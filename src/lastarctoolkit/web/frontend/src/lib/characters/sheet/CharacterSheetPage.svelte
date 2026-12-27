@@ -21,6 +21,12 @@
 		resolveSkillCompendiumEntry,
 		resolveTechnickCompendiumEntry
 	} from '#lib/characters/CompendiumEntrySheet.svelte';
+	import EquipSlotReplaceDialog from '#lib/characters/EquipSlotReplaceDialog.svelte';
+	import {
+		applyEquipWithReplacement,
+		detectEquipSlotConflict,
+		type EquipSlotConflict
+	} from '#lib/characters/equipSlots.js';
 	import {
 		countAvailableSkillActions,
 		extractAvailableSkillActions,
@@ -123,6 +129,9 @@
 	let breakSheetOpen = $state(false);
 	let xpSheetOpen = $state(false);
 	let buyEquipmentSheetOpen = $state(false);
+	let equipReplaceDialogOpen = $state(false);
+	let equipReplaceSession = $state(0);
+	let pendingEquipConflict = $state.raw<EquipSlotConflict | null>(null);
 
 	let compendiumSheetOpen = $state(false);
 	let compendiumSheetType = $state<ElementType | null>(null);
@@ -674,9 +683,39 @@
 		if (!build || !canEdit) return;
 		const target = build.equipment[index];
 		if (!target) return;
+		if (!target.equipped) {
+			const conflict = detectEquipSlotConflict(build.equipment, index, sheet?.stats.size);
+			if (conflict) {
+				pendingEquipConflict = conflict;
+				equipReplaceSession += 1;
+				equipReplaceDialogOpen = true;
+				return;
+			}
+		}
 		const updated = [...build.equipment];
 		updated[index] = { ...target, equipped: !target.equipped };
 		build.equipment = updated;
+		void persistSheetState();
+	}
+
+	function handleConfirmEquipReplace(replaceIndices: number[]) {
+		if (!build || !canEdit || !pendingEquipConflict) return;
+		const conflict = pendingEquipConflict;
+		const replacedNames = replaceIndices
+			.map((idx) => build?.equipment[idx]?.name)
+			.filter((name): name is string => Boolean(name));
+		build.equipment = applyEquipWithReplacement(
+			build.equipment,
+			conflict.targetIndex,
+			replaceIndices
+		);
+		equipReplaceDialogOpen = false;
+		pendingEquipConflict = null;
+		toast.success(
+			replacedNames.length > 0
+				? `Equipped ${conflict.targetItem.name} (unequipped ${replacedNames.join(' & ')}).`
+				: `Equipped ${conflict.targetItem.name}.`
+		);
 		void persistSheetState();
 	}
 
@@ -1432,6 +1471,14 @@
 					{bookNameById}
 					onBuyItem={buyEquipmentItem}
 					onGiveItem={giveEquipmentItem}
+				/>
+
+				<EquipSlotReplaceDialog
+					bind:open={equipReplaceDialogOpen}
+					session={equipReplaceSession}
+					conflict={pendingEquipConflict}
+					wielderSize={sheet.stats.size}
+					onConfirmReplace={handleConfirmEquipReplace}
 				/>
 			{/if}
 
