@@ -3,6 +3,7 @@
 	import { authState } from '#lib/auth/client.svelte.js';
 	import {
 		ATTRIBUTES,
+		applyEquipmentAcquisition,
 		calculateCharacterSheet,
 		calculateXpProgress,
 		extractBuildDataFromRecord,
@@ -659,57 +660,78 @@
 		return typeof value === 'string' && value.trim() ? value : undefined;
 	}
 
-	function buyEquipmentItem(entry: EquipageEntry) {
-		if (!build || !sheet || !canEdit) return;
-		preserveCurrentGoldInPlayState();
-
+	function buildEquipmentItemFromEntry(entry: EquipageEntry): CharacterEquipmentItem {
 		const lowName = entry.name.trim().toLowerCase();
 		const lowCat = (entry.category ?? '').trim().toLowerCase();
-		const existingIdx = build.equipment.findIndex(
-			(e) =>
-				e.name.trim().toLowerCase() === lowName &&
-				(e.category ?? '').trim().toLowerCase() === lowCat
+		const matchedOption = options.equipage.find(
+			(e) => e.name.toLowerCase() === lowName && e.category.toLowerCase() === lowCat
 		);
+		return {
+			id: matchedOption?.id,
+			name: entry.name,
+			category: entry.category,
+			cost: entry.cost,
+			cost_value: parseCostValue(entry.cost),
+			availability: entry.availability,
+			bulk: entry.bulk,
+			bulk_value: parseBulkValue(entry.bulk),
+			quantity: 1,
+			equipped: false,
+			description: entry.description,
+			damage: readEquipageStringProp(entry, 'damage'),
+			damage_type: readEquipageStringProp(entry, 'damage_type'),
+			attack_bonus: readEquipageStringProp(entry, 'attack_bonus'),
+			size: readEquipageStringProp(entry, 'size'),
+			reflex_bonus: readEquipageStringProp(entry, 'reflex_bonus'),
+			max_agility_bonus: readEquipageStringProp(entry, 'max_agility_bonus'),
+			armour_check_penalty: readEquipageStringProp(entry, 'armour_check_penalty'),
+			damage_reduction: readEquipageStringProp(entry, 'damage_reduction'),
+			slot: readEquipageStringProp(entry, 'slot'),
+			effect: readEquipageStringProp(entry, 'effect'),
+			fields_of_study: readEquipageStringProp(entry, 'fields_of_study')
+		};
+	}
 
-		if (existingIdx >= 0) {
-			const updated = [...build.equipment];
-			updated[existingIdx] = {
-				...updated[existingIdx],
-				quantity: updated[existingIdx].quantity + 1
-			};
-			build.equipment = updated;
-		} else {
-			const matchedOption = options.equipage.find(
-				(e) => e.name.toLowerCase() === lowName && e.category.toLowerCase() === lowCat
-			);
-			const newItem: CharacterEquipmentItem = {
-				id: matchedOption?.id,
-				name: entry.name,
-				category: entry.category,
-				cost: entry.cost,
-				cost_value: parseCostValue(entry.cost),
-				availability: entry.availability,
-				bulk: entry.bulk,
-				bulk_value: parseBulkValue(entry.bulk),
-				quantity: 1,
-				equipped: false,
-				description: entry.description,
-				damage: readEquipageStringProp(entry, 'damage'),
-				damage_type: readEquipageStringProp(entry, 'damage_type'),
-				attack_bonus: readEquipageStringProp(entry, 'attack_bonus'),
-				size: readEquipageStringProp(entry, 'size'),
-				reflex_bonus: readEquipageStringProp(entry, 'reflex_bonus'),
-				max_agility_bonus: readEquipageStringProp(entry, 'max_agility_bonus'),
-				armour_check_penalty: readEquipageStringProp(entry, 'armour_check_penalty'),
-				damage_reduction: readEquipageStringProp(entry, 'damage_reduction'),
-				slot: readEquipageStringProp(entry, 'slot'),
-				effect: readEquipageStringProp(entry, 'effect')
-			};
-			build.equipment = [...build.equipment, newItem];
+	function acquireEquipmentItem(entry: EquipageEntry, mode: 'buy' | 'give') {
+		if (!build || !sheet || !canEdit) return;
+		const startingGold = sheet.play_state.gold_current;
+		const newItem = buildEquipmentItemFromEntry(entry);
+		const result = applyEquipmentAcquisition({
+			equipment: build.equipment,
+			currentGold: startingGold,
+			item: newItem,
+			mode
+		});
+
+		if (!result.ok) {
+			errorMessage = result.error ?? `Unable to ${mode} ${entry.name}.`;
+			return;
 		}
 
-		statusMessage = `Added ${entry.name} to Equipage.`;
+		errorMessage = null;
+		build.play_state = {
+			...sheet.play_state,
+			gold_current: result.gold_current
+		};
+		build.equipment = result.equipment;
+
+		if (mode === 'buy') {
+			statusMessage =
+				result.cost > 0
+					? `Bought ${entry.name} for ${result.cost.toLocaleString()} gil (${result.gold_current.toLocaleString()} gil remaining).`
+					: `Bought ${entry.name}.`;
+		} else {
+			statusMessage = `Gave ${entry.name} to ${character?.name ?? 'character'} (no gil spent).`;
+		}
 		void persistSheetState();
+	}
+
+	function buyEquipmentItem(entry: EquipageEntry) {
+		acquireEquipmentItem(entry, 'buy');
+	}
+
+	function giveEquipmentItem(entry: EquipageEntry) {
+		acquireEquipmentItem(entry, 'give');
 	}
 
 	async function loadCharacterSheet(localId: string | null, cloudId: string | null) {
@@ -1117,6 +1139,7 @@
 							mobileTab={activeSection === 'skills' ? 'skills' : 'combat'}
 							{maxAttributeScore}
 							{breakPenalties}
+							{effectsBySource}
 							{toggleableEffects}
 							{visibleSkills}
 							{skillsTrainedOnlyFilter}
@@ -1200,8 +1223,10 @@
 		{#if canEdit}
 			<BuyEquipmentSheet
 				bind:open={buyEquipmentSheetOpen}
+				currentGold={sheet.play_state.gold_current}
 				ownedEquipment={sheet.equipment.items}
 				onBuyItem={buyEquipmentItem}
+				onGiveItem={giveEquipmentItem}
 			/>
 		{/if}
 
@@ -1209,6 +1234,7 @@
 			bind:open={compendiumSheetOpen}
 			type={compendiumSheetType}
 			entry={compendiumSheetEntry}
+			openPageInNewTab={compendiumSheetType === 'equipage'}
 		/>
 	</main>
 

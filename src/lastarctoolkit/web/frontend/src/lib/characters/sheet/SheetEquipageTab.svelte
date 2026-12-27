@@ -63,19 +63,19 @@
 				</Card.Description>
 			</div>
 
-			<!-- Gold & Buy Equipment Controls -->
+			<!-- Gil & Buy Equipment Controls -->
 			<div class="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
 				<div
 					class="flex min-w-0 items-center gap-1.5 rounded-xl border border-border bg-muted/30 px-2.5 py-1.5 text-xs"
 				>
-					<span class="shrink-0 font-semibold text-muted-foreground">Gold:</span>
+					<span class="shrink-0 font-semibold text-muted-foreground">Gil:</span>
 					{#if canEdit}
 						<Button
 							type="button"
 							variant="outline"
 							size="icon-xs"
 							onclick={() => onAdjustGold(-10)}
-							aria-label="Subtract 10 gold"
+							aria-label="Subtract 10 gil"
 						>
 							<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
 						</Button>
@@ -90,21 +90,21 @@
 								}
 							}}
 							class="h-7 w-20 font-mono text-xs font-bold tabular-nums"
-							aria-label="Current gold pieces"
+							aria-label="Current gil"
 						/>
 						<Button
 							type="button"
 							variant="outline"
 							size="icon-xs"
 							onclick={() => onAdjustGold(10)}
-							aria-label="Add 10 gold"
+							aria-label="Add 10 gil"
 						>
 							<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
 						</Button>
-						<span class="shrink-0 font-mono text-xs text-muted-foreground">gp</span>
+						<span class="shrink-0 font-mono text-xs text-muted-foreground">gil</span>
 					{:else}
 						<strong class="font-mono text-sm text-foreground tabular-nums">
-							{sheet.play_state.gold_current} gp
+							{sheet.play_state.gold_current.toLocaleString()} gil
 						</strong>
 					{/if}
 				</div>

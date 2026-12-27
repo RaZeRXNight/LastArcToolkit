@@ -542,11 +542,11 @@
 				onclick={onOpenEquipageTab}
 				class="col-span-2 flex items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2 text-left transition-colors hover:border-primary/60"
 			>
-				<span class="text-[11px] font-semibold text-muted-foreground">Gold</span>
+				<span class="text-[11px] font-semibold text-muted-foreground">Gil</span>
 				<span
 					class="truncate font-mono text-xs font-bold text-secondary tabular-nums dark:text-accent"
 				>
-					{sheet.play_state.gold_current} gp
+					{sheet.play_state.gold_current.toLocaleString()} gil
 				</span>
 			</button>
 

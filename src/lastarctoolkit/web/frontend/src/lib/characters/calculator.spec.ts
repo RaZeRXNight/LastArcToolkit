@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	LEVEL_XP_THRESHOLDS,
+	applyEquipmentAcquisition,
 	calculateAttributeModifier,
 	calculateCharacterSheet,
 	calculateHeroPoints,
@@ -12,6 +13,7 @@ import {
 	extractBuildDataFromRecord,
 	getBreakGaugePenalties,
 	getWeaponAttackSummary,
+	getWeaponHandsRequired,
 	matchesClassEntry,
 	rollAttributePairs,
 	serializeBuildDataToPayload,
@@ -1350,5 +1352,184 @@ describe('Last Arc Character Calculator', () => {
 		expect(
 			matchesClassEntry({ class_id: null, class_name: 'Warrior' }, { id: 2, name: 'Warrior' })
 		).toBe(true);
+	});
+
+	it('categorizes all equipped slots (weapons, armour, shield, accessories, tomes, other) and computes free hands & unarmed strike', () => {
+		const smallRace: RaceOption = {
+			id: 10,
+			source_id: 'src',
+			name: 'Halfling',
+			metadata: { size: 'Small' }
+		};
+
+		// 1. Empty hands default to Unarmed Strike (Medium 1d4, Small 1d3, Brawler stepping)
+		const bareHandsMedium = calculateCharacterSheet({
+			level: 4,
+			attribute_method: 'manual',
+			base_attributes: { str: 16, vit: 12, agi: 12, int: 10, mnd: 10, chr: 10 },
+			trained_skills: ['Unarmed'],
+			character_technicks: ['Brawler I', 'Brawler II']
+		});
+		expect(bareHandsMedium.equipment.free_hands).toBe(2);
+		expect(bareHandsMedium.equipment.unarmed_strike.damage_die).toBe('1d8');
+		expect(bareHandsMedium.equipment.unarmed_strike.damage_mod).toBe(3);
+		expect(bareHandsMedium.equipment.unarmed_strike.attack_mod).toBe(10); // floor(4/2) + 3 Str + 5 Trained
+		expect(bareHandsMedium.equipment.unarmed_strike.brawler_tier).toBe(2);
+		expect(bareHandsMedium.equipment.unarmed_strike.provokes_counterattack).toBe(false);
+
+		const bareHandsSmall = calculateCharacterSheet(
+			{
+				level: 1,
+				attribute_method: 'manual',
+				base_attributes: { str: 10, vit: 10, agi: 16, int: 10, mnd: 10, chr: 10 },
+				character_technicks: ['Agile Manoeuvres']
+			},
+			{ race: smallRace }
+		);
+		expect(bareHandsSmall.equipment.free_hands).toBe(2);
+		expect(bareHandsSmall.equipment.unarmed_strike.damage_die).toBe('1d3');
+		expect(bareHandsSmall.equipment.unarmed_strike.attack_mod).toBe(3); // Agi mod via Agile Manoeuvres
+		expect(bareHandsSmall.equipment.unarmed_strike.uses_agi).toBe(true);
+		expect(bareHandsSmall.equipment.unarmed_strike.provokes_counterattack).toBe(true);
+
+		// 2. Full equipped loadout showcasing weapons (including Whip), armour, 2 accessories, tome, and other slots
+		const loadedSheet = calculateCharacterSheet({
+			level: 3,
+			attribute_method: 'manual',
+			base_attributes: { str: 14, vit: 12, agi: 14, int: 12, mnd: 12, chr: 10 },
+			equipment: [
+				{
+					name: 'Thorn Lash',
+					category: 'Whips',
+					size: 'Small',
+					damage: '1d4+1',
+					damage_type: 'Slashing',
+					cost_value: 3100,
+					bulk_value: 0.1,
+					quantity: 1,
+					equipped: true
+				},
+				{
+					name: 'Brigandine',
+					category: 'Light Armour',
+					reflex_bonus: '3',
+					damage_reduction: '6',
+					cost_value: 300,
+					bulk_value: 1,
+					quantity: 1,
+					equipped: true
+				},
+				{
+					name: "Thieves' Gloves",
+					category: 'Accessories',
+					slot: 'Hands',
+					cost_value: 1800,
+					bulk_value: 0,
+					quantity: 1,
+					equipped: true
+				},
+				{
+					name: 'Olympian Belt',
+					category: 'Accessories',
+					slot: 'Waist',
+					cost_value: 2400,
+					bulk_value: 0,
+					quantity: 1,
+					equipped: true
+				},
+				{
+					name: 'Book of Elements',
+					category: 'Tomes',
+					fields_of_study: 'Arcane',
+					cost_value: 1900,
+					bulk_value: 0.1,
+					quantity: 1,
+					equipped: true
+				},
+				{
+					name: 'Gilded Volto',
+					category: 'Masks',
+					cost_value: 1000,
+					bulk_value: 0,
+					quantity: 1,
+					equipped: true
+				},
+				{
+					name: 'Backpack Potion',
+					category: 'Potions',
+					cost_value: 50,
+					bulk_value: 0.1,
+					quantity: 2,
+					equipped: false
+				}
+			]
+		});
+
+		expect(loadedSheet.equipment.equipped_weapons.map((w) => w.name)).toEqual(['Thorn Lash']);
+		expect(loadedSheet.equipment.equipped_armour?.name).toBe('Brigandine');
+		expect(loadedSheet.equipment.equipped_shield).toBeNull();
+		expect(loadedSheet.equipment.equipped_accessories.map((a) => a.name)).toEqual([
+			"Thieves' Gloves",
+			'Olympian Belt'
+		]);
+		expect(loadedSheet.equipment.equipped_tomes.map((t) => t.name)).toEqual(['Book of Elements']);
+		expect(loadedSheet.equipment.equipped_other.map((o) => o.name)).toEqual(['Gilded Volto']);
+		// 1-handed weapon equipped, no shield => 1 empty hand left for Unarmed Strike
+		expect(loadedSheet.equipment.free_hands).toBe(1);
+
+		// 3. Two-handed weapon occupies both hands (0 free hands)
+		expect(getWeaponHandsRequired({ category: 'Bows', size: 'Medium' }, 'Medium')).toBe(2);
+		expect(getWeaponHandsRequired({ category: 'Polearms', size: 'Medium' }, 'Medium')).toBe(2);
+		expect(getWeaponHandsRequired({ category: 'Swords', size: 'Large' }, 'Medium')).toBe(2);
+		expect(getWeaponHandsRequired({ category: 'Swords', size: 'Medium' }, 'Medium')).toBe(1);
+	});
+
+	it('deducts gil on buy, blocks unaffordable purchases, and preserves gil on give', () => {
+		const sword = {
+			name: 'Iron Sword',
+			category: 'Swords',
+			cost: '400',
+			cost_value: 400,
+			bulk_value: 1,
+			quantity: 1,
+			equipped: false
+		};
+
+		// Buying deducts cost from gil
+		const bought = applyEquipmentAcquisition({
+			equipment: [],
+			currentGold: 750,
+			item: sword,
+			mode: 'buy'
+		});
+		expect(bought.ok).toBe(true);
+		expect(bought.gold_current).toBe(350);
+		expect(bought.cost).toBe(400);
+		expect(bought.equipment).toHaveLength(1);
+		expect(bought.equipment[0].quantity).toBe(1);
+
+		// Buying again without enough gil fails without mutating equipment or gil
+		const cantAfford = applyEquipmentAcquisition({
+			equipment: bought.equipment,
+			currentGold: bought.gold_current,
+			item: sword,
+			mode: 'buy'
+		});
+		expect(cantAfford.ok).toBe(false);
+		expect(cantAfford.gold_current).toBe(350);
+		expect(cantAfford.equipment[0].quantity).toBe(1);
+
+		// Giving adds/increments item without deducting any gil (even when cost > currentGold)
+		const given = applyEquipmentAcquisition({
+			equipment: bought.equipment,
+			currentGold: bought.gold_current,
+			item: sword,
+			mode: 'give'
+		});
+		expect(given.ok).toBe(true);
+		expect(given.gold_current).toBe(350);
+		expect(given.cost).toBe(0);
+		expect(given.equipment).toHaveLength(1);
+		expect(given.equipment[0].quantity).toBe(2);
 	});
 });

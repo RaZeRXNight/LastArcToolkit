@@ -20,6 +20,7 @@
 		title?: string;
 		ariaLabel?: string;
 		ariaCurrent?: HTMLAnchorAttributes['aria-current'];
+		openInNewTab?: boolean;
 		onclick?: (event: MouseEvent) => void;
 		children: Snippet;
 	}
@@ -34,6 +35,7 @@
 		title,
 		ariaLabel,
 		ariaCurrent,
+		openInNewTab = false,
 		onclick,
 		children
 	}: Props = $props();
@@ -49,6 +51,8 @@
 		{variant}
 		{size}
 		href={resolve('/compendium/[type]/[item]', { type, item: segment })}
+		target={openInNewTab ? '_blank' : undefined}
+		rel={openInNewTab ? 'noopener noreferrer' : undefined}
 		class={className}
 		{title}
 		aria-label={ariaLabel}
@@ -60,6 +64,8 @@
 {:else}
 	<a
 		href={resolve('/compendium/[type]/[item]', { type, item: segment })}
+		target={openInNewTab ? '_blank' : undefined}
+		rel={openInNewTab ? 'noopener noreferrer' : undefined}
 		class={className}
 		{title}
 		aria-label={ariaLabel}

@@ -360,11 +360,11 @@
 				class="flex flex-col gap-0.5 rounded-xl border border-border bg-card p-3 text-left hover:border-primary/60"
 			>
 				<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
-					Gold &amp; Bulk
+					Gil &amp; Bulk
 				</span>
 				<span class="font-mono text-xs font-bold text-foreground tabular-nums">
-					{sheet.play_state.gold_current} gp · {sheet.equipment.bulk_total}/{sheet.equipment
-						.bulk_limit}
+					{sheet.play_state.gold_current.toLocaleString()} gil · {sheet.equipment.bulk_total}/{sheet
+						.equipment.bulk_limit}
 				</span>
 			</button>
 		</div>

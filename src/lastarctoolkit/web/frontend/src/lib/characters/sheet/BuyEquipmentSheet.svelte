@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { parseCostValue } from '#lib/characters/calculator.js';
 	import type { CharacterEquipmentItem } from '#lib/characters/types.js';
 	import CompendiumCardGrid from '#lib/compendium/CompendiumCardGrid.svelte';
 	import CompendiumDetail from '#lib/compendium/CompendiumDetail.svelte';
@@ -21,6 +22,7 @@
 		AlertCircleIcon,
 		ArrowLeft01Icon,
 		ArrowRight01Icon,
+		GiftIcon,
 		PlusSignIcon,
 		RefreshIcon,
 		Search01Icon
@@ -30,11 +32,19 @@
 
 	interface Props {
 		open: boolean;
+		currentGold: number;
 		ownedEquipment: CharacterEquipmentItem[];
 		onBuyItem: (item: EquipageEntry) => void;
+		onGiveItem: (item: EquipageEntry) => void;
 	}
 
-	let { open = $bindable(false), ownedEquipment, onBuyItem }: Props = $props();
+	let {
+		open = $bindable(false),
+		currentGold,
+		ownedEquipment,
+		onBuyItem,
+		onGiveItem
+	}: Props = $props();
 
 	const activeType = 'equipage' as const;
 	const activeCategory = CATEGORY_MAP.equipage;
@@ -206,7 +216,9 @@
 {#snippet buyAction(entry: CompendiumEntry)}
 	{@const eq = entry as EquipageEntry}
 	{@const owned = getOwnedCount(eq)}
-	<div class="flex items-center justify-end gap-1.5">
+	{@const cost = parseCostValue(eq.cost)}
+	{@const canAfford = currentGold >= cost}
+	<div class="flex flex-wrap items-center justify-end gap-1.5">
 		{#if owned > 0}
 			<Badge variant="secondary" class="font-mono text-[10px]">&times;{owned}</Badge>
 		{/if}
@@ -214,11 +226,28 @@
 			type="button"
 			variant="default"
 			size="xs"
+			disabled={!canAfford}
 			onclick={() => onBuyItem(eq)}
+			title={canAfford
+				? cost > 0
+					? `Buy ${eq.name} for ${cost.toLocaleString()} gil`
+					: `Buy ${eq.name}`
+				: `Not enough gil (costs ${cost.toLocaleString()} gil, have ${currentGold.toLocaleString()} gil)`}
 			aria-label={`Buy ${eq.name}`}
 		>
 			<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} data-icon="inline-start" />
 			<span>Buy</span>
+		</Button>
+		<Button
+			type="button"
+			variant="outline"
+			size="xs"
+			onclick={() => onGiveItem(eq)}
+			title={`Give ${eq.name} without spending gil`}
+			aria-label={`Give ${eq.name}`}
+		>
+			<HugeiconsIcon icon={GiftIcon} strokeWidth={2} data-icon="inline-start" />
+			<span>Give</span>
 		</Button>
 	</div>
 {/snippet}
@@ -236,10 +265,18 @@
 		class="flex h-full w-full flex-col gap-3 overflow-hidden p-4 sm:max-w-2xl sm:p-5"
 	>
 		<Sheet.Header class="shrink-0">
-			<Sheet.Title class="font-serif text-xl font-bold">Buy Equipment</Sheet.Title>
+			<div class="flex flex-wrap items-center justify-between gap-2 pe-8">
+				<Sheet.Title class="font-serif text-xl font-bold">Buy Equipment</Sheet.Title>
+				<Badge
+					variant="secondary"
+					class="rounded-full px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums"
+				>
+					{currentGold.toLocaleString()} gil
+				</Badge>
+			</div>
 			<Sheet.Description>
-				Search the equipage compendium and add items to your character sheet. Buying here does not
-				deduct from your Gold.
+				Buy items from the equipage compendium using your character's gil, or use Give to add an
+				item without spending currency.
 			</Sheet.Description>
 		</Sheet.Header>
 
@@ -247,13 +284,15 @@
 
 		{#if selectedEntry}
 			{@const owned = getOwnedCount(selectedEntry)}
+			{@const selectedCost = parseCostValue(selectedEntry.cost)}
+			{@const canAffordSelected = currentGold >= selectedCost}
 			<div class="flex shrink-0 flex-wrap items-center justify-between gap-2">
 				<Button type="button" variant="outline" size="sm" onclick={() => (selectedEntry = null)}>
 					<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} data-icon="inline-start" />
 					<span>Back to Results</span>
 				</Button>
 
-				<div class="flex items-center gap-2">
+				<div class="flex flex-wrap items-center justify-end gap-2">
 					{#if owned > 0}
 						<Badge variant="secondary" class="font-mono">Owned &times;{owned}</Badge>
 					{/if}
@@ -261,6 +300,10 @@
 						type="button"
 						variant="default"
 						size="sm"
+						disabled={!canAffordSelected}
+						title={canAffordSelected
+							? undefined
+							: `Not enough gil (costs ${selectedCost.toLocaleString()} gil, have ${currentGold.toLocaleString()} gil)`}
 						onclick={() => {
 							if (selectedEntry) onBuyItem(selectedEntry);
 						}}
@@ -270,6 +313,18 @@
 							{selectedEntry.cost ? `Buy (${selectedEntry.cost} gil)` : 'Buy Equipment'}
 						</span>
 					</Button>
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						onclick={() => {
+							if (selectedEntry) onGiveItem(selectedEntry);
+						}}
+						title={`Give ${selectedEntry.name} without spending gil`}
+					>
+						<HugeiconsIcon icon={GiftIcon} strokeWidth={2} data-icon="inline-start" />
+						<span>Give</span>
+					</Button>
 				</div>
 			</div>
 
@@ -277,6 +332,7 @@
 				type={activeType}
 				entry={selectedEntry}
 				showOpenPageLink
+				openPageInNewTab
 				class="h-auto max-h-none min-h-0 flex-1"
 			/>
 		{:else}

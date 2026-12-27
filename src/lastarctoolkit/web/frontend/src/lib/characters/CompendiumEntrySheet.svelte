@@ -206,9 +206,16 @@
 		type: ElementType | null;
 		entry: CompendiumEntry | null;
 		sourceName?: string | null;
+		openPageInNewTab?: boolean;
 	}
 
-	let { open = $bindable(false), type, entry, sourceName = null }: Props = $props();
+	let {
+		open = $bindable(false),
+		type,
+		entry,
+		sourceName = null,
+		openPageInNewTab = false
+	}: Props = $props();
 </script>
 
 <Sheet.Root bind:open>
@@ -225,6 +232,7 @@
 				{entry}
 				{sourceName}
 				showOpenPageLink
+				{openPageInNewTab}
 				padForSheetClose
 				class="h-[calc(100dvh-2.5rem)] max-h-none sm:h-[calc(100dvh-3rem)]"
 			/>
