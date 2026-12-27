@@ -23,7 +23,6 @@
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import type { LocalCharacterEnvelope } from '#lib/storage/types.js';
 	import VaultBackupSheet from '#lib/storage/VaultBackupSheet.svelte';
-	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -37,9 +36,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
-		AlertCircleIcon,
 		Cancel01Icon,
-		CheckmarkCircle02Icon,
 		CrownIcon,
 		Delete02Icon,
 		EyeIcon,
@@ -52,6 +49,7 @@
 		UserIcon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import { toast } from 'svelte-sonner';
 
 	let cloudCharacters = $state.raw<CharacterFullRecord[]>([]);
 	let campaigns = $state.raw<CampaignRecord[]>([]);
@@ -63,8 +61,6 @@
 
 	let loading = $state(true);
 	let busy = $state(false);
-	let errorMessage = $state<string | null>(null);
-	let statusMessage = $state<string | null>(null);
 
 	let showQuickCreate = $state(false);
 	let quickName = $state('');
@@ -176,7 +172,6 @@
 
 	async function loadCharactersAndCampaigns(targetCampaignFilter = campaignFilter) {
 		loading = true;
-		errorMessage = null;
 		try {
 			await characterVault.init();
 			if (authState.isAuthenticated) {
@@ -197,9 +192,8 @@
 		} catch (err) {
 			if (isOfflineError(err) || serverStatus.offline) {
 				// Local browser vault characters remain loaded and usable while offline
-				errorMessage = null;
 			} else {
-				errorMessage = err instanceof Error ? err.message : 'Failed to load characters.';
+				toast.error(err instanceof Error ? err.message : 'Failed to load characters.');
 			}
 		} finally {
 			loading = false;
@@ -211,8 +205,6 @@
 		const cleanName = quickName.trim();
 		if (!cleanName) return;
 		busy = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			const parsedLevel = Math.max(1, Number.parseInt(quickLevel, 10) || 1);
 			const parsedHp = Math.max(1, Number.parseInt(quickHp, 10) || 24);
@@ -230,7 +222,7 @@
 				});
 				await characterVault.cacheCloudCharacterLocally(created);
 				cloudCharacters = [created, ...cloudCharacters];
-				statusMessage = `Created "${created.name}" and backed up to your cloud account.`;
+				toast.success(`Created "${created.name}" and backed up to your cloud account.`);
 			} else {
 				const created = await characterVault.saveQuickLocalCharacter({
 					name: cleanName,
@@ -239,12 +231,12 @@
 					max_mp: parsedMp,
 					init_bonus: initVal
 				});
-				statusMessage = `Created "${created.record.name}" in your browser vault.`;
+				toast.success(`Created "${created.record.name}" in your browser vault.`);
 			}
 			quickName = '';
 			showQuickCreate = false;
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to create character.';
+			toast.error(err instanceof Error ? err.message : 'Failed to create character.');
 		} finally {
 			busy = false;
 		}
@@ -255,8 +247,6 @@
 		const targetCampaignId = assignTargetByChar[item.record.id];
 		if (!targetCampaignId) return;
 		busy = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			let cloudCharId = item.envelope?.cloudId ?? item.record.id;
 			if (item.envelope && !item.envelope.cloudId) {
@@ -271,9 +261,9 @@
 			assignTargetByChar = { ...assignTargetByChar, [item.record.id]: '' };
 			const campName =
 				campaigns.find((c) => c.campaign_id === targetCampaignId)?.name ?? 'campaign';
-			statusMessage = `Assigned "${item.record.name}" to ${campName}.`;
+			toast.success(`Assigned "${item.record.name}" to ${campName}.`);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to assign character to campaign.';
+			toast.error(err instanceof Error ? err.message : 'Failed to assign character to campaign.');
 		} finally {
 			busy = false;
 		}
@@ -281,8 +271,6 @@
 
 	async function handleDeleteCharacter(item: RosterItem) {
 		busy = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			if (item.envelope) {
 				await characterVault.deleteLocalCharacter(item.envelope.localId, {
@@ -295,9 +283,9 @@
 				await deleteCharacterFullApi(item.record.id);
 				cloudCharacters = cloudCharacters.filter((c) => c.id !== item.record.id);
 			}
-			statusMessage = `Deleted character "${item.record.name}".`;
+			toast.success(`Deleted character "${item.record.name}".`);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to delete character.';
+			toast.error(err instanceof Error ? err.message : 'Failed to delete character.');
 		} finally {
 			busy = false;
 		}
@@ -457,21 +445,6 @@
 			</div>
 		</div>
 	</Card.Root>
-
-	{#if errorMessage}
-		<Alert.Root variant="destructive">
-			<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-			<Alert.Title>Character Error</Alert.Title>
-			<Alert.Description>{errorMessage}</Alert.Description>
-		</Alert.Root>
-	{/if}
-
-	{#if statusMessage}
-		<Alert.Root>
-			<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
-			<Alert.Title>{statusMessage}</Alert.Title>
-		</Alert.Root>
-	{/if}
 
 	<!-- Quick Create Card -->
 	{#if showQuickCreate}

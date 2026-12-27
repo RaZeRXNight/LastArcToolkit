@@ -556,7 +556,7 @@
 												<button
 													type="button"
 													onclick={() => onInspectSkill(group.skill)}
-													class="font-serif text-sm font-bold text-foreground underline decoration-primary/35 underline-offset-4 transition-all duration-150 hover:text-primary hover:decoration-primary motion-safe:hover:translate-x-0.5"
+													class="font-serif text-sm font-bold text-foreground underline decoration-primary/35 underline-offset-4 transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:text-primary hover:decoration-primary motion-safe:hover:-translate-y-0.5"
 												>
 													{group.skill.name}
 												</button>

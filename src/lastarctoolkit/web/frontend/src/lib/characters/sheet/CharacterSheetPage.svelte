@@ -78,14 +78,9 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { cn } from '#lib/utils.js';
 	import { resolve } from '$app/paths';
-	import {
-		AlertCircleIcon,
-		CheckmarkCircle02Icon,
-		CloudOffIcon,
-		Login01Icon,
-		UserIcon
-	} from '@hugeicons/core-free-icons';
+	import { CloudOffIcon, Login01Icon, UserIcon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import { toast } from 'svelte-sonner';
 
 	let character = $state.raw<CharacterFullRecord | null>(null);
 	let activeLocalId = $state<string | null>(null);
@@ -111,8 +106,7 @@
 	let loading = $state(true);
 	let catalogsOffline = $state(false);
 	let saving = $state(false);
-	let errorMessage = $state<string | null>(null);
-	let statusMessage = $state<string | null>(null);
+	let loadError = $state<string | null>(null);
 
 	let skillsTrainedOnlyFilter = $state(false);
 	let activeSection = $state<SheetSection>('combat');
@@ -425,7 +419,7 @@
 		try {
 			if (activeLocalId) {
 				const { filename } = await characterVault.exportSingleCharacterFile(activeLocalId);
-				statusMessage = `Exported ${filename}.`;
+				toast.success(`Exported ${filename}.`);
 				return;
 			}
 			const now = new Date().toISOString();
@@ -440,9 +434,9 @@
 			});
 			const filename = `${slugifyFilename(character.name)}.lastarc-character.json`;
 			triggerJsonDownload(filename, payload);
-			statusMessage = `Exported ${filename}.`;
+			toast.success(`Exported ${filename}.`);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Unable to export character JSON.';
+			toast.error(err instanceof Error ? err.message : 'Unable to export character JSON.');
 		}
 	}
 
@@ -475,7 +469,6 @@
 		}
 		persistInFlight = true;
 		saving = true;
-		errorMessage = null;
 		try {
 			do {
 				persistQueued = false;
@@ -519,7 +512,7 @@
 				}
 			} while (persistQueued);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to save character sheet.';
+			toast.error(err instanceof Error ? err.message : 'Failed to save character sheet.');
 		} finally {
 			persistInFlight = false;
 			saving = false;
@@ -559,7 +552,7 @@
 			hp_current: nextHp,
 			second_wind_used: sheet.play_state.second_wind_used + 1
 		};
-		statusMessage = `Used Second Wind (+${sheet.stats.second_wind_heal} HP).`;
+		toast.success(`Used Second Wind (+${sheet.stats.second_wind_heal} HP).`);
 		void persistSheetState();
 	}
 
@@ -598,7 +591,9 @@
 		const nextProg = calculateXpProgress(sheet.level, nextXp);
 		build.play_state = { ...sheet.play_state, xp_current: nextXp };
 		if (nextProg.can_level_up && (!wasReady || nextProg.eligible_level > prevEligible)) {
-			statusMessage = `Level Up ready! ${character?.name ?? 'Character'} has enough XP to reach Level ${nextProg.eligible_level}.`;
+			toast.info(
+				`Level Up ready! ${character?.name ?? 'Character'} has enough XP to reach Level ${nextProg.eligible_level}.`
+			);
 		}
 		void persistSheetState();
 	}
@@ -611,7 +606,9 @@
 		const nextProg = calculateXpProgress(sheet.level, nextXp);
 		build.play_state = { ...sheet.play_state, xp_current: nextXp };
 		if (nextProg.can_level_up && (!wasReady || nextProg.eligible_level > prevEligible)) {
-			statusMessage = `Level Up ready! ${character?.name ?? 'Character'} has enough XP to reach Level ${nextProg.eligible_level}.`;
+			toast.info(
+				`Level Up ready! ${character?.name ?? 'Character'} has enough XP to reach Level ${nextProg.eligible_level}.`
+			);
 		}
 		void persistSheetState();
 	}
@@ -649,7 +646,7 @@
 			second_wind_used: 0,
 			active_effect_ids: []
 		};
-		statusMessage = 'Completed a Full Rest: HP, MP, Break Gauge, and Hero Points restored.';
+		toast.success('Completed a Full Rest: HP, MP, Break Gauge, and Hero Points restored.');
 		void persistSheetState();
 	}
 
@@ -702,7 +699,7 @@
 		if (!target) return;
 		preserveCurrentGoldInPlayState();
 		build.equipment = build.equipment.filter((_, idx) => idx !== index);
-		statusMessage = `Removed ${target.name} from Equipage.`;
+		toast.success(`Removed ${target.name} from Equipage.`);
 		void persistSheetState();
 	}
 
@@ -729,7 +726,7 @@
 		const updated = [...build.equipment];
 		updated[idx] = { ...target, equipped: false };
 		build.equipment = updated;
-		statusMessage = `Unequipped ${target.name}.`;
+		toast.success(`Unequipped ${target.name}.`);
 		void persistSheetState();
 	}
 
@@ -744,10 +741,10 @@
 			const updated = [...build.equipment];
 			updated[idx] = { ...target, quantity: nextQty };
 			build.equipment = updated;
-			statusMessage = `Deducted 1 × ${target.name} (${nextQty} remaining).`;
+			toast.success(`Used 1 × ${target.name} (${nextQty} remaining).`);
 		} else {
 			build.equipment = build.equipment.filter((_, i) => i !== idx);
-			statusMessage = `Used last ${target.name} (removed from Equipage).`;
+			toast.success(`Used last ${target.name} (removed from Equipage).`);
 		}
 		void persistSheetState();
 	}
@@ -804,11 +801,10 @@
 		});
 
 		if (!result.ok) {
-			errorMessage = result.error ?? `Unable to ${mode} ${entry.name}.`;
+			toast.error(result.error ?? `Unable to ${mode} ${entry.name}.`);
 			return;
 		}
 
-		errorMessage = null;
 		build.play_state = {
 			...sheet.play_state,
 			gold_current: result.gold_current
@@ -816,12 +812,13 @@
 		build.equipment = result.equipment;
 
 		if (mode === 'buy') {
-			statusMessage =
+			toast.success(
 				result.cost > 0
 					? `Bought ${entry.name} for ${result.cost.toLocaleString()} gil (${result.gold_current.toLocaleString()} gil remaining).`
-					: `Bought ${entry.name}.`;
+					: `Bought ${entry.name}.`
+			);
 		} else {
-			statusMessage = `Gave ${entry.name} to ${character?.name ?? 'character'} (no gil spent).`;
+			toast.success(`Gave ${entry.name} to ${character?.name ?? 'character'} (no gil spent).`);
 		}
 		void persistSheetState();
 	}
@@ -838,7 +835,7 @@
 		const version = ++loadVersion;
 		loading = true;
 		deferredLoaded = false;
-		errorMessage = null;
+		loadError = null;
 		requiresAuthForCloudOnly = false;
 		campaignSourceIds = null;
 		extraActionsAttributeFilter = 'all';
@@ -865,7 +862,7 @@
 
 			if (!loadedChar) {
 				if (!cloudId) {
-					errorMessage = 'Character not found in your browser vault.';
+					loadError = 'Character not found in your browser vault.';
 					return;
 				}
 				if (!authState.isAuthenticated) {
@@ -958,7 +955,9 @@
 			void deferredPromise;
 		} catch (err) {
 			if (version !== loadVersion) return;
-			errorMessage = err instanceof Error ? err.message : 'Unable to load character sheet.';
+			const msg = err instanceof Error ? err.message : 'Unable to load character sheet.';
+			loadError = msg;
+			toast.error(msg);
 		} finally {
 			if (version === loadVersion) {
 				loading = false;
@@ -974,7 +973,7 @@
 		const localId = params.get('local_id');
 		const cloudId = params.get('id');
 		if (!localId && !cloudId) {
-			errorMessage = 'No character ID specified.';
+			loadError = 'No character ID specified.';
 			loading = false;
 			return;
 		}
@@ -1029,7 +1028,7 @@
 					</Empty.Media>
 					<Empty.Title>Character Not Found</Empty.Title>
 					<Empty.Description>
-						{errorMessage ?? 'The requested character sheet could not be loaded.'}
+						{loadError ?? 'The requested character sheet could not be loaded.'}
 					</Empty.Description>
 				</Empty.Header>
 				<Empty.Content>
@@ -1133,21 +1132,6 @@
 						Loaded from your browser vault. Live HP, MP, XP, gold, Break Gauge, and equipment
 						changes save directly to local storage while the server is offline.
 					</Alert.Description>
-				</Alert.Root>
-			{/if}
-
-			{#if errorMessage}
-				<Alert.Root variant="destructive" class="shrink-0">
-					<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-					<Alert.Title>Error</Alert.Title>
-					<Alert.Description>{errorMessage}</Alert.Description>
-				</Alert.Root>
-			{/if}
-
-			{#if statusMessage}
-				<Alert.Root class="shrink-0">
-					<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
-					<Alert.Title>{statusMessage}</Alert.Title>
 				</Alert.Root>
 			{/if}
 

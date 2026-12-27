@@ -84,9 +84,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
-		AlertCircleIcon,
 		ArrowLeft01Icon,
-		CheckmarkCircle02Icon,
 		CloudIcon,
 		CloudOffIcon,
 		CloudUploadIcon,
@@ -97,6 +95,7 @@
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onDestroy } from 'svelte';
+	import { toast } from 'svelte-sonner';
 
 	const MULTI_TAKE_TECHNICKS = new Set([
 		'arcane study',
@@ -151,8 +150,6 @@
 	let catalogsOffline = $state(false);
 	let saving = $state(false);
 	let autosaveLabel = $state<string>('Not saved yet');
-	let errorMessage = $state<string | null>(null);
-	let statusMessage = $state<string | null>(null);
 
 	// Step filter states
 	let skillSearch = $state('');
@@ -638,7 +635,9 @@
 		const targetLevel = sheet.progression.eligible_level;
 		setTotalLevel(targetLevel);
 		selectStep(3);
-		statusMessage = `Advanced to Level ${targetLevel}! Adjust class levels or multiclass below, then review HP/MP, attributes, technicks, and talents.`;
+		toast.success(
+			`Advanced to Level ${targetLevel}! Adjust class levels or multiclass below, then review HP/MP, attributes, technicks, and talents.`
+		);
 	}
 
 	// ---- Options & Sources Loading ----
@@ -669,8 +668,9 @@
 			if (isOfflineError(err) || serverStatus.offline) {
 				catalogsOffline = true;
 			} else {
-				errorMessage =
-					err instanceof Error ? err.message : 'Failed to load extended builder catalogs.';
+				toast.error(
+					err instanceof Error ? err.message : 'Failed to load extended builder catalogs.'
+				);
 			}
 		} finally {
 			if (version === optionsLoadVersion) {
@@ -690,7 +690,6 @@
 			});
 			if (version !== optionsLoadVersion) return;
 			catalogsOffline = false;
-			errorMessage = null;
 			options = {
 				...options,
 				races: core.races ?? [],
@@ -703,7 +702,7 @@
 			if (isOfflineError(err) || serverStatus.offline) {
 				catalogsOffline = true;
 			} else {
-				errorMessage = err instanceof Error ? err.message : 'Failed to load builder catalogs.';
+				toast.error(err instanceof Error ? err.message : 'Failed to load builder catalogs.');
 			}
 		}
 	}
@@ -804,7 +803,7 @@
 				return activeLocalId;
 			} catch (err) {
 				if (!silent) {
-					errorMessage = err instanceof Error ? err.message : 'Failed to save character locally.';
+					toast.error(err instanceof Error ? err.message : 'Failed to save character locally.');
 				}
 				return null;
 			} finally {
@@ -886,12 +885,10 @@
 		}
 		if (!build.name.trim()) {
 			selectStep(10);
-			errorMessage = 'Please enter a character name before backing up to your cloud account.';
+			toast.error('Please enter a character name before backing up to your cloud account.');
 			return;
 		}
 		saving = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			const savedLocalId = await persistLocalNow(false);
 			if (!savedLocalId) return;
@@ -901,9 +898,9 @@
 			activeCloudId = backedUp.cloudId;
 			loadedRecord = backedUp.record;
 			autosaveLabel = 'Cloud backed up · Just now';
-			statusMessage = `Backed up "${backedUp.record.name}" to your cloud account.`;
+			toast.success(`Backed up "${backedUp.record.name}" to your cloud account.`);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to back up character to cloud.';
+			toast.error(err instanceof Error ? err.message : 'Failed to back up character to cloud.');
 		} finally {
 			saving = false;
 		}
@@ -912,13 +909,11 @@
 	async function handleFinishAndOpenSheet() {
 		if (!build.name.trim()) {
 			selectStep(10);
-			errorMessage = 'Please enter a name for your character in Step 10 (or in the header).';
+			toast.error('Please enter a name for your character in Step 10 (or in the header).');
 			return;
 		}
 
 		saving = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			const savedLocalId = await persistLocalNow(false);
 			if (!savedLocalId) return;
@@ -963,7 +958,6 @@
 	}) {
 		const version = ++optionsLoadVersion;
 		loading = true;
-		errorMessage = null;
 		autosaveReady = false;
 		autosaveEffectPrimed = false;
 
@@ -1052,7 +1046,9 @@
 								idx === extracted.classes.length - 1 ? { ...c, level: c.level + delta } : c
 							);
 						}
-						statusMessage = `Advanced to Level ${prog.eligible_level}! Adjust class levels or multiclass in Step 3, then review your updated stats.`;
+						toast.success(
+							`Advanced to Level ${prog.eligible_level}! Adjust class levels or multiclass in Step 3, then review your updated stats.`
+						);
 					}
 				}
 				build = extracted;
@@ -1075,8 +1071,7 @@
 
 			void deferredPromise;
 		} catch (err) {
-			errorMessage =
-				err instanceof Error ? err.message : 'Failed to load character builder options.';
+			toast.error(err instanceof Error ? err.message : 'Failed to load character builder options.');
 		} finally {
 			if (version === optionsLoadVersion) {
 				loading = false;
@@ -1310,21 +1305,6 @@
 			</Button>
 		{/if}
 	</div>
-
-	{#if errorMessage}
-		<Alert.Root variant="destructive" class="shrink-0">
-			<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-			<Alert.Title>Builder Notice</Alert.Title>
-			<Alert.Description>{errorMessage}</Alert.Description>
-		</Alert.Root>
-	{/if}
-
-	{#if statusMessage}
-		<Alert.Root class="shrink-0">
-			<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
-			<Alert.Title>{statusMessage}</Alert.Title>
-		</Alert.Root>
-	{/if}
 
 	{#if loading}
 		<Card.Root class="flex flex-1 items-center justify-center rounded-2xl py-20">

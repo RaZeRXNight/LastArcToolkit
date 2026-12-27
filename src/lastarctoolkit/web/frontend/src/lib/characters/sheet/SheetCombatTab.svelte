@@ -874,7 +874,7 @@
 					<HugeiconsIcon
 						icon={ArrowRight01Icon}
 						strokeWidth={2}
-						class="size-3.5 transition-transform duration-150 motion-safe:group-hover/allskills:translate-x-0.5"
+						class="size-3.5 transition-opacity duration-150"
 					/>
 				</button>
 			</div>
@@ -925,7 +925,7 @@
 								onclick={() => onOpenExtraActions(group.attrKey)}
 								title={`View ${ATTRIBUTE_NAMES[group.attrKey]} actions in Extra Actions`}
 								class={cn(
-									'group/attr inline-flex min-w-0 items-center gap-1 text-left font-serif text-sm font-bold underline decoration-primary/30 underline-offset-4 transition-all duration-150 hover:text-primary hover:decoration-primary',
+									'group/attr inline-flex min-w-0 items-center gap-1 text-left font-serif text-sm font-bold underline decoration-primary/30 underline-offset-4 transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:text-primary hover:decoration-primary motion-safe:hover:-translate-y-0.5',
 									isPeak ? 'text-secondary dark:text-accent' : 'text-foreground'
 								)}
 							>
@@ -936,7 +936,7 @@
 								<HugeiconsIcon
 									icon={ArrowRight01Icon}
 									strokeWidth={2}
-									class="size-3.5 shrink-0 opacity-60 transition-transform duration-150 group-hover/attr:opacity-100 motion-safe:group-hover/attr:translate-x-0.5"
+									class="size-3.5 shrink-0 opacity-60 transition-opacity duration-150 group-hover/attr:opacity-100"
 								/>
 							</button>
 							<span
@@ -957,7 +957,7 @@
 								<button
 									type="button"
 									onclick={() => onInspectSkill(sk)}
-									class="min-w-0 flex-1 truncate text-left font-medium text-foreground underline decoration-primary/30 underline-offset-4 transition-all duration-150 hover:text-primary hover:decoration-primary motion-safe:hover:translate-x-0.5"
+									class="min-w-0 flex-1 truncate text-left font-medium text-foreground underline decoration-primary/30 underline-offset-4 transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:text-primary hover:decoration-primary motion-safe:hover:-translate-y-0.5"
 								>
 									{sk.name}
 									<span class="text-muted-foreground">
@@ -1058,7 +1058,7 @@
 								onclick={() => onOpenExtraActions(attrKey)}
 								title={`Open ${ATTRIBUTE_NAMES[attrKey]} actions in Extra Actions`}
 								class={cn(
-									'group/attr inline-flex items-center gap-1 text-left font-serif text-base font-bold underline decoration-primary/30 underline-offset-4 transition-all duration-150 hover:text-primary hover:decoration-primary',
+									'group/attr inline-flex items-center gap-1 text-left font-serif text-base font-bold underline decoration-primary/30 underline-offset-4 transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:text-primary hover:decoration-primary motion-safe:hover:-translate-y-0.5',
 									isPeak ? 'text-secondary dark:text-accent' : 'text-foreground'
 								)}
 							>
@@ -1069,7 +1069,7 @@
 								<HugeiconsIcon
 									icon={ArrowRight01Icon}
 									strokeWidth={2}
-									class="size-3.5 shrink-0 opacity-60 transition-transform duration-150 group-hover/attr:opacity-100 motion-safe:group-hover/attr:translate-x-0.5"
+									class="size-3.5 shrink-0 opacity-60 transition-opacity duration-150 group-hover/attr:opacity-100"
 								/>
 							</button>
 							<span class="font-mono text-[11px] text-muted-foreground tabular-nums">
@@ -1131,7 +1131,7 @@
 										<button
 											type="button"
 											onclick={() => onInspectSkill(sk)}
-											class="min-w-0 text-left font-medium break-words text-foreground underline decoration-primary/30 underline-offset-4 transition-all duration-150 hover:text-primary hover:decoration-primary motion-safe:hover:translate-x-0.5"
+											class="min-w-0 text-left font-medium break-words text-foreground underline decoration-primary/30 underline-offset-4 transition-all duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] hover:text-primary hover:decoration-primary motion-safe:hover:-translate-y-0.5"
 										>
 											{sk.name}
 										</button>

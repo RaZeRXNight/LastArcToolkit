@@ -7,6 +7,7 @@
 	import AuthSheet from '#lib/auth/AuthSheet.svelte';
 	import NavMenu from '#lib/components/NavMenu.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { CloudOffIcon, HardDriveIcon, RefreshIcon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
@@ -77,3 +78,4 @@
 </div>
 
 <AuthSheet />
+<Toaster />
