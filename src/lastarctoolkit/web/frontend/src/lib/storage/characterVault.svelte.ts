@@ -30,9 +30,12 @@ import {
 	type LocalCharacterEnvelope,
 	type SyncConflict,
 	type VaultMeta,
-	type VaultStorageAdapter
+	type VaultStorageAdapter,
+	type VaultStorageBackend
 } from './types.js';
-import { getBrowserVaultAdapter } from './vaultDb.js';
+import { getBrowserVaultAdapter, LS_CHARACTERS_KEY } from './vaultDb.js';
+
+const VAULT_BROADCAST_CHANNEL = 'lastarc-vault-sync';
 
 export interface CloudSyncTransport {
 	isAuthenticated(): boolean;
@@ -114,14 +117,19 @@ export class CharacterVaultStore {
 	syncing = $state(false);
 	conflicts = $state.raw<SyncConflict[]>([]);
 	lastError = $state<string | null>(null);
+	storageBackend = $state<VaultStorageBackend>('indexeddb');
 
 	private adapter: VaultStorageAdapter;
 	private cloud: CloudSyncTransport;
 	private initPromise: Promise<void> | null = null;
+	private readonly instanceId = generateLocalId();
+	private broadcastChannel: BroadcastChannel | null = null;
+	private storageListener: ((e: StorageEvent) => void) | null = null;
 
 	constructor(adapter?: VaultStorageAdapter, cloud?: CloudSyncTransport) {
 		this.adapter = adapter ?? getBrowserVaultAdapter();
 		this.cloud = cloud ?? defaultCloudTransport;
+		this.syncBackendState();
 	}
 
 	localCount = $derived(this.envelopes.length);
@@ -131,11 +139,72 @@ export class CharacterVaultStore {
 			.length
 	);
 
+	private syncBackendState(): void {
+		const backend = this.adapter.getBackend?.();
+		if (backend) {
+			this.storageBackend = backend;
+		}
+	}
+
+	private notifyCrossTabChange(): void {
+		if (!this.broadcastChannel) return;
+		try {
+			this.broadcastChannel.postMessage({
+				type: 'vault-changed',
+				senderId: this.instanceId
+			});
+		} catch {
+			// Best-effort cross-tab broadcast
+		}
+	}
+
+	attachBrowserSync(): void {
+		if (typeof window === 'undefined') return;
+		if (!this.broadcastChannel && typeof BroadcastChannel !== 'undefined') {
+			try {
+				const ch = new BroadcastChannel(VAULT_BROADCAST_CHANNEL);
+				ch.onmessage = (event: MessageEvent) => {
+					const data = event.data as { type?: string; senderId?: string } | null;
+					if (data?.type === 'vault-changed' && data.senderId !== this.instanceId) {
+						void this.init(true);
+					}
+				};
+				this.broadcastChannel = ch;
+			} catch {
+				// Ignore BroadcastChannel restriction in locked-down contexts
+			}
+		}
+		if (!this.storageListener) {
+			const listener = (event: StorageEvent) => {
+				if (event.key === LS_CHARACTERS_KEY || event.key === null) {
+					void this.init(true);
+				}
+			};
+			window.addEventListener('storage', listener);
+			this.storageListener = listener;
+		}
+	}
+
+	detachBrowserSync(): void {
+		if (this.broadcastChannel) {
+			try {
+				this.broadcastChannel.close();
+			} catch {
+				// Ignore close errors
+			}
+			this.broadcastChannel = null;
+		}
+		if (this.storageListener && typeof window !== 'undefined') {
+			window.removeEventListener('storage', this.storageListener);
+			this.storageListener = null;
+		}
+	}
+
 	async init(force = false): Promise<void> {
 		if (this.initialized && !force) return;
 		if (this.initPromise && !force) return this.initPromise;
 
-		this.initPromise = (async () => {
+		const run = (async () => {
 			try {
 				const [chars, loadedMeta] = await Promise.all([
 					this.adapter.listCharacters(),
@@ -143,15 +212,22 @@ export class CharacterVaultStore {
 				]);
 				this.envelopes = sortEnvelopes(chars);
 				this.meta = { ...DEFAULT_VAULT_META, ...loadedMeta };
+				this.lastError = null;
+				this.initialized = true;
+				this.syncBackendState();
 			} catch (err) {
 				this.lastError = err instanceof Error ? err.message : 'Failed to initialize browser vault.';
-			} finally {
-				this.initialized = true;
-				this.initPromise = null;
+				this.syncBackendState();
 			}
 		})();
 
-		return this.initPromise;
+		this.initPromise = run;
+		void run.finally(() => {
+			if (this.initPromise === run) {
+				this.initPromise = null;
+			}
+		});
+		return run;
 	}
 
 	getByLocalId(localId: string): LocalCharacterEnvelope | null {
@@ -214,7 +290,9 @@ export class CharacterVaultStore {
 		};
 
 		await this.adapter.putCharacter(envelope);
+		this.syncBackendState();
 		this.upsertStateEnvelope(envelope);
+		this.notifyCrossTabChange();
 		return envelope;
 	}
 
@@ -276,7 +354,9 @@ export class CharacterVaultStore {
 			record
 		};
 		await this.adapter.putCharacter(envelope);
+		this.syncBackendState();
 		this.upsertStateEnvelope(envelope);
+		this.notifyCrossTabChange();
 		return envelope;
 	}
 
@@ -296,7 +376,9 @@ export class CharacterVaultStore {
 			record: { ...cloudRecord, can_edit: cloudRecord.can_edit ?? true }
 		};
 		await this.adapter.putCharacter(envelope);
+		this.syncBackendState();
 		this.upsertStateEnvelope(envelope);
+		this.notifyCrossTabChange();
 		return envelope;
 	}
 
@@ -363,9 +445,11 @@ export class CharacterVaultStore {
 		};
 
 		await this.adapter.putCharacter(updatedEnv);
+		this.syncBackendState();
 		this.upsertStateEnvelope(updatedEnv);
 		this.conflicts = this.conflicts.filter((c) => c.localId !== localId);
 		this.meta = await this.adapter.setMeta({ lastCloudSyncAt: nowIsoString() });
+		this.notifyCrossTabChange();
 		return updatedEnv;
 	}
 
@@ -541,8 +625,10 @@ export class CharacterVaultStore {
 		}
 
 		await this.adapter.deleteCharacter(localId);
+		this.syncBackendState();
 		this.envelopes = this.envelopes.filter((e) => e.localId !== localId);
 		this.conflicts = this.conflicts.filter((c) => c.localId !== localId);
+		this.notifyCrossTabChange();
 	}
 
 	async setAutoCloudBackup(enabled: boolean): Promise<void> {
@@ -586,7 +672,9 @@ export class CharacterVaultStore {
 			await this.adapter.clearCharacters();
 		}
 		await this.adapter.putCharacters(merged);
+		this.syncBackendState();
 		this.envelopes = sortEnvelopes(merged);
+		this.notifyCrossTabChange();
 
 		if (parsed.sourcesPreference) {
 			saveSourcesPreference(parsed.sourcesPreference);
@@ -597,3 +685,13 @@ export class CharacterVaultStore {
 }
 
 export const characterVault = new CharacterVaultStore();
+
+if (typeof window !== 'undefined') {
+	characterVault.attachBrowserSync();
+	void characterVault.init();
+	if (import.meta.hot) {
+		import.meta.hot.dispose(() => {
+			characterVault.detachBrowserSync();
+		});
+	}
+}

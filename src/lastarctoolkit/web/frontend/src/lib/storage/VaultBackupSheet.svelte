@@ -395,8 +395,29 @@
 							{formatTimestamp(characterVault.meta.lastFileBackupAt)}
 						</span>
 					</div>
-					<Badge variant="outline" class="font-mono text-[10px]">IndexedDB</Badge>
+					<Badge
+						variant={characterVault.storageBackend === 'memory' ? 'destructive' : 'outline'}
+						class="font-mono text-[10px]"
+					>
+						{characterVault.storageBackend === 'indexeddb'
+							? 'IndexedDB'
+							: characterVault.storageBackend === 'localstorage'
+								? 'localStorage'
+								: 'Temp Memory'}
+					</Badge>
 				</div>
+
+				{#if characterVault.storageBackend === 'memory'}
+					<Alert.Root variant="destructive">
+						<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+						<Alert.Title>Browser storage is restricted</Alert.Title>
+						<Alert.Description class="text-xs">
+							IndexedDB and localStorage are unavailable in this browser context. Characters will
+							not survive a page refresh — download a <code class="font-mono">.lastarc.json</code>
+							backup before closing this tab.
+						</Alert.Description>
+					</Alert.Root>
+				{/if}
 
 				<p class="text-[11px] leading-relaxed text-muted-foreground">
 					Clearing browser site data can erase local heroes. Save a portable

@@ -773,27 +773,59 @@
 		}
 	}
 
+	let localPersistInFlight: Promise<string | null> | null = null;
+	let localPersistQueued = false;
+
 	async function persistLocalNow(silent = true): Promise<string | null> {
-		try {
-			const env = await characterVault.saveBuildLocally({
-				localId: activeLocalId,
-				cloudId: activeCloudId,
-				build,
-				sheet,
-				existingRecord: loadedRecord
-			});
-			activeLocalId = env.localId;
-			activeCloudId = env.cloudId;
-			loadedRecord = env.record;
-			syncUrlLocalId(env.localId);
-			autosaveLabel = 'Saved locally · Just now';
-			return env.localId;
-		} catch (err) {
-			if (!silent) {
-				errorMessage = err instanceof Error ? err.message : 'Failed to save character locally.';
-			}
-			return null;
+		if (localPersistInFlight) {
+			localPersistQueued = true;
+			return localPersistInFlight;
 		}
+
+		const run = (async (): Promise<string | null> => {
+			try {
+				do {
+					localPersistQueued = false;
+					const sig = computeAutosaveSignature();
+					const env = await characterVault.saveBuildLocally({
+						localId: activeLocalId,
+						cloudId: activeCloudId,
+						build,
+						sheet,
+						existingRecord: loadedRecord
+					});
+					activeLocalId = env.localId;
+					activeCloudId = env.cloudId;
+					loadedRecord = env.record;
+					lastSavedSignature = sig;
+					syncUrlLocalId(env.localId);
+					autosaveLabel = 'Saved locally · Just now';
+				} while (localPersistQueued);
+				return activeLocalId;
+			} catch (err) {
+				if (!silent) {
+					errorMessage = err instanceof Error ? err.message : 'Failed to save character locally.';
+				}
+				return null;
+			} finally {
+				localPersistInFlight = null;
+			}
+		})();
+
+		localPersistInFlight = run;
+		return run;
+	}
+
+	function flushPendingAutosave(): void {
+		if (autosaveTimer) {
+			clearTimeout(autosaveTimer);
+			autosaveTimer = null;
+		}
+		if (!autosaveReady || loading) return;
+		const sig = computeAutosaveSignature();
+		if (sig === lastSavedSignature) return;
+		lastSavedSignature = sig;
+		void persistLocalNow(true);
 	}
 
 	$effect(() => {
@@ -827,8 +859,24 @@
 		}, 450);
 	});
 
+	$effect(() => {
+		if (typeof window === 'undefined') return;
+		const handlePageHide = () => flushPendingAutosave();
+		const handleVisibilityChange = () => {
+			if (document.visibilityState === 'hidden') {
+				flushPendingAutosave();
+			}
+		};
+		window.addEventListener('pagehide', handlePageHide);
+		document.addEventListener('visibilitychange', handleVisibilityChange);
+		return () => {
+			window.removeEventListener('pagehide', handlePageHide);
+			document.removeEventListener('visibilitychange', handleVisibilityChange);
+		};
+	});
+
 	onDestroy(() => {
-		if (autosaveTimer) clearTimeout(autosaveTimer);
+		flushPendingAutosave();
 	});
 
 	async function handleBackupToCloud() {
