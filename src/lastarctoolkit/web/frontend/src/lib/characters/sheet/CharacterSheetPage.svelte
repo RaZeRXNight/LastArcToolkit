@@ -892,7 +892,7 @@
 	</main>
 {:else}
 	<div
-		class="flex min-w-0 flex-1 flex-col lg:h-[calc(100dvh-var(--nav-height))] lg:overflow-hidden"
+		class="flex min-w-0 flex-1 flex-col lg:h-[calc(100dvh-var(--nav-height))] lg:max-h-[calc(100dvh-var(--nav-height))] lg:min-h-0 lg:flex-none lg:overflow-hidden"
 	>
 		<!-- Desktop Sheet Utility Bar -->
 		<div class="shrink-0">
@@ -1001,7 +1001,7 @@
 			{/if}
 
 			<div
-				class="grid grid-cols-1 items-start gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-12 lg:items-stretch lg:overflow-hidden"
+				class="grid grid-cols-1 items-start gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] lg:items-stretch lg:overflow-hidden"
 			>
 				<!-- Left 4-Col Desktop Sticky Ledger -->
 				<SheetSidebar

@@ -88,7 +88,7 @@
 	aria-label="Character Ledger & Vitals"
 	class="hidden min-h-0 min-w-0 flex-col lg:col-span-4 lg:flex lg:h-full lg:overflow-hidden"
 >
-	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 pe-2">
+	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 overflow-hidden pe-2">
 		<div class="flex min-w-0 flex-col gap-3.5 pb-1">
 			<!-- CARD 1: IDENTITY CARD -->
 			<Card.Root class="rounded-xl border-border/80 p-4">

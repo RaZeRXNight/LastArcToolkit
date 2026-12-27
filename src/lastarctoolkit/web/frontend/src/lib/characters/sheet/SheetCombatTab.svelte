@@ -288,7 +288,7 @@
 		</button>
 	</div>
 
-	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1">
+	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 overflow-hidden">
 		<div class="flex min-w-0 flex-col gap-2.5 p-3">
 			<!-- Hand Slots: Weapons, Shield (in Primary or Off-Hand), and Default Unarmed Strike -->
 			<div class="grid grid-cols-1 gap-2.5 md:grid-cols-2">
@@ -922,7 +922,7 @@
 		</label>
 	</div>
 
-	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1">
+	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 overflow-hidden">
 		<div class="grid grid-cols-1 gap-3 p-3 md:grid-cols-2">
 			{#each ATTRIBUTES as attrKey (attrKey)}
 				{@const d = sheet.attributes_detail[attrKey]}

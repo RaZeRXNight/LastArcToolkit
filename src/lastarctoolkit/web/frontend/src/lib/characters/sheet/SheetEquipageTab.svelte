@@ -123,7 +123,7 @@
 	</Card.Header>
 
 	<Card.Content class="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
-		<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1">
+		<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 overflow-hidden">
 			<div class="flex flex-col gap-2.5 p-4 sm:p-5">
 				{#if sheet.equipment.items.length === 0}
 					<Empty.Root class="py-10">

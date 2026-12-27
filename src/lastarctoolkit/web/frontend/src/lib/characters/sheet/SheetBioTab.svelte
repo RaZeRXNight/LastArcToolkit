@@ -25,7 +25,7 @@
 	</Card.Header>
 
 	<Card.Content class="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
-		<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1">
+		<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 overflow-hidden">
 			<div class="flex flex-col gap-4 p-4 sm:p-5">
 				<div
 					class="grid grid-cols-2 gap-3 rounded-xl border border-border/80 bg-muted/20 p-3.5 text-xs sm:grid-cols-4"
