@@ -18,6 +18,7 @@
 	} from '#lib/characters/types.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		ArrowRight01Icon,
@@ -90,6 +91,10 @@
 		sheet.skills.list.find((sk) => sk.name.toLowerCase() === 'unarmed') ?? null
 	);
 
+	let shieldHandLabel = $derived(
+		sheet.equipment.equipped_weapons.length === 0 ? 'Primary Hand' : 'Off-Hand'
+	);
+
 	let accessorySlots = $derived.by(() => {
 		const equipped = sheet.equipment.equipped_accessories;
 		const total = Math.max(ACCESSORY_SLOT_COUNT, equipped.length);
@@ -139,6 +144,11 @@
 
 		return trainedByAttr.slice(0, 3);
 	});
+
+	function getWeaponHandLabel(index: number, hands: 1 | 2): string {
+		if (hands === 2) return 'Two-Handed';
+		return index === 0 ? 'Primary Hand' : 'Off-Hand';
+	}
 
 	function getItemEffects(item: CharacterEquipmentItem): CharacterEffect[] {
 		return effectsBySource[`equipage:${item.name.toLowerCase()}`] ?? [];
@@ -235,12 +245,17 @@
 	</section>
 {/if}
 
-<!-- SECTION 1: EQUIPPED WEAPONS, LOADOUT SLOTS & SITUATIONAL EFFECTS -->
+<!-- SECTION 1: EQUIPPED WEAPONS, HAND SLOTS, GEAR SLOTS & OTHER EQUIPMENT LIST -->
 <section
 	aria-label="Equipped Weapons and Actions"
-	class={cn('flex min-w-0 flex-col gap-3', mobileTab === 'skills' && 'hidden lg:flex')}
+	class={cn(
+		'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border/80 bg-card/40 lg:flex-[1_1_46%]',
+		mobileTab === 'skills' && 'hidden lg:flex'
+	)}
 >
-	<div class="flex flex-wrap items-center justify-between gap-2">
+	<div
+		class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-card/90 px-3.5 py-2"
+	>
 		<div class="flex flex-wrap items-center gap-2">
 			<h2 class="text-xs font-bold tracking-wider text-muted-foreground uppercase">
 				Equipped Weapons &amp; Actions
@@ -273,482 +288,490 @@
 		</button>
 	</div>
 
-	<!-- Weapons & Hand Actions (Equipped Weapons + Default Unarmed Strike for Empty Hand Slot) -->
-	<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
-		{#each sheet.equipment.equipped_weapons as wpn (`wpn-${wpn.category}-${wpn.name}`)}
-			{@const wpnKey = `${wpn.category}:${wpn.name}`}
-			{@const atk = resolveWeaponAttack(wpn)}
-			{@const hands = getWeaponHandsRequired(wpn, sheet.stats.size)}
-			{@const effectiveAtkMod = atk.attack_mod + breakPenalties.roll_penalty}
-			<div
-				class="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border/80 bg-card p-3.5 transition-colors hover:border-primary/50"
-			>
-				<div class="flex items-start justify-between gap-2">
-					<button
-						type="button"
-						onclick={() => onInspectEquipage(wpn)}
-						class="min-w-0 flex-1 text-left font-serif text-base leading-snug font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
-					>
-						{wpn.name}
-					</button>
-					<span
-						class={cn(
-							'shrink-0 rounded-md px-2.5 py-0.5 font-mono text-sm font-bold whitespace-nowrap tabular-nums',
-							breakPenalties.roll_penalty < 0
-								? 'bg-destructive text-destructive-foreground'
-								: 'bg-primary text-primary-foreground'
-						)}
-						title={breakPenalties.roll_penalty < 0
-							? `Base ${formatSignedModifier(atk.attack_mod)} (${breakPenalties.roll_penalty} Break Gauge) via ${atk.skill_name}`
-							: `${atk.skill_name} attack modifier`}
-					>
-						{formatSignedModifier(effectiveAtkMod)} Atk
-					</span>
-				</div>
-
-				<div
-					class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-xs tabular-nums"
-				>
-					<span class="min-w-0 font-semibold text-secondary dark:text-accent">
-						{wpn.damage ?? '1d6'}{atk.damage_mod !== 0
-							? formatSignedModifier(atk.damage_mod)
-							: ''}{wpn.damage_type ? ` ${wpn.damage_type}` : ''}
-					</span>
-					<span class="shrink-0 text-muted-foreground">
-						{[
-							atk.skill_name,
-							hands === 2 ? '2H' : '1H',
-							atk.finesse_applied ? 'Finesse' : null,
-							atk.is_light ? 'Light' : null,
-							atk.can_be_thrown ? 'Thrown' : null
-						]
-							.filter(Boolean)
-							.join(' · ')}
-					</span>
-				</div>
-
-				{#if (atk.applied_weapon_effects?.length ?? 0) > 0 || atk.skill_options.length > 1}
+	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1">
+		<div class="flex min-w-0 flex-col gap-2.5 p-3">
+			<!-- Hand Slots: Weapons, Shield (in Primary or Off-Hand), and Default Unarmed Strike -->
+			<div class="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+				{#each sheet.equipment.equipped_weapons as wpn, idx (`wpn-${wpn.category}-${wpn.name}`)}
+					{@const wpnKey = `${wpn.category}:${wpn.name}`}
+					{@const atk = resolveWeaponAttack(wpn)}
+					{@const hands = getWeaponHandsRequired(wpn, sheet.stats.size)}
+					{@const handLabel = getWeaponHandLabel(idx, hands)}
+					{@const effectiveAtkMod = atk.attack_mod + breakPenalties.roll_penalty}
 					<div
-						class="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2"
+						class="flex min-w-0 flex-col gap-2 rounded-xl border border-border/80 bg-card p-3 transition-colors hover:border-primary/50"
 					>
-						{#if (atk.applied_weapon_effects?.length ?? 0) > 0}
-							<div class="flex flex-wrap items-center gap-1">
-								{#each atk.applied_weapon_effects ?? [] as effLabel (effLabel)}
+						<div class="flex items-start justify-between gap-2">
+							<div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+								<button
+									type="button"
+									onclick={() => onInspectEquipage(wpn)}
+									class="min-w-0 text-left font-serif text-base leading-snug font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+								>
+									{wpn.name}
+								</button>
+								<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">
+									{handLabel}
+								</Badge>
+							</div>
+							<span
+								class={cn(
+									'shrink-0 rounded-md px-2.5 py-0.5 font-mono text-sm font-bold whitespace-nowrap tabular-nums',
+									breakPenalties.roll_penalty < 0
+										? 'bg-destructive text-destructive-foreground'
+										: 'bg-primary text-primary-foreground'
+								)}
+								title={breakPenalties.roll_penalty < 0
+									? `Base ${formatSignedModifier(atk.attack_mod)} (${breakPenalties.roll_penalty} Break Gauge) via ${atk.skill_name}`
+									: `${atk.skill_name} attack modifier`}
+							>
+								{formatSignedModifier(effectiveAtkMod)} Atk
+							</span>
+						</div>
+
+						<div
+							class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-xs tabular-nums"
+						>
+							<span class="min-w-0 font-semibold text-secondary dark:text-accent">
+								{wpn.damage ?? '1d6'}{atk.damage_mod !== 0
+									? formatSignedModifier(atk.damage_mod)
+									: ''}{wpn.damage_type ? ` ${wpn.damage_type}` : ''}
+							</span>
+							<span class="shrink-0 text-muted-foreground">
+								{[
+									atk.skill_name,
+									hands === 2 ? '2H' : '1H',
+									atk.finesse_applied ? 'Finesse' : null,
+									atk.is_light ? 'Light' : null,
+									atk.can_be_thrown ? 'Thrown' : null
+								]
+									.filter(Boolean)
+									.join(' · ')}
+							</span>
+						</div>
+
+						{#if (atk.applied_weapon_effects?.length ?? 0) > 0 || atk.skill_options.length > 1}
+							<div
+								class="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2"
+							>
+								{#if (atk.applied_weapon_effects?.length ?? 0) > 0}
+									<div class="flex flex-wrap items-center gap-1">
+										{#each atk.applied_weapon_effects ?? [] as effLabel (effLabel)}
+											<Badge
+												variant="secondary"
+												class="rounded-full px-2 py-0 font-mono text-[10px]"
+											>
+												{effLabel}
+											</Badge>
+										{/each}
+									</div>
+								{/if}
+
+								{#if atk.skill_options.length > 1}
+									<div class="flex flex-wrap items-center gap-1">
+										{#each atk.skill_options as opt (opt.skill_name)}
+											{@const effectiveOptMod = opt.attack_mod + breakPenalties.roll_penalty}
+											<button
+												type="button"
+												onclick={() => onSelectWeaponSkill(wpnKey, opt.skill_name)}
+												class={cn(
+													'rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums transition-colors',
+													atk.skill_name === opt.skill_name
+														? breakPenalties.roll_penalty < 0
+															? 'border-destructive bg-destructive text-destructive-foreground'
+															: 'border-primary bg-primary text-primary-foreground'
+														: 'border-border bg-background text-muted-foreground hover:text-foreground'
+												)}
+											>
+												{opt.skill_name}
+												{formatSignedModifier(effectiveOptMod)}
+											</button>
+										{/each}
+									</div>
+								{/if}
+							</div>
+						{/if}
+					</div>
+				{/each}
+
+				{#if sheet.equipment.equipped_shield}
+					{@const shd = sheet.equipment.equipped_shield}
+					<div
+						class="flex min-w-0 flex-col gap-2 rounded-xl border border-border/80 bg-card p-3 transition-colors hover:border-primary/50"
+					>
+						<div class="flex items-start justify-between gap-2">
+							<div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+								<button
+									type="button"
+									onclick={() => onInspectEquipage(shd)}
+									class="inline-flex min-w-0 items-center gap-1.5 text-left font-serif text-base leading-snug font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+								>
+									<HugeiconsIcon
+										icon={Shield01Icon}
+										strokeWidth={2}
+										class="size-4 shrink-0 text-secondary dark:text-accent"
+									/>
+									<span class="min-w-0 break-words">{shd.name}</span>
+								</button>
+								<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">
+									{shieldHandLabel}
+								</Badge>
+							</div>
+							{#if shd.reflex_bonus}
+								<span
+									class="shrink-0 rounded-md bg-secondary px-2.5 py-0.5 font-mono text-sm font-bold whitespace-nowrap text-secondary-foreground tabular-nums"
+								>
+									+{shd.reflex_bonus} Ref
+								</span>
+							{:else}
+								<Badge variant="secondary" class="shrink-0 rounded-full text-[10px]">Shield</Badge>
+							{/if}
+						</div>
+
+						<div
+							class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground tabular-nums"
+						>
+							<span>{shd.category}</span>
+							<span>1H · Shield</span>
+						</div>
+
+						{@render itemEffectPills(shd)}
+					</div>
+				{/if}
+
+				{#if sheet.equipment.free_hands > 0}
+					{@const unarmed = sheet.equipment.unarmed_strike}
+					{@const effectiveUnarmedAtk = unarmed.attack_mod + breakPenalties.roll_penalty}
+					{@const brawlerLabel = formatBrawlerLabel(unarmed.brawler_tier)}
+					<div
+						class="flex min-w-0 flex-col gap-2 rounded-xl border border-dashed border-border bg-card/85 p-3 transition-colors hover:border-primary/50"
+					>
+						<div class="flex items-start justify-between gap-2">
+							<div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+								{#if unarmedSkillEntry}
+									<button
+										type="button"
+										onclick={() => onInspectSkill(unarmedSkillEntry)}
+										class="inline-flex min-w-0 items-center gap-1.5 text-left font-serif text-base leading-snug font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+									>
+										<HugeiconsIcon
+											icon={HandFistIcon}
+											strokeWidth={2}
+											class="size-4 shrink-0 text-secondary dark:text-accent"
+										/>
+										<span>Unarmed Strike</span>
+									</button>
+								{:else}
+									<span
+										class="inline-flex min-w-0 items-center gap-1.5 font-serif text-base leading-snug font-bold text-foreground"
+									>
+										<HugeiconsIcon
+											icon={HandFistIcon}
+											strokeWidth={2}
+											class="size-4 shrink-0 text-secondary dark:text-accent"
+										/>
+										<span>Unarmed Strike</span>
+									</span>
+								{/if}
+								<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">
+									{sheet.equipment.free_hands >= 2 ? 'Empty Hands' : 'Off-Hand · Empty'}
+								</Badge>
+							</div>
+
+							<span
+								class={cn(
+									'shrink-0 rounded-md px-2.5 py-0.5 font-mono text-sm font-bold whitespace-nowrap tabular-nums',
+									breakPenalties.roll_penalty < 0
+										? 'bg-destructive text-destructive-foreground'
+										: 'bg-primary text-primary-foreground'
+								)}
+								title={breakPenalties.roll_penalty < 0
+									? `Base ${formatSignedModifier(unarmed.attack_mod)} (${breakPenalties.roll_penalty} Break Gauge) via Unarmed`
+									: 'Unarmed attack modifier'}
+							>
+								{formatSignedModifier(effectiveUnarmedAtk)} Atk
+							</span>
+						</div>
+
+						<div
+							class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-xs tabular-nums"
+						>
+							<span class="min-w-0 font-semibold text-secondary dark:text-accent">
+								{unarmed.damage_die}{unarmed.damage_mod !== 0
+									? formatSignedModifier(unarmed.damage_mod)
+									: ''}{unarmed.damage_type ? ` ${unarmed.damage_type}` : ''}
+							</span>
+							<span class="shrink-0 text-muted-foreground">
+								{[
+									unarmed.skill_name,
+									brawlerLabel,
+									unarmed.uses_agi ? 'Agile' : null,
+									unarmed.provokes_counterattack ? 'Provokes' : 'Counterattacks OK'
+								]
+									.filter(Boolean)
+									.join(' · ')}
+							</span>
+						</div>
+
+						{#if unarmed.applied_effects.length > 0}
+							<div class="flex flex-wrap items-center gap-1 border-t border-border/60 pt-2">
+								{#each unarmed.applied_effects as effLabel (effLabel)}
 									<Badge variant="secondary" class="rounded-full px-2 py-0 font-mono text-[10px]">
 										{effLabel}
 									</Badge>
 								{/each}
 							</div>
 						{/if}
-
-						{#if atk.skill_options.length > 1}
-							<div class="flex flex-wrap items-center gap-1">
-								{#each atk.skill_options as opt (opt.skill_name)}
-									{@const effectiveOptMod = opt.attack_mod + breakPenalties.roll_penalty}
-									<button
-										type="button"
-										onclick={() => onSelectWeaponSkill(wpnKey, opt.skill_name)}
-										class={cn(
-											'rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums transition-colors',
-											atk.skill_name === opt.skill_name
-												? breakPenalties.roll_penalty < 0
-													? 'border-destructive bg-destructive text-destructive-foreground'
-													: 'border-primary bg-primary text-primary-foreground'
-												: 'border-border bg-background text-muted-foreground hover:text-foreground'
-										)}
-									>
-										{opt.skill_name}
-										{formatSignedModifier(effectiveOptMod)}
-									</button>
-								{/each}
-							</div>
-						{/if}
 					</div>
 				{/if}
 			</div>
-		{/each}
 
-		{#if sheet.equipment.free_hands > 0}
-			{@const unarmed = sheet.equipment.unarmed_strike}
-			{@const effectiveUnarmedAtk = unarmed.attack_mod + breakPenalties.roll_penalty}
-			{@const brawlerLabel = formatBrawlerLabel(unarmed.brawler_tier)}
-			<div
-				class="flex min-w-0 flex-col gap-2.5 rounded-xl border border-dashed border-border bg-card/85 p-3.5 transition-colors hover:border-primary/50"
-			>
-				<div class="flex items-start justify-between gap-2">
-					<div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-						{#if unarmedSkillEntry}
+			<!-- Equipment Slots: Armour & Tomes -->
+			<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+				{#if sheet.equipment.equipped_armour}
+					{@const arm = sheet.equipment.equipped_armour}
+					<div
+						class="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/80 bg-card/75 p-2.5"
+					>
+						<div class="flex items-start justify-between gap-2">
 							<button
 								type="button"
-								onclick={() => onInspectSkill(unarmedSkillEntry)}
-								class="inline-flex min-w-0 items-center gap-1.5 text-left font-serif text-base leading-snug font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+								onclick={() => onInspectEquipage(arm)}
+								class="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left font-serif text-sm font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 hover:text-primary"
 							>
 								<HugeiconsIcon
-									icon={HandFistIcon}
+									icon={Shield01Icon}
 									strokeWidth={2}
 									class="size-4 shrink-0 text-secondary dark:text-accent"
 								/>
-								<span>Unarmed Strike</span>
+								<span class="min-w-0 break-words">{arm.name}</span>
 							</button>
-						{:else}
-							<span
-								class="inline-flex min-w-0 items-center gap-1.5 font-serif text-base leading-snug font-bold text-foreground"
-							>
-								<HugeiconsIcon
-									icon={HandFistIcon}
-									strokeWidth={2}
-									class="size-4 shrink-0 text-secondary dark:text-accent"
-								/>
-								<span>Unarmed Strike</span>
+							<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">Armour</Badge>
+						</div>
+						<div
+							class="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-muted-foreground tabular-nums"
+						>
+							<span class="font-semibold text-secondary dark:text-accent">
+								DR {sheet.stats.damage_reduction}
 							</span>
-						{/if}
-						<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">
-							{sheet.equipment.free_hands >= 2 ? 'Empty Hands' : 'Empty Hand'}
-						</Badge>
+							{#if arm.reflex_bonus}
+								<span>· +{arm.reflex_bonus} Ref</span>
+							{/if}
+							<span>· ACP -{sheet.equipment.effective_acp}</span>
+						</div>
+						{@render itemEffectPills(arm)}
 					</div>
-
-					<span
-						class={cn(
-							'shrink-0 rounded-md px-2.5 py-0.5 font-mono text-sm font-bold whitespace-nowrap tabular-nums',
-							breakPenalties.roll_penalty < 0
-								? 'bg-destructive text-destructive-foreground'
-								: 'bg-primary text-primary-foreground'
-						)}
-						title={breakPenalties.roll_penalty < 0
-							? `Base ${formatSignedModifier(unarmed.attack_mod)} (${breakPenalties.roll_penalty} Break Gauge) via Unarmed`
-							: 'Unarmed attack modifier'}
-					>
-						{formatSignedModifier(effectiveUnarmedAtk)} Atk
-					</span>
-				</div>
-
-				<div
-					class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-xs tabular-nums"
-				>
-					<span class="min-w-0 font-semibold text-secondary dark:text-accent">
-						{unarmed.damage_die}{unarmed.damage_mod !== 0
-							? formatSignedModifier(unarmed.damage_mod)
-							: ''}{unarmed.damage_type ? ` ${unarmed.damage_type}` : ''}
-					</span>
-					<span class="shrink-0 text-muted-foreground">
-						{[
-							unarmed.skill_name,
-							brawlerLabel,
-							unarmed.uses_agi ? 'Agile' : null,
-							unarmed.provokes_counterattack ? 'Provokes' : 'Counterattacks OK'
-						]
-							.filter(Boolean)
-							.join(' · ')}
-					</span>
-				</div>
-
-				{#if unarmed.applied_effects.length > 0}
-					<div class="flex flex-wrap items-center gap-1 border-t border-border/60 pt-2">
-						{#each unarmed.applied_effects as effLabel (effLabel)}
-							<Badge variant="secondary" class="rounded-full px-2 py-0 font-mono text-[10px]">
-								{effLabel}
-							</Badge>
-						{/each}
-					</div>
-				{/if}
-			</div>
-		{/if}
-	</div>
-
-	<!-- Equipment Slots: Armour & Shield -->
-	<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-		{#if sheet.equipment.equipped_armour}
-			{@const arm = sheet.equipment.equipped_armour}
-			<div class="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/80 bg-card/75 p-3">
-				<div class="flex items-start justify-between gap-2">
+				{:else}
 					<button
 						type="button"
-						onclick={() => onInspectEquipage(arm)}
-						class="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left font-serif text-sm font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 hover:text-primary"
+						onclick={onOpenEquipageTab}
+						class="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-muted/35"
 					>
-						<HugeiconsIcon
-							icon={Shield01Icon}
-							strokeWidth={2}
-							class="size-4 shrink-0 text-secondary dark:text-accent"
-						/>
-						<span class="min-w-0 break-words">{arm.name}</span>
-					</button>
-					<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">Armour</Badge>
-				</div>
-				<div
-					class="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-muted-foreground tabular-nums"
-				>
-					<span class="font-semibold text-secondary dark:text-accent">
-						DR {sheet.stats.damage_reduction}
-					</span>
-					{#if arm.reflex_bonus}
-						<span>· +{arm.reflex_bonus} Ref</span>
-					{/if}
-					<span>· ACP -{sheet.equipment.effective_acp}</span>
-				</div>
-				{@render itemEffectPills(arm)}
-			</div>
-		{:else}
-			<button
-				type="button"
-				onclick={onOpenEquipageTab}
-				class="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/35"
-			>
-				<span
-					class="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted-foreground"
-				>
-					<HugeiconsIcon icon={Shield01Icon} strokeWidth={2} class="size-3.5 shrink-0 opacity-70" />
-					<span class="truncate">Armour</span>
-				</span>
-				<span class="shrink-0 font-mono text-[11px] text-muted-foreground/80">Unarmoured</span>
-			</button>
-		{/if}
-
-		{#if sheet.equipment.equipped_shield}
-			{@const shd = sheet.equipment.equipped_shield}
-			<div class="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/80 bg-card/75 p-3">
-				<div class="flex items-start justify-between gap-2">
-					<button
-						type="button"
-						onclick={() => onInspectEquipage(shd)}
-						class="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left font-serif text-sm font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 hover:text-primary"
-					>
-						<HugeiconsIcon
-							icon={Shield01Icon}
-							strokeWidth={2}
-							class="size-4 shrink-0 text-secondary dark:text-accent"
-						/>
-						<span class="min-w-0 break-words">{shd.name}</span>
-					</button>
-					<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">Shield</Badge>
-				</div>
-				<div
-					class="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-xs text-muted-foreground tabular-nums"
-				>
-					<span>{shd.category}</span>
-					{#if shd.reflex_bonus}
-						<span class="font-semibold text-secondary dark:text-accent">
-							· +{shd.reflex_bonus} Ref
-						</span>
-					{/if}
-				</div>
-				{@render itemEffectPills(shd)}
-			</div>
-		{:else}
-			<button
-				type="button"
-				onclick={onOpenEquipageTab}
-				class="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/35"
-			>
-				<span
-					class="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted-foreground"
-				>
-					<HugeiconsIcon icon={Shield01Icon} strokeWidth={2} class="size-3.5 shrink-0 opacity-70" />
-					<span class="truncate">Shield</span>
-				</span>
-				<span class="shrink-0 font-mono text-[11px] text-muted-foreground/80">Empty</span>
-			</button>
-		{/if}
-	</div>
-
-	<!-- Equipment Slots: 2 Accessories -->
-	<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-		{#each accessorySlots as slotEntry (slotEntry.index)}
-			{#if slotEntry.item}
-				{@const acc = slotEntry.item}
-				<div
-					class="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/80 bg-card/75 p-3"
-				>
-					<div class="flex items-start justify-between gap-2">
-						<button
-							type="button"
-							onclick={() => onInspectEquipage(acc)}
-							class="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left font-serif text-sm font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 hover:text-primary"
+						<span
+							class="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted-foreground"
 						>
 							<HugeiconsIcon
-								icon={Diamond01Icon}
+								icon={Shield01Icon}
 								strokeWidth={2}
-								class="size-4 shrink-0 text-secondary dark:text-accent"
+								class="size-3.5 shrink-0 opacity-70"
 							/>
-							<span class="min-w-0 break-words">
-								{acc.name}{acc.quantity > 1 ? ` ×${acc.quantity}` : ''}
-							</span>
-						</button>
-						<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">
-							{acc.slot ? acc.slot : slotEntry.label}
-						</Badge>
-					</div>
-					{@render itemEffectPills(acc)}
-					{#if acc.effect || acc.description}
-						<p class="line-clamp-2 text-xs leading-snug break-words text-muted-foreground">
-							{acc.effect || acc.description}
-						</p>
-					{/if}
-				</div>
-			{:else}
-				<button
-					type="button"
-					onclick={onOpenEquipageTab}
-					class="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/35"
-				>
-					<span
-						class="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted-foreground"
-					>
-						<HugeiconsIcon
-							icon={Diamond01Icon}
-							strokeWidth={2}
-							class="size-3.5 shrink-0 opacity-70"
-						/>
-						<span class="truncate">{slotEntry.label}</span>
-					</span>
-					<span class="shrink-0 font-mono text-[11px] text-muted-foreground/80">Empty</span>
-				</button>
-			{/if}
-		{/each}
-	</div>
+							<span class="truncate">Armour</span>
+						</span>
+						<span class="shrink-0 font-mono text-[11px] text-muted-foreground/80">Unarmoured</span>
+					</button>
+				{/if}
 
-	<!-- Equipment Slots: Tomes & Other Equipped Items -->
-	<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-		{#if sheet.equipment.equipped_tomes.length > 0}
-			{#each sheet.equipment.equipped_tomes as tome (`tome-${tome.category}-${tome.name}`)}
-				<div
-					class="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/80 bg-card/75 p-3"
-				>
-					<div class="flex items-start justify-between gap-2">
-						<button
-							type="button"
-							onclick={() => onInspectEquipage(tome)}
-							class="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left font-serif text-sm font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 hover:text-primary"
+				{#if sheet.equipment.equipped_tomes.length > 0}
+					{#each sheet.equipment.equipped_tomes as tome (`tome-${tome.category}-${tome.name}`)}
+						<div
+							class="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/80 bg-card/75 p-2.5"
+						>
+							<div class="flex items-start justify-between gap-2">
+								<button
+									type="button"
+									onclick={() => onInspectEquipage(tome)}
+									class="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left font-serif text-sm font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 hover:text-primary"
+								>
+									<HugeiconsIcon
+										icon={BookOpen01Icon}
+										strokeWidth={2}
+										class="size-4 shrink-0 text-secondary dark:text-accent"
+									/>
+									<span class="min-w-0 break-words">
+										{tome.name}{tome.quantity > 1 ? ` ×${tome.quantity}` : ''}
+									</span>
+								</button>
+								<div class="flex shrink-0 flex-wrap items-center justify-end gap-1">
+									{#if tome.fields_of_study}
+										<Badge variant="secondary" class="rounded-full text-[10px]">
+											{tome.fields_of_study}
+										</Badge>
+									{/if}
+									<Badge variant="outline" class="rounded-full text-[10px]">Tome</Badge>
+								</div>
+							</div>
+							{@render itemEffectPills(tome)}
+							{#if tome.effect || tome.description}
+								<p class="line-clamp-2 text-xs leading-snug break-words text-muted-foreground">
+									{tome.effect || tome.description}
+								</p>
+							{/if}
+						</div>
+					{/each}
+				{:else}
+					<button
+						type="button"
+						onclick={onOpenEquipageTab}
+						class="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-muted/35"
+					>
+						<span
+							class="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted-foreground"
 						>
 							<HugeiconsIcon
 								icon={BookOpen01Icon}
 								strokeWidth={2}
-								class="size-4 shrink-0 text-secondary dark:text-accent"
+								class="size-3.5 shrink-0 opacity-70"
 							/>
-							<span class="min-w-0 break-words">
-								{tome.name}{tome.quantity > 1 ? ` ×${tome.quantity}` : ''}
-							</span>
-						</button>
-						<div class="flex shrink-0 flex-wrap items-center justify-end gap-1">
-							{#if tome.fields_of_study}
-								<Badge variant="secondary" class="rounded-full text-[10px]">
-									{tome.fields_of_study}
-								</Badge>
-							{/if}
-							<Badge variant="outline" class="rounded-full text-[10px]">Tome</Badge>
-						</div>
-					</div>
-					{@render itemEffectPills(tome)}
-					{#if tome.effect || tome.description}
-						<p class="line-clamp-2 text-xs leading-snug break-words text-muted-foreground">
-							{tome.effect || tome.description}
-						</p>
-					{/if}
-				</div>
-			{/each}
-		{:else}
-			<button
-				type="button"
-				onclick={onOpenEquipageTab}
-				class="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/35"
-			>
-				<span
-					class="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted-foreground"
-				>
-					<HugeiconsIcon
-						icon={BookOpen01Icon}
-						strokeWidth={2}
-						class="size-3.5 shrink-0 opacity-70"
-					/>
-					<span class="truncate">Tome</span>
-				</span>
-				<span class="shrink-0 font-mono text-[11px] text-muted-foreground/80">Empty</span>
-			</button>
-		{/if}
+							<span class="truncate">Tome</span>
+						</span>
+						<span class="shrink-0 font-mono text-[11px] text-muted-foreground/80">Empty</span>
+					</button>
+				{/if}
+			</div>
 
-		{#if sheet.equipment.equipped_other.length > 0}
-			{#each sheet.equipment.equipped_other as item, idx (`other-${item.category}-${item.name}-${idx}`)}
-				<div
-					class="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/80 bg-card/75 p-3"
-				>
-					<div class="flex items-start justify-between gap-2">
+			<!-- Equipment Slots: 2 Accessories -->
+			<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+				{#each accessorySlots as slotEntry (slotEntry.index)}
+					{#if slotEntry.item}
+						{@const acc = slotEntry.item}
+						<div
+							class="flex min-w-0 flex-col gap-1.5 rounded-xl border border-border/80 bg-card/75 p-2.5"
+						>
+							<div class="flex items-start justify-between gap-2">
+								<button
+									type="button"
+									onclick={() => onInspectEquipage(acc)}
+									class="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left font-serif text-sm font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 hover:text-primary"
+								>
+									<HugeiconsIcon
+										icon={Diamond01Icon}
+										strokeWidth={2}
+										class="size-4 shrink-0 text-secondary dark:text-accent"
+									/>
+									<span class="min-w-0 break-words">
+										{acc.name}{acc.quantity > 1 ? ` ×${acc.quantity}` : ''}
+									</span>
+								</button>
+								<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">
+									{acc.slot ? acc.slot : slotEntry.label}
+								</Badge>
+							</div>
+							{@render itemEffectPills(acc)}
+							{#if acc.effect || acc.description}
+								<p class="line-clamp-2 text-xs leading-snug break-words text-muted-foreground">
+									{acc.effect || acc.description}
+								</p>
+							{/if}
+						</div>
+					{:else}
 						<button
 							type="button"
-							onclick={() => onInspectEquipage(item)}
-							class="inline-flex min-w-0 flex-1 items-center gap-1.5 text-left font-serif text-sm font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 hover:text-primary"
+							onclick={onOpenEquipageTab}
+							class="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-muted/35"
+						>
+							<span
+								class="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted-foreground"
+							>
+								<HugeiconsIcon
+									icon={Diamond01Icon}
+									strokeWidth={2}
+									class="size-3.5 shrink-0 opacity-70"
+								/>
+								<span class="truncate">{slotEntry.label}</span>
+							</span>
+							<span class="shrink-0 font-mono text-[11px] text-muted-foreground/80">Empty</span>
+						</button>
+					{/if}
+				{/each}
+			</div>
+
+			<!-- Other Equipped Equipment: Dedicated Vertical List Below Equipped Weapons & Actions -->
+			<div class="flex min-w-0 flex-col gap-1.5 border-t border-border/70 pt-2.5">
+				<div class="flex items-center justify-between gap-2">
+					<span
+						class="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-muted-foreground uppercase"
+					>
+						<HugeiconsIcon icon={Backpack01Icon} strokeWidth={2} class="size-3.5 shrink-0" />
+						<span>Other Equipped ({sheet.equipment.equipped_other.length})</span>
+					</span>
+				</div>
+
+				{#if sheet.equipment.equipped_other.length === 0}
+					<p class="text-xs text-muted-foreground">
+						No other items equipped (masks, instruments, prosthetics, or gear).
+					</p>
+				{:else}
+					<ul class="divide-y divide-border/60 rounded-lg border border-border/70 bg-card/70">
+						{#each sheet.equipment.equipped_other as item, idx (`other-${item.category}-${item.name}-${idx}`)}
+							<li class="flex flex-col gap-1 px-3 py-2">
+								<div class="flex flex-wrap items-center justify-between gap-2">
+									<button
+										type="button"
+										onclick={() => onInspectEquipage(item)}
+										class="min-w-0 flex-1 text-left text-xs font-bold break-words text-foreground underline decoration-primary/35 underline-offset-4 hover:text-primary"
+									>
+										{item.name}{item.quantity > 1 ? ` ×${item.quantity}` : ''}
+									</button>
+									<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">
+										{item.slot ? item.slot : item.category}
+									</Badge>
+								</div>
+								{@render itemEffectPills(item)}
+								{#if item.effect || item.description}
+									<p
+										class="line-clamp-1 text-[11px] leading-snug break-words text-muted-foreground"
+									>
+										{item.effect || item.description}
+									</p>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</div>
+
+			<!-- Toggleable Active Talent / Technick / Item Effects -->
+			{#if toggleableEffects.length > 0}
+				<div class="flex flex-wrap items-center gap-2 border-t border-border/70 pt-2.5">
+					{#each toggleableEffects as eff (eff.id)}
+						<button
+							type="button"
+							disabled={!canEdit}
+							aria-pressed={eff.active}
+							onclick={() => onToggleSituationalEffect(eff.id)}
+							title={canEdit
+								? `${eff.source_name}: click to ${eff.active ? 'deactivate' : 'activate'}`
+								: `${eff.source_name} (${eff.active ? 'Active' : 'Inactive'})`}
+							class={cn(
+								'inline-flex min-h-8 max-w-full items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors',
+								eff.active
+									? 'border-primary bg-primary/15 text-primary'
+									: 'border-border bg-card text-muted-foreground hover:border-primary/50 hover:text-foreground',
+								!canEdit && 'cursor-default opacity-80'
+							)}
 						>
 							<HugeiconsIcon
-								icon={Backpack01Icon}
+								icon={eff.active ? CheckmarkCircle02Icon : CircleIcon}
 								strokeWidth={2}
-								class="size-4 shrink-0 text-secondary dark:text-accent"
+								class="size-3.5 shrink-0"
 							/>
-							<span class="min-w-0 break-words">
-								{item.name}{item.quantity > 1 ? ` ×${item.quantity}` : ''}
-							</span>
+							<span class="truncate">{eff.source_name} ({eff.label})</span>
 						</button>
-						<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">
-							{item.slot ? item.slot : item.category}
-						</Badge>
-					</div>
-					{@render itemEffectPills(item)}
-					{#if item.effect || item.description}
-						<p class="line-clamp-2 text-xs leading-snug break-words text-muted-foreground">
-							{item.effect || item.description}
-						</p>
-					{/if}
+					{/each}
 				</div>
-			{/each}
-		{:else}
-			<button
-				type="button"
-				onclick={onOpenEquipageTab}
-				class="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/35"
-			>
-				<span
-					class="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-muted-foreground"
-				>
-					<HugeiconsIcon
-						icon={Backpack01Icon}
-						strokeWidth={2}
-						class="size-3.5 shrink-0 opacity-70"
-					/>
-					<span class="truncate">Other Equipment</span>
-				</span>
-				<span class="shrink-0 font-mono text-[11px] text-muted-foreground/80">None</span>
-			</button>
-		{/if}
-	</div>
-
-	<!-- Toggleable Active Talent / Technick / Item Effects -->
-	{#if toggleableEffects.length > 0}
-		<div class="flex flex-wrap items-center gap-2">
-			{#each toggleableEffects as eff (eff.id)}
-				<button
-					type="button"
-					disabled={!canEdit}
-					aria-pressed={eff.active}
-					onclick={() => onToggleSituationalEffect(eff.id)}
-					title={canEdit
-						? `${eff.source_name}: click to ${eff.active ? 'deactivate' : 'activate'}`
-						: `${eff.source_name} (${eff.active ? 'Active' : 'Inactive'})`}
-					class={cn(
-						'inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition-colors',
-						eff.active
-							? 'border-primary bg-primary/15 text-primary'
-							: 'border-border bg-card text-muted-foreground hover:border-primary/50 hover:text-foreground',
-						!canEdit && 'cursor-default opacity-80'
-					)}
-				>
-					<HugeiconsIcon
-						icon={eff.active ? CheckmarkCircle02Icon : CircleIcon}
-						strokeWidth={2}
-						class="size-3.5 shrink-0"
-					/>
-					<span class="truncate">{eff.source_name} ({eff.label})</span>
-				</button>
-			{/each}
+			{/if}
 		</div>
-	{/if}
+	</ScrollArea.Root>
 </section>
 
 <!-- MOBILE COMPACT KEY ATTRIBUTES & TRAINED SKILLS PREVIEW (Combat tab only, < lg) -->
@@ -860,16 +883,16 @@
 	</section>
 {/if}
 
-<!-- SECTION 2: ATTRIBUTE-GROUPED SKILLS (Viewport-fitted scrollable panel) -->
+<!-- SECTION 2: ATTRIBUTE-GROUPED SKILLS (Viewport-fitted scrollable panel, fits in view without scrolling page) -->
 <section
 	aria-label="Attributes and Skills"
 	class={cn(
-		'flex max-h-[calc(100dvh-var(--nav-height)-13.5rem)] min-h-64 min-w-0 flex-col overflow-hidden rounded-xl border border-border/80 bg-card/40 sm:max-h-[calc(100dvh-var(--nav-height)-12rem)] lg:max-h-[calc(100dvh-var(--nav-height)-5.5rem)]',
+		'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border/80 bg-card/40 max-lg:max-h-[calc(100dvh-var(--nav-height)-13.5rem)] max-lg:min-h-64 lg:flex-[1_1_54%]',
 		mobileTab === 'combat' && 'hidden lg:flex'
 	)}
 >
 	<div
-		class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-card/90 px-3.5 py-2.5"
+		class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-card/90 px-3.5 py-2"
 	>
 		<div class="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
 			<h2 class="text-xs font-bold tracking-wider text-muted-foreground uppercase">
@@ -899,8 +922,8 @@
 		</label>
 	</div>
 
-	<div class="skills-scroll-area min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
-		<div class="grid grid-cols-1 gap-3 md:grid-cols-2">
+	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1">
+		<div class="grid grid-cols-1 gap-3 p-3 md:grid-cols-2">
 			{#each ATTRIBUTES as attrKey (attrKey)}
 				{@const d = sheet.attributes_detail[attrKey]}
 				{@const isPeak = d.final === maxAttributeScore && d.final > 10}
@@ -908,12 +931,12 @@
 
 				<div
 					class={cn(
-						'flex min-w-0 flex-col gap-2.5 rounded-xl border bg-card p-3.5',
+						'flex min-w-0 flex-col gap-2.5 rounded-xl border bg-card p-3',
 						isPeak ? 'border-secondary/80 dark:border-accent/70' : 'border-border/80'
 					)}
 				>
 					<!-- Attribute Header -->
-					<div class="flex items-baseline justify-between gap-2 border-b border-border/70 pb-2">
+					<div class="flex items-baseline justify-between gap-2 border-b border-border/70 pb-1.5">
 						<div class="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
 							<span
 								class={cn(
@@ -1029,34 +1052,5 @@
 				</div>
 			{/each}
 		</div>
-	</div>
+	</ScrollArea.Root>
 </section>
-
-<style>
-	.skills-scroll-area {
-		--scrollbar-thumb: var(--border);
-		--scrollbar-track: transparent;
-		scrollbar-width: thin;
-		scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
-	}
-
-	@supports not (scrollbar-color: auto) {
-		.skills-scroll-area {
-			scrollbar-width: auto;
-		}
-
-		.skills-scroll-area::-webkit-scrollbar {
-			width: 8px;
-			height: 8px;
-		}
-
-		.skills-scroll-area::-webkit-scrollbar-thumb {
-			background: var(--scrollbar-thumb);
-			border-radius: 9999px;
-		}
-
-		.skills-scroll-area::-webkit-scrollbar-track {
-			background: var(--scrollbar-track);
-		}
-	}
-</style>

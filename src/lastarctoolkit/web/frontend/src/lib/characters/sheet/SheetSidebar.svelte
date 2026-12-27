@@ -8,6 +8,7 @@
 	} from '#lib/characters/types.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
+	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import { cn } from '#lib/utils.js';
 	import { resolve } from '$app/paths';
 	import { FavouriteIcon, SparklesIcon } from '@hugeicons/core-free-icons';
@@ -82,539 +83,550 @@
 	);
 </script>
 
-<!-- Desktop 4-Col Sticky Ledger (hidden on < lg where mobile live-play shell takes over) -->
+<!-- Desktop 4-Col Ledger (viewport-fitted with internal scroll when needed) -->
 <aside
 	aria-label="Character Ledger & Vitals"
-	class="hidden min-w-0 flex-col gap-3.5 lg:sticky lg:top-[calc(var(--nav-height)+1rem)] lg:col-span-4 lg:flex"
+	class="hidden min-h-0 min-w-0 flex-col lg:col-span-4 lg:flex lg:h-full lg:overflow-hidden"
 >
-	<!-- CARD 1: IDENTITY CARD -->
-	<Card.Root class="rounded-xl border-border/80 p-4">
-		<div class="flex flex-col gap-3">
-			<div class="flex items-start justify-between gap-2">
-				<div class="min-w-0 flex-1">
-					<h1 class="font-serif text-2xl leading-tight font-bold break-words text-foreground">
-						{character.name}
-					</h1>
-					<p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-						{#if character.race_name || sheet.race_name}
-							{#if selectedRace}
+	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 pe-2">
+		<div class="flex min-w-0 flex-col gap-3.5 pb-1">
+			<!-- CARD 1: IDENTITY CARD -->
+			<Card.Root class="rounded-xl border-border/80 p-4">
+				<div class="flex flex-col gap-3">
+					<div class="flex items-start justify-between gap-2">
+						<div class="min-w-0 flex-1">
+							<h1 class="font-serif text-2xl leading-tight font-bold break-words text-foreground">
+								{character.name}
+							</h1>
+							<p class="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+								{#if character.race_name || sheet.race_name}
+									{#if selectedRace}
+										<button
+											type="button"
+											onclick={onInspectRace}
+											class="font-semibold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary"
+										>
+											{character.race_name ?? sheet.race_name}
+										</button>
+									{:else}
+										<span class="font-semibold text-foreground">
+											{character.race_name ?? sheet.race_name}
+										</span>
+									{/if}
+								{/if}
+								{#if (character.race_name || sheet.race_name) && sheet.bio.ethos}
+									<span> · </span>
+								{/if}
+								{#if sheet.bio.ethos}
+									<span>Ethos: {sheet.bio.ethos}</span>
+								{/if}
+							</p>
+						</div>
+
+						<div class="flex shrink-0 flex-col items-end gap-1">
+							<Badge
+								variant="default"
+								class="rounded-full px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums"
+							>
+								Lv {sheet.level}
+							</Badge>
+							{#if sheet.progression.can_level_up}
 								<button
 									type="button"
-									onclick={onInspectRace}
-									class="font-semibold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary"
+									onclick={onOpenXpSheet}
+									class="inline-flex items-center gap-1 rounded-full border border-amber-500/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
+									title={`Enough XP to reach Level ${sheet.progression.eligible_level}`}
 								>
-									{character.race_name ?? sheet.race_name}
+									<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} class="size-3 shrink-0" />
+									<span>Level Up!</span>
+								</button>
+							{/if}
+						</div>
+					</div>
+
+					<!-- Class & Campaign Chips -->
+					<div class="flex flex-wrap items-center gap-1.5">
+						{#if sheet.is_multiclass && sheet.classes.length > 1}
+							{#each sheet.classes as clsEntry, idx (`cls-${clsEntry.class_id ?? clsEntry.class_name}-${idx}`)}
+								<button
+									type="button"
+									onclick={() => onInspectClass(clsEntry.class_id, clsEntry.class_name)}
+									class={cn(
+										'inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors',
+										clsEntry.is_starting
+											? 'border-secondary bg-secondary/10 text-secondary hover:bg-secondary/20 dark:border-accent dark:text-accent'
+											: 'border-border bg-muted/50 text-muted-foreground hover:border-primary/50 hover:text-foreground'
+									)}
+								>
+									{clsEntry.class_name}
+									{clsEntry.level}{clsEntry.is_starting ? ' (Primary)' : ''}
+								</button>
+							{/each}
+						{:else if character.class_name || sheet.class_name}
+							{#if selectedClass}
+								<button
+									type="button"
+									onclick={() => onInspectClass(selectedClass.id, selectedClass.name)}
+									class="inline-flex items-center rounded-full border border-secondary bg-secondary/10 px-2.5 py-0.5 text-[11px] font-semibold text-secondary transition-colors hover:bg-secondary/20 dark:border-accent dark:text-accent"
+								>
+									{character.class_name ?? sheet.class_name}
 								</button>
 							{:else}
-								<span class="font-semibold text-foreground">
-									{character.race_name ?? sheet.race_name}
+								<span
+									class="inline-flex items-center rounded-full border border-secondary bg-secondary/10 px-2.5 py-0.5 text-[11px] font-semibold text-secondary dark:border-accent dark:text-accent"
+								>
+									{character.class_name ?? sheet.class_name}
 								</span>
 							{/if}
 						{/if}
-						{#if (character.race_name || sheet.race_name) && sheet.bio.ethos}
-							<span> · </span>
-						{/if}
-						{#if sheet.bio.ethos}
-							<span>Ethos: {sheet.bio.ethos}</span>
-						{/if}
-					</p>
-				</div>
 
-				<div class="flex shrink-0 flex-col items-end gap-1">
-					<Badge
-						variant="default"
-						class="rounded-full px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums"
-					>
-						Lv {sheet.level}
-					</Badge>
-					{#if sheet.progression.can_level_up}
-						<button
-							type="button"
-							onclick={onOpenXpSheet}
-							class="inline-flex items-center gap-1 rounded-full border border-amber-500/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
-							title={`Enough XP to reach Level ${sheet.progression.eligible_level}`}
-						>
-							<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} class="size-3 shrink-0" />
-							<span>Level Up!</span>
-						</button>
+						{#each character.campaigns ?? [] as camp (camp.campaign_id)}
+							<a
+								href={resolve(`/campaigns?id=${encodeURIComponent(camp.campaign_id)}`)}
+								class="inline-flex items-center rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/20"
+							>
+								{camp.name ?? 'Campaign'}
+							</a>
+						{/each}
+					</div>
+
+					{#if breakPenalties.is_broken || breakPenalties.single_action_only || breakPenalties.half_speed}
+						<div class="flex flex-wrap items-center gap-1">
+							{#if breakPenalties.is_broken}
+								<Badge variant="destructive" class="h-5 px-2 font-mono text-[10px]">
+									Broken · Helpless
+								</Badge>
+							{:else}
+								{#if breakPenalties.half_speed}
+									<Badge variant="destructive" class="h-5 px-2 font-mono text-[10px]"
+										>Half Speed</Badge
+									>
+								{/if}
+								{#if breakPenalties.single_action_only}
+									<Badge variant="destructive" class="h-5 px-2 font-mono text-[10px]">
+										Single Action Only
+									</Badge>
+								{/if}
+							{/if}
+						</div>
 					{/if}
-				</div>
-			</div>
 
-			<!-- Class & Campaign Chips -->
-			<div class="flex flex-wrap items-center gap-1.5">
-				{#if sheet.is_multiclass && sheet.classes.length > 1}
-					{#each sheet.classes as clsEntry, idx (`cls-${clsEntry.class_id ?? clsEntry.class_name}-${idx}`)}
-						<button
-							type="button"
-							onclick={() => onInspectClass(clsEntry.class_id, clsEntry.class_name)}
-							class={cn(
-								'inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors',
-								clsEntry.is_starting
-									? 'border-secondary bg-secondary/10 text-secondary hover:bg-secondary/20 dark:border-accent dark:text-accent'
-									: 'border-border bg-muted/50 text-muted-foreground hover:border-primary/50 hover:text-foreground'
-							)}
-						>
-							{clsEntry.class_name}
-							{clsEntry.level}{clsEntry.is_starting ? ' (Primary)' : ''}
-						</button>
-					{/each}
-				{:else if character.class_name || sheet.class_name}
-					{#if selectedClass}
-						<button
-							type="button"
-							onclick={() => onInspectClass(selectedClass.id, selectedClass.name)}
-							class="inline-flex items-center rounded-full border border-secondary bg-secondary/10 px-2.5 py-0.5 text-[11px] font-semibold text-secondary transition-colors hover:bg-secondary/20 dark:border-accent dark:text-accent"
-						>
-							{character.class_name ?? sheet.class_name}
-						</button>
-					{:else}
-						<span
-							class="inline-flex items-center rounded-full border border-secondary bg-secondary/10 px-2.5 py-0.5 text-[11px] font-semibold text-secondary dark:border-accent dark:text-accent"
-						>
-							{character.class_name ?? sheet.class_name}
-						</span>
-					{/if}
-				{/if}
-
-				{#each character.campaigns ?? [] as camp (camp.campaign_id)}
-					<a
-						href={resolve(`/campaigns?id=${encodeURIComponent(camp.campaign_id)}`)}
-						class="inline-flex items-center rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/20"
-					>
-						{camp.name ?? 'Campaign'}
-					</a>
-				{/each}
-			</div>
-
-			{#if breakPenalties.is_broken || breakPenalties.single_action_only || breakPenalties.half_speed}
-				<div class="flex flex-wrap items-center gap-1">
-					{#if breakPenalties.is_broken}
-						<Badge variant="destructive" class="h-5 px-2 font-mono text-[10px]">
-							Broken · Helpless
-						</Badge>
-					{:else}
-						{#if breakPenalties.half_speed}
-							<Badge variant="destructive" class="h-5 px-2 font-mono text-[10px]">Half Speed</Badge>
-						{/if}
-						{#if breakPenalties.single_action_only}
-							<Badge variant="destructive" class="h-5 px-2 font-mono text-[10px]">
-								Single Action Only
-							</Badge>
-						{/if}
-					{/if}
-				</div>
-			{/if}
-
-			<!-- Speed & Initiative Footer -->
-			<div
-				class="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 font-mono text-xs tabular-nums"
-			>
-				<span
-					class={cn(
-						'text-muted-foreground',
-						(breakPenalties.half_speed || breakPenalties.is_broken) && 'font-bold text-destructive'
-					)}
-					title={breakPenalties.is_broken
-						? `Base ${sheet.stats.speed} sq (Broken: Helpless)`
-						: breakPenalties.half_speed
-							? `Base ${sheet.stats.speed} sq (Halved by Break Gauge ${breakPenalties.step})`
-							: undefined}
-				>
-					Speed: <strong class="text-foreground">{effectiveSpeed} sq</strong>
-					{#if sheet.stats.size}
-						· {sheet.stats.size}
-					{/if}
-				</span>
-
-				<span class="font-semibold text-secondary dark:text-accent">
-					Init 1{sheet.stats.init_die}{sheet.is_multiclass && primaryClassName
-						? ` (${primaryClassName})`
-						: ''}
-				</span>
-			</div>
-
-			{#if sheet.stats.special_senses && sheet.stats.special_senses !== 'None'}
-				<p class="text-[11px] text-muted-foreground">
-					Senses: <strong class="font-medium text-foreground">{sheet.stats.special_senses}</strong>
-				</p>
-			{/if}
-		</div>
-	</Card.Root>
-
-	<!-- CARD 2: VITALS (HP, MP, XP) -->
-	<Card.Root class="rounded-xl border-border/80 p-4">
-		<div class="flex flex-col gap-3.5">
-			<!-- Hit Points -->
-			<div class="flex flex-col gap-2">
-				<div class="flex items-baseline justify-between gap-2">
-					<button
-						type="button"
-						onclick={onOpenHpSheet}
-						class="text-left text-[11px] font-bold tracking-wider text-muted-foreground uppercase transition-colors hover:text-primary"
-					>
-						Hit Points
-					</button>
-					<button
-						type="button"
-						onclick={onOpenHpSheet}
-						class="font-mono text-xl leading-none font-bold text-primary tabular-nums underline decoration-primary/35 underline-offset-4 transition-colors hover:decoration-primary"
-						title="Open Hit Points & Second Wind details"
-					>
-						{sheet.play_state.hp_current} / {sheet.stats.max_hp}
-					</button>
-				</div>
-
-				<button
-					type="button"
-					onclick={onOpenHpSheet}
-					aria-label="Manage Hit Points"
-					class="h-2 w-full overflow-hidden rounded-full bg-muted text-left"
-				>
+					<!-- Speed & Initiative Footer -->
 					<div
-						class="h-full rounded-full bg-primary transition-all"
-						style:width={`${hpPercent}%`}
-					></div>
-				</button>
+						class="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5 font-mono text-xs tabular-nums"
+					>
+						<span
+							class={cn(
+								'text-muted-foreground',
+								(breakPenalties.half_speed || breakPenalties.is_broken) &&
+									'font-bold text-destructive'
+							)}
+							title={breakPenalties.is_broken
+								? `Base ${sheet.stats.speed} sq (Broken: Helpless)`
+								: breakPenalties.half_speed
+									? `Base ${sheet.stats.speed} sq (Halved by Break Gauge ${breakPenalties.step})`
+									: undefined}
+						>
+							Speed: <strong class="text-foreground">{effectiveSpeed} sq</strong>
+							{#if sheet.stats.size}
+								· {sheet.stats.size}
+							{/if}
+						</span>
 
-				{#if canEdit}
-					<div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-						<div class="flex items-center gap-1">
-							{#each [-5, -1, 1, 5] as delta (delta)}
-								<button
-									type="button"
-									onclick={() => onAdjustHp(delta)}
-									class={cn(
-										'rounded-full border border-border bg-muted/40 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums transition-colors',
-										delta < 0
-											? 'text-foreground hover:border-primary hover:text-primary'
-											: 'text-foreground hover:border-teal-500 hover:text-teal-700 dark:hover:text-teal-400'
-									)}
-								>
-									{delta > 0 ? `+${delta}` : delta}
-								</button>
-							{/each}
+						<span class="font-semibold text-secondary dark:text-accent">
+							Init 1{sheet.stats.init_die}{sheet.is_multiclass && primaryClassName
+								? ` (${primaryClassName})`
+								: ''}
+						</span>
+					</div>
+
+					{#if sheet.stats.special_senses && sheet.stats.special_senses !== 'None'}
+						<p class="text-[11px] text-muted-foreground">
+							Senses: <strong class="font-medium text-foreground"
+								>{sheet.stats.special_senses}</strong
+							>
+						</p>
+					{/if}
+				</div>
+			</Card.Root>
+
+			<!-- CARD 2: VITALS (HP, MP, XP) -->
+			<Card.Root class="rounded-xl border-border/80 p-4">
+				<div class="flex flex-col gap-3.5">
+					<!-- Hit Points -->
+					<div class="flex flex-col gap-2">
+						<div class="flex items-baseline justify-between gap-2">
+							<button
+								type="button"
+								onclick={onOpenHpSheet}
+								class="text-left text-[11px] font-bold tracking-wider text-muted-foreground uppercase transition-colors hover:text-primary"
+							>
+								Hit Points
+							</button>
+							<button
+								type="button"
+								onclick={onOpenHpSheet}
+								class="font-mono text-xl leading-none font-bold text-primary tabular-nums underline decoration-primary/35 underline-offset-4 transition-colors hover:decoration-primary"
+								title="Open Hit Points & Second Wind details"
+							>
+								{sheet.play_state.hp_current} / {sheet.stats.max_hp}
+							</button>
 						</div>
 
 						<button
 							type="button"
-							disabled={secondWindRemaining <= 0}
-							onclick={onTriggerSecondWind}
-							title={secondWindRemaining > 0
-								? `Heal ${sheet.stats.second_wind_heal} HP (${secondWindRemaining}/${sheet.stats.second_wind_uses} uses left)`
-								: 'No Second Wind uses remaining today'}
-							class={cn(
-								'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums transition-colors',
-								secondWindRemaining > 0
-									? 'bg-secondary text-secondary-foreground hover:opacity-90'
-									: 'cursor-not-allowed bg-muted text-muted-foreground opacity-60'
-							)}
+							onclick={onOpenHpSheet}
+							aria-label="Manage Hit Points"
+							class="h-2 w-full overflow-hidden rounded-full bg-muted text-left"
 						>
-							<HugeiconsIcon icon={FavouriteIcon} strokeWidth={2} class="size-3.5 shrink-0" />
-							<span>
-								Second Wind · +{sheet.stats.second_wind_heal} ({secondWindRemaining}/{sheet.stats
-									.second_wind_uses})
-							</span>
+							<div
+								class="h-full rounded-full bg-primary transition-all"
+								style:width={`${hpPercent}%`}
+							></div>
 						</button>
-					</div>
-				{/if}
-			</div>
 
-			<!-- Mana Points -->
-			<div class="flex flex-col gap-1.5 border-t border-border/70 pt-3">
-				<div class="flex items-center justify-between gap-2">
-					<button
-						type="button"
-						onclick={onOpenMpSheet}
-						class="text-left text-[11px] font-bold tracking-wider text-muted-foreground uppercase transition-colors hover:text-primary"
-					>
-						Mana Points
-					</button>
-
-					<div class="flex items-center gap-1.5">
 						{#if canEdit}
+							<div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+								<div class="flex items-center gap-1">
+									{#each [-5, -1, 1, 5] as delta (delta)}
+										<button
+											type="button"
+											onclick={() => onAdjustHp(delta)}
+											class={cn(
+												'rounded-full border border-border bg-muted/40 px-2 py-0.5 font-mono text-xs font-semibold tabular-nums transition-colors',
+												delta < 0
+													? 'text-foreground hover:border-primary hover:text-primary'
+													: 'text-foreground hover:border-teal-500 hover:text-teal-700 dark:hover:text-teal-400'
+											)}
+										>
+											{delta > 0 ? `+${delta}` : delta}
+										</button>
+									{/each}
+								</div>
+
+								<button
+									type="button"
+									disabled={secondWindRemaining <= 0}
+									onclick={onTriggerSecondWind}
+									title={secondWindRemaining > 0
+										? `Heal ${sheet.stats.second_wind_heal} HP (${secondWindRemaining}/${sheet.stats.second_wind_uses} uses left)`
+										: 'No Second Wind uses remaining today'}
+									class={cn(
+										'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold tabular-nums transition-colors',
+										secondWindRemaining > 0
+											? 'bg-secondary text-secondary-foreground hover:opacity-90'
+											: 'cursor-not-allowed bg-muted text-muted-foreground opacity-60'
+									)}
+								>
+									<HugeiconsIcon icon={FavouriteIcon} strokeWidth={2} class="size-3.5 shrink-0" />
+									<span>
+										Second Wind · +{sheet.stats.second_wind_heal} ({secondWindRemaining}/{sheet
+											.stats.second_wind_uses})
+									</span>
+								</button>
+							</div>
+						{/if}
+					</div>
+
+					<!-- Mana Points -->
+					<div class="flex flex-col gap-1.5 border-t border-border/70 pt-3">
+						<div class="flex items-center justify-between gap-2">
 							<button
 								type="button"
-								aria-label="Decrease Mana Points by 1"
-								onclick={() => onAdjustMp(-1)}
-								class="flex size-6 items-center justify-center rounded-full border border-border bg-muted/40 font-mono text-[11px] font-semibold text-foreground transition-colors hover:border-primary"
+								onclick={onOpenMpSheet}
+								class="text-left text-[11px] font-bold tracking-wider text-muted-foreground uppercase transition-colors hover:text-primary"
 							>
-								-1
+								Mana Points
 							</button>
-						{/if}
+
+							<div class="flex items-center gap-1.5">
+								{#if canEdit}
+									<button
+										type="button"
+										aria-label="Decrease Mana Points by 1"
+										onclick={() => onAdjustMp(-1)}
+										class="flex size-6 items-center justify-center rounded-full border border-border bg-muted/40 font-mono text-[11px] font-semibold text-foreground transition-colors hover:border-primary"
+									>
+										-1
+									</button>
+								{/if}
+								<button
+									type="button"
+									onclick={onOpenMpSheet}
+									class="font-mono text-sm font-bold text-teal-700 tabular-nums underline decoration-teal-500/40 underline-offset-4 hover:decoration-teal-500 dark:text-teal-400"
+									title="Open Mana Points details"
+								>
+									{sheet.play_state.mp_current} / {sheet.stats.max_mp}
+								</button>
+								{#if canEdit}
+									<button
+										type="button"
+										aria-label="Increase Mana Points by 1"
+										onclick={() => onAdjustMp(1)}
+										class="flex size-6 items-center justify-center rounded-full border border-border bg-muted/40 font-mono text-[11px] font-semibold text-foreground transition-colors hover:border-teal-500"
+									>
+										+1
+									</button>
+								{/if}
+							</div>
+						</div>
+
 						<button
 							type="button"
 							onclick={onOpenMpSheet}
-							class="font-mono text-sm font-bold text-teal-700 tabular-nums underline decoration-teal-500/40 underline-offset-4 hover:decoration-teal-500 dark:text-teal-400"
-							title="Open Mana Points details"
+							aria-label="Manage Mana Points"
+							class="h-1.5 w-full overflow-hidden rounded-full bg-muted text-left"
 						>
-							{sheet.play_state.mp_current} / {sheet.stats.max_mp}
+							<div
+								class="h-full rounded-full bg-teal-500 transition-all"
+								style:width={`${mpPercent}%`}
+							></div>
 						</button>
-						{#if canEdit}
+					</div>
+
+					<!-- Experience -->
+					<div class="flex flex-col gap-1.5 border-t border-border/70 pt-3">
+						<div class="flex items-center justify-between gap-2">
 							<button
 								type="button"
-								aria-label="Increase Mana Points by 1"
-								onclick={() => onAdjustMp(1)}
-								class="flex size-6 items-center justify-center rounded-full border border-border bg-muted/40 font-mono text-[11px] font-semibold text-foreground transition-colors hover:border-teal-500"
+								onclick={onOpenXpSheet}
+								class="text-left text-[11px] font-bold tracking-wider text-muted-foreground uppercase transition-colors hover:text-primary"
 							>
-								+1
+								Experience
 							</button>
-						{/if}
+							<button
+								type="button"
+								onclick={onOpenXpSheet}
+								class={cn(
+									'font-mono text-xs font-bold tabular-nums underline decoration-primary/35 underline-offset-4 hover:text-primary',
+									sheet.progression.can_level_up
+										? 'text-amber-600 dark:text-amber-400'
+										: 'text-secondary dark:text-accent'
+								)}
+								title="Open Experience & Leveling tracker"
+							>
+								{#if sheet.progression.next_level_xp !== null}
+									{sheet.progression.xp_current.toLocaleString()} / {sheet.progression.next_level_xp.toLocaleString()}
+									XP
+								{:else}
+									{sheet.progression.xp_current.toLocaleString()} XP · Max
+								{/if}
+							</button>
+						</div>
+
+						<button
+							type="button"
+							onclick={onOpenXpSheet}
+							aria-label="Manage Experience"
+							class="h-1.5 w-full overflow-hidden rounded-full bg-muted text-left"
+						>
+							<div
+								class={cn(
+									'h-full rounded-full transition-all',
+									sheet.progression.can_level_up ? 'bg-amber-500' : 'bg-secondary dark:bg-accent'
+								)}
+								style:width={`${sheet.progression.progress_percent}%`}
+							></div>
+						</button>
 					</div>
 				</div>
+			</Card.Root>
 
-				<button
-					type="button"
-					onclick={onOpenMpSheet}
-					aria-label="Manage Mana Points"
-					class="h-1.5 w-full overflow-hidden rounded-full bg-muted text-left"
-				>
+			<!-- CARD 3: COMBAT METRICS GRID -->
+			<Card.Root class="rounded-xl border-border/80 p-4">
+				<div class="grid grid-cols-4 gap-2 text-center">
 					<div
-						class="h-full rounded-full bg-teal-500 transition-all"
-						style:width={`${mpPercent}%`}
-					></div>
-				</button>
-			</div>
-
-			<!-- Experience -->
-			<div class="flex flex-col gap-1.5 border-t border-border/70 pt-3">
-				<div class="flex items-center justify-between gap-2">
-					<button
-						type="button"
-						onclick={onOpenXpSheet}
-						class="text-left text-[11px] font-bold tracking-wider text-muted-foreground uppercase transition-colors hover:text-primary"
+						class="flex flex-col items-center justify-center rounded-lg border border-border/70 bg-muted/30 p-2"
+						title={breakPenalties.defence_penalty < 0
+							? `Base Reflex ${sheet.stats.defences.ref} (${breakPenalties.defence_penalty} Break Gauge)`
+							: `Reflex ${sheet.stats.defences.ref}`}
 					>
-						Experience
-					</button>
-					<button
-						type="button"
-						onclick={onOpenXpSheet}
-						class={cn(
-							'font-mono text-xs font-bold tabular-nums underline decoration-primary/35 underline-offset-4 hover:text-primary',
-							sheet.progression.can_level_up
-								? 'text-amber-600 dark:text-amber-400'
-								: 'text-secondary dark:text-accent'
-						)}
-						title="Open Experience & Leveling tracker"
-					>
-						{#if sheet.progression.next_level_xp !== null}
-							{sheet.progression.xp_current.toLocaleString()} / {sheet.progression.next_level_xp.toLocaleString()}
-							XP
-						{:else}
-							{sheet.progression.xp_current.toLocaleString()} XP · Max
-						{/if}
-					</button>
-				</div>
-
-				<button
-					type="button"
-					onclick={onOpenXpSheet}
-					aria-label="Manage Experience"
-					class="h-1.5 w-full overflow-hidden rounded-full bg-muted text-left"
-				>
-					<div
-						class={cn(
-							'h-full rounded-full transition-all',
-							sheet.progression.can_level_up ? 'bg-amber-500' : 'bg-secondary dark:bg-accent'
-						)}
-						style:width={`${sheet.progression.progress_percent}%`}
-					></div>
-				</button>
-			</div>
-		</div>
-	</Card.Root>
-
-	<!-- CARD 3: COMBAT METRICS GRID -->
-	<Card.Root class="rounded-xl border-border/80 p-4">
-		<div class="grid grid-cols-4 gap-2 text-center">
-			<div
-				class="flex flex-col items-center justify-center rounded-lg border border-border/70 bg-muted/30 p-2"
-				title={breakPenalties.defence_penalty < 0
-					? `Base Reflex ${sheet.stats.defences.ref} (${breakPenalties.defence_penalty} Break Gauge)`
-					: `Reflex ${sheet.stats.defences.ref}`}
-			>
-				<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
-					Ref
-				</span>
-				<span
-					class={cn(
-						'font-mono text-base font-bold tabular-nums',
-						breakPenalties.defence_penalty < 0 ? 'text-destructive' : 'text-foreground'
-					)}
-				>
-					{effectiveDefences.ref}
-				</span>
-			</div>
-
-			<div
-				class="flex flex-col items-center justify-center rounded-lg border border-border/70 bg-muted/30 p-2"
-				title={breakPenalties.defence_penalty < 0
-					? `Base Fortitude ${sheet.stats.defences.fort} (${breakPenalties.defence_penalty} Break Gauge)`
-					: `Fortitude ${sheet.stats.defences.fort}`}
-			>
-				<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
-					Fort
-				</span>
-				<span
-					class={cn(
-						'font-mono text-base font-bold tabular-nums',
-						breakPenalties.defence_penalty < 0 ? 'text-destructive' : 'text-foreground'
-					)}
-				>
-					{effectiveDefences.fort}
-				</span>
-			</div>
-
-			<div
-				class="flex flex-col items-center justify-center rounded-lg border border-border/70 bg-muted/30 p-2"
-				title={breakPenalties.defence_penalty < 0
-					? `Base Will ${sheet.stats.defences.will} (${breakPenalties.defence_penalty} Break Gauge)`
-					: `Will ${sheet.stats.defences.will}`}
-			>
-				<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
-					Will
-				</span>
-				<span
-					class={cn(
-						'font-mono text-base font-bold tabular-nums',
-						breakPenalties.defence_penalty < 0 ? 'text-destructive' : 'text-foreground'
-					)}
-				>
-					{effectiveDefences.will}
-				</span>
-			</div>
-
-			<div
-				class="flex flex-col items-center justify-center rounded-lg border border-border/70 bg-muted/30 p-2"
-			>
-				<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">DR</span>
-				<span class="font-mono text-base font-bold text-foreground tabular-nums">
-					{sheet.stats.damage_reduction}
-				</span>
-			</div>
-
-			<button
-				type="button"
-				disabled={!canEdit}
-				onclick={onCycleHeroPoints}
-				title={canEdit ? 'Click to spend or restore Hero Points' : 'Daily Hero Points'}
-				class={cn(
-					'col-span-2 flex items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2 text-left transition-colors',
-					canEdit ? 'hover:border-primary/60' : 'cursor-default'
-				)}
-			>
-				<span class="text-[11px] font-semibold text-muted-foreground">Hero Pts</span>
-				<span
-					class="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-bold tabular-nums"
-				>
-					{#each heroPointSlots as slot (slot)}
+						<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
+							Ref
+						</span>
 						<span
 							class={cn(
-								'size-2 rounded-full',
-								slot < sheet.play_state.hero_points_current
-									? 'bg-primary'
-									: 'bg-muted-foreground/30'
+								'font-mono text-base font-bold tabular-nums',
+								breakPenalties.defence_penalty < 0 ? 'text-destructive' : 'text-foreground'
 							)}
-						></span>
-					{/each}
-					<span class="text-foreground">
-						{sheet.play_state.hero_points_current}/{sheet.stats.hero_points_max}
-					</span>
-				</span>
-			</button>
+						>
+							{effectiveDefences.ref}
+						</span>
+					</div>
 
-			<button
-				type="button"
-				onclick={onOpenBreakSheet}
-				title="Open Break Gauge details"
-				class="col-span-2 flex items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2 text-left transition-colors hover:border-primary/60"
-			>
-				<span class="text-[11px] font-semibold text-muted-foreground">Break Thr</span>
-				<span
-					class="shrink-0 font-mono text-sm font-bold text-secondary tabular-nums dark:text-accent"
-				>
-					{sheet.stats.break_threshold}
-				</span>
-			</button>
+					<div
+						class="flex flex-col items-center justify-center rounded-lg border border-border/70 bg-muted/30 p-2"
+						title={breakPenalties.defence_penalty < 0
+							? `Base Fortitude ${sheet.stats.defences.fort} (${breakPenalties.defence_penalty} Break Gauge)`
+							: `Fortitude ${sheet.stats.defences.fort}`}
+					>
+						<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
+							Fort
+						</span>
+						<span
+							class={cn(
+								'font-mono text-base font-bold tabular-nums',
+								breakPenalties.defence_penalty < 0 ? 'text-destructive' : 'text-foreground'
+							)}
+						>
+							{effectiveDefences.fort}
+						</span>
+					</div>
 
-			<button
-				type="button"
-				onclick={onOpenEquipageTab}
-				class="col-span-2 flex items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2 text-left transition-colors hover:border-primary/60"
-			>
-				<span class="text-[11px] font-semibold text-muted-foreground">Gil</span>
-				<span
-					class="truncate font-mono text-xs font-bold text-secondary tabular-nums dark:text-accent"
-				>
-					{sheet.play_state.gold_current.toLocaleString()} gil
-				</span>
-			</button>
+					<div
+						class="flex flex-col items-center justify-center rounded-lg border border-border/70 bg-muted/30 p-2"
+						title={breakPenalties.defence_penalty < 0
+							? `Base Will ${sheet.stats.defences.will} (${breakPenalties.defence_penalty} Break Gauge)`
+							: `Will ${sheet.stats.defences.will}`}
+					>
+						<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase">
+							Will
+						</span>
+						<span
+							class={cn(
+								'font-mono text-base font-bold tabular-nums',
+								breakPenalties.defence_penalty < 0 ? 'text-destructive' : 'text-foreground'
+							)}
+						>
+							{effectiveDefences.will}
+						</span>
+					</div>
 
-			<button
-				type="button"
-				onclick={onOpenEquipageTab}
-				class="col-span-2 flex items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2 text-left transition-colors hover:border-primary/60"
-			>
-				<span class="text-[11px] font-semibold text-muted-foreground">Bulk</span>
-				<span class="truncate font-mono text-xs font-bold text-foreground tabular-nums">
-					{sheet.equipment.bulk_total}/{sheet.equipment.bulk_limit} · ACP {sheet.equipment
-						.effective_acp}
-				</span>
-			</button>
-		</div>
-	</Card.Root>
+					<div
+						class="flex flex-col items-center justify-center rounded-lg border border-border/70 bg-muted/30 p-2"
+					>
+						<span class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase"
+							>DR</span
+						>
+						<span class="font-mono text-base font-bold text-foreground tabular-nums">
+							{sheet.stats.damage_reduction}
+						</span>
+					</div>
 
-	<!-- CARD 4: INLINE 6-STEP BREAK GAUGE -->
-	<Card.Root class="rounded-xl border-border/80 p-4">
-		<div class="flex flex-col gap-2.5">
-			<div class="flex items-center justify-between gap-2">
-				<button
-					type="button"
-					onclick={onOpenBreakSheet}
-					class="text-left text-[11px] font-bold tracking-wider text-muted-foreground uppercase transition-colors hover:text-primary"
-				>
-					Break Gauge
-				</button>
-				<button
-					type="button"
-					onclick={onOpenBreakSheet}
-					class={cn(
-						'font-mono text-xs font-bold tabular-nums hover:underline',
-						sheet.play_state.break_gauge <= -3
-							? 'text-destructive'
-							: sheet.play_state.break_gauge < 0
-								? 'text-primary'
-								: 'text-muted-foreground'
-					)}
-				>
-					Active: {sheet.play_state.break_gauge}
-				</button>
-			</div>
-
-			<div class="grid grid-cols-6 gap-1">
-				{#each [0, -1, -2, -3, -4, -5] as step (step)}
-					{@const isActive = sheet.play_state.break_gauge === step}
 					<button
 						type="button"
-						aria-pressed={isActive}
-						onclick={() => (canEdit ? onSetBreakGauge(step) : onOpenBreakSheet())}
+						disabled={!canEdit}
+						onclick={onCycleHeroPoints}
+						title={canEdit ? 'Click to spend or restore Hero Points' : 'Daily Hero Points'}
 						class={cn(
-							'rounded-md border py-1.5 font-mono text-xs font-bold tabular-nums transition-colors',
-							isActive
-								? step <= -3
-									? 'border-destructive bg-destructive text-destructive-foreground'
-									: 'border-primary bg-primary text-primary-foreground'
-								: 'border-border/80 bg-muted/35 text-foreground hover:border-primary/60 hover:bg-muted/60'
+							'col-span-2 flex items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2 text-left transition-colors',
+							canEdit ? 'hover:border-primary/60' : 'cursor-default'
 						)}
 					>
-						{step}
+						<span class="text-[11px] font-semibold text-muted-foreground">Hero Pts</span>
+						<span
+							class="inline-flex shrink-0 items-center gap-1 font-mono text-xs font-bold tabular-nums"
+						>
+							{#each heroPointSlots as slot (slot)}
+								<span
+									class={cn(
+										'size-2 rounded-full',
+										slot < sheet.play_state.hero_points_current
+											? 'bg-primary'
+											: 'bg-muted-foreground/30'
+									)}
+								></span>
+							{/each}
+							<span class="text-foreground">
+								{sheet.play_state.hero_points_current}/{sheet.stats.hero_points_max}
+							</span>
+						</span>
 					</button>
-				{/each}
-			</div>
 
-			<p class="text-xs leading-snug text-muted-foreground">
-				{breakPenalties.effect}
-			</p>
+					<button
+						type="button"
+						onclick={onOpenBreakSheet}
+						title="Open Break Gauge details"
+						class="col-span-2 flex items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2 text-left transition-colors hover:border-primary/60"
+					>
+						<span class="text-[11px] font-semibold text-muted-foreground">Break Thr</span>
+						<span
+							class="shrink-0 font-mono text-sm font-bold text-secondary tabular-nums dark:text-accent"
+						>
+							{sheet.stats.break_threshold}
+						</span>
+					</button>
+
+					<button
+						type="button"
+						onclick={onOpenEquipageTab}
+						class="col-span-2 flex items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2 text-left transition-colors hover:border-primary/60"
+					>
+						<span class="text-[11px] font-semibold text-muted-foreground">Gil</span>
+						<span
+							class="truncate font-mono text-xs font-bold text-secondary tabular-nums dark:text-accent"
+						>
+							{sheet.play_state.gold_current.toLocaleString()} gil
+						</span>
+					</button>
+
+					<button
+						type="button"
+						onclick={onOpenEquipageTab}
+						class="col-span-2 flex items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2.5 py-2 text-left transition-colors hover:border-primary/60"
+					>
+						<span class="text-[11px] font-semibold text-muted-foreground">Bulk</span>
+						<span class="truncate font-mono text-xs font-bold text-foreground tabular-nums">
+							{sheet.equipment.bulk_total}/{sheet.equipment.bulk_limit} · ACP {sheet.equipment
+								.effective_acp}
+						</span>
+					</button>
+				</div>
+			</Card.Root>
+
+			<!-- CARD 4: INLINE 6-STEP BREAK GAUGE -->
+			<Card.Root class="rounded-xl border-border/80 p-4">
+				<div class="flex flex-col gap-2.5">
+					<div class="flex items-center justify-between gap-2">
+						<button
+							type="button"
+							onclick={onOpenBreakSheet}
+							class="text-left text-[11px] font-bold tracking-wider text-muted-foreground uppercase transition-colors hover:text-primary"
+						>
+							Break Gauge
+						</button>
+						<button
+							type="button"
+							onclick={onOpenBreakSheet}
+							class={cn(
+								'font-mono text-xs font-bold tabular-nums hover:underline',
+								sheet.play_state.break_gauge <= -3
+									? 'text-destructive'
+									: sheet.play_state.break_gauge < 0
+										? 'text-primary'
+										: 'text-muted-foreground'
+							)}
+						>
+							Active: {sheet.play_state.break_gauge}
+						</button>
+					</div>
+
+					<div class="grid grid-cols-6 gap-1">
+						{#each [0, -1, -2, -3, -4, -5] as step (step)}
+							{@const isActive = sheet.play_state.break_gauge === step}
+							<button
+								type="button"
+								aria-pressed={isActive}
+								onclick={() => (canEdit ? onSetBreakGauge(step) : onOpenBreakSheet())}
+								class={cn(
+									'rounded-md border py-1.5 font-mono text-xs font-bold tabular-nums transition-colors',
+									isActive
+										? step <= -3
+											? 'border-destructive bg-destructive text-destructive-foreground'
+											: 'border-primary bg-primary text-primary-foreground'
+										: 'border-border/80 bg-muted/35 text-foreground hover:border-primary/60 hover:bg-muted/60'
+								)}
+							>
+								{step}
+							</button>
+						{/each}
+					</div>
+
+					<p class="text-xs leading-snug text-muted-foreground">
+						{breakPenalties.effect}
+					</p>
+				</div>
+			</Card.Root>
 		</div>
-	</Card.Root>
+	</ScrollArea.Root>
 </aside>

@@ -891,353 +891,361 @@
 		</Card.Root>
 	</main>
 {:else}
-	<!-- Desktop Sheet Utility Bar -->
-	<SheetUtilityBar
-		{sheet}
-		{builderQueryString}
-		{canEdit}
-		{saving}
-		{syncLabel}
-		isOffline={catalogsOffline || serverStatus.offline}
-		{isCloudSynced}
-		{enabledSourcesCount}
-		onExportJson={() => void handleExportJson()}
-		onTriggerFullRest={triggerFullRest}
-	/>
-
-	<!-- Mobile Compact Sticky Header + Pinned Quick-Vitals Strip -->
-	<SheetMobileHeader
-		{character}
-		{sheet}
-		{selectedRace}
-		{selectedClass}
-		{builderQueryString}
-		{canEdit}
-		{saving}
-		{syncLabel}
-		isOffline={catalogsOffline || serverStatus.offline}
-		{isCloudSynced}
-		{breakPenalties}
-		{effectiveSpeed}
-		{effectiveDefences}
-		onInspectRace={() => {
-			if (selectedRace) {
-				openCompendiumEntry('races', {
-					id: selectedRace.id,
-					source_id: selectedRace.source_id,
-					name: selectedRace.name,
-					metadata: selectedRace.metadata,
-					traits: selectedRace.traits,
-					technicks: selectedRace.technicks
-				});
-			}
-		}}
-		onInspectClass={(classId, className) => {
-			const targetClass =
-				(classId != null ? options.classes.find((c) => c.id === classId) : undefined) ??
-				(className ? options.classes.find((c) => c.name === className) : undefined) ??
-				selectedClass;
-			if (targetClass) {
-				openCompendiumEntry('classes', {
-					id: targetClass.id,
-					source_id: targetClass.source_id,
-					name: targetClass.name,
-					description: targetClass.description,
-					progression: targetClass.progression,
-					class_skills: targetClass.class_skills,
-					hit_points: targetClass.hit_points,
-					mana_points: targetClass.mana_points,
-					defence_bonuses: targetClass.defence_bonuses,
-					initiative: targetClass.initiative,
-					starting_technicks: targetClass.starting_technicks,
-					bonus_technicks: targetClass.bonus_technicks,
-					talent_trees: targetClass.talent_trees,
-					starting_gold: targetClass.starting_gold
-				});
-			}
-		}}
-		onExportJson={() => void handleExportJson()}
-		onTriggerFullRest={triggerFullRest}
-		onOpenHpSheet={() => (hpSheetOpen = true)}
-		onOpenMpSheet={() => (mpSheetOpen = true)}
-		onOpenBreakSheet={() => (breakSheetOpen = true)}
-		onOpenXpSheet={() => (xpSheetOpen = true)}
-		onOpenEquipageTab={() => (activeSection = 'equipment')}
-	/>
-
-	<!-- 12-Column Split-Rail Living Character Sheet -->
-	<main
-		class="mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col gap-4 px-4 py-4 pb-24 sm:px-6 lg:py-6 lg:pb-8"
+	<div
+		class="flex min-w-0 flex-1 flex-col lg:h-[calc(100dvh-var(--nav-height))] lg:overflow-hidden"
 	>
-		{#if catalogsOffline}
-			<Alert.Root>
-				<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
-				<Alert.Title>Offline Local Sheet Mode</Alert.Title>
-				<Alert.Description>
-					Loaded from your browser vault. Live HP, MP, XP, gold, Break Gauge, and equipment changes
-					save directly to local storage while the server is offline.
-				</Alert.Description>
-			</Alert.Root>
-		{/if}
-
-		{#if errorMessage}
-			<Alert.Root variant="destructive">
-				<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-				<Alert.Title>Error</Alert.Title>
-				<Alert.Description>{errorMessage}</Alert.Description>
-			</Alert.Root>
-		{/if}
-
-		{#if statusMessage}
-			<Alert.Root>
-				<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
-				<Alert.Title>{statusMessage}</Alert.Title>
-			</Alert.Root>
-		{/if}
-
-		<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
-			<!-- Left 4-Col Desktop Sticky Ledger -->
-			<SheetSidebar
-				{character}
+		<!-- Desktop Sheet Utility Bar -->
+		<div class="shrink-0">
+			<SheetUtilityBar
 				{sheet}
-				{selectedRace}
-				{selectedClass}
+				{builderQueryString}
 				{canEdit}
-				{breakPenalties}
-				{effectiveSpeed}
-				{effectiveDefences}
-				onInspectRace={() => {
-					if (selectedRace) {
-						openCompendiumEntry('races', {
-							id: selectedRace.id,
-							source_id: selectedRace.source_id,
-							name: selectedRace.name,
-							metadata: selectedRace.metadata,
-							traits: selectedRace.traits,
-							technicks: selectedRace.technicks
-						});
-					}
-				}}
-				onInspectClass={(classId, className) => {
-					const targetClass =
-						(classId != null ? options.classes.find((c) => c.id === classId) : undefined) ??
-						(className ? options.classes.find((c) => c.name === className) : undefined) ??
-						selectedClass;
-					if (targetClass) {
-						openCompendiumEntry('classes', {
-							id: targetClass.id,
-							source_id: targetClass.source_id,
-							name: targetClass.name,
-							description: targetClass.description,
-							progression: targetClass.progression,
-							class_skills: targetClass.class_skills,
-							hit_points: targetClass.hit_points,
-							mana_points: targetClass.mana_points,
-							defence_bonuses: targetClass.defence_bonuses,
-							initiative: targetClass.initiative,
-							starting_technicks: targetClass.starting_technicks,
-							bonus_technicks: targetClass.bonus_technicks,
-							talent_trees: targetClass.talent_trees,
-							starting_gold: targetClass.starting_gold
-						});
-					}
-				}}
-				onAdjustHp={adjustHp}
-				onTriggerSecondWind={triggerSecondWind}
-				onAdjustMp={adjustMp}
-				onCycleHeroPoints={cycleHeroPoints}
-				onSetBreakGauge={setBreakGauge}
-				onOpenHpSheet={() => (hpSheetOpen = true)}
-				onOpenMpSheet={() => (mpSheetOpen = true)}
-				onOpenBreakSheet={() => (breakSheetOpen = true)}
-				onOpenXpSheet={() => (xpSheetOpen = true)}
-				onOpenEquipageTab={() => (activeSection = 'equipment')}
+				{saving}
+				{syncLabel}
+				isOffline={catalogsOffline || serverStatus.offline}
+				{isCloudSynced}
+				{enabledSourcesCount}
+				onExportJson={() => void handleExportJson()}
+				onTriggerFullRest={triggerFullRest}
 			/>
-
-			<!-- Right 8-Col Play Stage -->
-			<section
-				aria-label="Character Sheet Workspace"
-				class="flex min-w-0 flex-col gap-5 lg:col-span-8"
-			>
-				<!-- Desktop Horizontal Section Tabs -->
-				<div
-					role="tablist"
-					aria-label="Sheet Sections"
-					class="hidden items-center gap-1.5 overflow-x-auto border-b border-border pb-2.5 lg:flex"
-				>
-					{#each desktopTabs as tab, idx (tab.id)}
-						{@const isSelected = activeDesktopTab === tab.id}
-						<button
-							type="button"
-							role="tab"
-							id={`sheet-tab-${tab.id}`}
-							aria-selected={isSelected}
-							tabindex={isSelected ? 0 : -1}
-							onclick={() => (activeSection = tab.id)}
-							onkeydown={(e) => handleDesktopTabKeydown(e, idx)}
-							class={cn(
-								'relative shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors',
-								isSelected
-									? 'border border-secondary bg-secondary text-secondary-foreground dark:border-accent dark:bg-secondary'
-									: 'border border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground'
-							)}
-						>
-							{tab.label}
-						</button>
-					{/each}
-				</div>
-
-				<!-- Mobile Abilities Sub-Switcher (Talents/Technicks vs Magick/Performances) -->
-				{#if activeSection === 'talents_technicks' || activeSection === 'magick'}
-					<div
-						role="tablist"
-						aria-label="Abilities Sections"
-						class="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-card p-1 lg:hidden"
-					>
-						<button
-							type="button"
-							role="tab"
-							aria-selected={activeSection === 'talents_technicks'}
-							onclick={() => (activeSection = 'talents_technicks')}
-							class={cn(
-								'min-h-10 min-w-0 truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
-								activeSection === 'talents_technicks'
-									? 'bg-secondary text-secondary-foreground'
-									: 'text-muted-foreground hover:text-foreground'
-							)}
-						>
-							Talents &amp; Tech ({resolvedTalents.length + resolvedTechnicks.length})
-						</button>
-						<button
-							type="button"
-							role="tab"
-							aria-selected={activeSection === 'magick'}
-							onclick={() => (activeSection = 'magick')}
-							class={cn(
-								'min-h-10 min-w-0 truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
-								activeSection === 'magick'
-									? 'bg-secondary text-secondary-foreground'
-									: 'text-muted-foreground hover:text-foreground'
-							)}
-						>
-							Magick &amp; Perf ({resolvedSpells.length + resolvedPerformances.length})
-						</button>
-					</div>
-				{/if}
-
-				<!-- Active Section Content -->
-				<div
-					role="tabpanel"
-					aria-labelledby={`sheet-tab-${activeDesktopTab}`}
-					class="flex min-w-0 flex-col gap-5"
-				>
-					{#if activeSection === 'combat' || activeSection === 'skills'}
-						<SheetCombatTab
-							{sheet}
-							{canEdit}
-							{saving}
-							mobileTab={activeSection === 'skills' ? 'skills' : 'combat'}
-							{maxAttributeScore}
-							{breakPenalties}
-							{effectsBySource}
-							{toggleableEffects}
-							{visibleSkills}
-							{skillsTrainedOnlyFilter}
-							{resolveWeaponAttack}
-							onSelectWeaponSkill={(wpnKey, skillName) => {
-								weaponSkillOverrides = { ...weaponSkillOverrides, [wpnKey]: skillName };
-							}}
-							onToggleSituationalEffect={toggleSituationalEffect}
-							onToggleSkillsFilter={(v) => (skillsTrainedOnlyFilter = v)}
-							onTriggerSecondWind={triggerSecondWind}
-							onCycleHeroPoints={cycleHeroPoints}
-							onTriggerFullRest={triggerFullRest}
-							onOpenBreakSheet={() => (breakSheetOpen = true)}
-							onOpenEquipageTab={() => (activeSection = 'equipment')}
-							onOpenSkillsTab={() => (activeSection = 'skills')}
-							onInspectEquipage={inspectEquipage}
-							onInspectSkill={inspectSkill}
-						/>
-					{:else if activeSection === 'equipment'}
-						<SheetEquipageTab
-							{sheet}
-							{canEdit}
-							{effectsBySource}
-							onAdjustGold={adjustGold}
-							onSetGold={setGold}
-							onOpenBuySheet={() => (buyEquipmentSheetOpen = true)}
-							onInspectEquipage={inspectEquipage}
-							onAdjustQuantity={adjustEquipmentQuantity}
-							onToggleEquip={toggleEquipItem}
-							onRemoveItem={removeEquipmentItem}
-							onToggleSituationalEffect={toggleSituationalEffect}
-						/>
-					{:else if activeSection === 'talents_technicks'}
-						<SheetTalentsTechnicksTab
-							{resolvedTalents}
-							{resolvedTechnicks}
-							{selectedRace}
-							{effectsBySource}
-							{canEdit}
-							onInspectTechnick={inspectTechnick}
-							onToggleSituationalEffect={toggleSituationalEffect}
-						/>
-					{:else if activeSection === 'magick'}
-						<SheetMagickTab
-							{resolvedSpells}
-							{resolvedPerformances}
-							onInspectMagick={inspectMagick}
-							onInspectPerformance={inspectPerformance}
-						/>
-					{:else if activeSection === 'bio'}
-						<SheetBioTab
-							bio={sheet.bio}
-							bind:notes={build.bio.notes}
-							{canEdit}
-							onNotesBlur={() => void persistSheetState()}
-						/>
-					{/if}
-				</div>
-			</section>
 		</div>
 
-		<SheetVitalsDrawers
+		<!-- Mobile Compact Sticky Header + Pinned Quick-Vitals Strip -->
+		<SheetMobileHeader
+			{character}
 			{sheet}
-			{canEdit}
+			{selectedRace}
+			{selectedClass}
 			{builderQueryString}
-			bind:hpSheetOpen
-			bind:mpSheetOpen
-			bind:breakSheetOpen
-			bind:xpSheetOpen
-			onAdjustHp={adjustHp}
-			onSetExactHp={setExactHp}
-			onTriggerSecondWind={triggerSecondWind}
-			onResetSecondWind={() => setSecondWindUsed(0)}
-			onAdjustMp={adjustMp}
-			onSetExactMp={setExactMp}
-			onSetBreakGauge={setBreakGauge}
-			onAdjustXp={adjustXp}
-			onSetExactXp={setExactXp}
+			{canEdit}
+			{saving}
+			{syncLabel}
+			isOffline={catalogsOffline || serverStatus.offline}
+			{isCloudSynced}
+			{breakPenalties}
+			{effectiveSpeed}
+			{effectiveDefences}
+			onInspectRace={() => {
+				if (selectedRace) {
+					openCompendiumEntry('races', {
+						id: selectedRace.id,
+						source_id: selectedRace.source_id,
+						name: selectedRace.name,
+						metadata: selectedRace.metadata,
+						traits: selectedRace.traits,
+						technicks: selectedRace.technicks
+					});
+				}
+			}}
+			onInspectClass={(classId, className) => {
+				const targetClass =
+					(classId != null ? options.classes.find((c) => c.id === classId) : undefined) ??
+					(className ? options.classes.find((c) => c.name === className) : undefined) ??
+					selectedClass;
+				if (targetClass) {
+					openCompendiumEntry('classes', {
+						id: targetClass.id,
+						source_id: targetClass.source_id,
+						name: targetClass.name,
+						description: targetClass.description,
+						progression: targetClass.progression,
+						class_skills: targetClass.class_skills,
+						hit_points: targetClass.hit_points,
+						mana_points: targetClass.mana_points,
+						defence_bonuses: targetClass.defence_bonuses,
+						initiative: targetClass.initiative,
+						starting_technicks: targetClass.starting_technicks,
+						bonus_technicks: targetClass.bonus_technicks,
+						talent_trees: targetClass.talent_trees,
+						starting_gold: targetClass.starting_gold
+					});
+				}
+			}}
+			onExportJson={() => void handleExportJson()}
+			onTriggerFullRest={triggerFullRest}
+			onOpenHpSheet={() => (hpSheetOpen = true)}
+			onOpenMpSheet={() => (mpSheetOpen = true)}
+			onOpenBreakSheet={() => (breakSheetOpen = true)}
+			onOpenXpSheet={() => (xpSheetOpen = true)}
+			onOpenEquipageTab={() => (activeSection = 'equipment')}
 		/>
 
-		{#if canEdit}
-			<BuyEquipmentSheet
-				bind:open={buyEquipmentSheetOpen}
-				currentGold={sheet.play_state.gold_current}
-				ownedEquipment={sheet.equipment.items}
-				onBuyItem={buyEquipmentItem}
-				onGiveItem={giveEquipmentItem}
+		<!-- 12-Column Split-Rail Living Character Sheet -->
+		<main
+			class="mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col gap-3 px-4 py-4 pb-24 sm:px-6 lg:min-h-0 lg:overflow-hidden lg:py-4 lg:pb-4"
+		>
+			{#if catalogsOffline}
+				<Alert.Root class="shrink-0">
+					<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
+					<Alert.Title>Offline Local Sheet Mode</Alert.Title>
+					<Alert.Description>
+						Loaded from your browser vault. Live HP, MP, XP, gold, Break Gauge, and equipment
+						changes save directly to local storage while the server is offline.
+					</Alert.Description>
+				</Alert.Root>
+			{/if}
+
+			{#if errorMessage}
+				<Alert.Root variant="destructive" class="shrink-0">
+					<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+					<Alert.Title>Error</Alert.Title>
+					<Alert.Description>{errorMessage}</Alert.Description>
+				</Alert.Root>
+			{/if}
+
+			{#if statusMessage}
+				<Alert.Root class="shrink-0">
+					<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
+					<Alert.Title>{statusMessage}</Alert.Title>
+				</Alert.Root>
+			{/if}
+
+			<div
+				class="grid grid-cols-1 items-start gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-12 lg:items-stretch lg:overflow-hidden"
+			>
+				<!-- Left 4-Col Desktop Sticky Ledger -->
+				<SheetSidebar
+					{character}
+					{sheet}
+					{selectedRace}
+					{selectedClass}
+					{canEdit}
+					{breakPenalties}
+					{effectiveSpeed}
+					{effectiveDefences}
+					onInspectRace={() => {
+						if (selectedRace) {
+							openCompendiumEntry('races', {
+								id: selectedRace.id,
+								source_id: selectedRace.source_id,
+								name: selectedRace.name,
+								metadata: selectedRace.metadata,
+								traits: selectedRace.traits,
+								technicks: selectedRace.technicks
+							});
+						}
+					}}
+					onInspectClass={(classId, className) => {
+						const targetClass =
+							(classId != null ? options.classes.find((c) => c.id === classId) : undefined) ??
+							(className ? options.classes.find((c) => c.name === className) : undefined) ??
+							selectedClass;
+						if (targetClass) {
+							openCompendiumEntry('classes', {
+								id: targetClass.id,
+								source_id: targetClass.source_id,
+								name: targetClass.name,
+								description: targetClass.description,
+								progression: targetClass.progression,
+								class_skills: targetClass.class_skills,
+								hit_points: targetClass.hit_points,
+								mana_points: targetClass.mana_points,
+								defence_bonuses: targetClass.defence_bonuses,
+								initiative: targetClass.initiative,
+								starting_technicks: targetClass.starting_technicks,
+								bonus_technicks: targetClass.bonus_technicks,
+								talent_trees: targetClass.talent_trees,
+								starting_gold: targetClass.starting_gold
+							});
+						}
+					}}
+					onAdjustHp={adjustHp}
+					onTriggerSecondWind={triggerSecondWind}
+					onAdjustMp={adjustMp}
+					onCycleHeroPoints={cycleHeroPoints}
+					onSetBreakGauge={setBreakGauge}
+					onOpenHpSheet={() => (hpSheetOpen = true)}
+					onOpenMpSheet={() => (mpSheetOpen = true)}
+					onOpenBreakSheet={() => (breakSheetOpen = true)}
+					onOpenXpSheet={() => (xpSheetOpen = true)}
+					onOpenEquipageTab={() => (activeSection = 'equipment')}
+				/>
+
+				<!-- Right 8-Col Play Stage -->
+				<section
+					aria-label="Character Sheet Workspace"
+					class="flex min-w-0 flex-col gap-3 lg:col-span-8 lg:h-full lg:min-h-0 lg:overflow-hidden"
+				>
+					<!-- Desktop Horizontal Section Tabs -->
+					<div
+						role="tablist"
+						aria-label="Sheet Sections"
+						class="hidden shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border pb-2.5 lg:flex"
+					>
+						{#each desktopTabs as tab, idx (tab.id)}
+							{@const isSelected = activeDesktopTab === tab.id}
+							<button
+								type="button"
+								role="tab"
+								id={`sheet-tab-${tab.id}`}
+								aria-selected={isSelected}
+								tabindex={isSelected ? 0 : -1}
+								onclick={() => (activeSection = tab.id)}
+								onkeydown={(e) => handleDesktopTabKeydown(e, idx)}
+								class={cn(
+									'relative shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors',
+									isSelected
+										? 'border border-secondary bg-secondary text-secondary-foreground dark:border-accent dark:bg-secondary'
+										: 'border border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+								)}
+							>
+								{tab.label}
+							</button>
+						{/each}
+					</div>
+
+					<!-- Mobile Abilities Sub-Switcher (Talents/Technicks vs Magick/Performances) -->
+					{#if activeSection === 'talents_technicks' || activeSection === 'magick'}
+						<div
+							role="tablist"
+							aria-label="Abilities Sections"
+							class="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-card p-1 lg:hidden"
+						>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={activeSection === 'talents_technicks'}
+								onclick={() => (activeSection = 'talents_technicks')}
+								class={cn(
+									'min-h-10 min-w-0 truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
+									activeSection === 'talents_technicks'
+										? 'bg-secondary text-secondary-foreground'
+										: 'text-muted-foreground hover:text-foreground'
+								)}
+							>
+								Talents &amp; Tech ({resolvedTalents.length + resolvedTechnicks.length})
+							</button>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={activeSection === 'magick'}
+								onclick={() => (activeSection = 'magick')}
+								class={cn(
+									'min-h-10 min-w-0 truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
+									activeSection === 'magick'
+										? 'bg-secondary text-secondary-foreground'
+										: 'text-muted-foreground hover:text-foreground'
+								)}
+							>
+								Magick &amp; Perf ({resolvedSpells.length + resolvedPerformances.length})
+							</button>
+						</div>
+					{/if}
+
+					<!-- Active Section Content -->
+					<div
+						role="tabpanel"
+						aria-labelledby={`sheet-tab-${activeDesktopTab}`}
+						class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 lg:overflow-hidden"
+					>
+						{#if activeSection === 'combat' || activeSection === 'skills'}
+							<SheetCombatTab
+								{sheet}
+								{canEdit}
+								{saving}
+								mobileTab={activeSection === 'skills' ? 'skills' : 'combat'}
+								{maxAttributeScore}
+								{breakPenalties}
+								{effectsBySource}
+								{toggleableEffects}
+								{visibleSkills}
+								{skillsTrainedOnlyFilter}
+								{resolveWeaponAttack}
+								onSelectWeaponSkill={(wpnKey, skillName) => {
+									weaponSkillOverrides = { ...weaponSkillOverrides, [wpnKey]: skillName };
+								}}
+								onToggleSituationalEffect={toggleSituationalEffect}
+								onToggleSkillsFilter={(v) => (skillsTrainedOnlyFilter = v)}
+								onTriggerSecondWind={triggerSecondWind}
+								onCycleHeroPoints={cycleHeroPoints}
+								onTriggerFullRest={triggerFullRest}
+								onOpenBreakSheet={() => (breakSheetOpen = true)}
+								onOpenEquipageTab={() => (activeSection = 'equipment')}
+								onOpenSkillsTab={() => (activeSection = 'skills')}
+								onInspectEquipage={inspectEquipage}
+								onInspectSkill={inspectSkill}
+							/>
+						{:else if activeSection === 'equipment'}
+							<SheetEquipageTab
+								{sheet}
+								{canEdit}
+								{effectsBySource}
+								onAdjustGold={adjustGold}
+								onSetGold={setGold}
+								onOpenBuySheet={() => (buyEquipmentSheetOpen = true)}
+								onInspectEquipage={inspectEquipage}
+								onAdjustQuantity={adjustEquipmentQuantity}
+								onToggleEquip={toggleEquipItem}
+								onRemoveItem={removeEquipmentItem}
+								onToggleSituationalEffect={toggleSituationalEffect}
+							/>
+						{:else if activeSection === 'talents_technicks'}
+							<SheetTalentsTechnicksTab
+								{resolvedTalents}
+								{resolvedTechnicks}
+								{selectedRace}
+								{effectsBySource}
+								{canEdit}
+								onInspectTechnick={inspectTechnick}
+								onToggleSituationalEffect={toggleSituationalEffect}
+							/>
+						{:else if activeSection === 'magick'}
+							<SheetMagickTab
+								{resolvedSpells}
+								{resolvedPerformances}
+								onInspectMagick={inspectMagick}
+								onInspectPerformance={inspectPerformance}
+							/>
+						{:else if activeSection === 'bio'}
+							<SheetBioTab
+								bio={sheet.bio}
+								bind:notes={build.bio.notes}
+								{canEdit}
+								onNotesBlur={() => void persistSheetState()}
+							/>
+						{/if}
+					</div>
+				</section>
+			</div>
+
+			<SheetVitalsDrawers
+				{sheet}
+				{canEdit}
+				{builderQueryString}
+				bind:hpSheetOpen
+				bind:mpSheetOpen
+				bind:breakSheetOpen
+				bind:xpSheetOpen
+				onAdjustHp={adjustHp}
+				onSetExactHp={setExactHp}
+				onTriggerSecondWind={triggerSecondWind}
+				onResetSecondWind={() => setSecondWindUsed(0)}
+				onAdjustMp={adjustMp}
+				onSetExactMp={setExactMp}
+				onSetBreakGauge={setBreakGauge}
+				onAdjustXp={adjustXp}
+				onSetExactXp={setExactXp}
 			/>
-		{/if}
 
-		<CompendiumEntrySheet
-			bind:open={compendiumSheetOpen}
-			type={compendiumSheetType}
-			entry={compendiumSheetEntry}
-			openPageInNewTab={compendiumSheetType === 'equipage'}
-		/>
-	</main>
+			{#if canEdit}
+				<BuyEquipmentSheet
+					bind:open={buyEquipmentSheetOpen}
+					currentGold={sheet.play_state.gold_current}
+					ownedEquipment={sheet.equipment.items}
+					onBuyItem={buyEquipmentItem}
+					onGiveItem={giveEquipmentItem}
+				/>
+			{/if}
 
-	<!-- Mobile Fixed Bottom Navigation Bar (5 Tabs) -->
-	<SheetMobileBottomNav {activeSection} onSelectSection={(sec) => (activeSection = sec)} />
+			<CompendiumEntrySheet
+				bind:open={compendiumSheetOpen}
+				type={compendiumSheetType}
+				entry={compendiumSheetEntry}
+				openPageInNewTab={compendiumSheetType === 'equipage'}
+			/>
+		</main>
+
+		<!-- Mobile Fixed Bottom Navigation Bar (5 Tabs) -->
+		<SheetMobileBottomNav {activeSection} onSelectSection={(sec) => (activeSection = sec)} />
+	</div>
 {/if}
