@@ -19,7 +19,6 @@
 		AlertCircleIcon,
 		BookmarkCheck01Icon,
 		BookOpen01Icon,
-		CheckmarkCircle02Icon,
 		CloudIcon,
 		CloudUploadIcon,
 		Download01Icon,
@@ -32,6 +31,7 @@
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 
 	interface Props {
 		open: boolean;
@@ -66,8 +66,6 @@
 	let isMobile = $state(false);
 	let busy = $state(false);
 	let importMode = $state<'merge' | 'replace'>('merge');
-	let feedbackMessage = $state<string | null>(null);
-	let errorMessage = $state<string | null>(null);
 	let fileInputRef = $state<HTMLInputElement | null>(null);
 
 	let activeSourceIds = $derived(resolveEffectiveSourceIds(selectedSourceIds, books));
@@ -107,13 +105,13 @@
 
 	async function handleExportVault() {
 		busy = true;
-		errorMessage = null;
-		feedbackMessage = null;
 		try {
 			const res = await characterVault.exportVaultBackupFile();
-			feedbackMessage = `Downloaded ${res.filename} (${res.count} ${res.count === 1 ? 'hero' : 'heroes'}).`;
+			toast.success(
+				`Downloaded ${res.filename} (${res.count} ${res.count === 1 ? 'hero' : 'heroes'}).`
+			);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to export vault backup.';
+			toast.error(err instanceof Error ? err.message : 'Failed to export vault backup.');
 		} finally {
 			busy = false;
 		}
@@ -122,13 +120,11 @@
 	async function handleExportSingle() {
 		if (!activeLocalId) return;
 		busy = true;
-		errorMessage = null;
-		feedbackMessage = null;
 		try {
 			const res = await characterVault.exportSingleCharacterFile(activeLocalId);
-			feedbackMessage = `Exported ${res.filename}.`;
+			toast.success(`Exported ${res.filename}.`);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to export character JSON.';
+			toast.error(err instanceof Error ? err.message : 'Failed to export character JSON.');
 		} finally {
 			busy = false;
 		}
@@ -139,18 +135,17 @@
 		const file = input.files?.[0];
 		if (!file) return;
 		busy = true;
-		errorMessage = null;
-		feedbackMessage = null;
 		try {
 			const text = await file.text();
 			const res = await characterVault.importBackupJson(text, importMode);
-			feedbackMessage =
+			toast.success(
 				res.kind === 'vault'
 					? `Restored vault backup: ${res.addedCount} added, ${res.updatedCount} updated.`
-					: `Imported character JSON: ${res.addedCount} added, ${res.updatedCount} updated.`;
+					: `Imported character JSON: ${res.addedCount} added, ${res.updatedCount} updated.`
+			);
 			onVaultChanged?.();
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to import backup file.';
+			toast.error(err instanceof Error ? err.message : 'Failed to import backup file.');
 		} finally {
 			input.value = '';
 			busy = false;
@@ -158,37 +153,38 @@
 	}
 
 	async function handleBackupActiveHero() {
-		if (!activeLocalId) return;
+		if (!activeLocalId || !authState.isAuthenticated) return;
 		busy = true;
-		errorMessage = null;
-		feedbackMessage = null;
 		try {
 			const updated = await characterVault.backupCharacterToCloud(activeLocalId, {
 				campaignId: campaignId || null
 			});
-			feedbackMessage = `Backed up "${updated.record.name}" to your cloud account.`;
+			toast.success(`Backed up "${updated.record.name}" to your cloud account.`);
 			onVaultChanged?.();
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Cloud backup failed.';
+			toast.error(err instanceof Error ? err.message : 'Cloud backup failed.');
 		} finally {
 			busy = false;
 		}
 	}
 
 	async function handleSyncAllCloud() {
+		if (!authState.isAuthenticated) return;
 		busy = true;
-		errorMessage = null;
-		feedbackMessage = null;
 		try {
 			const res = await characterVault.syncWithCloud({ pushLocalOnly: true });
 			if (res.conflicts.length > 0) {
-				feedbackMessage = `Synced (${res.pushed} pushed, ${res.pulled} pulled). ${res.conflicts.length} conflict(s) need your choice below.`;
+				toast.warning(
+					`Synced (${res.pushed} pushed, ${res.pulled} pulled). ${res.conflicts.length} conflict(s) need your choice below.`
+				);
 			} else {
-				feedbackMessage = `Cloud sync complete: ${res.pushed} backed up, ${res.pulled} pulled from cloud.`;
+				toast.success(
+					`Cloud sync complete: ${res.pushed} backed up, ${res.pulled} pulled from cloud.`
+				);
 			}
 			onVaultChanged?.();
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Cloud sync failed.';
+			toast.error(err instanceof Error ? err.message : 'Cloud sync failed.');
 		} finally {
 			busy = false;
 		}
@@ -199,13 +195,12 @@
 		choice: 'keep_local' | 'use_cloud' | 'keep_both'
 	) {
 		busy = true;
-		errorMessage = null;
 		try {
 			await characterVault.resolveConflict(localId, choice);
-			feedbackMessage = 'Resolved sync conflict.';
+			toast.success('Resolved sync conflict.');
 			onVaultChanged?.();
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to resolve conflict.';
+			toast.error(err instanceof Error ? err.message : 'Failed to resolve conflict.');
 		} finally {
 			busy = false;
 		}
@@ -241,21 +236,6 @@
 		</Sheet.Header>
 
 		<div class="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
-			{#if errorMessage}
-				<Alert.Root variant="destructive">
-					<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-					<Alert.Title>Storage Notice</Alert.Title>
-					<Alert.Description>{errorMessage}</Alert.Description>
-				</Alert.Root>
-			{/if}
-
-			{#if feedbackMessage}
-				<Alert.Root>
-					<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
-					<Alert.Title>{feedbackMessage}</Alert.Title>
-				</Alert.Root>
-			{/if}
-
 			{#if showSources && onSourcesChange}
 				<section class="flex flex-col gap-3 rounded-2xl border border-border/80 bg-card/60 p-3.5">
 					<div class="flex items-center justify-between gap-2">
@@ -394,8 +374,29 @@
 							{formatTimestamp(characterVault.meta.lastFileBackupAt)}
 						</span>
 					</div>
-					<Badge variant="outline" class="font-mono text-[10px]">IndexedDB</Badge>
+					<Badge
+						variant={characterVault.storageBackend === 'memory' ? 'destructive' : 'outline'}
+						class="font-mono text-[10px]"
+					>
+						{characterVault.storageBackend === 'indexeddb'
+							? 'IndexedDB'
+							: characterVault.storageBackend === 'localstorage'
+								? 'localStorage'
+								: 'Temp Memory'}
+					</Badge>
 				</div>
+
+				{#if characterVault.storageBackend === 'memory'}
+					<Alert.Root variant="destructive">
+						<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
+						<Alert.Title>Browser storage is restricted</Alert.Title>
+						<Alert.Description class="text-xs">
+							IndexedDB and localStorage are unavailable in this browser context. Characters will
+							not survive a page refresh — download a <code class="font-mono">.lastarc.json</code>
+							backup before closing this tab.
+						</Alert.Description>
+					</Alert.Root>
+				{/if}
 
 				<p class="text-[11px] leading-relaxed text-muted-foreground">
 					Clearing browser site data can erase local heroes. Save a portable

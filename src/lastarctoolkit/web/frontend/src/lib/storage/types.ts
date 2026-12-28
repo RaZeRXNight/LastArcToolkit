@@ -54,6 +54,8 @@ export interface SyncConflict {
 	cloud: CharacterFullRecord;
 }
 
+export type VaultStorageBackend = 'indexeddb' | 'localstorage' | 'memory';
+
 export interface VaultStorageAdapter {
 	listCharacters(): Promise<LocalCharacterEnvelope[]>;
 	getCharacter(localId: string): Promise<LocalCharacterEnvelope | null>;
@@ -63,4 +65,5 @@ export interface VaultStorageAdapter {
 	clearCharacters(): Promise<void>;
 	getMeta(): Promise<VaultMeta>;
 	setMeta(patch: Partial<VaultMeta>): Promise<VaultMeta>;
+	getBackend?: () => VaultStorageBackend;
 }

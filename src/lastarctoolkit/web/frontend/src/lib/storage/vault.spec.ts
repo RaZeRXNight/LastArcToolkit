@@ -8,7 +8,37 @@ import {
 	parseBackupPayload
 } from './backup.js';
 import { CharacterVaultStore, type CloudSyncTransport } from './characterVault.svelte.js';
-import { createMemoryVaultAdapter } from './vaultDb.js';
+import type { VaultStorageAdapter } from './types.js';
+import {
+	createLocalStorageAdapter,
+	createMemoryVaultAdapter,
+	createResilientVaultAdapter,
+	stripComputedForMirror
+} from './vaultDb.js';
+
+function createMockStorage(): Storage {
+	const map = new Map<string, string>();
+	return {
+		get length() {
+			return map.size;
+		},
+		clear() {
+			map.clear();
+		},
+		getItem(key: string) {
+			return map.has(key) ? (map.get(key) ?? null) : null;
+		},
+		key(index: number) {
+			return [...map.keys()][index] ?? null;
+		},
+		removeItem(key: string) {
+			map.delete(key);
+		},
+		setItem(key: string, value: string) {
+			map.set(key, String(value));
+		}
+	};
+}
 
 function createMockCloudTransport(initialCloud: CharacterFullRecord[] = []) {
 	const records = new Map<string, CharacterFullRecord>(initialCloud.map((r) => [r.id, r]));
@@ -207,5 +237,131 @@ describe('Offline-First Character Vault & Backups', () => {
 		expect(vault.envelopes).toHaveLength(3);
 		expect(vault.envelopes.some((e) => e.record.name === 'Kress (Cloud Edit)')).toBe(true);
 		expect(vault.envelopes.some((e) => e.record.name.includes('Local Copy'))).toBe(true);
+	});
+
+	it('recovers characters from the compact localStorage mirror when primary IndexedDB is wiped or fails transiently', async () => {
+		const primaryStore = createMemoryVaultAdapter();
+		let failPrimary = false;
+		const flakyPrimary: VaultStorageAdapter = {
+			getBackend: () => 'indexeddb',
+			listCharacters: async () => {
+				if (failPrimary) throw new Error('Transient IDB error');
+				return primaryStore.listCharacters();
+			},
+			getCharacter: async (id) => {
+				if (failPrimary) throw new Error('Transient IDB error');
+				return primaryStore.getCharacter(id);
+			},
+			putCharacter: async (env) => {
+				if (failPrimary) throw new Error('Transient IDB error');
+				return primaryStore.putCharacter(env);
+			},
+			putCharacters: async (envs) => {
+				if (failPrimary) throw new Error('Transient IDB error');
+				return primaryStore.putCharacters(envs);
+			},
+			deleteCharacter: async (id) => {
+				if (failPrimary) throw new Error('Transient IDB error');
+				return primaryStore.deleteCharacter(id);
+			},
+			clearCharacters: async () => {
+				if (failPrimary) throw new Error('Transient IDB error');
+				return primaryStore.clearCharacters();
+			},
+			getMeta: async () => {
+				if (failPrimary) throw new Error('Transient IDB error');
+				return primaryStore.getMeta();
+			},
+			setMeta: async (patch) => {
+				if (failPrimary) throw new Error('Transient IDB error');
+				return primaryStore.setMeta(patch);
+			}
+		};
+
+		const mockStorage = createMockStorage();
+		const mirror = createLocalStorageAdapter(mockStorage, { compact: true });
+		const resilient = createResilientVaultAdapter({
+			primary: flakyPrimary,
+			mirror,
+			memory: createMemoryVaultAdapter()
+		});
+
+		const mockCloud = createMockCloudTransport();
+		mockCloud.setAuthenticated(false);
+		const vault = new CharacterVaultStore(resilient, mockCloud.transport);
+
+		// 1. Save while IndexedDB is failing -> persists to compact localStorage mirror
+		failPrimary = true;
+		const build = createDefaultBuildData();
+		build.name = 'Delita';
+		const saved = await vault.saveBuildLocally({ build, sheet: calculateCharacterSheet(build) });
+		expect(vault.storageBackend).toBe('localstorage');
+		expect(stripComputedForMirror(saved).record.computed).toBeUndefined();
+
+		// 2. Simulate page refresh when IndexedDB is healthy again (but empty):
+		//    resilient adapter recovers Delita from mirror and backfills primary IndexedDB!
+		failPrimary = false;
+		const reloadedVault = new CharacterVaultStore(
+			createResilientVaultAdapter({
+				primary: flakyPrimary,
+				mirror: createLocalStorageAdapter(mockStorage, { compact: true }),
+				memory: createMemoryVaultAdapter()
+			}),
+			mockCloud.transport
+		);
+		await reloadedVault.init();
+		expect(reloadedVault.storageBackend).toBe('indexeddb');
+		expect(reloadedVault.envelopes).toHaveLength(1);
+		expect(reloadedVault.envelopes[0].record.name).toBe('Delita');
+		expect(await primaryStore.listCharacters()).toHaveLength(1);
+
+		// 3. Simulate IndexedDB eviction while mirror remains intact -> still recovers on refresh
+		await primaryStore.clearCharacters();
+		expect(await primaryStore.listCharacters()).toHaveLength(0);
+		await reloadedVault.init(true);
+		expect(reloadedVault.envelopes).toHaveLength(1);
+		expect(reloadedVault.envelopes[0].record.name).toBe('Delita');
+
+		// 4. Explicit deletion removes from BOTH primary and mirror so it never resurrects
+		await reloadedVault.deleteLocalCharacter(saved.localId);
+		expect(await primaryStore.listCharacters()).toHaveLength(0);
+		expect(await mirror.listCharacters()).toHaveLength(0);
+		await reloadedVault.init(true);
+		expect(reloadedVault.envelopes).toHaveLength(0);
+	});
+
+	it('retries vault init cleanly after a transient read failure instead of locking at empty', async () => {
+		const backing = createMemoryVaultAdapter();
+		const build = createDefaultBuildData();
+		build.name = 'Agrias';
+		const mockCloud = createMockCloudTransport();
+		mockCloud.setAuthenticated(false);
+
+		const seedVault = new CharacterVaultStore(backing, mockCloud.transport);
+		await seedVault.saveBuildLocally({ build, sheet: calculateCharacterSheet(build) });
+
+		let failNextRead = true;
+		const flakyAdapter: VaultStorageAdapter = {
+			...backing,
+			async listCharacters() {
+				if (failNextRead) {
+					failNextRead = false;
+					throw new Error('Temporary lock');
+				}
+				return backing.listCharacters();
+			}
+		};
+
+		const store = new CharacterVaultStore(flakyAdapter, mockCloud.transport);
+		await store.init();
+		expect(store.initialized).toBe(false);
+		expect(store.lastError).toContain('Temporary lock');
+
+		// Next init call retries and succeeds!
+		await store.init();
+		expect(store.initialized).toBe(true);
+		expect(store.lastError).toBeNull();
+		expect(store.envelopes).toHaveLength(1);
+		expect(store.envelopes[0].record.name).toBe('Agrias');
 	});
 });

@@ -21,6 +21,7 @@ import type {
 	RolledAttributePair,
 	SkillOption,
 	TechnickOption,
+	UnarmedStrikeSummary,
 	WeaponAttackSummary,
 	WeaponClassification,
 	WeaponSkillOption
@@ -178,7 +179,8 @@ export const MELEE_WEAPON_CATEGORIES = new Set([
 	'bludgeons',
 	'knives',
 	'polearms',
-	'swords'
+	'swords',
+	'whips'
 ]);
 export const RANGED_WEAPON_CATEGORIES = new Set(['bows', 'crossbows']);
 export const WEAPON_CATEGORIES = new Set([
@@ -186,6 +188,9 @@ export const WEAPON_CATEGORIES = new Set([
 	...RANGED_WEAPON_CATEGORIES,
 	'staves'
 ]);
+
+export const ACCESSORY_SLOT_COUNT = 2;
+export const UNARMED_DIE_PROGRESSION = ['1d3', '1d4', '1d6', '1d8', '1d10', '1d12'] as const;
 
 export const LORE_SUBSKILLS: readonly string[] = [
 	'Lore (Arcane)',
@@ -1066,6 +1071,87 @@ export function classifyWeaponForWielder(
 	};
 }
 
+export function getWeaponHandsRequired(
+	weapon: { category?: string | null; size?: string | null },
+	wielderSize: string | null | undefined = 'Medium'
+): 1 | 2 {
+	const cat = String(weapon.category ?? '')
+		.trim()
+		.toLowerCase();
+	if (RANGED_WEAPON_CATEGORIES.has(cat) || cat === 'polearms') {
+		return 2;
+	}
+	const classification = classifyWeaponForWielder(weapon, wielderSize);
+	if (
+		classification.allowed_skills.length === 1 &&
+		classification.allowed_skills[0] === '2-Handed'
+	) {
+		return 2;
+	}
+	return 1;
+}
+
+export interface EquipmentAcquisitionResult {
+	ok: boolean;
+	error?: string;
+	equipment: CharacterEquipmentItem[];
+	gold_current: number;
+	cost: number;
+}
+
+export function applyEquipmentAcquisition(params: {
+	equipment: CharacterEquipmentItem[];
+	currentGold: number;
+	item: CharacterEquipmentItem;
+	mode: 'buy' | 'give';
+}): EquipmentAcquisitionResult {
+	const { equipment, currentGold, item, mode } = params;
+	const safeGold = Math.max(0, Math.trunc(currentGold));
+	const unitCost = Math.max(0, parseCostValue(item.cost ?? item.cost_value));
+
+	if (mode === 'buy' && unitCost > safeGold) {
+		return {
+			ok: false,
+			error: `Not enough gil to buy ${item.name} (costs ${unitCost.toLocaleString()} gil, have ${safeGold.toLocaleString()} gil). Use Give to add it without spending currency.`,
+			equipment,
+			gold_current: safeGold,
+			cost: unitCost
+		};
+	}
+
+	const lowName = item.name.trim().toLowerCase();
+	const lowCat = (item.category ?? '').trim().toLowerCase();
+	const existingIdx = equipment.findIndex(
+		(e) =>
+			e.name.trim().toLowerCase() === lowName && (e.category ?? '').trim().toLowerCase() === lowCat
+	);
+
+	let nextEquipment: CharacterEquipmentItem[];
+	if (existingIdx >= 0) {
+		nextEquipment = [...equipment];
+		nextEquipment[existingIdx] = {
+			...nextEquipment[existingIdx],
+			quantity: nextEquipment[existingIdx].quantity + Math.max(1, Math.trunc(item.quantity || 1))
+		};
+	} else {
+		nextEquipment = [
+			...equipment,
+			{
+				...item,
+				cost_value: unitCost,
+				quantity: Math.max(1, Math.trunc(item.quantity || 1))
+			}
+		];
+	}
+
+	return {
+		ok: true,
+		equipment: nextEquipment,
+		gold_current: mode === 'buy' ? safeGold - unitCost : safeGold,
+		cost: mode === 'buy' ? unitCost : 0
+	};
+}
+
 export function getWeaponAttackSummary(
 	weapon: {
 		id?: number | string | null;
@@ -1569,10 +1655,16 @@ export function calculateCharacterSheet(
 	const isArmourCategory = (catLow: string): boolean =>
 		catLow.includes('armour') || catLow.includes('armor');
 	const isShieldCategory = (catLow: string): boolean => catLow.includes('shield');
+	const isAccessoryCategory = (catLow: string): boolean =>
+		catLow === 'accessories' || catLow === 'accessory';
+	const isTomeCategory = (catLow: string): boolean => catLow === 'tomes' || catLow === 'tome';
 
 	let equippedArmour: CharacterEquipmentItem | null = null;
 	let equippedShield: CharacterEquipmentItem | null = null;
 	const equippedWeapons: CharacterEquipmentItem[] = [];
+	const equippedAccessories: CharacterEquipmentItem[] = [];
+	const equippedTomes: CharacterEquipmentItem[] = [];
+	const equippedOther: CharacterEquipmentItem[] = [];
 
 	for (const item of inventoryItems) {
 		if (!item.equipped) continue;
@@ -1581,14 +1673,21 @@ export function calculateCharacterSheet(
 			equippedArmour = item;
 		} else if (isShieldCategory(catLow) && !equippedShield) {
 			equippedShield = item;
-		} else if (
-			['axes', 'bludgeons', 'knives', 'polearms', 'swords', 'bows', 'crossbows', 'staves'].includes(
-				catLow
-			)
-		) {
+		} else if (WEAPON_CATEGORIES.has(catLow)) {
 			equippedWeapons.push(item);
+		} else if (isAccessoryCategory(catLow)) {
+			equippedAccessories.push(item);
+		} else if (isTomeCategory(catLow)) {
+			equippedTomes.push(item);
+		} else {
+			equippedOther.push(item);
 		}
 	}
+
+	const handsUsed =
+		equippedWeapons.reduce((sum, w) => sum + getWeaponHandsRequired(w, raceRules.size), 0) +
+		(equippedShield ? 1 : 0);
+	const freeHands = Math.max(0, 2 - handsUsed);
 
 	let armourRefBonus = 0;
 	let armourDr = 0;
@@ -1875,6 +1974,51 @@ export function calculateCharacterSheet(
 			description: sk.description
 		};
 	});
+
+	const unarmedSkillEntry = computedSkills.find((s) => s.name.toLowerCase() === 'unarmed');
+	const highestBrawlerTier =
+		(allTechCounts['brawler iii'] ?? 0) > 0
+			? 3
+			: (allTechCounts['brawler ii'] ?? 0) > 0
+				? 2
+				: (allTechCounts['brawler i'] ?? 0) > 0
+					? 1
+					: 0;
+	const holdingNoItems = equippedWeapons.length === 0 && !equippedShield;
+	const activeBrawlerTier = holdingNoItems ? highestBrawlerTier : 0;
+	const baseUnarmedDieIdx = raceRules.size === 'Small' ? 0 : 1;
+	const unarmedDieIdx = Math.min(
+		UNARMED_DIE_PROGRESSION.length - 1,
+		baseUnarmedDieIdx + activeBrawlerTier
+	);
+
+	let unarmedEffectAtk = 0;
+	let unarmedEffectDmg = 0;
+	const unarmedAppliedEffects: string[] = [];
+	for (const eff of effectEval.effects) {
+		if (!eff.active || eff.weapon_scoped) continue;
+		const val = eff.value || 0;
+		if (!val) continue;
+		if (eff.target === 'attack' || eff.target === 'melee_attack') {
+			unarmedEffectAtk += val;
+			unarmedAppliedEffects.push(`${eff.source_name}: ${eff.label}`);
+		} else if (eff.target === 'damage' || eff.target === 'melee_damage') {
+			unarmedEffectDmg += val;
+			unarmedAppliedEffects.push(`${eff.source_name}: ${eff.label}`);
+		}
+	}
+
+	const unarmedStrike: UnarmedStrikeSummary = {
+		skill_name: 'Unarmed',
+		attack_mod: (unarmedSkillEntry?.modifier ?? halfLevel + strMod) + unarmedEffectAtk,
+		damage_die: UNARMED_DIE_PROGRESSION[unarmedDieIdx],
+		damage_mod: strMod + unarmedEffectDmg,
+		damage_type: 'Blunt',
+		brawler_tier: activeBrawlerTier,
+		uses_agi: Boolean(hasAgileManoeuvres && agiMod > strMod),
+		provokes_counterattack: highestBrawlerTier === 0,
+		applied_effects: unarmedAppliedEffects
+	};
 
 	if (trainedSkills.length > trainedSkillSlots) {
 		warnings.push(
@@ -2219,6 +2363,11 @@ export function calculateCharacterSheet(
 			equipped_armour: equippedArmour,
 			equipped_shield: equippedShield,
 			equipped_weapons: equippedWeapons,
+			equipped_accessories: equippedAccessories,
+			equipped_tomes: equippedTomes,
+			equipped_other: equippedOther,
+			free_hands: freeHands,
+			unarmed_strike: unarmedStrike,
 			effective_acp: effectiveAcp
 		},
 		bio,

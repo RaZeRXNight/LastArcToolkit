@@ -36,6 +36,7 @@
 		entry: CompendiumEntry;
 		sourceName?: string | null;
 		showOpenPageLink?: boolean;
+		openPageInNewTab?: boolean;
 		padForSheetClose?: boolean;
 		class?: string;
 		onClose?: () => void;
@@ -46,6 +47,7 @@
 		entry,
 		sourceName,
 		showOpenPageLink = true,
+		openPageInNewTab = false,
 		padForSheetClose = false,
 		class: className,
 		onClose
@@ -132,6 +134,7 @@
 					size="xs"
 					{type}
 					target={entry}
+					openInNewTab={openPageInNewTab}
 					ariaLabel={`Open full page for ${entry.name}`}
 				>
 					<span>Open Page</span>

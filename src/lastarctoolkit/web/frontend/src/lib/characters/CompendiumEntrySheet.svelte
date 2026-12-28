@@ -103,9 +103,11 @@
 		const lowCat = (item.category ?? '').trim().toLowerCase();
 
 		const matched =
+			(item.id != null ? options.equipage.find((e) => e.id === item.id) : undefined) ??
 			options.equipage.find(
 				(e) => e.name.toLowerCase() === lowName && e.category.toLowerCase() === lowCat
-			) ?? options.equipage.find((e) => e.name.toLowerCase() === lowName);
+			) ??
+			options.equipage.find((e) => e.name.toLowerCase() === lowName);
 
 		const sourceObj = matched ?? item;
 		const cleaned: Record<string, unknown> = {};
@@ -206,9 +208,16 @@
 		type: ElementType | null;
 		entry: CompendiumEntry | null;
 		sourceName?: string | null;
+		openPageInNewTab?: boolean;
 	}
 
-	let { open = $bindable(false), type, entry, sourceName = null }: Props = $props();
+	let {
+		open = $bindable(false),
+		type,
+		entry,
+		sourceName = null,
+		openPageInNewTab = false
+	}: Props = $props();
 </script>
 
 <Sheet.Root bind:open>
@@ -225,6 +234,7 @@
 				{entry}
 				{sourceName}
 				showOpenPageLink
+				{openPageInNewTab}
 				padForSheetClose
 				class="h-[calc(100dvh-2.5rem)] max-h-none sm:h-[calc(100dvh-3rem)]"
 			/>

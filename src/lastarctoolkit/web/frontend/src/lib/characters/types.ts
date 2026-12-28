@@ -53,6 +53,18 @@ export interface WeaponAttackSummary {
 	applied_weapon_effects?: string[];
 }
 
+export interface UnarmedStrikeSummary {
+	skill_name: string;
+	attack_mod: number;
+	damage_die: string;
+	damage_mod: number;
+	damage_type: string;
+	brawler_tier: number;
+	uses_agi: boolean;
+	provokes_counterattack: boolean;
+	applied_effects: string[];
+}
+
 export interface RaceRules {
 	name: string | null;
 	fixed_adjustments: Record<AttributeKey, number>;
@@ -188,6 +200,7 @@ export interface EquipageOption {
 	damage_reduction?: string;
 	slot?: string;
 	effect?: string;
+	fields_of_study?: string;
 	[key: string]: unknown;
 }
 
@@ -203,6 +216,7 @@ export interface CharacterBuilderOptions {
 
 export interface CharacterEquipmentItem {
 	id?: number;
+	source_id?: string;
 	name: string;
 	category: string;
 	cost?: string;
@@ -223,6 +237,7 @@ export interface CharacterEquipmentItem {
 	damage_reduction?: string;
 	slot?: string;
 	effect?: string;
+	fields_of_study?: string;
 }
 
 export interface CharacterBioData {
@@ -495,6 +510,11 @@ export interface ComputedCharacterSheet {
 		equipped_armour: CharacterEquipmentItem | null;
 		equipped_shield: CharacterEquipmentItem | null;
 		equipped_weapons: CharacterEquipmentItem[];
+		equipped_accessories: CharacterEquipmentItem[];
+		equipped_tomes: CharacterEquipmentItem[];
+		equipped_other: CharacterEquipmentItem[];
+		free_hands: number;
+		unarmed_strike: UnarmedStrikeSummary;
 		effective_acp: number;
 	};
 	bio: CharacterBioData;

@@ -1,8 +1,10 @@
 <script lang="ts">
 	import { isOfflineError, serverStatus } from '#lib/api/status.svelte.js';
 	import { authState } from '#lib/auth/client.svelte.js';
+	import { fetchCampaignById } from '#lib/campaigns/types.js';
 	import {
 		ATTRIBUTES,
+		applyEquipmentAcquisition,
 		calculateCharacterSheet,
 		calculateXpProgress,
 		extractBuildDataFromRecord,
@@ -19,13 +21,35 @@
 		resolveSkillCompendiumEntry,
 		resolveTechnickCompendiumEntry
 	} from '#lib/characters/CompendiumEntrySheet.svelte';
+	import EquipSlotReplaceDialog from '#lib/characters/EquipSlotReplaceDialog.svelte';
+	import {
+		applyEquipWithReplacement,
+		detectEquipSlotConflict,
+		type EquipSlotConflict
+	} from '#lib/characters/equipSlots.js';
+	import {
+		countAvailableSkillActions,
+		extractAvailableSkillActions,
+		type ExtraActionsAttributeFilter
+	} from '#lib/characters/extraActions.js';
+	import {
+		extractCharacterSourceIds,
+		formatSourceScopeLabel,
+		getEnabledSourceNames,
+		isSourceScopeRestricted,
+		resolveSheetSourceIds
+	} from '#lib/characters/sourceScope.js';
 	import BuyEquipmentSheet from '#lib/characters/sheet/BuyEquipmentSheet.svelte';
 	import SheetBioTab from '#lib/characters/sheet/SheetBioTab.svelte';
 	import SheetCombatTab from '#lib/characters/sheet/SheetCombatTab.svelte';
 	import SheetEquipageTab from '#lib/characters/sheet/SheetEquipageTab.svelte';
+	import SheetExtraActionsTab from '#lib/characters/sheet/SheetExtraActionsTab.svelte';
 	import SheetMagickTab from '#lib/characters/sheet/SheetMagickTab.svelte';
+	import SheetMobileBottomNav from '#lib/characters/sheet/SheetMobileBottomNav.svelte';
+	import SheetMobileHeader from '#lib/characters/sheet/SheetMobileHeader.svelte';
 	import SheetSidebar, { type SheetSection } from '#lib/characters/sheet/SheetSidebar.svelte';
 	import SheetTalentsTechnicksTab from '#lib/characters/sheet/SheetTalentsTechnicksTab.svelte';
+	import SheetUtilityBar from '#lib/characters/sheet/SheetUtilityBar.svelte';
 	import SheetVitalsDrawers from '#lib/characters/sheet/SheetVitalsDrawers.svelte';
 	import {
 		fetchCharacterById,
@@ -39,8 +63,20 @@
 		type MagickOption,
 		type PerformanceOption
 	} from '#lib/characters/types.js';
+	import {
+		createSingleCharacterExport,
+		slugifyFilename,
+		triggerJsonDownload
+	} from '#lib/storage/backup.js';
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
-	import type { CompendiumEntry, ElementType, EquipageEntry } from '#lib/compendium/types.js';
+	import { VAULT_SCHEMA_VERSION } from '#lib/storage/types.js';
+	import {
+		fetchCompendiumBooks,
+		type CompendiumBook,
+		type CompendiumEntry,
+		type ElementType,
+		type EquipageEntry
+	} from '#lib/compendium/types.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -48,14 +84,9 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { cn } from '#lib/utils.js';
 	import { resolve } from '$app/paths';
-	import {
-		AlertCircleIcon,
-		CheckmarkCircle02Icon,
-		CloudOffIcon,
-		Login01Icon,
-		UserIcon
-	} from '@hugeicons/core-free-icons';
+	import { CloudOffIcon, Login01Icon, UserIcon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import { toast } from 'svelte-sonner';
 
 	let character = $state.raw<CharacterFullRecord | null>(null);
 	let activeLocalId = $state<string | null>(null);
@@ -70,6 +101,10 @@
 		performances: [],
 		equipage: []
 	});
+	let books = $state.raw<CompendiumBook[]>([]);
+	let campaignSourceIds = $state.raw<string[] | null>(null);
+	let deferredLoaded = $state(false);
+	let loadVersion = 0;
 
 	let build = $state<CharacterBuildData | null>(null);
 	let canEdit = $state(false);
@@ -77,18 +112,26 @@
 	let loading = $state(true);
 	let catalogsOffline = $state(false);
 	let saving = $state(false);
-	let errorMessage = $state<string | null>(null);
-	let statusMessage = $state<string | null>(null);
+	let loadError = $state<string | null>(null);
 
 	let skillsTrainedOnlyFilter = $state(false);
 	let activeSection = $state<SheetSection>('combat');
+	let extraActionsAttributeFilter = $state<ExtraActionsAttributeFilter>('all');
 	let weaponSkillOverrides = $state<Record<string, string>>({});
+
+	function openExtraActions(attribute: ExtraActionsAttributeFilter = 'all') {
+		extraActionsAttributeFilter = attribute;
+		activeSection = 'actions';
+	}
 
 	let hpSheetOpen = $state(false);
 	let mpSheetOpen = $state(false);
 	let breakSheetOpen = $state(false);
 	let xpSheetOpen = $state(false);
 	let buyEquipmentSheetOpen = $state(false);
+	let equipReplaceDialogOpen = $state(false);
+	let equipReplaceSession = $state(0);
+	let pendingEquipConflict = $state.raw<EquipSlotConflict | null>(null);
 
 	let compendiumSheetOpen = $state(false);
 	let compendiumSheetType = $state<ElementType | null>(null);
@@ -193,6 +236,13 @@
 		return skillsTrainedOnlyFilter ? sheet.skills.list.filter((s) => s.trained) : sheet.skills.list;
 	});
 
+	let availableSkillActionGroups = $derived.by(() => {
+		if (!sheet) return [];
+		return extractAvailableSkillActions(sheet.skills.list, options.skills);
+	});
+
+	let availableSkillActionCount = $derived(countAvailableSkillActions(availableSkillActionGroups));
+
 	let resolvedTalents = $derived.by(() => {
 		if (!sheet) return [];
 		const activeClassOpts =
@@ -275,6 +325,130 @@
 		});
 	});
 
+	let activeEnvelope = $derived(activeLocalId ? characterVault.getByLocalId(activeLocalId) : null);
+
+	let isCloudSynced = $derived(
+		Boolean(
+			authState.isAuthenticated &&
+			((activeEnvelope && activeEnvelope.cloudId && activeEnvelope.syncStatus === 'synced') ||
+				(!activeLocalId && activeCloudId))
+		)
+	);
+
+	let syncLabel = $derived.by(() => {
+		if (catalogsOffline || serverStatus.offline) {
+			return 'Offline · Saved Locally';
+		}
+		if (activeEnvelope) {
+			if (authState.isAuthenticated) {
+				if (activeEnvelope.cloudId && activeEnvelope.syncStatus === 'synced') {
+					return 'Saved Locally · Cloud Backed Up';
+				}
+				if (activeEnvelope.cloudId) {
+					return 'Saved Locally · Cloud Pending';
+				}
+			}
+			return 'Saved Locally in Vault';
+		}
+		if (authState.isAuthenticated && activeCloudId) {
+			return 'Cloud Character';
+		}
+		return 'Local Sheet';
+	});
+
+	let bookNameById = $derived(
+		Object.fromEntries(books.map((b) => [b.uuid, b.name])) as Record<string, string>
+	);
+
+	let characterSourceIds = $derived(extractCharacterSourceIds(character?.data));
+
+	let effectiveSourceIds = $derived(resolveSheetSourceIds(characterSourceIds, campaignSourceIds));
+
+	let sourceRestricted = $derived(isSourceScopeRestricted(effectiveSourceIds, books));
+
+	let enabledSourceNames = $derived(getEnabledSourceNames(effectiveSourceIds, books));
+
+	let sourceScopeLabel = $derived(formatSourceScopeLabel(effectiveSourceIds, books));
+
+	let noSourcesEnabled = $derived(effectiveSourceIds !== null && effectiveSourceIds.length === 0);
+
+	let compendiumSheetSourceName = $derived(
+		compendiumSheetEntry?.source_id ? (bookNameById[compendiumSheetEntry.source_id] ?? null) : null
+	);
+
+	let builderQueryString = $derived.by(() => {
+		if (!character) return '';
+		if (activeLocalId) {
+			return character.id && character.id !== activeLocalId
+				? `id=${encodeURIComponent(character.id)}&local_id=${encodeURIComponent(activeLocalId)}`
+				: `local_id=${encodeURIComponent(activeLocalId)}`;
+		}
+		return `id=${encodeURIComponent(character.id)}`;
+	});
+
+	let desktopTabs = $derived.by(() => {
+		if (!sheet) return [];
+		return [
+			{ id: 'combat' as const, label: 'Combat & Skills' },
+			{ id: 'actions' as const, label: `Extra Actions (${availableSkillActionCount})` },
+			{ id: 'equipment' as const, label: `Equipage (${sheet.equipment.items.length})` },
+			{
+				id: 'talents_technicks' as const,
+				label: `Talents & Technicks (${resolvedTalents.length + resolvedTechnicks.length})`
+			},
+			{
+				id: 'magick' as const,
+				label: `Magick & Performances (${resolvedSpells.length + resolvedPerformances.length})`
+			},
+			{ id: 'bio' as const, label: 'Bio & Notes' }
+		];
+	});
+
+	let activeDesktopTab = $derived<Exclude<SheetSection, 'skills'>>(
+		activeSection === 'skills' ? 'combat' : activeSection
+	);
+
+	function handleDesktopTabKeydown(e: KeyboardEvent, idx: number) {
+		if (desktopTabs.length === 0) return;
+		let nextIdx: number | null = null;
+		if (e.key === 'ArrowRight') nextIdx = (idx + 1) % desktopTabs.length;
+		else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + desktopTabs.length) % desktopTabs.length;
+		else if (e.key === 'Home') nextIdx = 0;
+		else if (e.key === 'End') nextIdx = desktopTabs.length - 1;
+		if (nextIdx === null) return;
+		e.preventDefault();
+		const targetTab = desktopTabs[nextIdx];
+		activeSection = targetTab.id;
+		const el = document.getElementById(`sheet-tab-${targetTab.id}`);
+		el?.focus();
+	}
+
+	async function handleExportJson() {
+		if (!character) return;
+		try {
+			if (activeLocalId) {
+				const { filename } = await characterVault.exportSingleCharacterFile(activeLocalId);
+				toast.success(`Exported ${filename}.`);
+				return;
+			}
+			const now = new Date().toISOString();
+			const payload = createSingleCharacterExport({
+				localId: character.id,
+				cloudId: activeCloudId,
+				schemaVersion: VAULT_SCHEMA_VERSION,
+				syncStatus: 'synced',
+				localUpdatedAt: character.updated_at ?? now,
+				cloudUpdatedAt: character.updated_at ?? now,
+				record: character
+			});
+			const filename = `${slugifyFilename(character.name)}.lastarc-character.json`;
+			triggerJsonDownload(filename, payload);
+			toast.success(`Exported ${filename}.`);
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Unable to export character JSON.');
+		}
+	}
+
 	function resolveWeaponAttack(weapon: CharacterEquipmentItem) {
 		if (!sheet) {
 			return {
@@ -304,7 +478,6 @@
 		}
 		persistInFlight = true;
 		saving = true;
-		errorMessage = null;
 		try {
 			do {
 				persistQueued = false;
@@ -319,7 +492,12 @@
 						existingRecord: character
 					});
 					character = env.record;
-					if (activeCloudId && authState.isAuthenticated && characterVault.meta.autoCloudBackup) {
+					if (
+						activeCloudId &&
+						authState.isAuthenticated &&
+						!serverStatus.offline &&
+						characterVault.meta.autoCloudBackup
+					) {
 						try {
 							const synced = await characterVault.backupCharacterToCloud(env.localId);
 							character = synced.record;
@@ -343,7 +521,7 @@
 				}
 			} while (persistQueued);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to save character sheet.';
+			toast.error(err instanceof Error ? err.message : 'Failed to save character sheet.');
 		} finally {
 			persistInFlight = false;
 			saving = false;
@@ -383,7 +561,7 @@
 			hp_current: nextHp,
 			second_wind_used: sheet.play_state.second_wind_used + 1
 		};
-		statusMessage = `Used Second Wind (+${sheet.stats.second_wind_heal} HP).`;
+		toast.success(`Used Second Wind (+${sheet.stats.second_wind_heal} HP).`);
 		void persistSheetState();
 	}
 
@@ -422,7 +600,9 @@
 		const nextProg = calculateXpProgress(sheet.level, nextXp);
 		build.play_state = { ...sheet.play_state, xp_current: nextXp };
 		if (nextProg.can_level_up && (!wasReady || nextProg.eligible_level > prevEligible)) {
-			statusMessage = `Level Up ready! ${character?.name ?? 'Character'} has enough XP to reach Level ${nextProg.eligible_level}.`;
+			toast.info(
+				`Level Up ready! ${character?.name ?? 'Character'} has enough XP to reach Level ${nextProg.eligible_level}.`
+			);
 		}
 		void persistSheetState();
 	}
@@ -435,7 +615,9 @@
 		const nextProg = calculateXpProgress(sheet.level, nextXp);
 		build.play_state = { ...sheet.play_state, xp_current: nextXp };
 		if (nextProg.can_level_up && (!wasReady || nextProg.eligible_level > prevEligible)) {
-			statusMessage = `Level Up ready! ${character?.name ?? 'Character'} has enough XP to reach Level ${nextProg.eligible_level}.`;
+			toast.info(
+				`Level Up ready! ${character?.name ?? 'Character'} has enough XP to reach Level ${nextProg.eligible_level}.`
+			);
 		}
 		void persistSheetState();
 	}
@@ -473,7 +655,7 @@
 			second_wind_used: 0,
 			active_effect_ids: []
 		};
-		statusMessage = 'Completed a Full Rest: HP, MP, Break Gauge, and Hero Points restored.';
+		toast.success('Completed a Full Rest: HP, MP, Break Gauge, and Hero Points restored.');
 		void persistSheetState();
 	}
 
@@ -501,9 +683,39 @@
 		if (!build || !canEdit) return;
 		const target = build.equipment[index];
 		if (!target) return;
+		if (!target.equipped) {
+			const conflict = detectEquipSlotConflict(build.equipment, index, sheet?.stats.size);
+			if (conflict) {
+				pendingEquipConflict = conflict;
+				equipReplaceSession += 1;
+				equipReplaceDialogOpen = true;
+				return;
+			}
+		}
 		const updated = [...build.equipment];
 		updated[index] = { ...target, equipped: !target.equipped };
 		build.equipment = updated;
+		void persistSheetState();
+	}
+
+	function handleConfirmEquipReplace(replaceIndices: number[]) {
+		if (!build || !canEdit || !pendingEquipConflict) return;
+		const conflict = pendingEquipConflict;
+		const replacedNames = replaceIndices
+			.map((idx) => build?.equipment[idx]?.name)
+			.filter((name): name is string => Boolean(name));
+		build.equipment = applyEquipWithReplacement(
+			build.equipment,
+			conflict.targetIndex,
+			replaceIndices
+		);
+		equipReplaceDialogOpen = false;
+		pendingEquipConflict = null;
+		toast.success(
+			replacedNames.length > 0
+				? `Equipped ${conflict.targetItem.name} (unequipped ${replacedNames.join(' & ')}).`
+				: `Equipped ${conflict.targetItem.name}.`
+		);
 		void persistSheetState();
 	}
 
@@ -526,7 +738,53 @@
 		if (!target) return;
 		preserveCurrentGoldInPlayState();
 		build.equipment = build.equipment.filter((_, idx) => idx !== index);
-		statusMessage = `Removed ${target.name} from Equipage.`;
+		toast.success(`Removed ${target.name} from Equipage.`);
+		void persistSheetState();
+	}
+
+	function findEquippedItemIndex(item: CharacterEquipmentItem): number {
+		if (!build) return -1;
+		const lowName = item.name.trim().toLowerCase();
+		const lowCat = (item.category ?? '').trim().toLowerCase();
+		const byIdAndEquipped =
+			item.id != null ? build.equipment.findIndex((e) => e.equipped && e.id === item.id) : -1;
+		if (byIdAndEquipped >= 0) return byIdAndEquipped;
+		return build.equipment.findIndex(
+			(e) =>
+				e.equipped &&
+				e.name.trim().toLowerCase() === lowName &&
+				(e.category ?? '').trim().toLowerCase() === lowCat
+		);
+	}
+
+	function unequipEquipmentItem(item: CharacterEquipmentItem) {
+		if (!build || !canEdit) return;
+		const idx = findEquippedItemIndex(item);
+		if (idx < 0) return;
+		const target = build.equipment[idx];
+		const updated = [...build.equipment];
+		updated[idx] = { ...target, equipped: false };
+		build.equipment = updated;
+		toast.success(`Unequipped ${target.name}.`);
+		void persistSheetState();
+	}
+
+	function deductEquipmentItem(item: CharacterEquipmentItem) {
+		if (!build || !sheet || !canEdit) return;
+		const idx = findEquippedItemIndex(item);
+		if (idx < 0) return;
+		const target = build.equipment[idx];
+		preserveCurrentGoldInPlayState();
+		if (target.quantity > 1) {
+			const nextQty = target.quantity - 1;
+			const updated = [...build.equipment];
+			updated[idx] = { ...target, quantity: nextQty };
+			build.equipment = updated;
+			toast.success(`Used 1 × ${target.name} (${nextQty} remaining).`);
+		} else {
+			build.equipment = build.equipment.filter((_, i) => i !== idx);
+			toast.success(`Used last ${target.name} (removed from Equipage).`);
+		}
 		void persistSheetState();
 	}
 
@@ -535,65 +793,103 @@
 		return typeof value === 'string' && value.trim() ? value : undefined;
 	}
 
-	function buyEquipmentItem(entry: EquipageEntry) {
-		if (!build || !sheet || !canEdit) return;
-		preserveCurrentGoldInPlayState();
-
+	function buildEquipmentItemFromEntry(entry: EquipageEntry): CharacterEquipmentItem {
 		const lowName = entry.name.trim().toLowerCase();
 		const lowCat = (entry.category ?? '').trim().toLowerCase();
-		const existingIdx = build.equipment.findIndex(
-			(e) =>
-				e.name.trim().toLowerCase() === lowName &&
-				(e.category ?? '').trim().toLowerCase() === lowCat
-		);
-
-		if (existingIdx >= 0) {
-			const updated = [...build.equipment];
-			updated[existingIdx] = {
-				...updated[existingIdx],
-				quantity: updated[existingIdx].quantity + 1
-			};
-			build.equipment = updated;
-		} else {
-			const matchedOption = options.equipage.find(
+		const matchedOption =
+			(entry.id != null ? options.equipage.find((e) => e.id === entry.id) : undefined) ??
+			options.equipage.find(
 				(e) => e.name.toLowerCase() === lowName && e.category.toLowerCase() === lowCat
 			);
-			const newItem: CharacterEquipmentItem = {
-				id: matchedOption?.id,
-				name: entry.name,
-				category: entry.category,
-				cost: entry.cost,
-				cost_value: parseCostValue(entry.cost),
-				availability: entry.availability,
-				bulk: entry.bulk,
-				bulk_value: parseBulkValue(entry.bulk),
-				quantity: 1,
-				equipped: false,
-				description: entry.description,
-				damage: readEquipageStringProp(entry, 'damage'),
-				damage_type: readEquipageStringProp(entry, 'damage_type'),
-				attack_bonus: readEquipageStringProp(entry, 'attack_bonus'),
-				size: readEquipageStringProp(entry, 'size'),
-				reflex_bonus: readEquipageStringProp(entry, 'reflex_bonus'),
-				max_agility_bonus: readEquipageStringProp(entry, 'max_agility_bonus'),
-				armour_check_penalty: readEquipageStringProp(entry, 'armour_check_penalty'),
-				damage_reduction: readEquipageStringProp(entry, 'damage_reduction'),
-				slot: readEquipageStringProp(entry, 'slot'),
-				effect: readEquipageStringProp(entry, 'effect')
-			};
-			build.equipment = [...build.equipment, newItem];
+		return {
+			id: entry.id ?? matchedOption?.id,
+			source_id: entry.source_id ?? matchedOption?.source_id,
+			name: entry.name,
+			category: entry.category,
+			cost: entry.cost,
+			cost_value: parseCostValue(entry.cost),
+			availability: entry.availability,
+			bulk: entry.bulk,
+			bulk_value: parseBulkValue(entry.bulk),
+			quantity: 1,
+			equipped: false,
+			description: entry.description,
+			damage: readEquipageStringProp(entry, 'damage'),
+			damage_type: readEquipageStringProp(entry, 'damage_type'),
+			attack_bonus: readEquipageStringProp(entry, 'attack_bonus'),
+			size: readEquipageStringProp(entry, 'size'),
+			reflex_bonus: readEquipageStringProp(entry, 'reflex_bonus'),
+			max_agility_bonus: readEquipageStringProp(entry, 'max_agility_bonus'),
+			armour_check_penalty: readEquipageStringProp(entry, 'armour_check_penalty'),
+			damage_reduction: readEquipageStringProp(entry, 'damage_reduction'),
+			slot: readEquipageStringProp(entry, 'slot'),
+			effect: readEquipageStringProp(entry, 'effect'),
+			fields_of_study: readEquipageStringProp(entry, 'fields_of_study')
+		};
+	}
+
+	function acquireEquipmentItem(entry: EquipageEntry, mode: 'buy' | 'give') {
+		if (!build || !sheet || !canEdit) return;
+		const startingGold = sheet.play_state.gold_current;
+		const newItem = buildEquipmentItemFromEntry(entry);
+		const result = applyEquipmentAcquisition({
+			equipment: build.equipment,
+			currentGold: startingGold,
+			item: newItem,
+			mode
+		});
+
+		if (!result.ok) {
+			toast.error(result.error ?? `Unable to ${mode} ${entry.name}.`);
+			return;
 		}
 
-		statusMessage = `Added ${entry.name} to Equipage.`;
+		build.play_state = {
+			...sheet.play_state,
+			gold_current: result.gold_current
+		};
+		build.equipment = result.equipment;
+
+		if (mode === 'buy') {
+			toast.success(
+				result.cost > 0
+					? `Bought ${entry.name} for ${result.cost.toLocaleString()} gil (${result.gold_current.toLocaleString()} gil remaining).`
+					: `Bought ${entry.name}.`
+			);
+		} else {
+			toast.success(`Gave ${entry.name} to ${character?.name ?? 'character'} (no gil spent).`);
+		}
 		void persistSheetState();
 	}
 
+	function buyEquipmentItem(entry: EquipageEntry) {
+		acquireEquipmentItem(entry, 'buy');
+	}
+
+	function giveEquipmentItem(entry: EquipageEntry) {
+		acquireEquipmentItem(entry, 'give');
+	}
+
 	async function loadCharacterSheet(localId: string | null, cloudId: string | null) {
+		const version = ++loadVersion;
 		loading = true;
-		errorMessage = null;
+		deferredLoaded = false;
+		loadError = null;
 		requiresAuthForCloudOnly = false;
+		campaignSourceIds = null;
+		extraActionsAttributeFilter = 'all';
+		options = {
+			races: [],
+			classes: [],
+			skills: [],
+			technicks: [],
+			magick: [],
+			performances: [],
+			equipage: []
+		};
 		try {
 			await characterVault.init();
+			if (version !== loadVersion) return;
 
 			const localEnv =
 				(localId ? characterVault.getByLocalId(localId) : null) ??
@@ -605,7 +901,7 @@
 
 			if (!loadedChar) {
 				if (!cloudId) {
-					errorMessage = 'Character not found in your browser vault.';
+					loadError = 'Character not found in your browser vault.';
 					return;
 				}
 				if (!authState.isAuthenticated) {
@@ -613,21 +909,46 @@
 					return;
 				}
 				loadedChar = await fetchCharacterById(cloudId);
+				if (version !== loadVersion) return;
 				activeCloudId = loadedChar.id;
 			}
 
-			const enabledSources = Array.isArray(loadedChar.data?.enabled_source_ids)
-				? (loadedChar.data.enabled_source_ids as unknown[]).filter(
-						(s): s is string => typeof s === 'string'
-					)
-				: undefined;
+			const enabledSources = extractCharacterSourceIds(loadedChar.data);
+			const activeCampaignId =
+				loadedChar.campaigns?.find((c) => c.active)?.campaign_id ??
+				loadedChar.campaigns?.[0]?.campaign_id ??
+				null;
+
+			const booksPromise = fetchCompendiumBooks()
+				.then((loadedBooks) => {
+					if (version === loadVersion) {
+						books = loadedBooks;
+					}
+				})
+				.catch(() => {
+					// Best-effort book names lookup
+				});
+
+			const campaignPromise = activeCampaignId
+				? fetchCampaignById(activeCampaignId)
+						.then((campaign) => {
+							if (version === loadVersion) {
+								campaignSourceIds = campaign.sources.filter((s) => s.enabled).map((s) => s.book_id);
+							}
+						})
+						.catch(() => {
+							// Best-effort campaign source lookup when offline or unauthorized
+						})
+				: Promise.resolve();
 
 			let optionsFailedOffline = false;
 			const deferredPromise = fetchCharacterOptionsSection({
+				campaign_id: activeCampaignId,
 				sections: 'deferred',
 				source_ids: enabledSources
 			})
 				.then((deferred) => {
+					if (version !== loadVersion) return;
 					options = {
 						...options,
 						technicks: deferred.technicks ?? [],
@@ -635,8 +956,10 @@
 						performances: deferred.performances ?? [],
 						equipage: deferred.equipage ?? []
 					};
+					deferredLoaded = true;
 				})
 				.catch((err) => {
+					if (version !== loadVersion) return;
 					if (isOfflineError(err) || serverStatus.offline) {
 						optionsFailedOffline = true;
 						catalogsOffline = true;
@@ -644,6 +967,7 @@
 				});
 
 			const coreOpts = await fetchCharacterOptionsSection({
+				campaign_id: activeCampaignId,
 				sections: 'core',
 				source_ids: enabledSources
 			}).catch((err) => {
@@ -652,6 +976,7 @@
 				}
 				return { races: [], classes: [], skills: [] };
 			});
+			if (version !== loadVersion) return;
 
 			catalogsOffline = optionsFailedOffline;
 
@@ -664,11 +989,18 @@
 				? true
 				: Boolean(loadedChar.can_edit ?? loadedChar.user_id === authState.user?.id);
 			build = extractBuildDataFromRecord(loadedChar, { races, classes });
+			void booksPromise;
+			void campaignPromise;
 			void deferredPromise;
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Unable to load character sheet.';
+			if (version !== loadVersion) return;
+			const msg = err instanceof Error ? err.message : 'Unable to load character sheet.';
+			loadError = msg;
+			toast.error(msg);
 		} finally {
-			loading = false;
+			if (version === loadVersion) {
+				loading = false;
+			}
 		}
 	}
 
@@ -680,7 +1012,7 @@
 		const localId = params.get('local_id');
 		const cloudId = params.get('id');
 		if (!localId && !cloudId) {
-			errorMessage = 'No character ID specified.';
+			loadError = 'No character ID specified.';
 			loading = false;
 			return;
 		}
@@ -696,12 +1028,14 @@
 	<title>{character?.name ?? 'Character Sheet'} — Last Arc Toolkit</title>
 </svelte:head>
 
-<main class="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6">
-	{#if !authState.initialized || loading}
+{#if !authState.initialized || loading}
+	<main class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-4 py-6 sm:px-6">
 		<Card.Root class="flex items-center justify-center py-20">
 			<Spinner class="size-8 text-primary" />
 		</Card.Root>
-	{:else if requiresAuthForCloudOnly}
+	</main>
+{:else if requiresAuthForCloudOnly}
+	<main class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-4 py-6 sm:px-6">
 		<Card.Root class="py-12">
 			<Empty.Root>
 				<Empty.Header>
@@ -715,14 +1049,16 @@
 					</Empty.Description>
 				</Empty.Header>
 				<Empty.Content>
-					<div class="flex items-center gap-2">
+					<div class="flex flex-wrap items-center justify-center gap-2">
 						<Button onclick={() => authState.openSheet('sign-in')}>Sign In</Button>
 						<Button variant="outline" href={resolve('/characters')}>Back to Characters</Button>
 					</div>
 				</Empty.Content>
 			</Empty.Root>
 		</Card.Root>
-	{:else if !character || !sheet || !build}
+	</main>
+{:else if !character || !sheet || !build}
+	<main class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-4 py-6 sm:px-6">
 		<Card.Root class="py-12">
 			<Empty.Root>
 				<Empty.Header>
@@ -731,7 +1067,7 @@
 					</Empty.Media>
 					<Empty.Title>Character Not Found</Empty.Title>
 					<Empty.Description>
-						{errorMessage ?? 'The requested character sheet could not be loaded.'}
+						{loadError ?? 'The requested character sheet could not be loaded.'}
 					</Empty.Description>
 				</Empty.Header>
 				<Empty.Content>
@@ -739,195 +1075,423 @@
 				</Empty.Content>
 			</Empty.Root>
 		</Card.Root>
-	{:else}
-		{#if catalogsOffline}
-			<Alert.Root>
-				<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
-				<Alert.Title>Offline Local Sheet Mode</Alert.Title>
-				<Alert.Description>
-					Loaded from your browser vault. Live HP, MP, XP, gold, Break Gauge, and equipment changes
-					save directly to local storage while the server is offline.
-				</Alert.Description>
-			</Alert.Root>
-		{/if}
-
-		{#if errorMessage}
-			<Alert.Root variant="destructive">
-				<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-				<Alert.Title>Error</Alert.Title>
-				<Alert.Description>{errorMessage}</Alert.Description>
-			</Alert.Root>
-		{/if}
-
-		{#if statusMessage}
-			<Alert.Root>
-				<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
-				<Alert.Title>{statusMessage}</Alert.Title>
-			</Alert.Root>
-		{/if}
-
-		<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-[21rem_minmax(0,1fr)]">
-			<SheetSidebar
-				{character}
-				localId={activeLocalId}
+	</main>
+{:else}
+	<div
+		class="flex min-w-0 flex-1 flex-col lg:h-[calc(100dvh-var(--nav-height))] lg:max-h-[calc(100dvh-var(--nav-height))] lg:min-h-0 lg:flex-none lg:overflow-hidden"
+	>
+		<!-- Desktop Sheet Utility Bar -->
+		<div class="shrink-0">
+			<SheetUtilityBar
 				{sheet}
-				{selectedRace}
-				{selectedClass}
+				{builderQueryString}
 				{canEdit}
 				{saving}
-				{breakPenalties}
-				{effectiveSpeed}
-				{effectiveDefences}
-				{activeSection}
-				talentsTechnicksCount={resolvedTalents.length + resolvedTechnicks.length}
-				magickPerformancesCount={resolvedSpells.length + resolvedPerformances.length}
-				onSelectSection={(sec) => (activeSection = sec)}
-				onInspectRace={() => {
-					if (selectedRace) {
-						openCompendiumEntry('races', {
-							id: selectedRace.id,
-							source_id: selectedRace.source_id,
-							name: selectedRace.name,
-							metadata: selectedRace.metadata,
-							traits: selectedRace.traits,
-							technicks: selectedRace.technicks
-						});
-					}
-				}}
-				onInspectClass={(classId, className) => {
-					const targetClass =
-						(classId != null ? options.classes.find((c) => c.id === classId) : undefined) ??
-						(className ? options.classes.find((c) => c.name === className) : undefined) ??
-						selectedClass;
-					if (targetClass) {
-						openCompendiumEntry('classes', {
-							id: targetClass.id,
-							source_id: targetClass.source_id,
-							name: targetClass.name,
-							description: targetClass.description,
-							progression: targetClass.progression,
-							class_skills: targetClass.class_skills,
-							hit_points: targetClass.hit_points,
-							mana_points: targetClass.mana_points,
-							defence_bonuses: targetClass.defence_bonuses,
-							initiative: targetClass.initiative,
-							starting_technicks: targetClass.starting_technicks,
-							bonus_technicks: targetClass.bonus_technicks,
-							talent_trees: targetClass.talent_trees,
-							starting_gold: targetClass.starting_gold
-						});
-					}
-				}}
+				{syncLabel}
+				isOffline={catalogsOffline || serverStatus.offline}
+				{isCloudSynced}
+				{sourceScopeLabel}
+				{enabledSourceNames}
+				onExportJson={() => void handleExportJson()}
 				onTriggerFullRest={triggerFullRest}
-				onAdjustHp={adjustHp}
-				onAdjustMp={adjustMp}
-				onCycleHeroPoints={cycleHeroPoints}
-				onOpenHpSheet={() => (hpSheetOpen = true)}
-				onOpenMpSheet={() => (mpSheetOpen = true)}
-				onOpenBreakSheet={() => (breakSheetOpen = true)}
-				onOpenXpSheet={() => (xpSheetOpen = true)}
 			/>
-
-			<section
-				aria-label="Character Sheet Workspace"
-				class={cn(
-					'flex min-w-0 flex-col gap-3.5',
-					activeSection === 'combat' && 'lg:h-[calc(100dvh-var(--nav-height)-2rem)] lg:min-h-144'
-				)}
-			>
-				{#if activeSection === 'combat'}
-					<SheetCombatTab
-						{sheet}
-						{canEdit}
-						{maxAttributeScore}
-						{breakPenalties}
-						{toggleableEffects}
-						{visibleSkills}
-						{skillsTrainedOnlyFilter}
-						{resolveWeaponAttack}
-						onSelectWeaponSkill={(wpnKey, skillName) => {
-							weaponSkillOverrides = { ...weaponSkillOverrides, [wpnKey]: skillName };
-						}}
-						onToggleSituationalEffect={toggleSituationalEffect}
-						onToggleSkillsFilter={(v) => (skillsTrainedOnlyFilter = v)}
-						onOpenBreakSheet={() => (breakSheetOpen = true)}
-						onOpenEquipageTab={() => (activeSection = 'equipment')}
-						onInspectEquipage={inspectEquipage}
-						onInspectSkill={inspectSkill}
-					/>
-				{:else if activeSection === 'equipment'}
-					<SheetEquipageTab
-						{sheet}
-						{canEdit}
-						{effectsBySource}
-						onAdjustGold={adjustGold}
-						onSetGold={setGold}
-						onOpenBuySheet={() => (buyEquipmentSheetOpen = true)}
-						onInspectEquipage={inspectEquipage}
-						onAdjustQuantity={adjustEquipmentQuantity}
-						onToggleEquip={toggleEquipItem}
-						onRemoveItem={removeEquipmentItem}
-						onToggleSituationalEffect={toggleSituationalEffect}
-					/>
-				{:else if activeSection === 'talents_technicks'}
-					<SheetTalentsTechnicksTab
-						{resolvedTalents}
-						{resolvedTechnicks}
-						{selectedRace}
-						{effectsBySource}
-						{canEdit}
-						onInspectTechnick={inspectTechnick}
-						onToggleSituationalEffect={toggleSituationalEffect}
-					/>
-				{:else if activeSection === 'magick'}
-					<SheetMagickTab
-						{resolvedSpells}
-						{resolvedPerformances}
-						onInspectMagick={inspectMagick}
-						onInspectPerformance={inspectPerformance}
-					/>
-				{:else if activeSection === 'bio'}
-					<SheetBioTab
-						bio={sheet.bio}
-						bind:notes={build.bio.notes}
-						{canEdit}
-						onNotesBlur={() => void persistSheetState()}
-					/>
-				{/if}
-			</section>
 		</div>
 
-		<SheetVitalsDrawers
+		<!-- Mobile Compact Sticky Header + Pinned Quick-Vitals Strip -->
+		<SheetMobileHeader
+			{character}
 			{sheet}
+			{selectedRace}
+			{selectedClass}
+			{builderQueryString}
 			{canEdit}
-			characterId={character.id}
-			bind:hpSheetOpen
-			bind:mpSheetOpen
-			bind:breakSheetOpen
-			bind:xpSheetOpen
-			onAdjustHp={adjustHp}
-			onSetExactHp={setExactHp}
-			onTriggerSecondWind={triggerSecondWind}
-			onResetSecondWind={() => setSecondWindUsed(0)}
-			onAdjustMp={adjustMp}
-			onSetExactMp={setExactMp}
-			onSetBreakGauge={setBreakGauge}
-			onAdjustXp={adjustXp}
-			onSetExactXp={setExactXp}
+			{saving}
+			{syncLabel}
+			isOffline={catalogsOffline || serverStatus.offline}
+			{isCloudSynced}
+			{sourceScopeLabel}
+			{enabledSourceNames}
+			{breakPenalties}
+			{effectiveSpeed}
+			{effectiveDefences}
+			onInspectRace={() => {
+				if (selectedRace) {
+					openCompendiumEntry('races', {
+						id: selectedRace.id,
+						source_id: selectedRace.source_id,
+						name: selectedRace.name,
+						metadata: selectedRace.metadata,
+						traits: selectedRace.traits,
+						technicks: selectedRace.technicks
+					});
+				}
+			}}
+			onInspectClass={(classId, className) => {
+				const targetClass =
+					(classId != null ? options.classes.find((c) => c.id === classId) : undefined) ??
+					(className ? options.classes.find((c) => c.name === className) : undefined) ??
+					selectedClass;
+				if (targetClass) {
+					openCompendiumEntry('classes', {
+						id: targetClass.id,
+						source_id: targetClass.source_id,
+						name: targetClass.name,
+						description: targetClass.description,
+						progression: targetClass.progression,
+						class_skills: targetClass.class_skills,
+						hit_points: targetClass.hit_points,
+						mana_points: targetClass.mana_points,
+						defence_bonuses: targetClass.defence_bonuses,
+						initiative: targetClass.initiative,
+						starting_technicks: targetClass.starting_technicks,
+						bonus_technicks: targetClass.bonus_technicks,
+						talent_trees: targetClass.talent_trees,
+						starting_gold: targetClass.starting_gold
+					});
+				}
+			}}
+			onExportJson={() => void handleExportJson()}
+			onTriggerFullRest={triggerFullRest}
+			onOpenHpSheet={() => (hpSheetOpen = true)}
+			onOpenMpSheet={() => (mpSheetOpen = true)}
+			onOpenBreakSheet={() => (breakSheetOpen = true)}
+			onOpenXpSheet={() => (xpSheetOpen = true)}
+			onOpenEquipageTab={() => (activeSection = 'equipment')}
 		/>
 
-		{#if canEdit}
-			<BuyEquipmentSheet
-				bind:open={buyEquipmentSheetOpen}
-				ownedEquipment={sheet.equipment.items}
-				onBuyItem={buyEquipmentItem}
+		<!-- 12-Column Split-Rail Living Character Sheet -->
+		<main
+			class="mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col gap-3 px-4 py-4 pb-24 sm:px-6 lg:min-h-0 lg:overflow-hidden lg:py-4 lg:pb-4"
+		>
+			{#if catalogsOffline}
+				<Alert.Root class="shrink-0">
+					<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
+					<Alert.Title>Offline Local Sheet Mode</Alert.Title>
+					<Alert.Description>
+						Loaded from your browser vault. Live HP, MP, XP, gold, Break Gauge, and equipment
+						changes save directly to local storage while the server is offline.
+					</Alert.Description>
+				</Alert.Root>
+			{/if}
+
+			<div
+				class="grid grid-cols-1 items-start gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] lg:items-stretch lg:overflow-hidden"
+			>
+				<!-- Left 4-Col Desktop Sticky Ledger -->
+				<SheetSidebar
+					{character}
+					{sheet}
+					{selectedRace}
+					{selectedClass}
+					{canEdit}
+					{breakPenalties}
+					{effectiveSpeed}
+					{effectiveDefences}
+					onInspectRace={() => {
+						if (selectedRace) {
+							openCompendiumEntry('races', {
+								id: selectedRace.id,
+								source_id: selectedRace.source_id,
+								name: selectedRace.name,
+								metadata: selectedRace.metadata,
+								traits: selectedRace.traits,
+								technicks: selectedRace.technicks
+							});
+						}
+					}}
+					onInspectClass={(classId, className) => {
+						const targetClass =
+							(classId != null ? options.classes.find((c) => c.id === classId) : undefined) ??
+							(className ? options.classes.find((c) => c.name === className) : undefined) ??
+							selectedClass;
+						if (targetClass) {
+							openCompendiumEntry('classes', {
+								id: targetClass.id,
+								source_id: targetClass.source_id,
+								name: targetClass.name,
+								description: targetClass.description,
+								progression: targetClass.progression,
+								class_skills: targetClass.class_skills,
+								hit_points: targetClass.hit_points,
+								mana_points: targetClass.mana_points,
+								defence_bonuses: targetClass.defence_bonuses,
+								initiative: targetClass.initiative,
+								starting_technicks: targetClass.starting_technicks,
+								bonus_technicks: targetClass.bonus_technicks,
+								talent_trees: targetClass.talent_trees,
+								starting_gold: targetClass.starting_gold
+							});
+						}
+					}}
+					onAdjustHp={adjustHp}
+					onTriggerSecondWind={triggerSecondWind}
+					onAdjustMp={adjustMp}
+					onCycleHeroPoints={cycleHeroPoints}
+					onSetBreakGauge={setBreakGauge}
+					onOpenHpSheet={() => (hpSheetOpen = true)}
+					onOpenMpSheet={() => (mpSheetOpen = true)}
+					onOpenBreakSheet={() => (breakSheetOpen = true)}
+					onOpenXpSheet={() => (xpSheetOpen = true)}
+					onOpenEquipageTab={() => (activeSection = 'equipment')}
+				/>
+
+				<!-- Right 8-Col Play Stage -->
+				<section
+					aria-label="Character Sheet Workspace"
+					class="flex min-w-0 flex-col gap-3 lg:col-span-8 lg:h-full lg:min-h-0 lg:overflow-hidden"
+				>
+					<!-- Desktop Horizontal Section Tabs -->
+					<div
+						role="tablist"
+						aria-label="Sheet Sections"
+						class="hidden shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border pb-2.5 lg:flex"
+					>
+						{#each desktopTabs as tab, idx (tab.id)}
+							{@const isSelected = activeDesktopTab === tab.id}
+							<button
+								type="button"
+								role="tab"
+								id={`sheet-tab-${tab.id}`}
+								aria-selected={isSelected}
+								tabindex={isSelected ? 0 : -1}
+								onclick={() => (activeSection = tab.id)}
+								onkeydown={(e) => handleDesktopTabKeydown(e, idx)}
+								class={cn(
+									'relative shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors',
+									isSelected
+										? 'border border-secondary bg-secondary text-secondary-foreground dark:border-accent dark:bg-secondary'
+										: 'border border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+								)}
+							>
+								{tab.label}
+							</button>
+						{/each}
+					</div>
+
+					<!-- Mobile Combat Sub-Switcher (Combat vs Extra Actions) -->
+					{#if activeSection === 'combat' || activeSection === 'actions'}
+						<div
+							role="tablist"
+							aria-label="Combat Sections"
+							class="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-card p-1 lg:hidden"
+						>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={activeSection === 'combat'}
+								onclick={() => (activeSection = 'combat')}
+								class={cn(
+									'min-h-10 min-w-0 truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
+									activeSection === 'combat'
+										? 'bg-secondary text-secondary-foreground'
+										: 'text-muted-foreground hover:text-foreground'
+								)}
+							>
+								Combat &amp; Gear
+							</button>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={activeSection === 'actions'}
+								onclick={() => (activeSection = 'actions')}
+								class={cn(
+									'min-h-10 min-w-0 truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
+									activeSection === 'actions'
+										? 'bg-secondary text-secondary-foreground'
+										: 'text-muted-foreground hover:text-foreground'
+								)}
+							>
+								Extra Actions ({availableSkillActionCount})
+							</button>
+						</div>
+					{/if}
+
+					<!-- Mobile Abilities Sub-Switcher (Talents/Technicks vs Magick/Performances) -->
+					{#if activeSection === 'talents_technicks' || activeSection === 'magick'}
+						<div
+							role="tablist"
+							aria-label="Abilities Sections"
+							class="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-card p-1 lg:hidden"
+						>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={activeSection === 'talents_technicks'}
+								onclick={() => (activeSection = 'talents_technicks')}
+								class={cn(
+									'min-h-10 min-w-0 truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
+									activeSection === 'talents_technicks'
+										? 'bg-secondary text-secondary-foreground'
+										: 'text-muted-foreground hover:text-foreground'
+								)}
+							>
+								Talents &amp; Tech ({resolvedTalents.length + resolvedTechnicks.length})
+							</button>
+							<button
+								type="button"
+								role="tab"
+								aria-selected={activeSection === 'magick'}
+								onclick={() => (activeSection = 'magick')}
+								class={cn(
+									'min-h-10 min-w-0 truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
+									activeSection === 'magick'
+										? 'bg-secondary text-secondary-foreground'
+										: 'text-muted-foreground hover:text-foreground'
+								)}
+							>
+								Magick &amp; Perf ({resolvedSpells.length + resolvedPerformances.length})
+							</button>
+						</div>
+					{/if}
+
+					<!-- Active Section Content -->
+					<div
+						role="tabpanel"
+						aria-labelledby={`sheet-tab-${activeDesktopTab}`}
+						class="flex min-h-0 min-w-0 flex-1 flex-col gap-3 lg:overflow-hidden"
+					>
+						{#if activeSection === 'combat' || activeSection === 'skills'}
+							<SheetCombatTab
+								{sheet}
+								{canEdit}
+								{saving}
+								mobileTab={activeSection === 'skills' ? 'skills' : 'combat'}
+								{maxAttributeScore}
+								{breakPenalties}
+								{effectsBySource}
+								{toggleableEffects}
+								{visibleSkills}
+								{skillsTrainedOnlyFilter}
+								{resolveWeaponAttack}
+								onSelectWeaponSkill={(wpnKey, skillName) => {
+									weaponSkillOverrides = { ...weaponSkillOverrides, [wpnKey]: skillName };
+								}}
+								onToggleSituationalEffect={toggleSituationalEffect}
+								onToggleSkillsFilter={(v) => (skillsTrainedOnlyFilter = v)}
+								onTriggerSecondWind={triggerSecondWind}
+								onCycleHeroPoints={cycleHeroPoints}
+								onTriggerFullRest={triggerFullRest}
+								onOpenBreakSheet={() => (breakSheetOpen = true)}
+								onOpenEquipageTab={() => (activeSection = 'equipment')}
+								onOpenSkillsTab={() => (activeSection = 'skills')}
+								onOpenExtraActions={openExtraActions}
+								onInspectEquipage={inspectEquipage}
+								onInspectSkill={inspectSkill}
+								onUnequipItem={unequipEquipmentItem}
+								onDeductItem={deductEquipmentItem}
+							/>
+						{:else if activeSection === 'actions'}
+							<SheetExtraActionsTab
+								{sheet}
+								actionGroups={availableSkillActionGroups}
+								{breakPenalties}
+								{effectiveSpeed}
+								{canEdit}
+								{saving}
+								bind:attributeFilter={extraActionsAttributeFilter}
+								onInspectSkill={inspectSkill}
+								onTriggerSecondWind={triggerSecondWind}
+							/>
+						{:else if activeSection === 'equipment'}
+							<SheetEquipageTab
+								{sheet}
+								{canEdit}
+								{effectsBySource}
+								{sourceRestricted}
+								{sourceScopeLabel}
+								{enabledSourceNames}
+								{noSourcesEnabled}
+								allowedEquipage={options.equipage}
+								equipageCatalogLoaded={deferredLoaded && !catalogsOffline}
+								onAdjustGold={adjustGold}
+								onSetGold={setGold}
+								onOpenBuySheet={() => (buyEquipmentSheetOpen = true)}
+								onInspectEquipage={inspectEquipage}
+								onAdjustQuantity={adjustEquipmentQuantity}
+								onToggleEquip={toggleEquipItem}
+								onRemoveItem={removeEquipmentItem}
+								onToggleSituationalEffect={toggleSituationalEffect}
+							/>
+						{:else if activeSection === 'talents_technicks'}
+							<SheetTalentsTechnicksTab
+								{resolvedTalents}
+								{resolvedTechnicks}
+								{selectedRace}
+								{effectsBySource}
+								{canEdit}
+								onInspectTechnick={inspectTechnick}
+								onToggleSituationalEffect={toggleSituationalEffect}
+							/>
+						{:else if activeSection === 'magick'}
+							<SheetMagickTab
+								{resolvedSpells}
+								{resolvedPerformances}
+								onInspectMagick={inspectMagick}
+								onInspectPerformance={inspectPerformance}
+							/>
+						{:else if activeSection === 'bio'}
+							<SheetBioTab
+								bio={sheet.bio}
+								bind:notes={build.bio.notes}
+								{canEdit}
+								onNotesBlur={() => void persistSheetState()}
+							/>
+						{/if}
+					</div>
+				</section>
+			</div>
+
+			<SheetVitalsDrawers
+				{sheet}
+				{canEdit}
+				{builderQueryString}
+				bind:hpSheetOpen
+				bind:mpSheetOpen
+				bind:breakSheetOpen
+				bind:xpSheetOpen
+				onAdjustHp={adjustHp}
+				onSetExactHp={setExactHp}
+				onTriggerSecondWind={triggerSecondWind}
+				onResetSecondWind={() => setSecondWindUsed(0)}
+				onAdjustMp={adjustMp}
+				onSetExactMp={setExactMp}
+				onSetBreakGauge={setBreakGauge}
+				onAdjustXp={adjustXp}
+				onSetExactXp={setExactXp}
 			/>
-		{/if}
 
-		<CompendiumEntrySheet
-			bind:open={compendiumSheetOpen}
-			type={compendiumSheetType}
-			entry={compendiumSheetEntry}
-		/>
-	{/if}
-</main>
+			{#if canEdit}
+				<BuyEquipmentSheet
+					bind:open={buyEquipmentSheetOpen}
+					currentGold={sheet.play_state.gold_current}
+					ownedEquipment={sheet.equipment.items}
+					enabledSourceIds={effectiveSourceIds}
+					{sourceScopeLabel}
+					{enabledSourceNames}
+					{bookNameById}
+					onBuyItem={buyEquipmentItem}
+					onGiveItem={giveEquipmentItem}
+				/>
+
+				<EquipSlotReplaceDialog
+					bind:open={equipReplaceDialogOpen}
+					session={equipReplaceSession}
+					conflict={pendingEquipConflict}
+					wielderSize={sheet.stats.size}
+					onConfirmReplace={handleConfirmEquipReplace}
+				/>
+			{/if}
+
+			<CompendiumEntrySheet
+				bind:open={compendiumSheetOpen}
+				type={compendiumSheetType}
+				entry={compendiumSheetEntry}
+				sourceName={compendiumSheetSourceName}
+				openPageInNewTab={compendiumSheetType === 'equipage'}
+			/>
+		</main>
+
+		<!-- Mobile Fixed Bottom Navigation Bar (5 Tabs) -->
+		<SheetMobileBottomNav {activeSection} onSelectSection={(sec) => (activeSection = sec)} />
+	</div>
+{/if}

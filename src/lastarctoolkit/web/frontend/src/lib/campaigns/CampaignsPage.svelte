@@ -2,7 +2,6 @@
 	import { serverStatus } from '#lib/api/status.svelte.js';
 	import { authState } from '#lib/auth/client.svelte.js';
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
-	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
@@ -17,8 +16,6 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
-		AlertCircleIcon,
-		CheckmarkCircle02Icon,
 		CloudOffIcon,
 		Globe02Icon,
 		HardDriveIcon,
@@ -28,6 +25,7 @@
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import CampaignDetail from './CampaignDetail.svelte';
 	import CampaignList from './CampaignList.svelte';
 	import CampaignToolbar from './CampaignToolbar.svelte';
@@ -59,8 +57,6 @@
 
 	let loading = $state(true);
 	let busy = $state(false);
-	let errorMessage = $state<string | null>(null);
-	let statusMessage = $state<string | null>(null);
 	let isMounted = true;
 	let loadController: AbortController | null = null;
 
@@ -122,7 +118,6 @@
 		const controller = new AbortController();
 		loadController = controller;
 		loading = true;
-		errorMessage = null;
 		try {
 			const [loadedCampaigns, loadedBooks, loadedChars] = await Promise.all([
 				fetchCampaigns(true, controller.signal),
@@ -149,7 +144,7 @@
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (controller.signal.aborted || loadController !== controller || !isMounted) return;
-			errorMessage = err instanceof Error ? err.message : 'Failed to load campaigns.';
+			toast.error(err instanceof Error ? err.message : 'Failed to load campaigns.');
 		} finally {
 			if (loadController === controller && isMounted) {
 				loading = false;
@@ -168,8 +163,6 @@
 			return;
 		}
 		busy = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			const created = await createCampaignApi({
 				name: newCampaignName.trim() || 'Untitled Campaign',
@@ -181,9 +174,9 @@
 			newCampaignName = '';
 			newCampaignDesc = '';
 			showCreateForm = false;
-			statusMessage = `Created campaign "${created.name}".`;
+			toast.success(`Created campaign "${created.name}".`);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Unable to create campaign.';
+			toast.error(err instanceof Error ? err.message : 'Unable to create campaign.');
 		} finally {
 			busy = false;
 		}
@@ -193,14 +186,12 @@
 		if (!selectedCampaign) return;
 		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			const updated = await updateCampaignApi(targetCampaignId, data);
 			replaceUpdatedCampaign(updated);
-			statusMessage = 'Campaign settings updated.';
+			toast.success('Campaign settings updated.');
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Unable to update campaign.';
+			toast.error(err instanceof Error ? err.message : 'Unable to update campaign.');
 		} finally {
 			busy = false;
 		}
@@ -210,8 +201,6 @@
 		if (!selectedCampaign) return;
 		const deletedId = selectedCampaign.campaign_id;
 		busy = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			await deleteCampaignApi(deletedId);
 			const remaining = campaigns.filter((c) => c.campaign_id !== deletedId);
@@ -220,9 +209,9 @@
 				mobileSheetOpen = false;
 				selectCampaign(remaining[0] ?? null, false);
 			}
-			statusMessage = 'Campaign deleted.';
+			toast.success('Campaign deleted.');
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Unable to delete campaign.';
+			toast.error(err instanceof Error ? err.message : 'Unable to delete campaign.');
 		} finally {
 			busy = false;
 		}
@@ -233,7 +222,6 @@
 		const targetCampaignId = selectedCampaign.campaign_id;
 		const currentSources = selectedCampaign.sources;
 		busy = true;
-		errorMessage = null;
 		try {
 			const existingMap: Record<string, boolean> = {};
 			for (const b of books) {
@@ -251,7 +239,7 @@
 			const updated = await updateCampaignSourcesApi(targetCampaignId, payload);
 			replaceUpdatedCampaign(updated);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to update source books.';
+			toast.error(err instanceof Error ? err.message : 'Failed to update source books.');
 		} finally {
 			busy = false;
 		}
@@ -267,16 +255,23 @@
 		if (!pendingUnassignedCharacter) return false;
 		const { campaignId, character } = pendingUnassignedCharacter;
 		busy = true;
-		errorMessage = null;
 		try {
 			const updated = await upsertCampaignCharacterApi(campaignId, character.id, true);
 			pendingUnassignedCharacter = null;
 			replaceUpdatedCampaign(updated);
-			statusMessage = `Added ${character.name} to the campaign roster.`;
+			toast.success(`Added ${character.name} to the campaign roster.`);
 			return true;
 		} catch (err) {
 			const reason = err instanceof Error ? err.message : 'Failed to assign character.';
-			errorMessage = `Character "${character.name}" was saved, but could not be assigned to the campaign: ${reason}`;
+			toast.error(
+				`Character "${character.name}" was saved, but could not be assigned to the campaign: ${reason}`,
+				{
+					action: {
+						label: 'Retry Assignment',
+						onClick: () => void retryPendingCharacterAssignment()
+					}
+				}
+			);
 			return false;
 		} finally {
 			busy = false;
@@ -313,7 +308,6 @@
 		}
 
 		busy = true;
-		errorMessage = null;
 		let createdChar: CharacterRecord;
 		try {
 			createdChar = await createCharacterApi(data);
@@ -324,7 +318,7 @@
 				signature
 			};
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to create character.';
+			toast.error(err instanceof Error ? err.message : 'Failed to create character.');
 			busy = false;
 			return false;
 		}
@@ -333,11 +327,19 @@
 			const updated = await upsertCampaignCharacterApi(targetCampaignId, createdChar.id, true);
 			pendingUnassignedCharacter = null;
 			replaceUpdatedCampaign(updated);
-			statusMessage = `Added ${createdChar.name} to the campaign roster.`;
+			toast.success(`Added ${createdChar.name} to the campaign roster.`);
 			return true;
 		} catch (err) {
 			const reason = err instanceof Error ? err.message : 'Failed to assign character.';
-			errorMessage = `Character "${createdChar.name}" was saved, but could not be assigned to the campaign: ${reason}`;
+			toast.error(
+				`Character "${createdChar.name}" was saved, but could not be assigned to the campaign: ${reason}`,
+				{
+					action: {
+						label: 'Retry Assignment',
+						onClick: () => void retryPendingCharacterAssignment()
+					}
+				}
+			);
 			return false;
 		} finally {
 			busy = false;
@@ -348,12 +350,11 @@
 		if (!selectedCampaign || !characterId) return;
 		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
-		errorMessage = null;
 		try {
 			const updated = await upsertCampaignCharacterApi(targetCampaignId, characterId, true);
 			replaceUpdatedCampaign(updated);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to assign character.';
+			toast.error(err instanceof Error ? err.message : 'Failed to assign character.');
 		} finally {
 			busy = false;
 		}
@@ -363,12 +364,11 @@
 		if (!selectedCampaign) return;
 		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
-		errorMessage = null;
 		try {
 			const updated = await upsertCampaignCharacterApi(targetCampaignId, characterId, active);
 			replaceUpdatedCampaign(updated);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to update character status.';
+			toast.error(err instanceof Error ? err.message : 'Failed to update character status.');
 		} finally {
 			busy = false;
 		}
@@ -378,12 +378,11 @@
 		if (!selectedCampaign) return;
 		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
-		errorMessage = null;
 		try {
 			const updated = await removeCampaignCharacterApi(targetCampaignId, characterId);
 			replaceUpdatedCampaign(updated);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to remove character.';
+			toast.error(err instanceof Error ? err.message : 'Failed to remove character.');
 		} finally {
 			busy = false;
 		}
@@ -396,14 +395,13 @@
 		if (!selectedCampaign) return false;
 		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
-		errorMessage = null;
 		try {
 			const updated = await attachOrCreateCampaignEncounterApi(targetCampaignId, data);
 			replaceUpdatedCampaign(updated);
-			statusMessage = 'Created new campaign encounter.';
+			toast.success('Created new campaign encounter.');
 			return true;
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to create encounter.';
+			toast.error(err instanceof Error ? err.message : 'Failed to create encounter.');
 			return false;
 		} finally {
 			busy = false;
@@ -414,12 +412,11 @@
 		if (!selectedCampaign) return;
 		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
-		errorMessage = null;
 		try {
 			const updated = await detachCampaignEncounterApi(targetCampaignId, encounterId);
 			replaceUpdatedCampaign(updated);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to detach encounter.';
+			toast.error(err instanceof Error ? err.message : 'Failed to detach encounter.');
 		} finally {
 			busy = false;
 		}
@@ -454,16 +451,12 @@
 			newCampaignName = '';
 			newCampaignDesc = '';
 			newCampaignPublic = true;
-			errorMessage = null;
-			statusMessage = null;
 			pendingUnassignedCharacter = null;
 			loading = false;
 			return;
 		}
 		if (currentUserId !== lastAuthUserId) {
 			lastAuthUserId = currentUserId;
-			errorMessage = null;
-			statusMessage = null;
 			const params = new URLSearchParams(window.location.search);
 			const initialId = params.get('id');
 			void loadAll(initialId);
@@ -494,33 +487,6 @@
 		onFilterScopeChange={(scope) => (filterScope = scope)}
 		onToggleCreateForm={() => (showCreateForm = !showCreateForm)}
 	/>
-
-	{#if errorMessage}
-		<Alert.Root variant="destructive">
-			<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-			<Alert.Title>Campaign Error</Alert.Title>
-			<Alert.Description class="flex flex-wrap items-center justify-between gap-2">
-				<span>{errorMessage}</span>
-				{#if pendingUnassignedCharacter}
-					<Button
-						variant="outline"
-						size="xs"
-						disabled={busy}
-						onclick={() => void retryPendingCharacterAssignment()}
-					>
-						Retry Assignment
-					</Button>
-				{/if}
-			</Alert.Description>
-		</Alert.Root>
-	{/if}
-
-	{#if statusMessage}
-		<Alert.Root>
-			<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
-			<Alert.Title>{statusMessage}</Alert.Title>
-		</Alert.Root>
-	{/if}
 
 	<!-- Expandable Create Campaign Card -->
 	{#if showCreateForm}

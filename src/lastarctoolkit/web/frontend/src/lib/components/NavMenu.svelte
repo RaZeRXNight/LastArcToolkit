@@ -9,7 +9,6 @@
 		COMPENDIUM_DOMAINS,
 		DOMAIN_ICONS
 	} from '#lib/constants.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as NavigationMenu from '#lib/components/ui/navigation-menu/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
@@ -28,12 +27,6 @@
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onMount } from 'svelte';
-
-	interface Props {
-		fullWidth?: boolean;
-	}
-
-	let { fullWidth = false }: Props = $props();
 
 	const CATEGORIES_BY_DOMAIN = Object.fromEntries(
 		COMPENDIUM_DOMAINS.map((domain) => [
@@ -146,12 +139,9 @@
 	class="sticky top-0 z-30 h-(--nav-height) border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
 >
 	<div
-		class={cn(
-			'relative flex h-full items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6',
-			fullWidth ? 'w-full' : 'mx-auto max-w-7xl'
-		)}
+		class="relative mx-auto flex h-full w-full max-w-7xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-6 lg:gap-4"
 	>
-		<div class="flex items-center gap-3 sm:gap-6">
+		<div class="flex min-w-0 items-center gap-2.5 md:gap-3 lg:gap-6">
 			<div bind:this={mobileMenuRef} class="md:hidden">
 				<Button
 					bind:ref={mobileToggleRef}
@@ -382,21 +372,21 @@
 				{/if}
 			</div>
 
-			<a href={resolve('/')} onclick={closeNavMenus} class="flex items-center gap-3 outline-none">
+			<a
+				href={resolve('/')}
+				onclick={closeNavMenus}
+				class="flex min-w-0 shrink-0 items-center gap-2 outline-none sm:gap-2.5"
+			>
 				<div
-					class="hidden size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs md:flex"
+					class="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs sm:size-9"
 				>
-					<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-5" />
+					<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-4 sm:size-5" />
 				</div>
-				<div class="flex flex-col">
-					<div class="flex items-center gap-2">
-						<span class="text-base font-bold tracking-tight">Last Arc Nexus</span>
-						<Badge variant="secondary" class="hidden sm:inline-flex">Compendium</Badge>
-					</div>
-					<span class="hidden text-xs text-muted-foreground sm:inline">
-						Rules, Bestiary, Classes, Magick & Equipment Reference
-					</span>
-				</div>
+				<span
+					class="truncate text-sm font-bold tracking-tight whitespace-nowrap text-foreground sm:text-base"
+				>
+					Last Arc Tool Kit
+				</span>
 			</a>
 
 			<NavigationMenu.Root
@@ -416,7 +406,7 @@
 						class="static sm:relative"
 					>
 						<NavigationMenu.Trigger
-							class={cn('gap-1.5', isCompendiumRoute && 'bg-muted/60 font-bold')}
+							class={cn('gap-1.5 px-2 lg:px-3', isCompendiumRoute && 'bg-muted/60 font-bold')}
 						>
 							<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-4" />
 							<span>Compendium</span>
@@ -566,7 +556,7 @@
 							active={page.url.pathname.startsWith('/characters')}
 							onclick={closeNavMenus}
 							class={cn(
-								'flex items-center gap-1.5 px-3 py-2 text-sm font-medium',
+								'flex items-center gap-1.5 px-2 py-2 text-sm font-medium lg:px-3',
 								page.url.pathname.startsWith('/characters') && 'bg-muted/60 font-bold'
 							)}
 						>
@@ -580,7 +570,10 @@
 							href={resolve('/encounters')}
 							active={page.url.pathname.startsWith('/encounters')}
 							onclick={closeNavMenus}
-							class="flex items-center gap-1.5 px-3 py-2 text-sm font-medium"
+							class={cn(
+								'flex items-center gap-1.5 px-2 py-2 text-sm font-medium lg:px-3',
+								page.url.pathname.startsWith('/encounters') && 'bg-muted/60 font-bold'
+							)}
 						>
 							<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4" />
 							<span>Encounters</span>
@@ -593,7 +586,7 @@
 							active={page.url.pathname.startsWith('/campaigns')}
 							onclick={closeNavMenus}
 							class={cn(
-								'flex items-center gap-1.5 px-3 py-2 text-sm font-medium',
+								'flex items-center gap-1.5 px-2 py-2 text-sm font-medium lg:px-3',
 								page.url.pathname.startsWith('/campaigns') && 'bg-muted/60 font-bold'
 							)}
 						>

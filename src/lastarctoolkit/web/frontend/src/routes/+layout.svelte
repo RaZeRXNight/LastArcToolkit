@@ -7,6 +7,7 @@
 	import AuthSheet from '#lib/auth/AuthSheet.svelte';
 	import NavMenu from '#lib/components/NavMenu.svelte';
 	import { Button } from '#lib/components/ui/button/index.js';
+	import { Toaster } from '#lib/components/ui/sonner/index.js';
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { CloudOffIcon, HardDriveIcon, RefreshIcon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
@@ -15,7 +16,6 @@
 
 	let { children }: LayoutProps = $props();
 
-	let isEncountersRoute = $derived(page.url.pathname.startsWith('/encounters'));
 	let showOfflineBanner = $derived(serverStatus.offline && !page.error);
 
 	async function handleRetryConnection() {
@@ -33,7 +33,7 @@
 <div
 	class="flex min-h-dvh w-full min-w-0 scroll-pt-20 flex-col overflow-x-clip bg-background text-foreground"
 >
-	<NavMenu fullWidth={isEncountersRoute} />
+	<NavMenu />
 
 	{#if showOfflineBanner}
 		<div
@@ -78,3 +78,4 @@
 </div>
 
 <AuthSheet />
+<Toaster />

@@ -20,10 +20,15 @@
 		type CharacterFullRecord,
 		type ComputedCharacterSheet
 	} from '#lib/characters/types.js';
+	import DeleteCharacterDialog from '#lib/characters/DeleteCharacterDialog.svelte';
+	import {
+		createSingleCharacterExport,
+		slugifyFilename,
+		triggerJsonDownload
+	} from '#lib/storage/backup.js';
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
-	import type { LocalCharacterEnvelope } from '#lib/storage/types.js';
+	import { VAULT_SCHEMA_VERSION, type LocalCharacterEnvelope } from '#lib/storage/types.js';
 	import VaultBackupSheet from '#lib/storage/VaultBackupSheet.svelte';
-	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -37,9 +42,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
-		AlertCircleIcon,
 		Cancel01Icon,
-		CheckmarkCircle02Icon,
 		CrownIcon,
 		Delete02Icon,
 		EyeIcon,
@@ -52,6 +55,7 @@
 		UserIcon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import { toast } from 'svelte-sonner';
 
 	let cloudCharacters = $state.raw<CharacterFullRecord[]>([]);
 	let campaigns = $state.raw<CampaignRecord[]>([]);
@@ -63,8 +67,9 @@
 
 	let loading = $state(true);
 	let busy = $state(false);
-	let errorMessage = $state<string | null>(null);
-	let statusMessage = $state<string | null>(null);
+	let deleteDialogOpen = $state(false);
+	let deleteDialogSession = $state(0);
+	let pendingDeleteItem = $state.raw<RosterItem | null>(null);
 
 	let showQuickCreate = $state(false);
 	let quickName = $state('');
@@ -176,7 +181,6 @@
 
 	async function loadCharactersAndCampaigns(targetCampaignFilter = campaignFilter) {
 		loading = true;
-		errorMessage = null;
 		try {
 			await characterVault.init();
 			if (authState.isAuthenticated) {
@@ -197,9 +201,8 @@
 		} catch (err) {
 			if (isOfflineError(err) || serverStatus.offline) {
 				// Local browser vault characters remain loaded and usable while offline
-				errorMessage = null;
 			} else {
-				errorMessage = err instanceof Error ? err.message : 'Failed to load characters.';
+				toast.error(err instanceof Error ? err.message : 'Failed to load characters.');
 			}
 		} finally {
 			loading = false;
@@ -211,8 +214,6 @@
 		const cleanName = quickName.trim();
 		if (!cleanName) return;
 		busy = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			const parsedLevel = Math.max(1, Number.parseInt(quickLevel, 10) || 1);
 			const parsedHp = Math.max(1, Number.parseInt(quickHp, 10) || 24);
@@ -230,7 +231,7 @@
 				});
 				await characterVault.cacheCloudCharacterLocally(created);
 				cloudCharacters = [created, ...cloudCharacters];
-				statusMessage = `Created "${created.name}" and backed up to your cloud account.`;
+				toast.success(`Created "${created.name}" and backed up to your cloud account.`);
 			} else {
 				const created = await characterVault.saveQuickLocalCharacter({
 					name: cleanName,
@@ -239,23 +240,22 @@
 					max_mp: parsedMp,
 					init_bonus: initVal
 				});
-				statusMessage = `Created "${created.record.name}" in your browser vault.`;
+				toast.success(`Created "${created.record.name}" in your browser vault.`);
 			}
 			quickName = '';
 			showQuickCreate = false;
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to create character.';
+			toast.error(err instanceof Error ? err.message : 'Failed to create character.');
 		} finally {
 			busy = false;
 		}
 	}
 
 	async function handleAssignCampaign(item: RosterItem) {
+		if (!authState.isAuthenticated) return;
 		const targetCampaignId = assignTargetByChar[item.record.id];
 		if (!targetCampaignId) return;
 		busy = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			let cloudCharId = item.envelope?.cloudId ?? item.record.id;
 			if (item.envelope && !item.envelope.cloudId) {
@@ -270,19 +270,75 @@
 			assignTargetByChar = { ...assignTargetByChar, [item.record.id]: '' };
 			const campName =
 				campaigns.find((c) => c.campaign_id === targetCampaignId)?.name ?? 'campaign';
-			statusMessage = `Assigned "${item.record.name}" to ${campName}.`;
+			toast.success(`Assigned "${item.record.name}" to ${campName}.`);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to assign character to campaign.';
+			toast.error(err instanceof Error ? err.message : 'Failed to assign character to campaign.');
 		} finally {
 			busy = false;
 		}
 	}
 
-	async function handleDeleteCharacter(item: RosterItem) {
-		busy = true;
-		errorMessage = null;
-		statusMessage = null;
+	let pendingDeleteStorageScope = $derived.by<'local' | 'cloud' | 'both'>(() => {
+		if (!pendingDeleteItem) return 'local';
+		if (pendingDeleteItem.envelope) {
+			return authState.isAuthenticated && pendingDeleteItem.envelope.cloudId ? 'both' : 'local';
+		}
+		return 'cloud';
+	});
+
+	function openDeleteCharacterDialog(item: RosterItem) {
+		pendingDeleteItem = item;
+		deleteDialogSession += 1;
+		deleteDialogOpen = true;
+	}
+
+	async function exportRosterCharacterJson(
+		item: RosterItem,
+		options?: { silent?: boolean }
+	): Promise<string | null> {
 		try {
+			if (item.envelope) {
+				const { filename } = await characterVault.exportSingleCharacterFile(item.envelope.localId);
+				if (!options?.silent) {
+					toast.success(`Exported ${filename}.`);
+				}
+				return filename;
+			}
+			const now = new Date().toISOString();
+			const payload = createSingleCharacterExport({
+				localId: item.record.id,
+				cloudId: item.record.id,
+				schemaVersion: VAULT_SCHEMA_VERSION,
+				syncStatus: 'synced',
+				localUpdatedAt: item.record.updated_at ?? now,
+				cloudUpdatedAt: item.record.updated_at ?? now,
+				record: item.record
+			});
+			const filename = `${slugifyFilename(item.record.name)}.lastarc-character.json`;
+			triggerJsonDownload(filename, payload);
+			if (!options?.silent) {
+				toast.success(`Exported ${filename}.`);
+			}
+			return filename;
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Unable to export character JSON.');
+			return null;
+		}
+	}
+
+	async function handleConfirmDeleteCharacter(options: { backupFirst: boolean }) {
+		const item = pendingDeleteItem;
+		if (!item) return;
+		busy = true;
+		try {
+			let exportedFilename: string | null = null;
+			if (options.backupFirst) {
+				exportedFilename = await exportRosterCharacterJson(item, { silent: true });
+				if (!exportedFilename) {
+					return;
+				}
+			}
+
 			if (item.envelope) {
 				await characterVault.deleteLocalCharacter(item.envelope.localId, {
 					alsoDeleteCloud: authState.isAuthenticated && Boolean(item.envelope.cloudId)
@@ -294,9 +350,16 @@
 				await deleteCharacterFullApi(item.record.id);
 				cloudCharacters = cloudCharacters.filter((c) => c.id !== item.record.id);
 			}
-			statusMessage = `Deleted character "${item.record.name}".`;
+
+			deleteDialogOpen = false;
+			pendingDeleteItem = null;
+			if (exportedFilename) {
+				toast.success(`Backed up ${exportedFilename} and deleted "${item.record.name}".`);
+			} else {
+				toast.success(`Deleted character "${item.record.name}".`);
+			}
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to delete character.';
+			toast.error(err instanceof Error ? err.message : 'Failed to delete character.');
 		} finally {
 			busy = false;
 		}
@@ -456,21 +519,6 @@
 			</div>
 		</div>
 	</Card.Root>
-
-	{#if errorMessage}
-		<Alert.Root variant="destructive">
-			<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-			<Alert.Title>Character Error</Alert.Title>
-			<Alert.Description>{errorMessage}</Alert.Description>
-		</Alert.Root>
-	{/if}
-
-	{#if statusMessage}
-		<Alert.Root>
-			<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
-			<Alert.Title>{statusMessage}</Alert.Title>
-		</Alert.Root>
-	{/if}
 
 	<!-- Quick Create Card -->
 	{#if showQuickCreate}
@@ -659,13 +707,15 @@
 									<Badge variant="default" class="font-mono">Lv {char.level}</Badge>
 									{#if item.envelope}
 										<Badge variant="outline" class="font-mono text-[10px]">
-											{item.envelope.syncStatus === 'synced'
-												? 'Backed Up'
-												: item.envelope.syncStatus === 'local_modified'
-													? 'Unsynced'
-													: item.envelope.syncStatus === 'cloud_conflict'
-														? 'Conflict'
-														: 'Local'}
+											{!authState.isAuthenticated
+												? 'Local'
+												: item.envelope.syncStatus === 'synced'
+													? 'Backed Up'
+													: item.envelope.syncStatus === 'local_modified'
+														? 'Unsynced'
+														: item.envelope.syncStatus === 'cloud_conflict'
+															? 'Conflict'
+															: 'Local'}
 										</Badge>
 									{/if}
 									{#if sheet.progression.can_level_up}
@@ -856,7 +906,7 @@
 								variant="ghost"
 								size="icon-xs"
 								disabled={busy}
-								onclick={() => void handleDeleteCharacter(item)}
+								onclick={() => openDeleteCharacterDialog(item)}
 								aria-label={`Delete ${char.name}`}
 							>
 								<HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
@@ -869,6 +919,18 @@
 			{/each}
 		</div>
 	{/if}
+
+	<DeleteCharacterDialog
+		bind:open={deleteDialogOpen}
+		session={deleteDialogSession}
+		characterName={pendingDeleteItem?.record.name ?? 'Character'}
+		characterLevel={pendingDeleteItem?.record.level ?? 1}
+		storageScope={pendingDeleteStorageScope}
+		{busy}
+		onBackupJson={() =>
+			pendingDeleteItem ? exportRosterCharacterJson(pendingDeleteItem) : Promise.resolve(null)}
+		onConfirmDelete={handleConfirmDeleteCharacter}
+	/>
 
 	<VaultBackupSheet
 		bind:open={vaultBackupOpen}

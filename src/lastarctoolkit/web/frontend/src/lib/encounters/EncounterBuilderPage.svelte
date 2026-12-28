@@ -20,8 +20,6 @@
 	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
-		AlertCircleIcon,
-		CheckmarkCircle02Icon,
 		CloudOffIcon,
 		HardDriveIcon,
 		Login01Icon,
@@ -31,6 +29,7 @@
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import EncounterBestiaryBrowser from './EncounterBestiaryBrowser.svelte';
 	import EncounterDifficultyBanner from './EncounterDifficultyBanner.svelte';
 	import EncounterRosterPanel from './EncounterRosterPanel.svelte';
@@ -120,8 +119,6 @@
 	let bestiaryOffline = $state(false);
 	let savingEncounter = $state(false);
 	let savingState = $state(false);
-	let errorMessage = $state<string | null>(null);
-	let statusMessage = $state<string | null>(null);
 
 	// Mobile Roster Drawer & Monster Inspect Sheet
 	let mobileRosterOpen = $state(false);
@@ -325,8 +322,9 @@
 				monsters: roster
 			});
 			if (!isOfflineError(err) && !serverStatus.offline && authState.isAuthenticated) {
-				errorMessage =
-					err instanceof Error ? err.message : 'Failed to calculate encounter difficulty.';
+				toast.error(
+					err instanceof Error ? err.message : 'Failed to calculate encounter difficulty.'
+				);
 			}
 		}
 	}
@@ -396,7 +394,7 @@
 				bestiaryOffline = true;
 				monsters = [];
 			} else {
-				errorMessage = err instanceof Error ? err.message : 'Failed to load bestiary.';
+				toast.error(err instanceof Error ? err.message : 'Failed to load bestiary.');
 			}
 		} finally {
 			if (abortController === controller && isSameAccount(expectedUserId)) {
@@ -633,7 +631,7 @@
 
 	async function handleSaveEncounter(): Promise<EncounterRecord | null> {
 		if (serverStatus.offline) {
-			errorMessage = 'Cannot save encounters while the server is offline.';
+			toast.error('Cannot save encounters while the server is offline.');
 			return null;
 		}
 		if (!authState.isAuthenticated) {
@@ -649,8 +647,6 @@
 		stateRevision += 1;
 		const startStateRevision = stateRevision;
 		savingEncounter = true;
-		errorMessage = null;
-		statusMessage = null;
 
 		try {
 			const monsterPayload = roster.map((r) => ({
@@ -698,7 +694,7 @@
 				) {
 					return null;
 				}
-				statusMessage = 'Encounter saved.';
+				toast.success('Encounter saved.');
 				return saved;
 			} else {
 				const localStateSnapshot: EncounterStateData = {
@@ -765,7 +761,7 @@
 					) {
 						return null;
 					}
-					statusMessage = 'Encounter saved.';
+					toast.success('Encounter saved.');
 					return mergedRecord;
 				} catch (stateErr) {
 					if (stateErr instanceof DOMException && stateErr.name === 'AbortError') return null;
@@ -793,10 +789,11 @@
 					) {
 						return null;
 					}
-					errorMessage =
+					toast.error(
 						stateErr instanceof Error
 							? stateErr.message
-							: 'Encounter created, but failed to save combat state.';
+							: 'Encounter created, but failed to save combat state.'
+					);
 					return null;
 				}
 			}
@@ -809,7 +806,7 @@
 			) {
 				return null;
 			}
-			errorMessage = err instanceof Error ? err.message : 'Failed to save encounter.';
+			toast.error(err instanceof Error ? err.message : 'Failed to save encounter.');
 			return null;
 		} finally {
 			if (isSameAccount(expectedUserId)) {
@@ -834,8 +831,6 @@
 			combatants: buildCombatantsFromRoster([], getPartyCharacters(), { rollInitiative: false }),
 			log: []
 		};
-		statusMessage = null;
-		errorMessage = null;
 		activeTab = 'builder';
 		syncUrl();
 	}
@@ -855,11 +850,11 @@
 			}
 			await refreshSavedEncounters();
 			if (signal?.aborted || !isSameAccount(expectedUserId)) return;
-			statusMessage = 'Encounter deleted.';
+			toast.success('Encounter deleted.');
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (!isSameAccount(expectedUserId)) return;
-			errorMessage = err instanceof Error ? err.message : 'Failed to delete encounter.';
+			toast.error(err instanceof Error ? err.message : 'Failed to delete encounter.');
 		}
 	}
 
@@ -870,8 +865,6 @@
 		const expectedUserId = getActiveUserId();
 		const controller = new AbortController();
 		loadEncounterController = controller;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			const record = await fetchEncounterById(id, controller.signal);
 			if (
@@ -885,7 +878,7 @@
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (rev !== loadEncounterRevision || !isSameAccount(expectedUserId)) return;
-			errorMessage = err instanceof Error ? err.message : 'Failed to load encounter.';
+			toast.error(err instanceof Error ? err.message : 'Failed to load encounter.');
 		} finally {
 			if (loadEncounterController === controller) {
 				loadEncounterController = null;
@@ -1016,7 +1009,7 @@
 				stateRevision = Math.max(stateRevision, updated.revision ?? startStateRevision);
 				stateData = updated;
 			}
-			statusMessage = 'Combat state saved.';
+			toast.success('Combat state saved.');
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (
@@ -1027,7 +1020,7 @@
 			) {
 				return;
 			}
-			errorMessage = err instanceof Error ? err.message : 'Failed to save combat state.';
+			toast.error(err instanceof Error ? err.message : 'Failed to save combat state.');
 		} finally {
 			if (isSameAccount(expectedUserId)) {
 				savingState = false;
@@ -1159,7 +1152,7 @@
 			books = loadedBooks;
 			if (booksErrorMessage) {
 				selectedSourceId = '';
-				errorMessage = booksErrorMessage;
+				toast.error(booksErrorMessage);
 			}
 			campaigns = loadedCampaigns;
 			userCharacters = loadedUserCharacters;
@@ -1203,15 +1196,6 @@
 				expectedUserId ? refreshSavedEncounters() : Promise.resolve(),
 				expectedUserId && urlEncounterId ? handleLoadEncounter(urlEncounterId) : Promise.resolve()
 			]);
-			if (
-				!controller.signal.aborted &&
-				workspaceController === controller &&
-				isSameAccount(expectedUserId) &&
-				booksErrorMessage &&
-				!errorMessage
-			) {
-				errorMessage = booksErrorMessage;
-			}
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (
@@ -1222,8 +1206,7 @@
 				return;
 			}
 			if (!isOfflineError(err) && !serverStatus.offline) {
-				errorMessage =
-					err instanceof Error ? err.message : 'Failed to initialize encounter builder.';
+				toast.error(err instanceof Error ? err.message : 'Failed to initialize encounter builder.');
 			}
 		}
 	}
@@ -1282,8 +1265,6 @@
 		};
 		savingEncounter = false;
 		savingState = false;
-		errorMessage = null;
-		statusMessage = null;
 		mobileRosterOpen = false;
 		inspectMonsterSheetOpen = false;
 		inspectMonsterEntry = null;
@@ -1335,7 +1316,7 @@
 	<title>{encounterName} — Last Arc Encounter Builder & Tracker</title>
 </svelte:head>
 
-<main class="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6">
+<main class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-5 px-4 py-6 sm:px-6">
 	<!-- Page Header + Mode Switcher -->
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<div class="flex flex-col gap-0.5">
@@ -1380,22 +1361,6 @@
 			</Tabs.List>
 		</Tabs.Root>
 	</div>
-
-	<!-- Status / Error Banners -->
-	{#if errorMessage}
-		<Alert.Root variant="destructive">
-			<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-			<Alert.Title>Encounter Error</Alert.Title>
-			<Alert.Description>{errorMessage}</Alert.Description>
-		</Alert.Root>
-	{/if}
-
-	{#if statusMessage}
-		<Alert.Root>
-			<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
-			<Alert.Title>{statusMessage}</Alert.Title>
-		</Alert.Root>
-	{/if}
 
 	<!-- Main Workspace -->
 	{#if !authState.initialized}
@@ -1684,8 +1649,9 @@
 									) {
 										return;
 									}
-									errorMessage =
-										err instanceof Error ? err.message : 'Failed to reset encounter state.';
+									toast.error(
+										err instanceof Error ? err.message : 'Failed to reset encounter state.'
+									);
 								});
 						}
 					}}

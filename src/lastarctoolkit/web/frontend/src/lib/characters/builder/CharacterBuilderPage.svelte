@@ -6,6 +6,15 @@
 	import BuilderStepEquipmentBio from '#lib/characters/builder/BuilderStepEquipmentBio.svelte';
 	import BuilderStepGenerateAssign from '#lib/characters/builder/BuilderStepGenerateAssign.svelte';
 	import BuilderStepRaceClass from '#lib/characters/builder/BuilderStepRaceClass.svelte';
+	import {
+		applyAddMulticlass,
+		applyAdjustClassLevel,
+		applyRemoveClass,
+		applySelectStartingClass,
+		applySetMulticlassStartingTechnick,
+		applyTotalLevel,
+		type ClassAllocationState
+	} from '#lib/characters/builder/classAllocation.js';
 	import BuilderStepRail, { BUILDER_STEPS } from '#lib/characters/builder/BuilderStepRail.svelte';
 	import BuilderStepStatsSkills from '#lib/characters/builder/BuilderStepStatsSkills.svelte';
 	import BuilderStepTechnicksTalents from '#lib/characters/builder/BuilderStepTechnicksTalents.svelte';
@@ -34,6 +43,12 @@
 		resolveSkillCompendiumEntry,
 		resolveTechnickCompendiumEntry
 	} from '#lib/characters/CompendiumEntrySheet.svelte';
+	import EquipSlotReplaceDialog from '#lib/characters/EquipSlotReplaceDialog.svelte';
+	import {
+		applyEquipWithReplacement,
+		detectEquipSlotConflict,
+		type EquipSlotConflict
+	} from '#lib/characters/equipSlots.js';
 	import {
 		fetchCharacterById,
 		fetchCharacterOptionsSection,
@@ -75,9 +90,7 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
-		AlertCircleIcon,
 		ArrowLeft01Icon,
-		CheckmarkCircle02Icon,
 		CloudIcon,
 		CloudOffIcon,
 		CloudUploadIcon,
@@ -88,6 +101,7 @@
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onDestroy } from 'svelte';
+	import { toast } from 'svelte-sonner';
 
 	const MULTI_TAKE_TECHNICKS = new Set([
 		'arcane study',
@@ -142,8 +156,6 @@
 	let catalogsOffline = $state(false);
 	let saving = $state(false);
 	let autosaveLabel = $state<string>('Not saved yet');
-	let errorMessage = $state<string | null>(null);
-	let statusMessage = $state<string | null>(null);
 
 	// Step filter states
 	let skillSearch = $state('');
@@ -164,6 +176,9 @@
 	let compendiumSheetEntry = $state.raw<CompendiumEntry | null>(null);
 	let vaultBackupOpen = $state(false);
 	let vaultBackupShowSources = $state(false);
+	let equipReplaceDialogOpen = $state(false);
+	let equipReplaceSession = $state(0);
+	let pendingEquipConflict = $state.raw<EquipSlotConflict | null>(null);
 
 	let bookNameById = $derived(
 		Object.fromEntries(books.map((b) => [b.uuid, b.name])) as Record<string, string>
@@ -174,7 +189,11 @@
 	let activeEnvelope = $derived(activeLocalId ? characterVault.getByLocalId(activeLocalId) : null);
 
 	let syncStatus = $derived<CharacterSyncStatus | 'unsaved'>(
-		activeEnvelope?.syncStatus ?? 'unsaved'
+		!authState.isAuthenticated
+			? activeEnvelope
+				? 'local_only'
+				: 'unsaved'
+			: (activeEnvelope?.syncStatus ?? 'unsaved')
 	);
 
 	let selectedRace = $derived(
@@ -517,9 +536,38 @@
 	function toggleEquipmentEquipped(index: number) {
 		const target = build.equipment[index];
 		if (!target) return;
+		if (!target.equipped) {
+			const conflict = detectEquipSlotConflict(build.equipment, index, sheet.stats.size);
+			if (conflict) {
+				pendingEquipConflict = conflict;
+				equipReplaceSession += 1;
+				equipReplaceDialogOpen = true;
+				return;
+			}
+		}
 		const updated = [...build.equipment];
 		updated[index] = { ...target, equipped: !target.equipped };
 		build.equipment = updated;
+	}
+
+	function handleConfirmEquipReplace(replaceIndices: number[]) {
+		if (!pendingEquipConflict) return;
+		const conflict = pendingEquipConflict;
+		const replacedNames = replaceIndices
+			.map((idx) => build.equipment[idx]?.name)
+			.filter((name): name is string => Boolean(name));
+		build.equipment = applyEquipWithReplacement(
+			build.equipment,
+			conflict.targetIndex,
+			replaceIndices
+		);
+		equipReplaceDialogOpen = false;
+		pendingEquipConflict = null;
+		toast.success(
+			replacedNames.length > 0
+				? `Equipped ${conflict.targetItem.name} (unequipped ${replacedNames.join(' & ')}).`
+				: `Equipped ${conflict.targetItem.name}.`
+		);
 	}
 
 	function toggleSpell(spellName: string) {
@@ -541,41 +589,19 @@
 			: [...build.bonus_languages, lang];
 	}
 
+	function applyClassAllocation(next: ClassAllocationState, prune = false) {
+		build.classes = next.classes;
+		build.class_id = next.class_id;
+		build.class_name = next.class_name;
+		build.level = next.level;
+		if (prune) {
+			pruneInvalidClassSelections(next.classes);
+		}
+	}
+
 	function setTotalLevel(rawLevel: number) {
-		if (Number.isNaN(rawLevel)) return;
-		const nextTotal = Math.min(20, Math.max(1, Math.trunc(rawLevel)));
-		if (build.classes.length <= 1) {
-			build.level = nextTotal;
-			if (build.classes.length === 1) {
-				build.classes = [{ ...build.classes[0], level: nextTotal }];
-			} else if (build.class_id != null || build.class_name) {
-				build.classes = [
-					{
-						class_id: build.class_id,
-						class_name: build.class_name,
-						level: nextTotal,
-						starting_technick_choice: null
-					}
-				];
-			}
-			return;
-		}
-		const currentTotal = build.classes.reduce((sum, c) => sum + c.level, 0);
-		let diff = nextTotal - currentTotal;
-		const updated = build.classes.map((c) => ({ ...c }));
-		if (diff > 0) {
-			updated[updated.length - 1].level += diff;
-		} else if (diff < 0) {
-			let toRemove = -diff;
-			for (let i = updated.length - 1; i >= 0 && toRemove > 0; i -= 1) {
-				const reducible = Math.max(0, updated[i].level - 1);
-				const take = Math.min(reducible, toRemove);
-				updated[i].level -= take;
-				toRemove -= take;
-			}
-		}
-		build.classes = updated;
-		build.level = updated.reduce((sum, c) => sum + c.level, 0);
+		const next = applyTotalLevel(build, rawLevel);
+		if (next) applyClassAllocation(next);
 	}
 
 	function pruneInvalidClassSelections(nextClasses: CharacterBuildData['classes']) {
@@ -604,109 +630,30 @@
 	}
 
 	function selectStartingClass(cls: (typeof options.classes)[number]) {
-		const existingIdx = build.classes.findIndex((c) => matchesClassEntry(c, cls));
-		let nextClasses: CharacterBuildData['classes'];
-		if (existingIdx === 0) {
-			return;
-		} else if (existingIdx > 0) {
-			const promoted = { ...build.classes[existingIdx], starting_technick_choice: null };
-			nextClasses = [promoted, ...build.classes.filter((_, idx) => idx !== existingIdx)];
-		} else if (build.classes.length > 0) {
-			nextClasses = [
-				{
-					class_id: cls.id,
-					class_name: cls.name,
-					level: build.classes[0].level,
-					starting_technick_choice: null
-				},
-				...build.classes.slice(1)
-			];
-		} else {
-			nextClasses = [
-				{
-					class_id: cls.id,
-					class_name: cls.name,
-					level: Math.max(1, build.level),
-					starting_technick_choice: null
-				}
-			];
-		}
-		build.classes = nextClasses;
-		build.class_id = nextClasses[0].class_id;
-		build.class_name = nextClasses[0].class_name;
-		build.level = nextClasses.reduce((sum, c) => sum + c.level, 0);
-		pruneInvalidClassSelections(nextClasses);
+		const next = applySelectStartingClass(build, cls);
+		applyClassAllocation(next, true);
 	}
 
 	function addMulticlass(cls: (typeof options.classes)[number]) {
-		if (build.classes.some((c) => matchesClassEntry(c, cls))) return;
-		const baseList =
-			build.classes.length > 0
-				? build.classes.map((c) => ({ ...c }))
-				: build.class_id != null || build.class_name
-					? [
-							{
-								class_id: build.class_id,
-								class_name: build.class_name,
-								level: Math.max(1, build.level),
-								starting_technick_choice: null
-							}
-						]
-					: [];
-
-		if (baseList.length === 0) {
-			selectStartingClass(cls);
-			return;
-		}
-
-		const currentTotal = baseList.reduce((sum, c) => sum + c.level, 0);
-		if (currentTotal >= 20) {
-			const donor = baseList.find((c) => c.level > 1);
-			if (!donor) return;
-			donor.level -= 1;
-		}
-
-		const nextClasses = [
-			...baseList,
-			{ class_id: cls.id, class_name: cls.name, level: 1, starting_technick_choice: null }
-		];
-		build.classes = nextClasses;
-		build.class_id = nextClasses[0].class_id;
-		build.class_name = nextClasses[0].class_name;
-		build.level = nextClasses.reduce((sum, c) => sum + c.level, 0);
+		const next = applyAddMulticlass(build, cls);
+		if (next) applyClassAllocation(next);
 	}
 
 	function adjustClassLevel(index: number, delta: number) {
-		if (index < 0 || index >= build.classes.length) return;
-		const currentTotal = build.classes.reduce((sum, c) => sum + c.level, 0);
-		const target = build.classes[index];
-		if (delta > 0 && currentTotal >= 20) return;
-		if (delta < 0 && target.level <= 1) return;
-		const nextClasses = build.classes.map((c, idx) =>
-			idx === index ? { ...c, level: c.level + delta } : c
-		);
-		build.classes = nextClasses;
-		build.level = nextClasses.reduce((sum, c) => sum + c.level, 0);
+		const next = applyAdjustClassLevel(build, index, delta);
+		if (next) applyClassAllocation(next);
 	}
 
-	function removeMulticlass(index: number) {
-		if (index <= 0 || index >= build.classes.length) return;
-		const nextClasses = build.classes.filter((_, idx) => idx !== index);
-		build.classes = nextClasses;
-		build.class_id = nextClasses[0]?.class_id ?? null;
-		build.class_name = nextClasses[0]?.class_name ?? null;
-		build.level = Math.max(
-			1,
-			nextClasses.reduce((sum, c) => sum + c.level, 0)
-		);
-		pruneInvalidClassSelections(nextClasses);
+	function removeClass(index: number) {
+		const next = applyRemoveClass(build, index);
+		if (next) applyClassAllocation(next, true);
 	}
 
 	function setMulticlassStartingTechnick(index: number, technickName: string) {
-		if (index <= 0 || index >= build.classes.length) return;
-		build.classes = build.classes.map((c, idx) =>
-			idx === index ? { ...c, starting_technick_choice: technickName } : c
-		);
+		const nextClasses = applySetMulticlassStartingTechnick(build, index, technickName);
+		if (nextClasses) {
+			build.classes = nextClasses;
+		}
 	}
 
 	function setBuilderXp(rawValue: number) {
@@ -726,7 +673,9 @@
 		const targetLevel = sheet.progression.eligible_level;
 		setTotalLevel(targetLevel);
 		selectStep(3);
-		statusMessage = `Advanced to Level ${targetLevel}! Adjust class levels or multiclass below, then review HP/MP, attributes, technicks, and talents.`;
+		toast.success(
+			`Advanced to Level ${targetLevel}! Adjust class levels or multiclass below, then review HP/MP, attributes, technicks, and talents.`
+		);
 	}
 
 	// ---- Options & Sources Loading ----
@@ -757,8 +706,9 @@
 			if (isOfflineError(err) || serverStatus.offline) {
 				catalogsOffline = true;
 			} else {
-				errorMessage =
-					err instanceof Error ? err.message : 'Failed to load extended builder catalogs.';
+				toast.error(
+					err instanceof Error ? err.message : 'Failed to load extended builder catalogs.'
+				);
 			}
 		} finally {
 			if (version === optionsLoadVersion) {
@@ -778,7 +728,6 @@
 			});
 			if (version !== optionsLoadVersion) return;
 			catalogsOffline = false;
-			errorMessage = null;
 			options = {
 				...options,
 				races: core.races ?? [],
@@ -791,7 +740,7 @@
 			if (isOfflineError(err) || serverStatus.offline) {
 				catalogsOffline = true;
 			} else {
-				errorMessage = err instanceof Error ? err.message : 'Failed to load builder catalogs.';
+				toast.error(err instanceof Error ? err.message : 'Failed to load builder catalogs.');
 			}
 		}
 	}
@@ -861,27 +810,59 @@
 		}
 	}
 
+	let localPersistInFlight: Promise<string | null> | null = null;
+	let localPersistQueued = false;
+
 	async function persistLocalNow(silent = true): Promise<string | null> {
-		try {
-			const env = await characterVault.saveBuildLocally({
-				localId: activeLocalId,
-				cloudId: activeCloudId,
-				build,
-				sheet,
-				existingRecord: loadedRecord
-			});
-			activeLocalId = env.localId;
-			activeCloudId = env.cloudId;
-			loadedRecord = env.record;
-			syncUrlLocalId(env.localId);
-			autosaveLabel = 'Saved locally · Just now';
-			return env.localId;
-		} catch (err) {
-			if (!silent) {
-				errorMessage = err instanceof Error ? err.message : 'Failed to save character locally.';
-			}
-			return null;
+		if (localPersistInFlight) {
+			localPersistQueued = true;
+			return localPersistInFlight;
 		}
+
+		const run = (async (): Promise<string | null> => {
+			try {
+				do {
+					localPersistQueued = false;
+					const sig = computeAutosaveSignature();
+					const env = await characterVault.saveBuildLocally({
+						localId: activeLocalId,
+						cloudId: activeCloudId,
+						build,
+						sheet,
+						existingRecord: loadedRecord
+					});
+					activeLocalId = env.localId;
+					activeCloudId = env.cloudId;
+					loadedRecord = env.record;
+					lastSavedSignature = sig;
+					syncUrlLocalId(env.localId);
+					autosaveLabel = 'Saved locally · Just now';
+				} while (localPersistQueued);
+				return activeLocalId;
+			} catch (err) {
+				if (!silent) {
+					toast.error(err instanceof Error ? err.message : 'Failed to save character locally.');
+				}
+				return null;
+			} finally {
+				localPersistInFlight = null;
+			}
+		})();
+
+		localPersistInFlight = run;
+		return run;
+	}
+
+	function flushPendingAutosave(): void {
+		if (autosaveTimer) {
+			clearTimeout(autosaveTimer);
+			autosaveTimer = null;
+		}
+		if (!autosaveReady || loading) return;
+		const sig = computeAutosaveSignature();
+		if (sig === lastSavedSignature) return;
+		lastSavedSignature = sig;
+		void persistLocalNow(true);
 	}
 
 	$effect(() => {
@@ -905,7 +886,9 @@
 			const sig = computeAutosaveSignature();
 			if (sig === lastSavedSignature) {
 				autosaveLabel =
-					activeEnvelope?.syncStatus === 'synced' ? 'Cloud backed up' : 'Saved locally';
+					authState.isAuthenticated && activeEnvelope?.syncStatus === 'synced'
+						? 'Cloud backed up'
+						: 'Saved locally';
 				return;
 			}
 			lastSavedSignature = sig;
@@ -913,8 +896,24 @@
 		}, 450);
 	});
 
+	$effect(() => {
+		if (typeof window === 'undefined') return;
+		const handlePageHide = () => flushPendingAutosave();
+		const handleVisibilityChange = () => {
+			if (document.visibilityState === 'hidden') {
+				flushPendingAutosave();
+			}
+		};
+		window.addEventListener('pagehide', handlePageHide);
+		document.addEventListener('visibilitychange', handleVisibilityChange);
+		return () => {
+			window.removeEventListener('pagehide', handlePageHide);
+			document.removeEventListener('visibilitychange', handleVisibilityChange);
+		};
+	});
+
 	onDestroy(() => {
-		if (autosaveTimer) clearTimeout(autosaveTimer);
+		flushPendingAutosave();
 	});
 
 	async function handleBackupToCloud() {
@@ -924,12 +923,10 @@
 		}
 		if (!build.name.trim()) {
 			selectStep(10);
-			errorMessage = 'Please enter a character name before backing up to your cloud account.';
+			toast.error('Please enter a character name before backing up to your cloud account.');
 			return;
 		}
 		saving = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			const savedLocalId = await persistLocalNow(false);
 			if (!savedLocalId) return;
@@ -939,9 +936,9 @@
 			activeCloudId = backedUp.cloudId;
 			loadedRecord = backedUp.record;
 			autosaveLabel = 'Cloud backed up · Just now';
-			statusMessage = `Backed up "${backedUp.record.name}" to your cloud account.`;
+			toast.success(`Backed up "${backedUp.record.name}" to your cloud account.`);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to back up character to cloud.';
+			toast.error(err instanceof Error ? err.message : 'Failed to back up character to cloud.');
 		} finally {
 			saving = false;
 		}
@@ -950,19 +947,18 @@
 	async function handleFinishAndOpenSheet() {
 		if (!build.name.trim()) {
 			selectStep(10);
-			errorMessage = 'Please enter a name for your character in Step 10 (or in the header).';
+			toast.error('Please enter a name for your character in Step 10 (or in the header).');
 			return;
 		}
 
 		saving = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			const savedLocalId = await persistLocalNow(false);
 			if (!savedLocalId) return;
 
 			if (
 				authState.isAuthenticated &&
+				!serverStatus.offline &&
 				(characterVault.meta.autoCloudBackup || Boolean(selectedCampaignId))
 			) {
 				try {
@@ -1000,7 +996,6 @@
 	}) {
 		const version = ++optionsLoadVersion;
 		loading = true;
-		errorMessage = null;
 		autosaveReady = false;
 		autosaveEffectPrimed = false;
 
@@ -1089,12 +1084,16 @@
 								idx === extracted.classes.length - 1 ? { ...c, level: c.level + delta } : c
 							);
 						}
-						statusMessage = `Advanced to Level ${prog.eligible_level}! Adjust class levels or multiclass in Step 3, then review your updated stats.`;
+						toast.success(
+							`Advanced to Level ${prog.eligible_level}! Adjust class levels or multiclass in Step 3, then review your updated stats.`
+						);
 					}
 				}
 				build = extracted;
 				autosaveLabel =
-					resolvedLocalEnv.syncStatus === 'synced' ? 'Cloud backed up' : 'Saved locally';
+					authState.isAuthenticated && resolvedLocalEnv.syncStatus === 'synced'
+						? 'Cloud backed up'
+						: 'Saved locally';
 				if (!params.campId && existingRecord.campaigns && existingRecord.campaigns.length > 0) {
 					selectedCampaignId = existingRecord.campaigns[0].campaign_id;
 				}
@@ -1110,8 +1109,7 @@
 
 			void deferredPromise;
 		} catch (err) {
-			errorMessage =
-				err instanceof Error ? err.message : 'Failed to load character builder options.';
+			toast.error(err instanceof Error ? err.message : 'Failed to load character builder options.');
 		} finally {
 			if (version === optionsLoadVersion) {
 				loading = false;
@@ -1346,21 +1344,6 @@
 		{/if}
 	</div>
 
-	{#if errorMessage}
-		<Alert.Root variant="destructive" class="shrink-0">
-			<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-			<Alert.Title>Builder Notice</Alert.Title>
-			<Alert.Description>{errorMessage}</Alert.Description>
-		</Alert.Root>
-	{/if}
-
-	{#if statusMessage}
-		<Alert.Root class="shrink-0">
-			<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
-			<Alert.Title>{statusMessage}</Alert.Title>
-		</Alert.Root>
-	{/if}
-
 	{#if loading}
 		<Card.Root class="flex flex-1 items-center justify-center rounded-2xl py-20">
 			<Spinner class="size-8 text-primary" />
@@ -1428,7 +1411,7 @@
 						onSelectStartingClass={selectStartingClass}
 						onAddMulticlass={addMulticlass}
 						onAdjustClassLevel={adjustClassLevel}
-						onRemoveMulticlass={removeMulticlass}
+						onRemoveClass={removeClass}
 						onSetMulticlassStartingTechnick={setMulticlassStartingTechnick}
 					/>
 				{:else if currentStep === 5 || currentStep === 6}
@@ -1519,6 +1502,14 @@
 		bind:open={compendiumSheetOpen}
 		type={compendiumSheetType}
 		entry={compendiumSheetEntry}
+	/>
+
+	<EquipSlotReplaceDialog
+		bind:open={equipReplaceDialogOpen}
+		session={equipReplaceSession}
+		conflict={pendingEquipConflict}
+		wielderSize={sheet.stats.size}
+		onConfirmReplace={handleConfirmEquipReplace}
 	/>
 
 	<VaultBackupSheet
