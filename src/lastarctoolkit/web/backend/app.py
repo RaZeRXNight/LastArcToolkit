@@ -56,7 +56,7 @@ def create_app(
 
     fastapi_app = FastAPI(
         title=settings.app_name or "Last Arc Toolkit API",
-        version="0.1.0",
+        version="1.1.8",
         description="Compendium query API and web server for Last Arc Toolkit.",
         debug=is_debug,
         docs_url="/docs" if is_debug else None,

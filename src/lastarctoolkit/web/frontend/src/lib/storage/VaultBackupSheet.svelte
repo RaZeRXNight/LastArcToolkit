@@ -78,7 +78,11 @@
 	);
 	let isNoSources = $derived(selectedSourceIds !== null && activeSourceIds.length === 0);
 
-	let activeEnvelope = $derived(activeLocalId ? characterVault.getByLocalId(activeLocalId) : null);
+	let activeEnvelope = $derived(
+		activeLocalId
+			? (characterVault.visibleEnvelopes.find((e) => e.localId === activeLocalId) ?? null)
+			: null
+	);
 
 	function formatTimestamp(iso: string | null): string {
 		if (!iso) return 'Never';
@@ -596,7 +600,7 @@
 					</Button>
 				{/if}
 
-				{#if characterVault.conflicts.length > 0}
+				{#if authState.isAuthenticated && characterVault.conflicts.length > 0}
 					<Separator />
 					<div class="flex flex-col gap-2">
 						<span class="text-xs font-bold text-destructive">

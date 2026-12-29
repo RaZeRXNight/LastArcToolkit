@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 import logging
 from pathlib import Path
 from threading import Lock
@@ -180,6 +181,21 @@ def get_session(target_engine: Engine | None = None) -> Iterator[Session]:
             yield session
 
 
+def _next_book_timestamp(previous: datetime | None) -> datetime:
+    """Return a UTC timestamp strictly greater than *previous* (microsecond precision)."""
+
+    now = datetime.now(timezone.utc)
+    if previous is not None:
+        prev_utc = (
+            previous.replace(tzinfo=timezone.utc)
+            if previous.tzinfo is None
+            else previous.astimezone(timezone.utc)
+        )
+        if now <= prev_utc:
+            now = prev_utc + timedelta(microseconds=1)
+    return now
+
+
 def populate_database(
     parsed_data: dict[str, Any],
     source_name: str = "Unknown Source",
@@ -236,6 +252,7 @@ def populate_database(
         if monsters:
             create_monsters(active_session, book, monsters)
 
+        book.last_updated = _next_book_timestamp(book.last_updated)
         active_session.flush()
         from lastarctoolkit.database.query.character import (
             clear_character_builder_options_cache,

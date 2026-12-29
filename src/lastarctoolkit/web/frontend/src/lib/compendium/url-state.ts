@@ -278,3 +278,65 @@ export function getQueryFetchSignature(state: CompendiumQueryState): string {
 		offset: state.offset
 	});
 }
+
+export interface PendingSelfNavigation {
+	token: number;
+	target: string;
+	inputRevision: number;
+}
+
+export class CompendiumNavigationGuard {
+	private editRevision = 0;
+	private navSeq = 0;
+	private pending: PendingSelfNavigation[] = [];
+
+	get inputEditRevision(): number {
+		return this.editRevision;
+	}
+
+	markInputEdit(): number {
+		this.editRevision += 1;
+		return this.editRevision;
+	}
+
+	beginSelfNavigation(target: string, inputRevision = this.editRevision): number {
+		const token = ++this.navSeq;
+		this.pending.push({ token, target, inputRevision });
+		return token;
+	}
+
+	cancelSelfNavigation(token: number): void {
+		this.pending = this.pending.filter((entry) => entry.token !== token);
+	}
+
+	/**
+	 * Evaluates an `afterNavigate` event.
+	 * Returns `true` when the settling navigation is an older self-initiated `goto`
+	 * superseded by newer local user input (so callers preserve live input and pending debounces).
+	 * Returns `false` for current self-navigations, `popstate`, `link`, `enter`, or external navigations.
+	 */
+	isStaleSelfNavigation(navType: string | null | undefined, currentLocation: string): boolean {
+		if (navType !== 'goto') {
+			this.pending = [];
+			return false;
+		}
+		let matchIdx = -1;
+		for (let i = this.pending.length - 1; i >= 0; i -= 1) {
+			if (this.pending[i].target === currentLocation) {
+				matchIdx = i;
+				break;
+			}
+		}
+		if (matchIdx < 0) {
+			this.pending = [];
+			return false;
+		}
+		const matched = this.pending[matchIdx];
+		this.pending = this.pending.slice(matchIdx + 1);
+		return matched.inputRevision < this.editRevision;
+	}
+
+	reset(): void {
+		this.pending = [];
+	}
+}

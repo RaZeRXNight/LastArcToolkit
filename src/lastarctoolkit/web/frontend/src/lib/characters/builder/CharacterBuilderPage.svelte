@@ -96,7 +96,7 @@
 		resolveScrollOrScoreTarget,
 		type LearnableRepertoireKind
 	} from '#lib/shared/scrollLinks.js';
-	import { characterVault } from '#lib/storage/characterVault.svelte.js';
+	import { characterVault, isEnvelopeVisibleForUser } from '#lib/storage/characterVault.svelte.js';
 	import type { CharacterSyncStatus } from '#lib/storage/types.js';
 	import VaultBackupSheet from '#lib/storage/VaultBackupSheet.svelte';
 	import { cn } from '#lib/utils.js';
@@ -202,7 +202,11 @@
 
 	let activeSourceIdsList = $derived(resolveEffectiveSourceIds(selectedSourceIds, books));
 
-	let activeEnvelope = $derived(activeLocalId ? characterVault.getByLocalId(activeLocalId) : null);
+	let activeEnvelope = $derived(
+		activeLocalId
+			? (characterVault.visibleEnvelopes.find((e) => e.localId === activeLocalId) ?? null)
+			: null
+	);
 
 	let syncStatus = $derived<CharacterSyncStatus | 'unsaved'>(
 		!authState.isAuthenticated
@@ -1230,6 +1234,12 @@
 			let resolvedLocalEnv =
 				(params.localId ? characterVault.getByLocalId(params.localId) : null) ??
 				(params.cloudId ? characterVault.getByAnyId(params.cloudId) : null);
+			if (
+				resolvedLocalEnv &&
+				!isEnvelopeVisibleForUser(resolvedLocalEnv, authState.user?.id ?? null)
+			) {
+				resolvedLocalEnv = null;
+			}
 
 			if (
 				resolvedLocalEnv &&

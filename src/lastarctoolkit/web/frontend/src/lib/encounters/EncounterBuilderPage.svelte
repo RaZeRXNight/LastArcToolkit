@@ -17,7 +17,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import ConfirmActionDialog from '#lib/shared/ConfirmActionDialog.svelte';
-	import { characterVault, isEnvelopeVisibleForUser } from '#lib/storage/characterVault.svelte.js';
+	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
@@ -48,7 +48,9 @@
 		fetchBuilderMonsters,
 		fetchEncounterById,
 		fetchEncounters,
+		resolveTrackerLaunchStrategy,
 		rollAllInitiatives,
+		shouldAbortAfterAsyncTrackerStep,
 		sortCombatantsByInitiative,
 		startEncounterStateApi,
 		syncCombatantsWithPartyAndRoster,
@@ -237,6 +239,7 @@
 	let loadEncounterRevision = 0;
 	let encounterSelectionRevision = 0;
 	let stateRevision = 0;
+	let localStateEditRevision = 0;
 	let isMounted = true;
 
 	interface EncounterRequestSnapshot {
@@ -321,9 +324,8 @@
 					init_bonus: cc.character!.init_bonus
 				})) ?? [];
 
-		const localVaultCharacters: PartyCharacterCombatInput[] = characterVault.envelopes
-			.filter((env) => isEnvelopeVisibleForUser(env, authState.user?.id ?? null))
-			.map((env) => ({
+		const localVaultCharacters: PartyCharacterCombatInput[] = characterVault.visibleEnvelopes.map(
+			(env) => ({
 				id: env.cloudId ?? env.localId,
 				name: env.record.name,
 				level: env.record.level,
@@ -331,7 +333,8 @@
 				max_mp: env.record.max_mp ?? env.record.computed?.stats.max_mp ?? null,
 				init_bonus: env.record.init_bonus ?? env.record.computed?.stats.init_die ?? null,
 				agi: env.record.computed?.attributes.agi ?? null
-			}));
+			})
+		);
 
 		const ownCharacters: PartyCharacterCombatInput[] = activeCampaign
 			? []
@@ -356,7 +359,7 @@
 	}
 
 	function syncTrackerCombatants(
-		options: { rollInitiative?: boolean; preserveExisting?: boolean } = {}
+		options: { rollInitiative?: boolean; preserveExisting?: boolean; isLocalEdit?: boolean } = {}
 	) {
 		const nextCombatants = syncCombatantsWithPartyAndRoster(
 			stateData.combatants,
@@ -372,6 +375,9 @@
 			Math.min(stateData.active_turn_index, Math.max(0, nextCombatants.length - 1))
 		);
 		stateRevision += 1;
+		if (options.isLocalEdit !== false) {
+			localStateEditRevision += 1;
+		}
 		stateData = {
 			...stateData,
 			combatants: nextCombatants,
@@ -612,7 +618,7 @@
 					log: [...(record.state.log ?? [])]
 				};
 			} else {
-				syncTrackerCombatants({ preserveExisting: true });
+				syncTrackerCombatants({ preserveExisting: true, isLocalEdit: false });
 			}
 		}
 		syncUrl();
@@ -754,6 +760,7 @@
 		const requestSnapshot = captureEncounterRequestSnapshot();
 		stateRevision += 1;
 		const startStateRevision = stateRevision;
+		const startLocalEditRev = localStateEditRevision;
 		savingEncounter = true;
 
 		try {
@@ -790,7 +797,7 @@
 					return null;
 				}
 				applyEncounterRecord(saved, {
-					preserveLocalState: stateRevision !== startStateRevision,
+					preserveLocalState: localStateEditRevision !== startLocalEditRev,
 					requestSnapshot
 				});
 				await refreshSavedEncounters();
@@ -857,7 +864,7 @@
 						state: persistedState
 					};
 					applyEncounterRecord(mergedRecord, {
-						preserveLocalState: stateRevision !== startStateRevision,
+						preserveLocalState: localStateEditRevision !== startLocalEditRev,
 						requestSnapshot
 					});
 					await refreshSavedEncounters();
@@ -885,7 +892,7 @@
 						preserveLocalState: true,
 						requestSnapshot
 					});
-					if (stateRevision === startStateRevision) {
+					if (localStateEditRevision === startLocalEditRev) {
 						stateData = localStateSnapshot;
 					}
 					await refreshSavedEncounters();
@@ -932,6 +939,7 @@
 		roster = [];
 		difficulty = createEmptyDifficulty(playerCount, playerLevels);
 		stateRevision += 1;
+		localStateEditRevision += 1;
 		stateData = {
 			status: 'building',
 			round_number: 1,
@@ -1009,6 +1017,7 @@
 			rollInitiative: rollInit
 		});
 		stateRevision += 1;
+		localStateEditRevision += 1;
 		stateData = {
 			...stateData,
 			status: 'active',
@@ -1022,14 +1031,25 @@
 		const expectedUserId = getActiveUserId();
 		const signal = workspaceController?.signal;
 		const startSelectionRev = encounterSelectionRevision;
-		if (stateData.combatants.length === 0 || stateData.status === 'building') {
-			const expectedStateRevAfterSave = stateRevision + 1;
+		const strategy = resolveTrackerLaunchStrategy({
+			combatantCount: stateData.combatants.length,
+			status: stateData.status,
+			isAuthenticated: authState.isAuthenticated,
+			isOffline: serverStatus.offline
+		});
+
+		if (strategy === 'local_only') {
+			populateLocalTracker(true);
+		} else if (strategy === 'save_and_start_cloud') {
+			const startLocalEditRev = localStateEditRevision;
 			const saved = await handleSaveEncounter();
 			if (
-				signal?.aborted ||
-				!isSameAccount(expectedUserId) ||
-				encounterSelectionRevision !== startSelectionRev ||
-				stateRevision !== expectedStateRevAfterSave
+				shouldAbortAfterAsyncTrackerStep({
+					aborted: Boolean(signal?.aborted),
+					sameAccount: isSameAccount(expectedUserId),
+					selectionChanged: encounterSelectionRevision !== startSelectionRev,
+					localEditChanged: localStateEditRevision !== startLocalEditRev
+				})
 			) {
 				return;
 			}
@@ -1037,6 +1057,7 @@
 				const targetEncounterId = saved.id;
 				stateRevision += 1;
 				const startRev = stateRevision;
+				const startStartLocalEditRev = localStateEditRevision;
 				try {
 					const startedState = await startEncounterStateApi(
 						targetEncounterId,
@@ -1048,11 +1069,13 @@
 						signal
 					);
 					if (
-						signal?.aborted ||
-						!isSameAccount(expectedUserId) ||
-						encounterSelectionRevision !== startSelectionRev ||
-						encounterId !== targetEncounterId ||
-						stateRevision !== startRev
+						shouldAbortAfterAsyncTrackerStep({
+							aborted: Boolean(signal?.aborted),
+							sameAccount: isSameAccount(expectedUserId),
+							selectionChanged: encounterSelectionRevision !== startSelectionRev,
+							localEditChanged: localStateEditRevision !== startStartLocalEditRev,
+							encounterIdMismatch: encounterId !== targetEncounterId
+						})
 					) {
 						return;
 					}
@@ -1072,11 +1095,13 @@
 				} catch (err) {
 					if (err instanceof DOMException && err.name === 'AbortError') return;
 					if (
-						signal?.aborted ||
-						!isSameAccount(expectedUserId) ||
-						encounterSelectionRevision !== startSelectionRev ||
-						encounterId !== targetEncounterId ||
-						stateRevision !== startRev
+						shouldAbortAfterAsyncTrackerStep({
+							aborted: Boolean(signal?.aborted),
+							sameAccount: isSameAccount(expectedUserId),
+							selectionChanged: encounterSelectionRevision !== startSelectionRev,
+							localEditChanged: localStateEditRevision !== startStartLocalEditRev,
+							encounterIdMismatch: encounterId !== targetEncounterId
+						})
 					) {
 						return;
 					}
@@ -1103,6 +1128,7 @@
 		const startSelectionRev = encounterSelectionRevision;
 		stateRevision += 1;
 		const startStateRevision = stateRevision;
+		const startLocalEditRev = localStateEditRevision;
 		const expectedUserId = getActiveUserId();
 		const signal = workspaceController?.signal;
 		savingState = true;
@@ -1123,7 +1149,7 @@
 			) {
 				return;
 			}
-			if (stateRevision === startStateRevision) {
+			if (localStateEditRevision === startLocalEditRev) {
 				stateRevision = Math.max(stateRevision, updated.revision ?? startStateRevision);
 				stateData = updated;
 			}
@@ -1151,6 +1177,7 @@
 		updater: (c: CombatantInstance) => CombatantInstance
 	) {
 		stateRevision += 1;
+		localStateEditRevision += 1;
 		stateData = {
 			...stateData,
 			combatants: stateData.combatants.map((c) => (c.instance_id === instanceId ? updater(c) : c))
@@ -1179,6 +1206,7 @@
 				? preservedIdx
 				: Math.max(0, Math.min(stateData.active_turn_index, Math.max(0, next.length - 1)));
 		stateRevision += 1;
+		localStateEditRevision += 1;
 		stateData = {
 			...stateData,
 			combatants: next,
@@ -1207,6 +1235,7 @@
 			const expectedUserId = getActiveUserId();
 			const startSelectionRev = encounterSelectionRevision;
 			const startRev = stateRevision;
+			const startLocalEditRev = localStateEditRevision;
 			const signal = workspaceController?.signal;
 			void startEncounterStateApi(
 				targetEncounterId,
@@ -1223,7 +1252,7 @@
 						!isSameAccount(expectedUserId) ||
 						encounterSelectionRevision !== startSelectionRev ||
 						encounterId !== targetEncounterId ||
-						stateRevision !== startRev
+						localStateEditRevision !== startLocalEditRev
 					) {
 						return;
 					}
@@ -1245,7 +1274,7 @@
 						!isSameAccount(expectedUserId) ||
 						encounterSelectionRevision !== startSelectionRev ||
 						encounterId !== targetEncounterId ||
-						stateRevision !== startRev
+						localStateEditRevision !== startLocalEditRev
 					) {
 						return;
 					}
@@ -1302,6 +1331,7 @@
 				)
 			: stateData.active_turn_index;
 		stateRevision += 1;
+		localStateEditRevision += 1;
 		stateData = {
 			...stateData,
 			status: 'active',
@@ -1374,7 +1404,7 @@
 			const fallbackPartyLevels =
 				loadedUserCharacters.length > 0
 					? loadedUserCharacters.map((c) => c.level)
-					: characterVault.envelopes.map((e) => e.record.level);
+					: characterVault.visibleEnvelopes.map((e) => e.record.level);
 
 			if (urlCampaignId) {
 				selectedCampaignId = urlCampaignId;
@@ -1401,7 +1431,7 @@
 			}
 
 			if (!urlEncounterId) {
-				syncTrackerCombatants({ preserveExisting: false });
+				syncTrackerCombatants({ preserveExisting: false, isLocalEdit: false });
 				void refreshDifficulty();
 			}
 
@@ -1467,6 +1497,7 @@
 		savedEncounters = [];
 		difficulty = createEmptyDifficulty(4, [1, 1, 1, 1]);
 		stateRevision += 1;
+		localStateEditRevision += 1;
 		stateData = {
 			status: 'building',
 			round_number: 1,
@@ -1799,15 +1830,18 @@
 					onPrevTurn={() => {
 						const next = advanceTurn(stateData, -1);
 						stateRevision += 1;
+						localStateEditRevision += 1;
 						stateData = { ...stateData, ...next };
 					}}
 					onNextTurn={() => {
 						const next = advanceTurn(stateData, 1);
 						stateRevision += 1;
+						localStateEditRevision += 1;
 						stateData = { ...stateData, ...next };
 					}}
 					onRollAllInitiatives={() => {
 						stateRevision += 1;
+						localStateEditRevision += 1;
 						stateData = {
 							...stateData,
 							combatants: rollAllInitiatives(stateData.combatants),
@@ -1820,6 +1854,7 @@
 					onAddCustomCombatant={handleAddCustomCombatant}
 					onSortByInitiative={() => {
 						stateRevision += 1;
+						localStateEditRevision += 1;
 						stateData = {
 							...stateData,
 							combatants: sortCombatantsByInitiative(stateData.combatants)

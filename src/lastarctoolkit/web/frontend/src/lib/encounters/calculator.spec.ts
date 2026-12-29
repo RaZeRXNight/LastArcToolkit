@@ -12,7 +12,9 @@ import {
 	parseInitDie,
 	parseStatInt,
 	resolveStatInput,
+	resolveTrackerLaunchStrategy,
 	rollAllInitiatives,
+	shouldAbortAfterAsyncTrackerStep,
 	sortCombatantsByInitiative,
 	startEncounterStateApi,
 	syncCombatantsWithPartyAndRoster,
@@ -444,5 +446,96 @@ describe('Encounter Tracker & Client Helpers', () => {
 		});
 		expect(overleveled.is_balanced).toBe(false);
 		expect(overleveled.overleveled_enemies).toContain('Ancient Wyrm (Lv 10)');
+	});
+
+	it('launches combat tracker locally for guests and offline users and guards authenticated saves by local edits', () => {
+		// Guest online in building state -> skips cloud save and launches local tracker
+		expect(
+			resolveTrackerLaunchStrategy({
+				combatantCount: 4,
+				status: 'building',
+				isAuthenticated: false,
+				isOffline: false
+			})
+		).toBe('local_only');
+
+		// Authenticated offline in building state -> skips cloud save and launches local tracker
+		expect(
+			resolveTrackerLaunchStrategy({
+				combatantCount: 4,
+				status: 'building',
+				isAuthenticated: true,
+				isOffline: true
+			})
+		).toBe('local_only');
+
+		// Guest with empty active tracker -> populates locally
+		expect(
+			resolveTrackerLaunchStrategy({
+				combatantCount: 0,
+				status: 'active',
+				isAuthenticated: false,
+				isOffline: false
+			})
+		).toBe('local_only');
+
+		// Authenticated online in building state -> saves and starts on server
+		expect(
+			resolveTrackerLaunchStrategy({
+				combatantCount: 4,
+				status: 'building',
+				isAuthenticated: true,
+				isOffline: false
+			})
+		).toBe('save_and_start_cloud');
+
+		// Already active tracker with combatants -> switches directly without re-saving
+		expect(
+			resolveTrackerLaunchStrategy({
+				combatantCount: 5,
+				status: 'active',
+				isAuthenticated: true,
+				isOffline: false
+			})
+		).toBe('already_active');
+
+		// Higher server revision during save (without concurrent local edit) must NOT abort launch
+		expect(
+			shouldAbortAfterAsyncTrackerStep({
+				aborted: false,
+				sameAccount: true,
+				selectionChanged: false,
+				localEditChanged: false
+			})
+		).toBe(false);
+
+		// Concurrent local user edit during save/start MUST abort cleanly
+		expect(
+			shouldAbortAfterAsyncTrackerStep({
+				aborted: false,
+				sameAccount: true,
+				selectionChanged: false,
+				localEditChanged: true
+			})
+		).toBe(true);
+
+		// Account switch, selection change, abort, or encounter ID mismatch MUST abort
+		expect(
+			shouldAbortAfterAsyncTrackerStep({
+				aborted: false,
+				sameAccount: false,
+				selectionChanged: false,
+				localEditChanged: false
+			})
+		).toBe(true);
+		expect(
+			shouldAbortAfterAsyncTrackerStep({
+				aborted: false,
+				sameAccount: true,
+				selectionChanged: false,
+				localEditChanged: false,
+				encounterIdMismatch: true
+			})
+		).toBe(true);
 	});
 });

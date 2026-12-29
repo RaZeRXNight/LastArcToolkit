@@ -35,6 +35,7 @@
 	import {
 		buildCompendiumSearchParams,
 		collapseAllSourcesSelection,
+		CompendiumNavigationGuard,
 		DEFAULT_SAVED_SOURCES_PREFERENCE,
 		getQueryFetchSignature,
 		loadSavedSourcesPreference,
@@ -150,6 +151,7 @@
 	let lastFetchedSignature: string | null =
 		bootData && !bootData.errorMessage ? bootData.fetchSignature : null;
 	let inFlightSignature: string | null = null;
+	const navigationGuard = new CompendiumNavigationGuard();
 
 	function currentQueryState(): CompendiumQueryState {
 		return {
@@ -206,16 +208,27 @@
 		return qs ? `/compendium?${qs}` : '/compendium';
 	}
 
-	function navigateToState(nextState: CompendiumQueryState, options: { replace?: boolean } = {}) {
+	function navigateToState(
+		nextState: CompendiumQueryState,
+		options: { replace?: boolean; inputRevision?: number } = {}
+	) {
 		if (!isMounted || typeof window === 'undefined') return;
 		if (window.location.pathname !== resolve('/compendium')) return;
 		cancelPendingDebounce();
 		const route = buildTargetRoute(nextState);
 		const target = resolve(route);
 		const currentLocation = `${window.location.pathname}${window.location.search}`;
-		if (target === currentLocation) return;
+		if (target === currentLocation) {
+			const nextSignature = getQueryFetchSignature(nextState);
+			if (lastFetchedSignature !== nextSignature && inFlightSignature !== nextSignature) {
+				void loadEntries(nextState);
+			}
+			return;
+		}
 
+		const navToken = navigationGuard.beginSelfNavigation(target, options.inputRevision);
 		void goto(resolve(route), { replace: options.replace ?? false, reset: false }).catch((err) => {
+			navigationGuard.cancelSelfNavigation(navToken);
 			if (!isMounted) return;
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			errorMessage = err instanceof Error ? err.message : 'Unable to synchronize URL navigation.';
@@ -431,6 +444,7 @@
 
 	function scheduleDebouncedNavigate() {
 		cancelPendingDebounce();
+		const scheduledEditRevision = navigationGuard.inputEditRevision;
 		debounceTimer = setTimeout(() => {
 			debounceTimer = null;
 			navigateToState(
@@ -440,12 +454,13 @@
 					itemName: null,
 					itemId: null
 				},
-				{ replace: false }
+				{ replace: true, inputRevision: scheduledEditRevision }
 			);
 		}, 250);
 	}
 
 	function selectCategory(nextType: ElementType) {
+		navigationGuard.markInputEdit();
 		const validSort = CATEGORY_MAP[nextType].sortFields.some((s) => s.value === sortBy)
 			? sortBy
 			: 'name';
@@ -555,6 +570,7 @@
 	}
 
 	function updateFilter(key: string, value: string, immediate = false) {
+		navigationGuard.markInputEdit();
 		filters = { ...filters, [key]: value };
 		if (immediate) {
 			navigateToState(
@@ -573,6 +589,7 @@
 	}
 
 	function clearSearch() {
+		navigationGuard.markInputEdit();
 		searchQuery = '';
 		navigateToState(
 			{
@@ -587,6 +604,7 @@
 	}
 
 	function clearAllFilters() {
+		navigationGuard.markInputEdit();
 		searchQuery = '';
 		filters = {};
 		selectedSourceIds = null;
@@ -625,15 +643,46 @@
 		);
 	}
 
-	function syncFromCurrentUrl() {
+	function syncFromCurrentUrl(navType?: string | null) {
 		if (!isMounted || typeof window === 'undefined') return;
 		if (window.location.pathname !== resolve('/compendium')) return;
-		cancelPendingDebounce();
+
+		const currentLocation = `${window.location.pathname}${window.location.search}`;
+		const isStaleSelfNav = navigationGuard.isStaleSelfNavigation(navType, currentLocation);
 
 		savedSourcesPreference = loadSavedSourcesPreference();
 		const params = new URLSearchParams(window.location.search);
 		const parsed = parseCompendiumUrlParams(params, savedSourcesPreference);
 		const nextState = parsed.state;
+		const nextSignature = getQueryFetchSignature(nextState);
+		const preloaded = initialData;
+		if (preloaded && preloaded.books.length > 0 && books.length === 0) {
+			books = preloaded.books;
+		}
+
+		if (isStaleSelfNav) {
+			// An older self-initiated goto completed after newer local keystrokes or filter edits.
+			// Keep pending debounce and live input state intact.
+			if (
+				nextState.type === activeType &&
+				preloaded &&
+				preloaded.fetchSignature === nextSignature &&
+				!preloaded.errorMessage
+			) {
+				cancelPendingFetch();
+				errorMessage = null;
+				entries = preloaded.entries;
+				nextOffset = nextState.offset + preloaded.entries.length;
+				hasMore = preloaded.entries.length >= PAGE_SIZE;
+				scrollResetKey += 1;
+				lastFetchedSignature = nextSignature;
+				loading = false;
+				initialized = true;
+			}
+			return;
+		}
+
+		cancelPendingDebounce();
 
 		const typeChanged = activeType !== nextState.type;
 		if (typeChanged) {
@@ -662,18 +711,14 @@
 		// Canonicalize bare / partial URLs with replace: true so Back doesn't trap the user
 		const canonicalRoute = buildTargetRoute(nextState);
 		const canonicalTarget = resolve(canonicalRoute);
-		const currentLocation = `${window.location.pathname}${window.location.search}`;
 		if (canonicalTarget !== currentLocation) {
+			const canonicalToken = navigationGuard.beginSelfNavigation(canonicalTarget);
 			void goto(resolve(canonicalRoute), { replace: true, reset: false }).catch(() => {
+				navigationGuard.cancelSelfNavigation(canonicalToken);
 				// Non-fatal: continue loading with parsed state
 			});
 		}
 
-		const nextSignature = getQueryFetchSignature(nextState);
-		const preloaded = initialData;
-		if (preloaded && preloaded.books.length > 0 && books.length === 0) {
-			books = preloaded.books;
-		}
 		if (inFlightSignature === nextSignature) {
 			return;
 		}
@@ -748,8 +793,8 @@
 		}
 	}
 
-	afterNavigate(() => {
-		syncFromCurrentUrl();
+	afterNavigate((navigation) => {
+		syncFromCurrentUrl(navigation.type);
 	});
 
 	$effect(() => {
@@ -827,6 +872,7 @@
 
 		return () => {
 			isMounted = false;
+			navigationGuard.reset();
 			booksController.abort();
 			cancelPendingDebounce();
 			cancelPendingFetch();
@@ -926,6 +972,7 @@
 			}}
 			onSelectCategory={(type) => selectCategory(type)}
 			onSearchInput={(value) => {
+				navigationGuard.markInputEdit();
 				searchQuery = value;
 				scheduleDebouncedNavigate();
 			}}

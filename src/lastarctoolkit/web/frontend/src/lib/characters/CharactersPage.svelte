@@ -26,7 +26,7 @@
 		slugifyFilename,
 		triggerJsonDownload
 	} from '#lib/storage/backup.js';
-	import { characterVault, isEnvelopeVisibleForUser } from '#lib/storage/characterVault.svelte.js';
+	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { VAULT_SCHEMA_VERSION, type LocalCharacterEnvelope } from '#lib/storage/types.js';
 	import VaultBackupSheet from '#lib/storage/VaultBackupSheet.svelte';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -87,11 +87,7 @@
 		envelope: LocalCharacterEnvelope | null;
 	}
 
-	let visibleVaultEnvelopes = $derived(
-		characterVault.envelopes.filter((env) =>
-			isEnvelopeVisibleForUser(env, authState.user?.id ?? null)
-		)
-	);
+	let visibleVaultEnvelopes = $derived(characterVault.visibleEnvelopes);
 
 	let envelopesByCloudId = $derived.by(() => {
 		const map: Record<string, LocalCharacterEnvelope> = Object.create(null);

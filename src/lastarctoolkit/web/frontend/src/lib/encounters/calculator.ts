@@ -577,6 +577,39 @@ export function advanceTurn(
 	};
 }
 
+export type TrackerLaunchStrategy = 'already_active' | 'local_only' | 'save_and_start_cloud';
+
+export function resolveTrackerLaunchStrategy(params: {
+	combatantCount: number;
+	status: EncounterStateData['status'];
+	isAuthenticated: boolean;
+	isOffline: boolean;
+}): TrackerLaunchStrategy {
+	if (params.combatantCount > 0 && params.status !== 'building') {
+		return 'already_active';
+	}
+	if (!params.isAuthenticated || params.isOffline) {
+		return 'local_only';
+	}
+	return 'save_and_start_cloud';
+}
+
+export function shouldAbortAfterAsyncTrackerStep(params: {
+	aborted: boolean;
+	sameAccount: boolean;
+	selectionChanged: boolean;
+	localEditChanged: boolean;
+	encounterIdMismatch?: boolean;
+}): boolean {
+	return (
+		params.aborted ||
+		!params.sameAccount ||
+		params.selectionChanged ||
+		params.localEditChanged ||
+		Boolean(params.encounterIdMismatch)
+	);
+}
+
 // --- API Helpers ---
 
 export async function calculateEncounterApi(

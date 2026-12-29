@@ -155,7 +155,7 @@
 				</Button>
 			</div>
 
-			{#if characterVault.envelopes.length > 0}
+			{#if characterVault.visibleEnvelopes.length > 0}
 				<Separator />
 
 				<section aria-label="Locally Stored Characters" class="flex flex-col gap-3">
@@ -166,8 +166,8 @@
 								Available Locally in Your Browser Vault
 							</h2>
 							<Badge variant="secondary" class="font-mono text-[11px]">
-								{characterVault.envelopes.length}
-								{characterVault.envelopes.length === 1 ? 'Hero' : 'Heroes'}
+								{characterVault.visibleEnvelopes.length}
+								{characterVault.visibleEnvelopes.length === 1 ? 'Hero' : 'Heroes'}
 							</Badge>
 						</div>
 						<a
@@ -180,7 +180,7 @@
 					</div>
 
 					<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-						{#each characterVault.envelopes.slice(0, 6) as env (env.localId)}
+						{#each characterVault.visibleEnvelopes.slice(0, 6) as env (env.localId)}
 							{@const char = env.record}
 							<a
 								href={resolve(
@@ -249,7 +249,7 @@
 				</a>
 			</div>
 
-			{#if characterVault.envelopes.length === 0}
+			{#if characterVault.visibleEnvelopes.length === 0}
 				<div class="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/30 p-3">
 					<span class="text-xs text-muted-foreground">
 						Need to start or restore a character offline? Import a <code>.lastarc.json</code> backup or

@@ -1397,6 +1397,265 @@ def test_compendium_http_etag_caching_and_book_invalidation() -> None:
     assert refreshed_books.json()["count"] == 2
 
 
+def test_repopulating_existing_book_invalidates_catalog_etag(monkeypatch) -> None:
+    """Re-populating an existing book updates Book.last_updated and invalidates ETags; schema version changes also bust ETags."""
+
+    from lastarctoolkit.web.backend.apis import caching
+
+    book = _seed_sample_db()
+    client = TestClient(app)
+
+    books_res = client.get("/v1/api/books")
+    assert books_res.status_code == 200
+    books_etag_v1 = books_res.headers["etag"]
+    assert books_res.json()["count"] == 1
+
+    query_res = client.get("/v1/api/query", params={"type": "monsters", "sort_by": "name"})
+    assert query_res.status_code == 200
+    query_etag_v1 = query_res.headers["etag"]
+    goblin = next(m for m in query_res.json()["results"] if m["name"] == "Goblin Scout")
+
+    item_res = client.get(f"/v1/api/compendium/monsters/{goblin['id']}")
+    assert item_res.status_code == 200
+    item_etag_v1 = item_res.headers["etag"]
+
+    # Confirm 304 before re-import
+    assert (
+        client.get("/v1/api/books", headers={"If-None-Match": books_etag_v1}).status_code
+        == 304
+    )
+
+    # Rapidly re-populate the SAME book ("demo.pdf") with updated/new monster entries
+    repopulated = populate_database(
+        {
+            "monsters": [
+                {
+                    "name": "Goblin Scout",
+                    "header": {
+                        "cr": "1/2",
+                        "size": "Small",
+                        "type": "humanoid",
+                        "alignment": "chaotic evil",
+                        "level": "1",
+                        "description": "Updated sneaky cave dweller.",
+                    },
+                },
+                {
+                    "name": "Tonberry",
+                    "header": {
+                        "cr": "6",
+                        "size": "Small",
+                        "type": "fiend",
+                        "alignment": "neutral evil",
+                        "level": "6",
+                        "description": "Carries a lantern and chef's knife.",
+                    },
+                },
+            ]
+        },
+        source_name="demo.pdf",
+    )
+    assert repopulated.uuid == book.uuid
+
+    # Every rulebook endpoint must return 200 with a fresh ETag instead of stale 304
+    books_res_v2 = client.get("/v1/api/books", headers={"If-None-Match": books_etag_v1})
+    assert books_res_v2.status_code == 200
+    assert books_res_v2.json()["count"] == 1
+    books_etag_v2 = books_res_v2.headers["etag"]
+    assert books_etag_v2 != books_etag_v1
+
+    query_res_v2 = client.get(
+        "/v1/api/query",
+        params={"type": "monsters", "sort_by": "name"},
+        headers={"If-None-Match": query_etag_v1},
+    )
+    assert query_res_v2.status_code == 200
+    assert query_res_v2.headers["etag"] != query_etag_v1
+    assert any(m["name"] == "Tonberry" for m in query_res_v2.json()["results"])
+
+    item_res_v2 = client.get(
+        f"/v1/api/compendium/monsters/{goblin['id']}",
+        headers={"If-None-Match": item_etag_v1},
+    )
+    assert item_res_v2.status_code == 200
+    assert item_res_v2.headers["etag"] != item_etag_v1
+    assert (
+        item_res_v2.json()["item"]["header"]["description"]
+        == "Updated sneaky cave dweller."
+    )
+
+    # A second immediate back-to-back re-import must also advance last_updated and ETag
+    populate_database(
+        {
+            "monsters": [
+                {
+                    "name": "Cactuar",
+                    "header": {"cr": "3", "size": "Small", "type": "plant"},
+                }
+            ]
+        },
+        source_name="demo.pdf",
+    )
+    books_res_v3 = client.get("/v1/api/books", headers={"If-None-Match": books_etag_v2})
+    assert books_res_v3.status_code == 200
+    books_etag_v3 = books_res_v3.headers["etag"]
+    assert books_etag_v3 != books_etag_v2
+
+    # Bumping CACHE_SCHEMA_VERSION must invalidate ETags even against an unchanged DB
+    etag_before_bump = caching.build_weak_etag("fp", "scope", {"q": "goblin"})
+    monkeypatch.setattr(caching, "CACHE_SCHEMA_VERSION", "v999:test")
+    etag_after_bump = caching.build_weak_etag("fp", "scope", {"q": "goblin"})
+    assert etag_after_bump != etag_before_bump
+
+    books_res_v4 = client.get("/v1/api/books", headers={"If-None-Match": books_etag_v3})
+    assert books_res_v4.status_code == 200
+    assert books_res_v4.headers["etag"] != books_etag_v3
+
+
+def test_compendium_item_resolves_digit_prefixed_skills_ids_and_stubs() -> None:
+    """Digit-prefixed names like 1-Handed/2-Handed must not hijack Skill IDs 1/2, while numeric IDs, id-slugs, and stubs still resolve."""
+
+    from lastarctoolkit.database import get_session
+    from lastarctoolkit.database.models.book_models import Skill
+
+    configure_database("sqlite://")
+    book = populate_database(
+        {
+            "skills": [
+                {
+                    "name": "Acrobatics",
+                    "attribute": "Agi",
+                    "trained_only": False,
+                    "armour_check_penalty": True,
+                    "description": "Keep balance and tumble.",
+                },
+                {
+                    "name": "Athletics",
+                    "attribute": "Str",
+                    "trained_only": False,
+                    "armour_check_penalty": True,
+                    "description": "Climb, jump, and swim.",
+                },
+                {
+                    "name": "1-Handed",
+                    "attribute": "Str",
+                    "trained_only": False,
+                    "armour_check_penalty": False,
+                    "description": "Attack with one-handed melee weapons.",
+                },
+                {
+                    "name": "2-Handed",
+                    "attribute": "Str",
+                    "trained_only": False,
+                    "armour_check_penalty": False,
+                    "description": "Attack with two-handed melee weapons.",
+                },
+                {
+                    "name": "Handed",
+                    "attribute": "Str",
+                    "trained_only": False,
+                    "armour_check_penalty": False,
+                    "description": "Hypothetical skill to verify full identifier precedence.",
+                },
+                {
+                    "name": "Lore",
+                    "attribute": "Int",
+                    "trained_only": True,
+                    "armour_check_penalty": False,
+                    "description": "Recall specialized knowledge.",
+                },
+            ],
+            "equipage": [
+                {
+                    "name": "10 Foot Pole",
+                    "category": "Adventuring Gear",
+                    "cost": "20",
+                    "availability": "Common",
+                    "description": "A wooden pole for probing traps.",
+                }
+            ],
+        },
+        source_name="Core Rulebook",
+    )
+
+    with get_session() as session:
+        lore_stub = Skill(source_id=book.uuid, name="Lore (terrestrial)")
+        orphan_stub = Skill(source_id=book.uuid, name="Orphan Stub Skill")
+        session.add_all([lore_stub, orphan_stub])
+        session.commit()
+        lore_stub_id = lore_stub.id
+        orphan_stub_id = orphan_stub.id
+
+        skills_by_name = {
+            s.name: s.id for s in session.query(Skill).all()
+        }
+
+    assert skills_by_name["Acrobatics"] == 1
+    assert skills_by_name["Athletics"] == 2
+    one_handed_id = skills_by_name["1-Handed"]
+    two_handed_id = skills_by_name["2-Handed"]
+
+    client = TestClient(app)
+
+    # Digit-prefixed skills must resolve to 1-Handed / 2-Handed, NOT IDs 1 / 2 or "Handed"
+    for slug, expected_name in (
+        ("1-handed", "1-Handed"),
+        ("1-Handed", "1-Handed"),
+        ("2-handed", "2-Handed"),
+        ("2-Handed", "2-Handed"),
+        (f"{one_handed_id}-1-handed", "1-Handed"),
+        (f"{two_handed_id}-2-handed", "2-Handed"),
+        ("999-1-handed", "1-Handed"),
+    ):
+        res = client.get(f"/v1/api/compendium/skills/{slug}")
+        assert res.status_code == 200, f"Failed for {slug}"
+        assert res.json()["item"]["name"] == expected_name
+
+    # Numeric-only IDs and matching {id}-{slug} still resolve directly
+    assert client.get("/v1/api/compendium/skills/1").json()["item"]["name"] == "Acrobatics"
+    assert client.get("/v1/api/compendium/skills/2").json()["item"]["name"] == "Athletics"
+    assert (
+        client.get("/v1/api/compendium/skills/1-acrobatics").json()["item"]["name"]
+        == "Acrobatics"
+    )
+    assert (
+        client.get(f"/v1/api/compendium/skills/{one_handed_id}").json()["item"]["name"]
+        == "1-Handed"
+    )
+
+    # Stale/mismatched {id}-{slug} falls back to slug instead of hijacking the ID's record
+    assert (
+        client.get("/v1/api/compendium/skills/2-acrobatics").json()["item"]["name"]
+        == "Acrobatics"
+    )
+    assert (
+        client.get("/v1/api/compendium/skills/999-acrobatics").json()["item"]["name"]
+        == "Acrobatics"
+    )
+    assert client.get("/v1/api/compendium/skills/1-nonexistent").status_code == 404
+
+    # Stub IDs resolve to canonical non-stub when available, or return the stub as last resort
+    assert (
+        client.get(f"/v1/api/compendium/skills/{lore_stub_id}").json()["item"]["name"]
+        == "Lore"
+    )
+    assert (
+        client.get(
+            f"/v1/api/compendium/skills/{lore_stub_id}-lore-terrestrial"
+        ).json()["item"]["name"]
+        == "Lore"
+    )
+    assert (
+        client.get(f"/v1/api/compendium/skills/{orphan_stub_id}").json()["item"]["name"]
+        == "Orphan Stub Skill"
+    )
+
+    # Digit-prefixed name with spaces works even when the numeric prefix ID does not exist
+    pole_res = client.get("/v1/api/compendium/equipage/10-foot-pole")
+    assert pole_res.status_code == 200
+    assert pole_res.json()["item"]["name"] == "10 Foot Pole"
+
+
 def test_campaign_scoped_character_options_are_private_no_cache() -> None:
     """GET /v1/api/characters/options with campaign_id must never emit public cache headers."""
 

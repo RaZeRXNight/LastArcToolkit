@@ -1,4 +1,4 @@
-import { authState } from '#lib/auth/client.svelte.js';
+import { authState, onAuthStateCleared } from '#lib/auth/client.svelte.js';
 import { upsertCampaignCharacterApi } from '#lib/campaigns/types.js';
 import {
 	calculateCharacterSheet,
@@ -29,6 +29,7 @@ import {
 	VAULT_SCHEMA_VERSION,
 	type LocalCharacterEnvelope,
 	type SyncConflict,
+	type VaultBackupBundle,
 	type VaultMeta,
 	type VaultStorageAdapter,
 	type VaultStorageBackend
@@ -143,11 +144,16 @@ export function isEnvelopeVisibleForUser(
 	env: LocalCharacterEnvelope,
 	activeUserId: string | null
 ): boolean {
-	if (!activeUserId) return true;
-	if (!env.cloudId) return true;
-	const ownerId = env.record.user_id;
-	if (!ownerId || ownerId === 'local') return true;
-	return ownerId === activeUserId;
+	const rawOwnerId = env.record.user_id?.trim() ?? '';
+	const ownerUserId = rawOwnerId && rawOwnerId !== 'local' ? rawOwnerId : null;
+
+	if (!activeUserId) {
+		return ownerUserId === null && env.cloudId === null;
+	}
+	if (ownerUserId === null) {
+		return true;
+	}
+	return ownerUserId === activeUserId;
 }
 
 export class CharacterVaultStore {
@@ -165,19 +171,32 @@ export class CharacterVaultStore {
 	private readonly instanceId = generateLocalId();
 	private broadcastChannel: BroadcastChannel | null = null;
 	private storageListener: ((e: StorageEvent) => void) | null = null;
+	private unsubscribeAuthCleared: (() => void) | null = null;
 
 	constructor(adapter?: VaultStorageAdapter, cloud?: CloudSyncTransport) {
 		this.adapter = adapter ?? getBrowserVaultAdapter();
 		this.cloud = cloud ?? defaultCloudTransport;
 		this.syncBackendState();
+		this.unsubscribeAuthCleared = onAuthStateCleared(() => {
+			this.clearAuthScopedState();
+		});
 	}
 
-	localCount = $derived(this.envelopes.length);
-	backedUpCount = $derived(this.envelopes.filter((e) => e.cloudId !== null).length);
-	unsyncedCount = $derived(
-		this.envelopes.filter((e) => e.syncStatus === 'local_modified' || e.syncStatus === 'local_only')
-			.length
+	visibleEnvelopes = $derived(
+		this.envelopes.filter((e) => isEnvelopeVisibleForUser(e, this.cloud.getUserId()))
 	);
+	localCount = $derived(this.visibleEnvelopes.length);
+	backedUpCount = $derived(this.visibleEnvelopes.filter((e) => e.cloudId !== null).length);
+	unsyncedCount = $derived(
+		this.visibleEnvelopes.filter(
+			(e) => e.syncStatus === 'local_modified' || e.syncStatus === 'local_only'
+		).length
+	);
+
+	clearAuthScopedState(): void {
+		this.conflicts = [];
+		this.lastError = null;
+	}
 
 	private syncBackendState(): void {
 		const backend = this.adapter.getBackend?.();
@@ -199,6 +218,11 @@ export class CharacterVaultStore {
 	}
 
 	attachBrowserSync(): void {
+		if (!this.unsubscribeAuthCleared) {
+			this.unsubscribeAuthCleared = onAuthStateCleared(() => {
+				this.clearAuthScopedState();
+			});
+		}
 		if (typeof window === 'undefined') return;
 		if (!this.broadcastChannel && typeof BroadcastChannel !== 'undefined') {
 			try {
@@ -237,6 +261,10 @@ export class CharacterVaultStore {
 		if (this.storageListener && typeof window !== 'undefined') {
 			window.removeEventListener('storage', this.storageListener);
 			this.storageListener = null;
+		}
+		if (this.unsubscribeAuthCleared) {
+			this.unsubscribeAuthCleared();
+			this.unsubscribeAuthCleared = null;
 		}
 	}
 
@@ -523,16 +551,11 @@ export class CharacterVaultStore {
 
 			// 1. Reconcile existing local envelopes with cloud copies
 			for (const env of [...this.envelopes]) {
+				// Never detach, overwrite, or cross-sync envelopes owned by another account
+				if (!isEnvelopeVisibleForUser(env, userId)) {
+					continue;
+				}
 				if (env.cloudId) {
-					// Never detach, overwrite, or cross-sync cloud-linked heroes owned by another account
-					if (
-						userId &&
-						env.record.user_id &&
-						env.record.user_id !== 'local' &&
-						env.record.user_id !== userId
-					) {
-						continue;
-					}
 					const remote = cloudById[env.cloudId];
 					if (!remote) {
 						// Cloud copy was deleted; keep local copy safely as local_only
@@ -685,20 +708,26 @@ export class CharacterVaultStore {
 		this.meta = await this.adapter.setMeta({ autoCloudBackup: enabled });
 	}
 
+	buildVaultBackupBundle(): VaultBackupBundle {
+		return createVaultBackupBundle(this.visibleEnvelopes, loadSavedSourcesPreference());
+	}
+
 	async exportVaultBackupFile(): Promise<{ filename: string; count: number }> {
 		await this.init();
-		const bundle = createVaultBackupBundle(this.envelopes, loadSavedSourcesPreference());
+		const bundle = this.buildVaultBackupBundle();
 		const stamp = nowIsoString().slice(0, 10);
 		const filename = `lastarc-vault-${stamp}.lastarc.json`;
 		triggerJsonDownload(filename, bundle);
 		this.meta = await this.adapter.setMeta({ lastFileBackupAt: nowIsoString() });
-		return { filename, count: this.envelopes.length };
+		return { filename, count: bundle.characters.length };
 	}
 
 	async exportSingleCharacterFile(localId: string): Promise<{ filename: string }> {
 		await this.init();
 		const env = this.getByLocalId(localId);
-		if (!env) throw new Error('Character not found in browser vault.');
+		if (!env || !isEnvelopeVisibleForUser(env, this.cloud.getUserId())) {
+			throw new Error('Character not found in browser vault.');
+		}
 		const payload = createSingleCharacterExport(env);
 		const filename = `${slugifyFilename(env.record.name)}.lastarc-character.json`;
 		triggerJsonDownload(filename, payload);
@@ -711,18 +740,72 @@ export class CharacterVaultStore {
 	): Promise<{ kind: 'vault' | 'character'; addedCount: number; updatedCount: number }> {
 		await this.init();
 		const parsed = parseBackupPayload(rawText);
+		const activeUserId = this.cloud.getUserId();
+		const visible = this.envelopes.filter((e) => isEnvelopeVisibleForUser(e, activeUserId));
+		const hidden = this.envelopes.filter((e) => !isEnvelopeVisibleForUser(e, activeUserId));
+		const hiddenLocalIds: Record<string, true> = Object.create(null);
+		const hiddenCloudIds: Record<string, true> = Object.create(null);
+		for (const env of hidden) {
+			hiddenLocalIds[env.localId] = true;
+			if (env.cloudId) {
+				hiddenCloudIds[env.cloudId] = true;
+			}
+		}
+
+		const sanitizedIncoming = parsed.characters.map((env) => {
+			const collidesWithHidden =
+				Boolean(hiddenLocalIds[env.localId]) ||
+				(env.cloudId !== null && Boolean(hiddenCloudIds[env.cloudId]));
+			const rawOwner = env.record.user_id?.trim() ?? '';
+			const ownerId = rawOwner && rawOwner !== 'local' ? rawOwner : null;
+			const foreignOwned = !activeUserId
+				? ownerId !== null || env.cloudId !== null
+				: ownerId !== null && ownerId !== activeUserId;
+
+			if (!collidesWithHidden && !foreignOwned) {
+				return env;
+			}
+			const nextLocalId = hiddenLocalIds[env.localId] ? generateLocalId() : env.localId;
+			return {
+				...env,
+				localId: nextLocalId,
+				cloudId: null,
+				cloudUpdatedAt: null,
+				syncStatus: 'local_only' as const,
+				record: {
+					...env.record,
+					id: nextLocalId,
+					user_id: activeUserId ?? 'local'
+				}
+			};
+		});
+
 		const { merged, addedCount, updatedCount } = mergeImportedCharacters(
-			this.envelopes,
-			parsed.characters,
+			visible,
+			sanitizedIncoming,
 			mode
 		);
 
-		if (mode === 'replace') {
-			await this.adapter.clearCharacters();
+		const mergedLocalIds: Record<string, true> = Object.create(null);
+		for (const env of merged) {
+			mergedLocalIds[env.localId] = true;
+		}
+		const removedVisibleIds =
+			mode === 'replace' ? visible.map((e) => e.localId).filter((id) => !mergedLocalIds[id]) : [];
+
+		for (const localId of removedVisibleIds) {
+			await this.adapter.deleteCharacter(localId);
 		}
 		await this.adapter.putCharacters(merged);
 		this.syncBackendState();
-		this.envelopes = sortEnvelopes(merged);
+		this.envelopes = sortEnvelopes([...hidden, ...merged]);
+		if (removedVisibleIds.length > 0) {
+			const removedLookup: Record<string, true> = Object.create(null);
+			for (const id of removedVisibleIds) {
+				removedLookup[id] = true;
+			}
+			this.conflicts = this.conflicts.filter((c) => !removedLookup[c.localId]);
+		}
 		this.notifyCrossTabChange();
 
 		if (parsed.sourcesPreference) {

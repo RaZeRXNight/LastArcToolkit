@@ -4,6 +4,7 @@ import {
 	areSourceSelectionsEqual,
 	buildCompendiumSearchParams,
 	collapseAllSourcesSelection,
+	CompendiumNavigationGuard,
 	getQueryFetchSignature,
 	loadSavedSourcesPreference,
 	parseCompendiumUrlParams,
@@ -163,5 +164,49 @@ describe('compendium URL state and source persistence', () => {
 			itemId: null
 		});
 		expect(sig1).toBe(sig2);
+	});
+
+	it('identifies stale self-initiated goto navigations after newer keystrokes while allowing popstate and fresh navigations', () => {
+		const guard = new CompendiumNavigationGuard();
+
+		// User types "dra" and debounced goto starts at revision 3
+		guard.markInputEdit();
+		guard.markInputEdit();
+		const revDra = guard.markInputEdit();
+		const urlDra = '/compendium?type=monsters&query=dra&sort_by=name&sort_order=asc';
+		guard.beginSelfNavigation(urlDra, revDra);
+
+		// While goto(?query=dra) is in-flight, user keeps typing "gon"
+		guard.markInputEdit();
+		guard.markInputEdit();
+		const revDragon = guard.markInputEdit();
+
+		// Older goto(?query=dra) settles -> MUST be treated as stale so live input & debounce stay intact
+		expect(guard.isStaleSelfNavigation('goto', urlDra)).toBe(true);
+
+		// Newer debounced goto(?query=dragon) runs and settles -> fresh!
+		const urlDragon = '/compendium?type=monsters&query=dragon&sort_by=name&sort_order=asc';
+		guard.beginSelfNavigation(urlDragon, revDragon);
+		expect(guard.isStaleSelfNavigation('goto', urlDragon)).toBe(false);
+
+		// Superseded self-nav skipped by SvelteKit: newer goto settles directly -> fresh and queue drained
+		const revA = guard.markInputEdit();
+		guard.beginSelfNavigation('/compendium?type=monsters&query=a', revA);
+		const revAb = guard.markInputEdit();
+		guard.beginSelfNavigation('/compendium?type=monsters&query=ab', revAb);
+		expect(guard.isStaleSelfNavigation('goto', '/compendium?type=monsters&query=ab')).toBe(false);
+
+		// External history (popstate) and link navigations ALWAYS sync from URL even with newer local edits
+		const revPending = guard.markInputEdit();
+		guard.beginSelfNavigation('/compendium?type=monsters&query=xyz', revPending);
+		guard.markInputEdit();
+		expect(guard.isStaleSelfNavigation('popstate', '/compendium?type=monsters&query=dragon')).toBe(
+			false
+		);
+
+		const revLink = guard.markInputEdit();
+		const token = guard.beginSelfNavigation('/compendium?type=magick', revLink);
+		guard.cancelSelfNavigation(token);
+		expect(guard.isStaleSelfNavigation('link', '/compendium?type=skills')).toBe(false);
 	});
 });

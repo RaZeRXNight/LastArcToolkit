@@ -75,7 +75,7 @@
 		slugifyFilename,
 		triggerJsonDownload
 	} from '#lib/storage/backup.js';
-	import { characterVault } from '#lib/storage/characterVault.svelte.js';
+	import { characterVault, isEnvelopeVisibleForUser } from '#lib/storage/characterVault.svelte.js';
 	import { VAULT_SCHEMA_VERSION } from '#lib/storage/types.js';
 	import {
 		fetchCompendiumBooks,
@@ -413,7 +413,11 @@
 		});
 	});
 
-	let activeEnvelope = $derived(activeLocalId ? characterVault.getByLocalId(activeLocalId) : null);
+	let activeEnvelope = $derived(
+		activeLocalId
+			? (characterVault.visibleEnvelopes.find((e) => e.localId === activeLocalId) ?? null)
+			: null
+	);
 
 	let isCloudSynced = $derived(
 		Boolean(
@@ -1183,6 +1187,9 @@
 			let localEnv =
 				(localId ? characterVault.getByLocalId(localId) : null) ??
 				(cloudId ? characterVault.getByAnyId(cloudId) : null);
+			if (localEnv && !isEnvelopeVisibleForUser(localEnv, authState.user?.id ?? null)) {
+				localEnv = null;
+			}
 
 			let loadedChar: CharacterFullRecord | null = localEnv?.record ?? null;
 			activeLocalId = localEnv?.localId ?? null;
