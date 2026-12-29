@@ -33,9 +33,11 @@
 	import CompendiumItemLink from '../CompendiumItemLink.svelte';
 	import { formatKeyLabel } from '../detail/DetailPrimitives.svelte';
 	import {
+		COMPATIBLE_SPELLS_BATCH_SIZE,
 		expandCompendiumEntityLinks,
 		filterCompatibleSpells,
 		resolveEffectiveSpellSchoolFilter,
+		resolveNextVisibleSpellCount,
 		type ClassEntry,
 		type CompendiumEntry,
 		type CompendiumLinkedEntry,
@@ -77,9 +79,13 @@
 	}: Props = $props();
 
 	let categoryMeta = $derived(CATEGORY_MAP[type]);
+	let isHighArcanaLayout = $derived(type === 'high_arcana');
 	let showAllMobileSpecs = $state(false);
 	let spellSearchQuery = $state('');
 	let spellSchoolFilter = $state<string>('all');
+	let visibleSpellCount = $state(COMPATIBLE_SPELLS_BATCH_SIZE);
+	let spellScrollContainer = $state<HTMLDivElement | null>(null);
+	let spellSentinelEl = $state<HTMLDivElement | null>(null);
 
 	$effect(() => {
 		void type;
@@ -87,6 +93,10 @@
 		spellSearchQuery = '';
 		spellSchoolFilter = 'all';
 		showAllMobileSpecs = false;
+		visibleSpellCount = COMPATIBLE_SPELLS_BATCH_SIZE;
+		if (spellScrollContainer) {
+			spellScrollContainer.scrollTop = 0;
+		}
 	});
 
 	interface SpecRow {
@@ -207,6 +217,64 @@
 			availableSpellSchools
 		)
 	);
+
+	let visibleCompatibleSpells = $derived(filteredCompatibleSpells.slice(0, visibleSpellCount));
+	let hasMoreCompatibleSpells = $derived(
+		visibleCompatibleSpells.length < filteredCompatibleSpells.length
+	);
+
+	function loadMoreCompatibleSpells() {
+		visibleSpellCount = resolveNextVisibleSpellCount(
+			visibleSpellCount,
+			filteredCompatibleSpells.length
+		);
+	}
+
+	function handleSpellListScroll() {
+		if (!spellScrollContainer || !hasMoreCompatibleSpells) return;
+		const remainingPx =
+			spellScrollContainer.scrollHeight -
+			spellScrollContainer.scrollTop -
+			spellScrollContainer.clientHeight;
+		if (remainingPx <= 180) {
+			loadMoreCompatibleSpells();
+		}
+	}
+
+	$effect(() => {
+		void spellSearchQuery;
+		void effectiveSpellSchoolFilter;
+		void filteredCompatibleSpells.length;
+		visibleSpellCount = COMPATIBLE_SPELLS_BATCH_SIZE;
+		if (spellScrollContainer) {
+			spellScrollContainer.scrollTop = 0;
+		}
+	});
+
+	$effect(() => {
+		if (
+			!isHighArcanaLayout ||
+			!spellScrollContainer ||
+			!spellSentinelEl ||
+			!hasMoreCompatibleSpells
+		) {
+			return;
+		}
+		if (typeof IntersectionObserver === 'undefined') return;
+		const observer = new IntersectionObserver(
+			(entries) => {
+				if (entries.some((item) => item.isIntersecting)) {
+					loadMoreCompatibleSpells();
+				}
+			},
+			{
+				root: spellScrollContainer,
+				rootMargin: '0px 0px 180px 0px'
+			}
+		);
+		observer.observe(spellSentinelEl);
+		return () => observer.disconnect();
+	});
 
 	let equipageItem = $derived(type === 'equipage' ? (entry as EquipageEntry) : null);
 	let equipageIsShield = $derived(equipageItem ? isShieldCategory(equipageItem.category) : false);
@@ -351,9 +419,13 @@
 	});
 </script>
 
-<div class="flex flex-col gap-5 sm:gap-6">
+<div
+	class={cn('flex flex-col gap-5 sm:gap-6', isHighArcanaLayout && 'lg:min-h-0 lg:flex-1 lg:gap-4')}
+>
 	<!-- Top Breadcrumb Bar -->
-	<div class="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+	<div
+		class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border pb-3"
+	>
 		<div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
 			<a
 				href={backCategoryHref}
@@ -391,10 +463,21 @@
 	</div>
 
 	<!-- Asymmetric 2-Column Editorial Grimoire Dossier -->
-	<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-8">
+	<div
+		class={cn(
+			'grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-8',
+			isHighArcanaLayout &&
+				'lg:min-h-0 lg:flex-1 lg:grid-rows-[minmax(0,1fr)] lg:items-stretch lg:gap-6'
+		)}
+	>
 		<!-- Sticky Left Specification Ledger (~35% desktop, compact top card on mobile) -->
 		<aside
-			class="flex flex-col gap-4 rounded-md border border-border bg-card p-4 sm:p-5 lg:sticky lg:top-20 lg:col-span-4"
+			class={cn(
+				'flex flex-col gap-4 rounded-md border border-border bg-card p-4 sm:p-5 lg:col-span-4',
+				isHighArcanaLayout
+					? 'lg:static lg:max-h-full lg:self-start lg:overflow-y-auto'
+					: 'lg:sticky lg:top-20'
+			)}
 		>
 			<header class="flex flex-col gap-2 border-b border-border pb-4">
 				<div class="flex flex-wrap items-center gap-1.5">
@@ -505,7 +588,12 @@
 		</aside>
 
 		<!-- Wide Right Reading Column (~65% width) -->
-		<article class="flex min-w-0 flex-col gap-6 lg:col-span-8">
+		<article
+			class={cn(
+				'flex min-w-0 flex-col gap-6 lg:col-span-8',
+				isHighArcanaLayout && 'lg:h-full lg:min-h-0 lg:gap-4 lg:overflow-hidden'
+			)}
+		>
 			<!-- EQUIPAGE CONTENT -->
 			{#if equipageItem}
 				{#if equipageWeaponRange}
@@ -1035,7 +1123,7 @@
 				<!-- HIGH ARCANA CONTENT -->
 			{:else if highArcanaItem}
 				{#if highArcanaItem.description}
-					<section class="flex flex-col gap-2">
+					<section class="flex shrink-0 flex-col gap-1.5">
 						<h2
 							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
 						>
@@ -1049,9 +1137,9 @@
 					</section>
 				{/if}
 
-				<!-- Compatible Spells Explorer -->
-				<section class="flex flex-col gap-3 border-t border-border pt-5">
-					<div class="flex flex-wrap items-center justify-between gap-2">
+				<!-- Compatible Spells Explorer (Dedicated Endless Scrollable Section) -->
+				<section class="flex min-h-0 flex-1 flex-col gap-3 border-t border-border pt-4">
+					<div class="flex shrink-0 flex-wrap items-center justify-between gap-2">
 						<div class="flex items-center gap-2">
 							<HugeiconsIcon
 								icon={SparklesIcon}
@@ -1064,10 +1152,15 @@
 								Compatible Spells ({filteredCompatibleSpells.length} of {compatibleSpells.length})
 							</h2>
 						</div>
+						{#if filteredCompatibleSpells.length > 0}
+							<span class="font-mono text-[11px] text-muted-foreground tabular-nums">
+								Showing {visibleCompatibleSpells.length} of {filteredCompatibleSpells.length}
+							</span>
+						{/if}
 					</div>
 
 					{#if compatibleSpells.length > 0}
-						<div class="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+						<div class="flex shrink-0 flex-col gap-2.5 sm:flex-row sm:items-center">
 							<label class="relative flex flex-1 items-center">
 								<HugeiconsIcon
 									icon={Search01Icon}
@@ -1115,47 +1208,75 @@
 							{/if}
 						</div>
 
-						<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-							{#each filteredCompatibleSpells as sp (sp.slug)}
-								<CompendiumItemLink
-									type="magick"
-									target={sp}
-									sourceId={entry.source_id}
-									class="group flex flex-col justify-between gap-1.5 rounded-md border border-border bg-card p-3.5 transition-colors hover:border-primary"
-								>
-									<div class="flex items-start justify-between gap-2">
-										<span
-											class="font-serif text-sm font-bold text-foreground group-hover:text-primary"
-										>
-											{sp.name}
-										</span>
-										<div class="flex shrink-0 items-center gap-1">
-											{#if sp.school}
-												<Badge variant="outline" class="text-[10px]">
-													{sp.school.replace(/\s+Magick$/i, '')}
+						<div
+							bind:this={spellScrollContainer}
+							onscroll={handleSpellListScroll}
+							role="region"
+							aria-label="Compatible spells list"
+							class="max-h-[55dvh] min-h-56 overflow-y-auto overscroll-contain rounded-md border border-border/80 bg-muted/20 p-3 lg:max-h-none lg:min-h-0 lg:flex-1"
+						>
+							<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+								{#each visibleCompatibleSpells as sp (sp.slug)}
+									<CompendiumItemLink
+										type="magick"
+										target={sp}
+										sourceId={entry.source_id}
+										class="group flex min-w-0 flex-col justify-between gap-1.5 rounded-md border border-border bg-card p-3.5 transition-colors hover:border-primary"
+									>
+										<div class="flex items-start justify-between gap-2">
+											<span
+												class="font-serif text-sm font-bold text-foreground group-hover:text-primary"
+											>
+												{sp.name}
+											</span>
+											<div class="flex shrink-0 items-center gap-1">
+												{#if sp.school}
+													<Badge variant="outline" class="text-[10px]">
+														{sp.school.replace(/\s+Magick$/i, '')}
+													</Badge>
+												{/if}
+												<Badge variant="secondary" class="font-mono text-[10px] tabular-nums">
+													{sp.mp_cost} MP
 												</Badge>
-											{/if}
-											<Badge variant="secondary" class="font-mono text-[10px] tabular-nums">
-												{sp.mp_cost} MP
-											</Badge>
+											</div>
 										</div>
-									</div>
-									{#if sp.effect_summary}
-										<p class="text-xs leading-relaxed text-muted-foreground">
-											{sp.effect_summary}
-										</p>
+										{#if sp.effect_summary}
+											<p class="text-xs leading-relaxed text-muted-foreground">
+												{sp.effect_summary}
+											</p>
+										{/if}
+										{#if sp.note}
+											<p class="font-mono text-[11px] text-secondary dark:text-accent">
+												Note: {sp.note}
+											</p>
+										{/if}
+									</CompendiumItemLink>
+								{:else}
+									<p class="col-span-full py-4 text-center text-sm text-muted-foreground">
+										No compatible spells match your filter.
+									</p>
+								{/each}
+							</div>
+
+							{#if filteredCompatibleSpells.length > 0}
+								<div
+									bind:this={spellSentinelEl}
+									class="mt-3 flex items-center justify-center pt-1 pb-0.5"
+								>
+									{#if hasMoreCompatibleSpells}
+										<Button variant="outline" size="xs" onclick={loadMoreCompatibleSpells}>
+											Load more ({filteredCompatibleSpells.length - visibleCompatibleSpells.length} remaining)
+										</Button>
+									{:else}
+										<span class="font-mono text-[11px] text-muted-foreground">
+											All {filteredCompatibleSpells.length} compatible {filteredCompatibleSpells.length ===
+											1
+												? 'spell'
+												: 'spells'} shown
+										</span>
 									{/if}
-									{#if sp.note}
-										<p class="font-mono text-[11px] text-secondary dark:text-accent">
-											Note: {sp.note}
-										</p>
-									{/if}
-								</CompendiumItemLink>
-							{:else}
-								<p class="col-span-full py-4 text-center text-sm text-muted-foreground">
-									No compatible spells match your filter.
-								</p>
-							{/each}
+								</div>
+							{/if}
 						</div>
 					{:else}
 						<p class="text-sm text-muted-foreground">
@@ -1167,30 +1288,50 @@
 
 			<!-- Related Entries Cross-Link Cards -->
 			{#if related.length > 0}
-				<section class="flex flex-col gap-3 border-t border-border pt-5">
+				<section
+					class={cn(
+						'flex shrink-0 flex-col border-t border-border',
+						isHighArcanaLayout ? 'gap-2 pt-3' : 'gap-3 pt-5'
+					)}
+				>
 					<h2
 						class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
 					>
 						Related {equipageItem?.category || categoryMeta.label}
 					</h2>
-					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-						{#each related.slice(0, 3) as rel (rel.id)}
-							<CompendiumItemLink {type} target={rel} class="group block h-full">
-								<Card.Root
-									class="h-full justify-between py-3.5 transition-colors group-hover:border-primary"
+					{#if isHighArcanaLayout}
+						<div class="flex flex-wrap gap-2">
+							{#each related.slice(0, 3) as rel (rel.id)}
+								<CompendiumItemLink
+									{type}
+									target={rel}
+									class="inline-flex items-center rounded-md border border-border bg-card px-3 py-1.5 font-serif text-sm font-bold text-foreground transition-colors hover:border-primary hover:text-primary"
 								>
-									<Card.Header class="px-4 py-0">
-										<Card.Title class="font-serif text-base font-bold group-hover:text-primary">
-											{rel.name}
-										</Card.Title>
-										{#if rel.subtitle}
-											<Card.Description class="font-mono text-xs">{rel.subtitle}</Card.Description>
-										{/if}
-									</Card.Header>
-								</Card.Root>
-							</CompendiumItemLink>
-						{/each}
-					</div>
+									{rel.name}
+								</CompendiumItemLink>
+							{/each}
+						</div>
+					{:else}
+						<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+							{#each related.slice(0, 3) as rel (rel.id)}
+								<CompendiumItemLink {type} target={rel} class="group block h-full">
+									<Card.Root
+										class="h-full justify-between py-3.5 transition-colors group-hover:border-primary"
+									>
+										<Card.Header class="px-4 py-0">
+											<Card.Title class="font-serif text-base font-bold group-hover:text-primary">
+												{rel.name}
+											</Card.Title>
+											{#if rel.subtitle}
+												<Card.Description class="font-mono text-xs">{rel.subtitle}</Card.Description
+												>
+											{/if}
+										</Card.Header>
+									</Card.Root>
+								</CompendiumItemLink>
+							{/each}
+						</div>
+					{/if}
 				</section>
 			{/if}
 
@@ -1198,7 +1339,10 @@
 			{#if previous || next}
 				<nav
 					aria-label="Adjacent entries"
-					class="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between"
+					class={cn(
+						'flex shrink-0 flex-col gap-2 border-t border-border sm:flex-row sm:items-center sm:justify-between',
+						isHighArcanaLayout ? 'pt-3' : 'pt-4'
+					)}
 				>
 					{#if previous}
 						<CompendiumItemLink

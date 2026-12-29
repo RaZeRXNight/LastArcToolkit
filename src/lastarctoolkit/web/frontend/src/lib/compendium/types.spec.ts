@@ -4,6 +4,7 @@ import {
 	buildCompendiumItemSourceQuery,
 	CATEGORY_MAP,
 	clearCompendiumCache,
+	COMPATIBLE_SPELLS_BATCH_SIZE,
 	COMPENDIUM_CATEGORIES,
 	expandCompendiumEntityLinks,
 	fetchCompendium,
@@ -18,6 +19,7 @@ import {
 	normalizeCompendiumReferenceName,
 	parseReflexDefence,
 	resolveEffectiveSpellSchoolFilter,
+	resolveNextVisibleSpellCount,
 	slugifyEntryName
 } from './types.js';
 
@@ -319,6 +321,15 @@ describe('compendium helpers and query builder', () => {
 		expect(
 			filterCompatibleSpells(multiSpells, '', 'Black Magick', multiSchools).map((s) => s.name)
 		).toEqual(['Fire']);
+	});
+
+	it('advances endless compatible spells batch count cleanly up to the total filtered count', () => {
+		expect(COMPATIBLE_SPELLS_BATCH_SIZE).toBeGreaterThanOrEqual(20);
+		expect(resolveNextVisibleSpellCount(0, 0)).toBe(0);
+		expect(resolveNextVisibleSpellCount(24, 10, 24)).toBe(10);
+		expect(resolveNextVisibleSpellCount(24, 60, 24)).toBe(48);
+		expect(resolveNextVisibleSpellCount(48, 60, 24)).toBe(60);
+		expect(resolveNextVisibleSpellCount(60, 60, 24)).toBe(60);
 	});
 
 	it('normalizes and expands parameterized technick, skill, and entity references', () => {

@@ -567,6 +567,20 @@ export function buildCompendiumItemPath(
 	return `/compendium/${type}/${encodeURIComponent(segment)}${sourceQuery}`;
 }
 
+export const COMPATIBLE_SPELLS_BATCH_SIZE = 24;
+
+export function resolveNextVisibleSpellCount(
+	currentVisible: number,
+	totalFiltered: number,
+	batchSize: number = COMPATIBLE_SPELLS_BATCH_SIZE
+): number {
+	const safeTotal = Math.max(0, Math.floor(totalFiltered));
+	const safeBatch = Math.max(1, Math.floor(batchSize));
+	const safeCurrent = Math.max(0, Math.floor(currentVisible));
+	if (safeTotal === 0) return 0;
+	return Math.min(safeTotal, Math.max(safeBatch, safeCurrent + safeBatch));
+}
+
 export function resolveEffectiveSpellSchoolFilter(
 	selectedSchool: string,
 	availableSchools: readonly string[]

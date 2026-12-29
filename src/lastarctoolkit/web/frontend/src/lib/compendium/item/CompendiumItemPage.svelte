@@ -46,6 +46,9 @@
 
 	let resolvedType = $derived<ElementType | null>(isElementType(rawType) ? rawType : null);
 	let effectiveNotFound = $derived(notFound || !resolvedType || !rawIdentifier?.trim());
+	let isViewportFitHighArcana = $derived(
+		resolvedType === 'high_arcana' && Boolean(detail) && !effectiveNotFound && !errorMessage
+	);
 	let isOffline = $derived(
 		Boolean(errorMessage && (isOfflineError(errorMessage) || serverStatus.offline))
 	);
@@ -98,8 +101,16 @@
 	<title>{pageTitle}</title>
 </svelte:head>
 
-<div class="flex flex-1 flex-col justify-between">
-	<main class="mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-5 sm:px-6 sm:py-8">
+<div
+	class={isViewportFitHighArcana
+		? 'flex flex-1 flex-col justify-between lg:h-[calc(100dvh-var(--nav-height))] lg:max-h-[calc(100dvh-var(--nav-height))] lg:flex-none lg:overflow-hidden'
+		: 'flex flex-1 flex-col justify-between'}
+>
+	<main
+		class={isViewportFitHighArcana
+			? 'mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-4 sm:px-6 lg:min-h-0 lg:overflow-hidden lg:py-5'
+			: 'mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-5 sm:px-6 sm:py-8'}
+	>
 		{#if effectiveNotFound}
 			<Card.Root class="py-12">
 				<Empty.Root>
@@ -220,7 +231,7 @@
 		{/if}
 	</main>
 
-	<footer class="border-t border-border print:hidden">
+	<footer class="shrink-0 border-t border-border print:hidden">
 		<div
 			class="mx-auto flex w-full max-w-7xl flex-col items-center justify-between gap-2 px-4 py-4 text-center sm:flex-row sm:px-6 sm:text-left"
 		>
