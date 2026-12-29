@@ -1,3 +1,5 @@
+![LastArcToolkit Web Interface](docs/assets/homepage.png)
+
 # LastArcToolkit
 
 This program was developed for the Last Arc Analogue Tactics TTRPG.
@@ -5,11 +7,16 @@ This program was developed for the Last Arc Analogue Tactics TTRPG.
 ## Features
 
 - Extract game data from Last Arc PDFs (Demo Version, Rules Cyclopedia, and Atlas & Gazetteer supplements).
-- CLI interface to populate, reset, and query book data.
-- Web User Interface with a multi-book Compendium.
-- Create and manage Last Arc characters.
-- Build and run monster encounters.
-- Query the database for book elements via CLI or REST API.
+- Multi-book Compendium with source filtering, dedicated entry pages, and High Arcana spell compatibility.
+- Character Builder and Living Character Sheet with Last Arc combat, shield, weapon range, and scroll/score rules.
+- Local-first offline character storage with JSON backup/import and optional cloud sync.
+- Encounter Builder, live combat tracker, and Campaign roster/rulebook management.
+- CLI and REST API to populate, reset, and query book data.
+
+## Future Features
+
+- Extras tab in CharacterSheet
+- Encounter Builder Local-First Storage
 
 ## Installation
 
@@ -32,3 +39,7 @@ Common CLI commands:
 - `LastArcToolkit web dev` / `LastArcToolkit web run` — serve the FastAPI backend and built Svelte frontend.
 
 When serving the web application, copy `.env.example` to `.env` and set `LASTARC_DATABASE_URL` (defaults to local SQLite when unset).
+
+## Credits
+
+Credit to the **Last Arc Analogue Tactics** team for creating the Last Arc TTRPG system and rulebooks.
