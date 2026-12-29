@@ -48,10 +48,6 @@ _PREFIX_FALLBACK_TYPES = frozenset(
     {
         ElementType.skills,
         ElementType.technicks,
-        ElementType.magick,
-        ElementType.performances,
-        ElementType.high_arcana,
-        ElementType.magick_schools,
     }
 )
 
@@ -242,6 +238,21 @@ def _find_non_stub_match(
     return None
 
 
+def _build_name_and_slug_candidates(
+    element_type: ElementType,
+    raw_identifier: str,
+) -> tuple[list[str], list[str]]:
+    """Build candidate names and expanded slugs for a single identifier string."""
+
+    raw_names = [raw_identifier]
+    stripped_footnote = _FOOTNOTE_STRIP_PATTERN.sub("", raw_identifier).strip()
+    if stripped_footnote and stripped_footnote not in raw_names:
+        raw_names.append(stripped_footnote)
+    base_slug = slugify_entry_name(stripped_footnote or raw_identifier)
+    target_slugs = _expand_slug_variants(element_type, base_slug)
+    return raw_names, target_slugs
+
+
 def _find_record(
     session: Session,
     element_type: ElementType,
@@ -261,33 +272,38 @@ def _find_record(
     if not cleaned:
         return None
 
-    # 1. Try integer ID or "{id}-{slug}" prefix
+    # 1. Try integer ID or "{id}-{slug}" prefix. Only short-circuit when the
+    # identifier is numeric-only or the slug matches the fetched record's name,
+    # so names starting with digits (e.g. "1-Handed", "2-Handed") do not hijack
+    # unrelated records with ID 1 or 2.
     id_match = _ID_SLUG_PATTERN.match(cleaned)
     fallback_slug: str | None = None
     stub_by_id: Any | None = None
     if id_match:
         record_id = int(id_match.group("id"))
+        id_slug = id_match.group("slug")
         record = session.get(model, record_id)
-        if record is not None:
+        if record is not None and (
+            id_slug is None
+            or slugify_entry_name(record.name) == slugify_entry_name(id_slug)
+        ):
             if _is_non_stub_record(session, element_type, record):
                 return record
             # If the ID pointed at a descriptionless FK stub, attempt to resolve
             # its canonical non-stub record before falling back to the stub.
             stub_by_id = record
             cleaned = record.name
-        else:
-            fallback_slug = id_match.group("slug")
+        elif id_slug:
+            fallback_slug = id_slug
 
-    # 2. Prepare candidate names and normalized slug variants
-    raw_names = [cleaned]
-    stripped_footnote = _FOOTNOTE_STRIP_PATTERN.sub("", cleaned).strip()
-    if stripped_footnote and stripped_footnote not in raw_names:
-        raw_names.append(stripped_footnote)
-    if fallback_slug and fallback_slug not in raw_names:
-        raw_names.append(fallback_slug)
-
-    base_slug = slugify_entry_name(fallback_slug or stripped_footnote or cleaned)
-    target_slugs = _expand_slug_variants(element_type, base_slug)
+    # 2. Prepare ordered candidate groups: always try the full cleaned
+    # identifier first (preserving prefixes like "1-handed" / "2-handed")
+    # before falling back to a stripped "{id}-{slug}" suffix.
+    candidate_groups = [_build_name_and_slug_candidates(element_type, cleaned)]
+    if fallback_slug and fallback_slug != cleaned:
+        candidate_groups.append(
+            _build_name_and_slug_candidates(element_type, fallback_slug)
+        )
 
     # 3. Prefer non-stub matches (scoped to source_id first, then across all sources)
     effective_source_id = (
@@ -295,26 +311,27 @@ def _find_record(
         if source_id is not None
         else (getattr(stub_by_id, "source_id", None) if stub_by_id is not None else None)
     )
-    if effective_source_id is not None:
+    for raw_names, target_slugs in candidate_groups:
+        if effective_source_id is not None:
+            matched = _find_non_stub_match(
+                session,
+                element_type,
+                raw_names,
+                target_slugs,
+                source_id=effective_source_id,
+            )
+            if matched is not None:
+                return matched
+
         matched = _find_non_stub_match(
             session,
             element_type,
             raw_names,
             target_slugs,
-            source_id=effective_source_id,
+            source_id=None,
         )
         if matched is not None:
             return matched
-
-    matched = _find_non_stub_match(
-        session,
-        element_type,
-        raw_names,
-        target_slugs,
-        source_id=None,
-    )
-    if matched is not None:
-        return matched
 
     # 4. Last resort: return an exact stub match only when no canonical non-stub exists
     if stub_by_id is not None:
@@ -326,10 +343,11 @@ def _find_record(
     rows = session.execute(
         stmt.with_only_columns(model.id, model.name).order_by(model.id.asc())
     ).all()
-    slug_set = set(target_slugs)
-    for row_id, row_name in rows:
-        if slugify_entry_name(row_name) in slug_set:
-            return session.get(model, row_id)
+    for _raw_names, target_slugs in candidate_groups:
+        slug_set = set(target_slugs)
+        for row_id, row_name in rows:
+            if slugify_entry_name(row_name) in slug_set:
+                return session.get(model, row_id)
 
     return None
 

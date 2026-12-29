@@ -48,6 +48,12 @@
 	let mobileRailOpen = $state(false);
 	let showIncompatible = $state(false);
 
+	$effect(() => {
+		void spell;
+		siblingFilter = '';
+		showIncompatible = false;
+	});
+
 	let filteredSiblings = $derived.by(() => {
 		const q = siblingFilter.trim().toLowerCase();
 		if (!q) return siblings;
@@ -350,6 +356,7 @@
 							<CompendiumItemLink
 								type="high_arcana"
 								target={arcana}
+								sourceId={spell.source_id}
 								class="group flex flex-col justify-between gap-1.5 rounded-md border border-border bg-card p-3.5 transition-colors hover:border-primary"
 							>
 								<div class="flex items-center justify-between gap-2">
@@ -385,6 +392,7 @@
 							<CompendiumItemLink
 								type="high_arcana"
 								target={arcana}
+								sourceId={spell.source_id}
 								class="flex flex-col gap-1 rounded-md border border-border/60 bg-muted/20 p-3 opacity-80 transition-opacity hover:opacity-100"
 							>
 								<div class="flex items-center justify-between gap-2">

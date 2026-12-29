@@ -80,7 +80,7 @@
 		</h3>
 		<div class="flex flex-wrap gap-x-3 gap-y-1">
 			{#each skill.classes as className (className)}
-				{@render entityLink('classes', className)}
+				{@render entityLink('classes', className, undefined, skill.source_id)}
 			{/each}
 		</div>
 	</section>

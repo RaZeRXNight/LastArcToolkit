@@ -34,6 +34,8 @@
 	import { formatKeyLabel } from '../detail/DetailPrimitives.svelte';
 	import {
 		expandCompendiumEntityLinks,
+		filterCompatibleSpells,
+		resolveEffectiveSpellSchoolFilter,
 		type ClassEntry,
 		type CompendiumEntry,
 		type CompendiumLinkedEntry,
@@ -78,6 +80,14 @@
 	let showAllMobileSpecs = $state(false);
 	let spellSearchQuery = $state('');
 	let spellSchoolFilter = $state<string>('all');
+
+	$effect(() => {
+		void type;
+		void entry;
+		spellSearchQuery = '';
+		spellSchoolFilter = 'all';
+		showAllMobileSpecs = false;
+	});
 
 	interface SpecRow {
 		label: string;
@@ -185,17 +195,18 @@
 			.sort()
 	);
 
-	let filteredCompatibleSpells = $derived.by(() => {
-		const q = spellSearchQuery.trim().toLowerCase();
-		return compatibleSpells.filter((sp) => {
-			if (spellSchoolFilter !== 'all' && sp.school !== spellSchoolFilter) return false;
-			if (q) {
-				const haystack = `${sp.name} ${sp.school} ${sp.effect_summary ?? ''}`.toLowerCase();
-				if (!haystack.includes(q)) return false;
-			}
-			return true;
-		});
-	});
+	let effectiveSpellSchoolFilter = $derived(
+		resolveEffectiveSpellSchoolFilter(spellSchoolFilter, availableSpellSchools)
+	);
+
+	let filteredCompatibleSpells = $derived(
+		filterCompatibleSpells(
+			compatibleSpells,
+			spellSearchQuery,
+			spellSchoolFilter,
+			availableSpellSchools
+		)
+	);
 
 	let equipageItem = $derived(type === 'equipage' ? (entry as EquipageEntry) : null);
 	let equipageIsShield = $derived(equipageItem ? isShieldCategory(equipageItem.category) : false);
@@ -570,6 +581,7 @@
 								<CompendiumItemLink
 									type="magick"
 									target={link.target}
+									sourceId={entry.source_id}
 									class="group flex items-center justify-between gap-3 rounded-md border border-border bg-card p-3.5 transition-colors hover:border-primary"
 								>
 									<div class="flex min-w-0 items-center gap-2.5">
@@ -619,6 +631,7 @@
 								<CompendiumItemLink
 									type="performances"
 									target={link.target}
+									sourceId={entry.source_id}
 									class="group flex items-center justify-between gap-3 rounded-md border border-border bg-card p-3.5 transition-colors hover:border-primary"
 								>
 									<div class="flex min-w-0 items-center gap-2.5">
@@ -680,6 +693,7 @@
 								<CompendiumItemLink
 									type="skills"
 									target={link.target}
+									sourceId={entry.source_id}
 									class="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
 								>
 									{link.label}
@@ -703,6 +717,7 @@
 										<CompendiumItemLink
 											type="technicks"
 											target={link.target}
+											sourceId={entry.source_id}
 											class="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
 										>
 											{link.label}
@@ -723,6 +738,7 @@
 										<CompendiumItemLink
 											type="technicks"
 											target={link.target}
+											sourceId={entry.source_id}
 											class="rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
 										>
 											{link.label}
@@ -843,6 +859,7 @@
 								<CompendiumItemLink
 									type="technicks"
 									target={link.target}
+									sourceId={entry.source_id}
 									class="rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
 								>
 									{link.label}
@@ -919,6 +936,7 @@
 								<CompendiumItemLink
 									type="classes"
 									target={link.target}
+									sourceId={entry.source_id}
 									class="rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
 								>
 									{link.label}
@@ -1072,7 +1090,7 @@
 										onclick={() => (spellSchoolFilter = 'all')}
 										class={cn(
 											'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
-											spellSchoolFilter === 'all'
+											effectiveSpellSchoolFilter === 'all'
 												? 'border-primary bg-primary text-primary-foreground'
 												: 'border-border bg-card text-muted-foreground hover:text-foreground'
 										)}
@@ -1085,7 +1103,7 @@
 											onclick={() => (spellSchoolFilter = sch)}
 											class={cn(
 												'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
-												spellSchoolFilter === sch
+												effectiveSpellSchoolFilter === sch
 													? 'border-primary bg-primary text-primary-foreground'
 													: 'border-border bg-card text-muted-foreground hover:text-foreground'
 											)}
@@ -1102,6 +1120,7 @@
 								<CompendiumItemLink
 									type="magick"
 									target={sp}
+									sourceId={entry.source_id}
 									class="group flex flex-col justify-between gap-1.5 rounded-md border border-border bg-card p-3.5 transition-colors hover:border-primary"
 								>
 									<div class="flex items-start justify-between gap-2">

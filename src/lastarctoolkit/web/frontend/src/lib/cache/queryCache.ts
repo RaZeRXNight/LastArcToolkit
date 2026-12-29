@@ -17,6 +17,7 @@ interface InFlightEntry<T> {
 	promise: Promise<T>;
 	controller: AbortController | null;
 	subscribers: number;
+	invalidated: boolean;
 }
 
 function createAbortError(): DOMException {
@@ -79,6 +80,11 @@ export class QueryCache<T> {
 
 	delete(key: string): void {
 		this.entries.delete(key);
+		const pending = this.inFlight.get(key);
+		if (pending) {
+			pending.invalidated = true;
+			this.inFlight.delete(key);
+		}
 	}
 
 	deleteWhere(predicate: (key: string) => boolean): void {
@@ -87,10 +93,19 @@ export class QueryCache<T> {
 				this.entries.delete(key);
 			}
 		}
+		for (const [key, pending] of this.inFlight.entries()) {
+			if (predicate(key)) {
+				pending.invalidated = true;
+				this.inFlight.delete(key);
+			}
+		}
 	}
 
 	clear(): void {
 		this.entries.clear();
+		for (const pending of this.inFlight.values()) {
+			pending.invalidated = true;
+		}
 		this.inFlight.clear();
 	}
 
@@ -105,7 +120,13 @@ export class QueryCache<T> {
 			return Promise.reject(createAbortError());
 		}
 
-		if (!bypassCache) {
+		if (bypassCache) {
+			const pending = this.inFlight.get(key);
+			if (pending) {
+				pending.invalidated = true;
+				this.inFlight.delete(key);
+			}
+		} else {
 			const cached = this.get(key);
 			if (cached !== undefined) {
 				return Promise.resolve(cached);
@@ -118,11 +139,10 @@ export class QueryCache<T> {
 			const record: InFlightEntry<T> = {
 				promise: null as unknown as Promise<T>,
 				controller,
-				subscribers: 0
+				subscribers: 0,
+				invalidated: false
 			};
-			if (!bypassCache) {
-				this.inFlight.set(key, record);
-			}
+			this.inFlight.set(key, record);
 			let rawPromise: Promise<T>;
 			try {
 				rawPromise = Promise.resolve(fetcher(controller?.signal));
@@ -131,7 +151,9 @@ export class QueryCache<T> {
 			}
 			record.promise = rawPromise
 				.then((data) => {
-					this.set(key, data);
+					if (!record.invalidated) {
+						this.set(key, data);
+					}
 					return data;
 				})
 				.finally(() => {

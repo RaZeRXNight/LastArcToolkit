@@ -527,10 +527,70 @@ export function getCompendiumItemSegment(target: CompendiumItemTarget): string {
 	);
 }
 
-export function buildCompendiumItemPath(type: ElementType, target: CompendiumItemTarget): string {
+const ID_SLUG_PATTERN = /^\d+(?:-.+)?$/;
+
+export function isNameBasedCompendiumTarget(
+	target: CompendiumItemTarget,
+	segment?: string
+): boolean {
+	if (typeof target === 'string') {
+		return true;
+	}
+	if (target.id != null) {
+		return false;
+	}
+	const resolvedSegment = segment ?? getCompendiumItemSegment(target);
+	return !ID_SLUG_PATTERN.test(resolvedSegment);
+}
+
+export function buildCompendiumItemSourceQuery(
+	target: CompendiumItemTarget,
+	sourceId?: string | null,
+	segment?: string
+): string {
+	const trimmedSourceId = sourceId?.trim();
+	if (!trimmedSourceId || !isNameBasedCompendiumTarget(target, segment)) {
+		return '';
+	}
+	return `?source_id=${encodeURIComponent(trimmedSourceId)}`;
+}
+
+export function buildCompendiumItemPath(
+	type: ElementType,
+	target: CompendiumItemTarget,
+	sourceId?: string | null
+): string {
 	const resolved =
 		typeof target === 'string' ? normalizeCompendiumReferenceName(type, target) : target;
-	return `/compendium/${type}/${encodeURIComponent(getCompendiumItemSegment(resolved))}`;
+	const segment = getCompendiumItemSegment(resolved);
+	const sourceQuery = buildCompendiumItemSourceQuery(resolved, sourceId, segment);
+	return `/compendium/${type}/${encodeURIComponent(segment)}${sourceQuery}`;
+}
+
+export function resolveEffectiveSpellSchoolFilter(
+	selectedSchool: string,
+	availableSchools: readonly string[]
+): string {
+	if (selectedSchool === 'all') return 'all';
+	return availableSchools.includes(selectedSchool) ? selectedSchool : 'all';
+}
+
+export function filterCompatibleSpells(
+	spells: readonly CompatibleSpellItem[],
+	searchQuery: string,
+	selectedSchool: string,
+	availableSchools: readonly string[]
+): CompatibleSpellItem[] {
+	const effectiveSchool = resolveEffectiveSpellSchoolFilter(selectedSchool, availableSchools);
+	const q = searchQuery.trim().toLowerCase();
+	return spells.filter((sp) => {
+		if (effectiveSchool !== 'all' && sp.school !== effectiveSchool) return false;
+		if (q) {
+			const haystack = `${sp.name} ${sp.school} ${sp.effect_summary ?? ''}`.toLowerCase();
+			if (!haystack.includes(q)) return false;
+		}
+		return true;
+	});
 }
 
 export function getEntryKey(type: ElementType, entry: CompendiumEntry): string {

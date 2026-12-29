@@ -146,6 +146,7 @@
 				<CompendiumItemLink
 					type="magick"
 					target={link.target}
+					sourceId={item.source_id}
 					title={`View Magick Spell: ${link.label}`}
 					class="group inline-flex max-w-full items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm font-semibold text-foreground transition-colors hover:border-primary hover:bg-primary/5 hover:text-primary"
 				>
@@ -179,6 +180,7 @@
 				<CompendiumItemLink
 					type="performances"
 					target={link.target}
+					sourceId={item.source_id}
 					title={`View Performance: ${link.label}`}
 					class="group inline-flex max-w-full items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm font-semibold text-foreground transition-colors hover:border-primary hover:bg-primary/5 hover:text-primary"
 				>

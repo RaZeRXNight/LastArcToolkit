@@ -134,6 +134,7 @@
 					size="xs"
 					{type}
 					target={entry}
+					sourceId={entry.source_id}
 					openInNewTab={openPageInNewTab}
 					ariaLabel={`Open full page for ${entry.name}`}
 				>

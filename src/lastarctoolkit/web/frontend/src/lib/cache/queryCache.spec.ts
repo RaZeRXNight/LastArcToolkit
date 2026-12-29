@@ -99,4 +99,136 @@ describe('QueryCache', () => {
 		expect(cache.get('camp-1|core')).toBeUndefined();
 		expect(cache.get('camp-2|core')).toBe('other');
 	});
+
+	it('invalidates in-flight fetches on delete() so stale responses never poison cache or get joined', async () => {
+		const cache = new QueryCache<string>({ ttlMs: 60_000, maxEntries: 5 });
+		let resolveStale!: (value: string) => void;
+		let resolveFresh!: (value: string) => void;
+
+		const staleFetcher = vi.fn(
+			() =>
+				new Promise<string>((resolve) => {
+					resolveStale = resolve;
+				})
+		);
+		const freshFetcher = vi.fn(
+			() =>
+				new Promise<string>((resolve) => {
+					resolveFresh = resolve;
+				})
+		);
+
+		const pStale = cache.getOrFetch('camp-1|all|all', staleFetcher);
+		cache.delete('camp-1|all|all');
+
+		// Subsequent caller must NOT join the invalidated in-flight promise
+		const pFresh = cache.getOrFetch('camp-1|all|all', freshFetcher);
+		expect(freshFetcher).toHaveBeenCalledTimes(1);
+
+		resolveFresh('user-b-fresh');
+		expect(await pFresh).toBe('user-b-fresh');
+
+		// Late resolution of invalidated fetch must not overwrite cache
+		resolveStale('user-a-stale');
+		expect(await pStale).toBe('user-a-stale');
+		expect(cache.get('camp-1|all|all')).toBe('user-b-fresh');
+	});
+
+	it('invalidates matching in-flight fetches on deleteWhere() without disturbing non-matching keys', async () => {
+		const cache = new QueryCache<string>({ ttlMs: 60_000, maxEntries: 5 });
+		let resolveCamp1!: (value: string) => void;
+		let resolveCamp2!: (value: string) => void;
+
+		const p1 = cache.getOrFetch(
+			'camp-1|core',
+			() =>
+				new Promise<string>((resolve) => {
+					resolveCamp1 = resolve;
+				})
+		);
+		const p2 = cache.getOrFetch(
+			'camp-2|core',
+			() =>
+				new Promise<string>((resolve) => {
+					resolveCamp2 = resolve;
+				})
+		);
+
+		cache.deleteWhere((key) => key.startsWith('camp-1|'));
+
+		// Non-matching key still deduplicates with p2
+		const camp2Extra = vi.fn().mockResolvedValue('unused');
+		const p2Joined = cache.getOrFetch('camp-2|core', camp2Extra);
+		expect(camp2Extra).not.toHaveBeenCalled();
+
+		// Matching key starts a new fetch rather than joining p1
+		const camp1Fresh = vi.fn().mockResolvedValue('camp-1-fresh');
+		const p1Fresh = cache.getOrFetch('camp-1|core', camp1Fresh);
+		expect(camp1Fresh).toHaveBeenCalledTimes(1);
+		expect(await p1Fresh).toBe('camp-1-fresh');
+
+		resolveCamp1('camp-1-stale');
+		resolveCamp2('camp-2-ok');
+		expect(await p1).toBe('camp-1-stale');
+		expect(await Promise.all([p2, p2Joined])).toEqual(['camp-2-ok', 'camp-2-ok']);
+
+		expect(cache.get('camp-1|core')).toBe('camp-1-fresh');
+		expect(cache.get('camp-2|core')).toBe('camp-2-ok');
+	});
+
+	it('invalidates all in-flight fetches on clear() so late resolutions never repopulate cache', async () => {
+		const cache = new QueryCache<string>({ ttlMs: 60_000, maxEntries: 5 });
+		let resolveStale!: (value: string) => void;
+
+		const pStale = cache.getOrFetch(
+			'secret|user-a',
+			() =>
+				new Promise<string>((resolve) => {
+					resolveStale = resolve;
+				})
+		);
+
+		cache.clear();
+
+		resolveStale('user-a-private');
+		expect(await pStale).toBe('user-a-private');
+		expect(cache.get('secret|user-a')).toBeUndefined();
+		expect(cache.size).toBe(0);
+	});
+
+	it('invalidates prior in-flight fetches on bypassCache: true so stale responses never overwrite fresh data', async () => {
+		const cache = new QueryCache<string>({ ttlMs: 60_000, maxEntries: 5 });
+		let resolveStale!: (value: string) => void;
+		let resolveBypass!: (value: string) => void;
+
+		const pStale = cache.getOrFetch(
+			'monsters|p1',
+			() =>
+				new Promise<string>((resolve) => {
+					resolveStale = resolve;
+				})
+		);
+
+		const pBypass = cache.getOrFetch(
+			'monsters|p1',
+			() =>
+				new Promise<string>((resolve) => {
+					resolveBypass = resolve;
+				}),
+			{ bypassCache: true }
+		);
+
+		// A subsequent normal caller joins the fresh bypassed request, not the stale one
+		const extraFetcher = vi.fn().mockResolvedValue('unexpected');
+		const pJoined = cache.getOrFetch('monsters|p1', extraFetcher);
+		expect(extraFetcher).not.toHaveBeenCalled();
+
+		resolveBypass('fresh-data');
+		expect(await Promise.all([pBypass, pJoined])).toEqual(['fresh-data', 'fresh-data']);
+
+		// Stale pre-bypass request resolves later and must NOT poison the cache
+		resolveStale('stale-data');
+		expect(await pStale).toBe('stale-data');
+		expect(cache.get('monsters|p1')).toBe('fresh-data');
+	});
 });

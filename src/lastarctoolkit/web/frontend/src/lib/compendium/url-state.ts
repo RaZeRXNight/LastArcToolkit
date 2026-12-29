@@ -83,6 +83,76 @@ export function collapseAllSourcesSelection(
 	return normalized;
 }
 
+/**
+ * Prunes stale book UUIDs against loaded `books`:
+ * - `null` (All Sources) stays `null`.
+ * - `[]` (explicit `sources=none`) stays `[]`.
+ * - When `books` is empty (not loaded yet), preserves non-empty `sourceIds` normalized.
+ * - When a non-empty `sourceIds` list prunes to 0 valid books (e.g. after DB reset/re-import
+ *   generating new book UUIDs), falls back to `null` (All Sources) instead of `[]`.
+ * - When all remaining valid IDs cover every loaded book, collapses to `null` (All Sources).
+ */
+export function pruneStaleSourceIds(
+	sourceIds: readonly string[] | null,
+	books: readonly CompendiumBook[]
+): string[] | null {
+	if (sourceIds === null) return null;
+	if (sourceIds.length === 0) return [];
+	const normalized = normalizeSourceIds(sourceIds);
+	if (normalized.length === 0) return [];
+	if (books.length === 0) return normalized;
+
+	const validSet = new Set(books.map((b) => b.uuid));
+	const valid = normalized.filter((id) => validSet.has(id));
+	if (valid.length === 0) {
+		return null;
+	}
+	return collapseAllSourcesSelection(valid, books);
+}
+
+export function pruneSavedSourcesPreference(
+	preference: SavedSourcesPreference,
+	books: readonly CompendiumBook[]
+): { preference: SavedSourcesPreference; changed: boolean } {
+	if (!preference.remember || preference.sourceIds === null) {
+		return { preference, changed: false };
+	}
+	const pruned = pruneStaleSourceIds(preference.sourceIds, books);
+	if (areSourceSelectionsEqual(pruned, preference.sourceIds)) {
+		return { preference, changed: false };
+	}
+	return {
+		preference: {
+			remember: true,
+			sourceIds: pruned
+		},
+		changed: true
+	};
+}
+
+export interface ResolvedFetchSourceSelection {
+	/** Normalized selection to reflect in UI / URL (`null` = all, `[]` = none, `string[]` = subset). */
+	sourceIds: string[] | null;
+	/** True when zero sources are explicitly enabled (`sources=none`) and API queries must be skipped. */
+	skipFetch: boolean;
+	/** Value to pass as `source_id` to `fetchCompendium()` when `skipFetch` is false (`undefined` = all sources). */
+	querySourceIds: string[] | undefined;
+}
+
+export function resolveFetchSourceSelection(
+	sourceIds: readonly string[] | null,
+	books: readonly CompendiumBook[]
+): ResolvedFetchSourceSelection {
+	const pruned = pruneStaleSourceIds(sourceIds, books);
+	if (pruned === null) {
+		return { sourceIds: null, skipFetch: false, querySourceIds: undefined };
+	}
+	if (pruned.length === 0) {
+		return { sourceIds: [], skipFetch: true, querySourceIds: undefined };
+	}
+	return { sourceIds: pruned, skipFetch: false, querySourceIds: pruned };
+}
+
 export function loadSavedSourcesPreference(
 	storage: Pick<Storage, 'getItem'> | null | undefined = typeof localStorage !== 'undefined'
 		? localStorage
@@ -277,4 +347,66 @@ export function getQueryFetchSignature(state: CompendiumQueryState): string {
 		sortOrder: state.sortOrder,
 		offset: state.offset
 	});
+}
+
+export interface PendingSelfNavigation {
+	token: number;
+	target: string;
+	inputRevision: number;
+}
+
+export class CompendiumNavigationGuard {
+	private editRevision = 0;
+	private navSeq = 0;
+	private pending: PendingSelfNavigation[] = [];
+
+	get inputEditRevision(): number {
+		return this.editRevision;
+	}
+
+	markInputEdit(): number {
+		this.editRevision += 1;
+		return this.editRevision;
+	}
+
+	beginSelfNavigation(target: string, inputRevision = this.editRevision): number {
+		const token = ++this.navSeq;
+		this.pending.push({ token, target, inputRevision });
+		return token;
+	}
+
+	cancelSelfNavigation(token: number): void {
+		this.pending = this.pending.filter((entry) => entry.token !== token);
+	}
+
+	/**
+	 * Evaluates an `afterNavigate` event.
+	 * Returns `true` when the settling navigation is an older self-initiated `goto`
+	 * superseded by newer local user input (so callers preserve live input and pending debounces).
+	 * Returns `false` for current self-navigations, `popstate`, `link`, `enter`, or external navigations.
+	 */
+	isStaleSelfNavigation(navType: string | null | undefined, currentLocation: string): boolean {
+		if (navType !== 'goto') {
+			this.pending = [];
+			return false;
+		}
+		let matchIdx = -1;
+		for (let i = this.pending.length - 1; i >= 0; i -= 1) {
+			if (this.pending[i].target === currentLocation) {
+				matchIdx = i;
+				break;
+			}
+		}
+		if (matchIdx < 0) {
+			this.pending = [];
+			return false;
+		}
+		const matched = this.pending[matchIdx];
+		this.pending = this.pending.slice(matchIdx + 1);
+		return matched.inputRevision < this.editRevision;
+	}
+
+	reset(): void {
+		this.pending = [];
+	}
 }

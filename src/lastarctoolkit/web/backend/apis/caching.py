@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import hashlib
+from importlib.metadata import PackageNotFoundError, version as package_version
 import json
 from typing import Any
 
@@ -12,12 +14,33 @@ from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models.book_models.books import Book
 
+
+def _resolve_package_version() -> str:
+    try:
+        return package_version("lastarctoolkit")
+    except PackageNotFoundError:
+        return "dev"
+
+
+CACHE_SCHEMA_VERSION = f"v1:{_resolve_package_version()}"
+
 PUBLIC_COMPENDIUM_CACHE_CONTROL = "public, max-age=300, stale-while-revalidate=3600"
 PUBLIC_SCHEMA_CACHE_CONTROL = "public, max-age=3600"
 PRIVATE_NO_CACHE_CONTROL = "private, no-cache"
 IMMUTABLE_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable"
 STATIC_ASSET_CACHE_CONTROL = "public, max-age=3600"
 NO_CACHE_CONTROL = "no-cache"
+
+
+def _format_utc_timestamp(value: datetime | None) -> str:
+    if value is None:
+        return ""
+    utc_value = (
+        value.replace(tzinfo=timezone.utc)
+        if value.tzinfo is None
+        else value.astimezone(timezone.utc)
+    )
+    return utc_value.isoformat()
 
 
 def get_catalog_fingerprint(session: Session) -> str:
@@ -29,7 +52,7 @@ def get_catalog_fingerprint(session: Session) -> str:
     if not rows:
         return "empty"
     parts = [
-        f"{row.uuid}:{row.last_updated.isoformat() if row.last_updated else ''}:{row.name}"
+        f"{row.uuid}:{_format_utc_timestamp(row.last_updated)}:{row.name}"
         for row in rows
     ]
     return hashlib.sha256("|".join(parts).encode("utf-8")).hexdigest()[:16]
@@ -39,9 +62,12 @@ def build_weak_etag(
     catalog_fingerprint: str,
     scope: str,
     canonical_params: Any = None,
+    *,
+    schema_version: str | None = None,
 ) -> str:
-    """Build a weak ETag scoped to the rulebook catalog state and request parameters."""
+    """Build a weak ETag scoped to the cache schema version, catalog state, and request parameters."""
 
+    version_token = CACHE_SCHEMA_VERSION if schema_version is None else schema_version
     serialized = json.dumps(
         canonical_params,
         sort_keys=True,
@@ -49,7 +75,7 @@ def build_weak_etag(
         default=str,
     )
     digest = hashlib.sha256(
-        f"{catalog_fingerprint}|{scope}|{serialized}".encode("utf-8")
+        f"{version_token}|{catalog_fingerprint}|{scope}|{serialized}".encode("utf-8")
     ).hexdigest()[:16]
     return f'W/"{digest}"'
 
@@ -119,6 +145,7 @@ def set_private_no_cache(response: Response) -> None:
 
 
 __all__ = [
+    "CACHE_SCHEMA_VERSION",
     "IMMUTABLE_ASSET_CACHE_CONTROL",
     "NO_CACHE_CONTROL",
     "PRIVATE_NO_CACHE_CONTROL",

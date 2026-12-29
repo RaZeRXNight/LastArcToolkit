@@ -31,12 +31,18 @@
 	{/if}
 {/snippet}
 
-{#snippet entityLink(targetType: ElementType, name: string, suffix?: string)}
+{#snippet entityLink(
+	targetType: ElementType,
+	name: string,
+	suffix?: string,
+	sourceId?: string | null
+)}
 	{@const links = expandCompendiumEntityLinks(targetType, name)}
 	{#each links as link, idx (`${link.target}-${link.label}-${idx}`)}
 		<CompendiumItemLink
 			type={targetType}
 			target={link.target}
+			{sourceId}
 			title={`View ${CATEGORY_MAP[targetType].singular}: ${link.target}`}
 			class="max-w-full text-sm font-medium text-wrap wrap-break-word text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
 		>

@@ -39,7 +39,9 @@ class pdfparser(ABC):
             re.IGNORECASE,
         ),
     )
-    _chapter_key_pattern = re.compile(r"^chapter\s+\d+\s*:", re.IGNORECASE)
+    _chapter_key_pattern = re.compile(
+        r"^(?:chapter|ch\.?)\s+\d+\s*:", re.IGNORECASE
+    )
     _chapter_prefix_pattern = re.compile(
         r"^(?:chapter|ch\.?)\s+\d+\s*:\s*", re.IGNORECASE
     )
@@ -204,15 +206,25 @@ class pdfparser(ABC):
     def _find_sections(
         self, book_hash: dict[str, tuple[int, int]], *titles: str
     ) -> list[tuple[int, int]]:
-        """Return page ranges whose chapter title matches any of *titles*."""
+        """Return deduplicated page ranges whose chapter title matches any of *titles*."""
 
         wanted = {title.casefold() for title in titles}
         matches: list[tuple[int, int]] = []
+        seen_ranges: set[tuple[int, int]] = set()
+        covered_pages: set[int] = set()
         for key, page_range in book_hash.items():
             normalized = self._chapter_prefix_pattern.sub("", key).strip().casefold()
-            if normalized in wanted:
-                matches.append(page_range)
-        return matches
+            if normalized not in wanted or page_range in seen_ranges:
+                continue
+            start, end = page_range
+            page_span = range(start, end)
+            if page_span and any(page in covered_pages for page in page_span):
+                continue
+            seen_ranges.add(page_range)
+            covered_pages.update(page_span)
+            matches.append(page_range)
+        non_empty = [r for r in matches if r[0] < r[1]]
+        return non_empty or matches
 
     def _sanitize_sections(
         self,

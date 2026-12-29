@@ -5,6 +5,7 @@
 	import type { HTMLAnchorAttributes } from 'svelte/elements';
 	import {
 		getCompendiumItemSegment,
+		isNameBasedCompendiumTarget,
 		normalizeCompendiumReferenceName,
 		type CompendiumItemTarget,
 		type ElementType
@@ -13,6 +14,7 @@
 	interface Props {
 		type: ElementType;
 		target: CompendiumItemTarget;
+		sourceId?: string | null;
 		as?: 'link' | 'button';
 		variant?: ButtonVariant;
 		size?: ButtonSize;
@@ -28,6 +30,7 @@
 	let {
 		type,
 		target,
+		sourceId = null,
 		as = 'link',
 		variant = 'outline',
 		size = 'xs',
@@ -44,13 +47,27 @@
 		typeof target === 'string' ? normalizeCompendiumReferenceName(type, target) : target
 	);
 	let segment = $derived(getCompendiumItemSegment(resolvedTarget));
+	let encodedSegment = $derived(encodeURIComponent(segment));
+	let itemHref = $derived.by(() => {
+		const trimmedSourceId = sourceId?.trim();
+		if (trimmedSourceId && isNameBasedCompendiumTarget(resolvedTarget, segment)) {
+			return resolve(`/compendium/[type]/[item]?source_id=${encodeURIComponent(trimmedSourceId)}`, {
+				type,
+				item: encodedSegment
+			});
+		}
+		return resolve('/compendium/[type]/[item]', {
+			type,
+			item: encodedSegment
+		});
+	});
 </script>
 
 {#if as === 'button'}
 	<Button
 		{variant}
 		{size}
-		href={resolve('/compendium/[type]/[item]', { type, item: segment })}
+		href={itemHref}
 		target={openInNewTab ? '_blank' : undefined}
 		rel={openInNewTab ? 'noopener noreferrer' : undefined}
 		class={className}
@@ -63,7 +80,7 @@
 	</Button>
 {:else}
 	<a
-		href={resolve('/compendium/[type]/[item]', { type, item: segment })}
+		href={itemHref}
 		target={openInNewTab ? '_blank' : undefined}
 		rel={openInNewTab ? 'noopener noreferrer' : undefined}
 		class={className}

@@ -169,7 +169,17 @@ _SKILL_BONUS_RE = re.compile(
 )
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\s*;\s*")
 _WEAPON_CATEGORIES: frozenset[str] = frozenset(
-    {"axes", "bludgeons", "knives", "polearms", "swords", "bows", "crossbows", "staves"}
+    {
+        "axes",
+        "bludgeons",
+        "knives",
+        "polearms",
+        "swords",
+        "whips",
+        "bows",
+        "crossbows",
+        "staves",
+    }
 )
 
 

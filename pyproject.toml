@@ -1,6 +1,6 @@
 [project]
 name = "lastarctoolkit"
-version = "1.1.5"
+version = "1.1.8"
 description = "A Simple Tool Kit to Build Characters, Encounters, etc for Last Arc Tactics Analogue."
 readme = "README.md"
 authors = [

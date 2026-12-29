@@ -305,6 +305,17 @@ describe('Main (v1.0.0) Prod -> Local-First Integration', () => {
 			isEnvelopeVisibleForUser(env, 'prod-user-b')
 		);
 		expect(visibleForB.map((e) => e.record.name)).toEqual(['Lyra (User B)']);
+		expect(vault.visibleEnvelopes.map((e) => e.record.name)).toEqual(['Lyra (User B)']);
+		expect(vault.localCount).toBe(1);
+		expect(vault.backedUpCount).toBe(1);
+
+		// Signing out hides both User A's and User B's cloud-synced characters from guests
+		cloud.setActiveUser(null);
+		expect(vault.visibleEnvelopes).toHaveLength(0);
+		expect(vault.localCount).toBe(0);
+		expect(vault.backedUpCount).toBe(0);
+		expect(vault.buildVaultBackupBundle().characters).toHaveLength(0);
+		vault.detachBrowserSync();
 	});
 
 	it('handles offline edits on a main cloud hero, mirror recovery, and clean cloud push on reconnect', async () => {

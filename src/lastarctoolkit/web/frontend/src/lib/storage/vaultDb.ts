@@ -16,12 +16,28 @@ const META_RECORD_KEY = 'vault_meta';
 export const LS_CHARACTERS_KEY = 'lastarc.vault.characters.v1';
 export const LS_META_KEY = 'lastarc.vault.meta.v1';
 
+function isValidEnvelope(value: unknown): value is LocalCharacterEnvelope {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+	const candidate = value as Partial<LocalCharacterEnvelope>;
+	if (typeof candidate.localId !== 'string' || !candidate.localId.trim()) return false;
+	if (
+		!candidate.record ||
+		typeof candidate.record !== 'object' ||
+		Array.isArray(candidate.record)
+	) {
+		return false;
+	}
+	return true;
+}
+
 function sortEnvelopes(list: LocalCharacterEnvelope[]): LocalCharacterEnvelope[] {
-	return [...list].sort((a, b) => {
-		const aTime = Date.parse(a.localUpdatedAt) || 0;
-		const bTime = Date.parse(b.localUpdatedAt) || 0;
+	return list.filter(isValidEnvelope).sort((a, b) => {
+		const aTime = Date.parse(a.localUpdatedAt ?? '') || 0;
+		const bTime = Date.parse(b.localUpdatedAt ?? '') || 0;
 		if (bTime !== aTime) return bTime - aTime;
-		return a.record.name.localeCompare(b.record.name);
+		const aName = typeof a.record?.name === 'string' ? a.record.name : '';
+		const bName = typeof b.record?.name === 'string' ? b.record.name : '';
+		return aName.localeCompare(bName);
 	});
 }
 
@@ -70,6 +86,12 @@ export function createMemoryVaultAdapter(
 				store.set(env.localId, cloneEnvelope(env));
 			}
 		},
+		async replaceCharacters(envelopes) {
+			store.clear();
+			for (const env of envelopes) {
+				store.set(env.localId, cloneEnvelope(env));
+			}
+		},
 		async deleteCharacter(localId) {
 			store.delete(localId);
 		},
@@ -99,7 +121,7 @@ export function createLocalStorageAdapter(
 			const raw = storage.getItem(LS_CHARACTERS_KEY);
 			if (!raw) return [];
 			const parsed = JSON.parse(raw) as unknown;
-			return Array.isArray(parsed) ? (parsed as LocalCharacterEnvelope[]) : [];
+			return Array.isArray(parsed) ? parsed.filter(isValidEnvelope) : [];
 		} catch {
 			return [];
 		}
@@ -113,8 +135,11 @@ export function createLocalStorageAdapter(
 		try {
 			const raw = storage.getItem(LS_META_KEY);
 			if (!raw) return { ...DEFAULT_VAULT_META };
-			const parsed = JSON.parse(raw) as Partial<VaultMeta>;
-			return { ...DEFAULT_VAULT_META, ...parsed };
+			const parsed = JSON.parse(raw) as unknown;
+			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+				return { ...DEFAULT_VAULT_META };
+			}
+			return { ...DEFAULT_VAULT_META, ...(parsed as Partial<VaultMeta>) };
 		} catch {
 			return { ...DEFAULT_VAULT_META };
 		}
@@ -139,6 +164,14 @@ export function createLocalStorageAdapter(
 		async putCharacters(envelopes) {
 			const map = new Map(readAll().map((item) => [item.localId, item]));
 			for (const env of envelopes) {
+				map.set(env.localId, normalize(env));
+			}
+			writeAll([...map.values()]);
+		},
+		async replaceCharacters(envelopes) {
+			const map = new Map<string, LocalCharacterEnvelope>();
+			for (const env of envelopes) {
+				if (!isValidEnvelope(env)) continue;
 				map.set(env.localId, normalize(env));
 			}
 			writeAll([...map.values()]);
@@ -202,11 +235,49 @@ function openVaultIndexedDb(onInvalidate: () => void): Promise<IDBDatabase> {
 	});
 }
 
-function createIndexedDbAdapter(): VaultStorageAdapter {
+const RETRYABLE_IDB_ERROR_NAMES = new Set([
+	'InvalidStateError',
+	'TransactionInactiveError',
+	'AbortError',
+	'UnknownError'
+]);
+
+function isRetryableIdbConnectionError(err: unknown): boolean {
+	if (!err || typeof err !== 'object') return false;
+	const name = (err as { name?: unknown }).name;
+	if (typeof name === 'string' && RETRYABLE_IDB_ERROR_NAMES.has(name)) {
+		return true;
+	}
+	const message = (err as { message?: unknown }).message;
+	if (typeof message === 'string') {
+		const lower = message.toLowerCase();
+		if (
+			lower.includes('database connection is closing') ||
+			lower.includes('connection to indexed database') ||
+			lower.includes('connection has been closed')
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+export function createIndexedDbAdapter(): VaultStorageAdapter {
 	let dbPromise: Promise<IDBDatabase> | null = null;
 
 	function resetDb() {
 		dbPromise = null;
+	}
+
+	function closeAndResetDb(staleDb?: IDBDatabase | null) {
+		dbPromise = null;
+		if (staleDb) {
+			try {
+				staleDb.close();
+			} catch {
+				// Ignore errors closing an already-closed handle
+			}
+		}
 	}
 
 	function getDb(): Promise<IDBDatabase> {
@@ -264,10 +335,9 @@ function createIndexedDbAdapter(): VaultStorageAdapter {
 					reject(tx.error ?? new Error('IndexedDB transaction was aborted before committing.'));
 			});
 		} catch (err) {
-			// If the browser closed the IDB connection (e.g. tab sleep or versionchange),
-			// reset the cached handle and retry once with a fresh connection.
-			if (attempt === 0) {
-				resetDb();
+			// Only retry connection-closing errors, closing the stale handle before reopening.
+			if (attempt === 0 && isRetryableIdbConnectionError(err)) {
+				closeAndResetDb(db);
 				return runTx(storeName, mode, executor, 1);
 			}
 			throw err;
@@ -295,9 +365,83 @@ function createIndexedDbAdapter(): VaultStorageAdapter {
 					reject(tx.error ?? new Error('IndexedDB batch write was aborted before committing.'));
 			});
 		} catch (err) {
-			if (attempt === 0) {
-				resetDb();
+			if (attempt === 0 && isRetryableIdbConnectionError(err)) {
+				closeAndResetDb(db);
 				return runBatchPut(envelopes, 1);
+			}
+			throw err;
+		}
+	}
+
+	async function runReplaceAll(envelopes: LocalCharacterEnvelope[], attempt = 0): Promise<void> {
+		const db = await getDb();
+		try {
+			await new Promise<void>((resolve, reject) => {
+				let tx: IDBTransaction;
+				try {
+					tx = db.transaction(CHARS_STORE, 'readwrite');
+				} catch (err) {
+					reject(err);
+					return;
+				}
+				const store = tx.objectStore(CHARS_STORE);
+				store.clear();
+				for (const env of envelopes) {
+					store.put(cloneEnvelope(env));
+				}
+				tx.oncomplete = () => resolve();
+				tx.onerror = () => reject(tx.error ?? new Error('IndexedDB replace write failed.'));
+				tx.onabort = () =>
+					reject(tx.error ?? new Error('IndexedDB replace write was aborted before committing.'));
+			});
+		} catch (err) {
+			if (attempt === 0 && isRetryableIdbConnectionError(err)) {
+				closeAndResetDb(db);
+				return runReplaceAll(envelopes, 1);
+			}
+			throw err;
+		}
+	}
+
+	async function runMetaUpdate(patch: Partial<VaultMeta>, attempt = 0): Promise<VaultMeta> {
+		const db = await getDb();
+		try {
+			return await new Promise<VaultMeta>((resolve, reject) => {
+				let tx: IDBTransaction;
+				try {
+					tx = db.transaction(META_STORE, 'readwrite');
+				} catch (err) {
+					reject(err);
+					return;
+				}
+				const store = tx.objectStore(META_STORE);
+				const getReq = store.get(META_RECORD_KEY);
+				let nextMeta: VaultMeta = { ...DEFAULT_VAULT_META, ...patch };
+
+				getReq.onsuccess = () => {
+					const row = getReq.result as { key: string; value?: Partial<VaultMeta> } | undefined;
+					nextMeta = { ...DEFAULT_VAULT_META, ...(row?.value ?? {}), ...patch };
+					try {
+						const putReq = store.put({ key: META_RECORD_KEY, value: nextMeta });
+						putReq.onerror = () =>
+							reject(putReq.error ?? new Error('IndexedDB meta write failed.'));
+					} catch (err) {
+						reject(err);
+					}
+				};
+				getReq.onerror = () => reject(getReq.error ?? new Error('IndexedDB meta read failed.'));
+				tx.oncomplete = () => resolve(nextMeta);
+				tx.onerror = () =>
+					reject(tx.error ?? getReq.error ?? new Error('IndexedDB meta transaction failed.'));
+				tx.onabort = () =>
+					reject(
+						tx.error ?? new Error('IndexedDB meta transaction was aborted before committing.')
+					);
+			});
+		} catch (err) {
+			if (attempt === 0 && isRetryableIdbConnectionError(err)) {
+				closeAndResetDb(db);
+				return runMetaUpdate(patch, 1);
 			}
 			throw err;
 		}
@@ -317,13 +461,16 @@ function createIndexedDbAdapter(): VaultStorageAdapter {
 				'readonly',
 				(store) => store.get(localId)
 			);
-			return row ?? null;
+			return row && isValidEnvelope(row) ? row : null;
 		},
 		async putCharacter(envelope) {
 			await runTx(CHARS_STORE, 'readwrite', (store) => store.put(cloneEnvelope(envelope)));
 		},
 		async putCharacters(envelopes) {
 			await runBatchPut(envelopes);
+		},
+		async replaceCharacters(envelopes) {
+			await runReplaceAll(envelopes);
 		},
 		async deleteCharacter(localId) {
 			await runTx(CHARS_STORE, 'readwrite', (store) => store.delete(localId));
@@ -340,12 +487,7 @@ function createIndexedDbAdapter(): VaultStorageAdapter {
 			return { ...DEFAULT_VAULT_META, ...(row?.value ?? {}) };
 		},
 		async setMeta(patch) {
-			const current = await this.getMeta();
-			const next: VaultMeta = { ...current, ...patch };
-			await runTx(META_STORE, 'readwrite', (store) =>
-				store.put({ key: META_RECORD_KEY, value: next })
-			);
-			return next;
+			return runMetaUpdate(patch);
 		}
 	};
 }
@@ -358,24 +500,27 @@ function mergePrimaryAndMirror(
 	recoveredFromMirror: LocalCharacterEnvelope[];
 	mirrorNeedsSync: boolean;
 } {
+	const validPrimary = primary.filter(isValidEnvelope);
+	const validMirror = mirror.filter(isValidEnvelope);
+
 	const byId = new Map<string, LocalCharacterEnvelope>();
-	for (const env of primary) {
+	for (const env of validPrimary) {
 		byId.set(env.localId, env);
 	}
 
 	const recoveredFromMirror: LocalCharacterEnvelope[] = [];
 	const mirrorIds = new Set<string>();
-	let mirrorNeedsSync = false;
+	let mirrorNeedsSync = validMirror.length !== mirror.length;
 
-	for (const env of mirror) {
+	for (const env of validMirror) {
 		mirrorIds.add(env.localId);
 		const existing = byId.get(env.localId);
 		if (!existing) {
 			byId.set(env.localId, env);
 			recoveredFromMirror.push(env);
 		} else {
-			const primaryTime = Date.parse(existing.localUpdatedAt) || 0;
-			const mirrorTime = Date.parse(env.localUpdatedAt) || 0;
+			const primaryTime = Date.parse(existing.localUpdatedAt ?? '') || 0;
+			const mirrorTime = Date.parse(env.localUpdatedAt ?? '') || 0;
 			if (mirrorTime > primaryTime) {
 				byId.set(env.localId, env);
 				recoveredFromMirror.push(env);
@@ -385,7 +530,7 @@ function mergePrimaryAndMirror(
 		}
 	}
 
-	for (const env of primary) {
+	for (const env of validPrimary) {
 		if (!mirrorIds.has(env.localId)) {
 			mirrorNeedsSync = true;
 			break;
@@ -405,6 +550,7 @@ function mergePrimaryAndMirror(
  * - Maintains a compact `localStorage` mirror (without bulky `record.computed`) so a
  *   transient IndexedDB error or eviction can never silently drop characters on refresh.
  * - Reconciles primary + mirror on reads and backfills missing/newer entries automatically.
+ * - Preserves pending memory-only writes when both primary and mirror fail transiently.
  * - Propagates deletes and clears to both stores so deleted heroes never resurrect.
  */
 export function createResilientVaultAdapter(params: {
@@ -413,6 +559,7 @@ export function createResilientVaultAdapter(params: {
 	memory: VaultStorageAdapter;
 }): VaultStorageAdapter {
 	const { primary, mirror, memory } = params;
+	const pendingMemoryIds = new Set<string>();
 	let activeBackend: VaultStorageBackend = primary
 		? 'indexeddb'
 		: mirror
@@ -427,6 +574,23 @@ export function createResilientVaultAdapter(params: {
 		} catch {
 			return false;
 		}
+	}
+
+	async function syncMirrorAtomic(envelopes: LocalCharacterEnvelope[]): Promise<boolean> {
+		return safeMirrorWrite(async (m) => {
+			if (m.replaceCharacters) {
+				await m.replaceCharacters(envelopes);
+			} else {
+				await m.clearCharacters();
+				if (envelopes.length > 0) await m.putCharacters(envelopes);
+			}
+		});
+	}
+
+	async function getPendingMemoryRows(): Promise<LocalCharacterEnvelope[]> {
+		if (pendingMemoryIds.size === 0) return [];
+		const rows = await memory.listCharacters();
+		return rows.filter((env) => isValidEnvelope(env) && pendingMemoryIds.has(env.localId));
 	}
 
 	return {
@@ -452,37 +616,85 @@ export function createResilientVaultAdapter(params: {
 				}
 			}
 
+			const pendingMemRows = await getPendingMemoryRows();
+
 			if (primaryRows !== null) {
 				activeBackend = 'indexeddb';
-				if (mirrorRows && mirrorRows.length > 0) {
-					const { merged, recoveredFromMirror, mirrorNeedsSync } = mergePrimaryAndMirror(
-						primaryRows,
-						mirrorRows
-					);
-					if (recoveredFromMirror.length > 0) {
-						try {
-							await primary!.putCharacters(recoveredFromMirror);
-						} catch {
-							// Keep recovered items in memory/mirror even if backfill fails
+				const mirrorValid = mirrorRows ?? [];
+				let workingPrimary = primaryRows.filter(isValidEnvelope);
+				let mirrorNeedsSync = false;
+				const toBackfillPrimary: LocalCharacterEnvelope[] = [];
+
+				if (mirrorValid.length > 0 || (mirrorRows !== null && mirrorRows.length > 0)) {
+					const reconciled = mergePrimaryAndMirror(workingPrimary, mirrorValid);
+					workingPrimary = reconciled.merged;
+					toBackfillPrimary.push(...reconciled.recoveredFromMirror);
+					mirrorNeedsSync = reconciled.mirrorNeedsSync;
+				} else if (workingPrimary.length > 0 && mirror) {
+					mirrorNeedsSync = true;
+				}
+
+				if (pendingMemRows.length > 0) {
+					const memReconciled = mergePrimaryAndMirror(workingPrimary, pendingMemRows);
+					workingPrimary = memReconciled.merged;
+					for (const recovered of memReconciled.recoveredFromMirror) {
+						if (!toBackfillPrimary.some((r) => r.localId === recovered.localId)) {
+							toBackfillPrimary.push(recovered);
 						}
 					}
-					if (mirrorNeedsSync) {
-						await safeMirrorWrite(async (m) => {
-							await m.clearCharacters();
-							if (merged.length > 0) await m.putCharacters(merged);
-						});
+					if (memReconciled.recoveredFromMirror.length > 0 && mirror) {
+						mirrorNeedsSync = true;
 					}
-					return merged;
 				}
-				if (primaryRows.length > 0 && mirror) {
-					await safeMirrorWrite((m) => m.putCharacters(primaryRows!));
+
+				let primaryBackfillOk = false;
+				if (toBackfillPrimary.length > 0) {
+					try {
+						await primary!.putCharacters(toBackfillPrimary);
+						primaryBackfillOk = true;
+					} catch {
+						// Keep recovered items in memory/mirror even if backfill fails
+					}
 				}
-				return primaryRows;
+
+				let mirrorSyncOk = false;
+				if (mirrorNeedsSync && mirror) {
+					mirrorSyncOk = await syncMirrorAtomic(workingPrimary);
+				}
+
+				if (pendingMemRows.length > 0 && (primaryBackfillOk || mirrorSyncOk)) {
+					for (const env of pendingMemRows) {
+						pendingMemoryIds.delete(env.localId);
+					}
+				} else if (pendingMemRows.length > 0 && toBackfillPrimary.length === 0) {
+					// Primary/mirror already has newer or equal copies of all pending memory records
+					for (const env of pendingMemRows) {
+						pendingMemoryIds.delete(env.localId);
+					}
+				}
+
+				return sortEnvelopes(workingPrimary);
 			}
 
 			if (mirrorRows !== null) {
 				activeBackend = 'localstorage';
-				return mirrorRows;
+				if (pendingMemRows.length > 0) {
+					const reconciled = mergePrimaryAndMirror(mirrorRows, pendingMemRows);
+					if (reconciled.recoveredFromMirror.length > 0) {
+						const ok = await syncMirrorAtomic(reconciled.merged);
+						if (ok) {
+							for (const env of pendingMemRows) {
+								pendingMemoryIds.delete(env.localId);
+							}
+						}
+					} else {
+						for (const env of pendingMemRows) {
+							pendingMemoryIds.delete(env.localId);
+						}
+					}
+					return reconciled.merged;
+				}
+				return sortEnvelopes(mirrorRows);
 			}
 
 			activeBackend = 'memory';
@@ -508,10 +720,13 @@ export function createResilientVaultAdapter(params: {
 			await memory.putCharacter(envelope);
 
 			if (primaryOk) {
+				pendingMemoryIds.delete(envelope.localId);
 				activeBackend = 'indexeddb';
 			} else if (mirrorOk) {
+				pendingMemoryIds.delete(envelope.localId);
 				activeBackend = 'localstorage';
 			} else {
+				pendingMemoryIds.add(envelope.localId);
 				activeBackend = 'memory';
 			}
 		},
@@ -530,10 +745,47 @@ export function createResilientVaultAdapter(params: {
 			await memory.putCharacters(envelopes);
 
 			if (primaryOk) {
+				for (const env of envelopes) pendingMemoryIds.delete(env.localId);
+				activeBackend = 'indexeddb';
+			} else if (mirrorOk) {
+				for (const env of envelopes) pendingMemoryIds.delete(env.localId);
+				activeBackend = 'localstorage';
+			} else {
+				for (const env of envelopes) pendingMemoryIds.add(env.localId);
+				activeBackend = 'memory';
+			}
+		},
+
+		async replaceCharacters(envelopes) {
+			let primaryOk = false;
+			if (primary) {
+				try {
+					if (primary.replaceCharacters) {
+						await primary.replaceCharacters(envelopes);
+					} else {
+						await primary.clearCharacters();
+						if (envelopes.length > 0) await primary.putCharacters(envelopes);
+					}
+					primaryOk = true;
+				} catch {
+					primaryOk = false;
+				}
+			}
+			const mirrorOk = await syncMirrorAtomic(envelopes);
+			if (memory.replaceCharacters) {
+				await memory.replaceCharacters(envelopes);
+			} else {
+				await memory.clearCharacters();
+				if (envelopes.length > 0) await memory.putCharacters(envelopes);
+			}
+
+			pendingMemoryIds.clear();
+			if (primaryOk) {
 				activeBackend = 'indexeddb';
 			} else if (mirrorOk) {
 				activeBackend = 'localstorage';
 			} else {
+				for (const env of envelopes) pendingMemoryIds.add(env.localId);
 				activeBackend = 'memory';
 			}
 		},
@@ -550,6 +802,7 @@ export function createResilientVaultAdapter(params: {
 			}
 			const mirrorOk = await safeMirrorWrite((m) => m.deleteCharacter(localId));
 			await memory.deleteCharacter(localId);
+			pendingMemoryIds.delete(localId);
 
 			if (primaryOk) activeBackend = 'indexeddb';
 			else if (mirrorOk) activeBackend = 'localstorage';
@@ -567,6 +820,7 @@ export function createResilientVaultAdapter(params: {
 			}
 			const mirrorOk = await safeMirrorWrite((m) => m.clearCharacters());
 			await memory.clearCharacters();
+			pendingMemoryIds.clear();
 
 			if (primaryOk) activeBackend = 'indexeddb';
 			else if (mirrorOk) activeBackend = 'localstorage';

@@ -1,4 +1,4 @@
-import { authState } from '#lib/auth/client.svelte.js';
+import { authState, onAuthStateCleared } from '#lib/auth/client.svelte.js';
 import { upsertCampaignCharacterApi } from '#lib/campaigns/types.js';
 import {
 	calculateCharacterSheet,
@@ -19,6 +19,8 @@ import {
 	createVaultBackupBundle,
 	generateLocalId,
 	mergeImportedCharacters,
+	nextMonotonicIsoString,
+	normalizeIsoTimestamp,
 	nowIsoString,
 	parseBackupPayload,
 	slugifyFilename,
@@ -29,6 +31,7 @@ import {
 	VAULT_SCHEMA_VERSION,
 	type LocalCharacterEnvelope,
 	type SyncConflict,
+	type VaultBackupBundle,
 	type VaultMeta,
 	type VaultStorageAdapter,
 	type VaultStorageBackend
@@ -66,10 +69,12 @@ const defaultCloudTransport: CloudSyncTransport = {
 
 function sortEnvelopes(list: LocalCharacterEnvelope[]): LocalCharacterEnvelope[] {
 	return [...list].sort((a, b) => {
-		const aTime = Date.parse(a.localUpdatedAt) || 0;
-		const bTime = Date.parse(b.localUpdatedAt) || 0;
+		const aTime = Date.parse(a.localUpdatedAt ?? '') || 0;
+		const bTime = Date.parse(b.localUpdatedAt ?? '') || 0;
 		if (bTime !== aTime) return bTime - aTime;
-		return a.record.name.localeCompare(b.record.name);
+		const aName = typeof a.record?.name === 'string' ? a.record.name : '';
+		const bName = typeof b.record?.name === 'string' ? b.record.name : '';
+		return aName.localeCompare(bName);
 	});
 }
 
@@ -143,11 +148,16 @@ export function isEnvelopeVisibleForUser(
 	env: LocalCharacterEnvelope,
 	activeUserId: string | null
 ): boolean {
-	if (!activeUserId) return true;
-	if (!env.cloudId) return true;
-	const ownerId = env.record.user_id;
-	if (!ownerId || ownerId === 'local') return true;
-	return ownerId === activeUserId;
+	const rawOwnerId = env.record.user_id?.trim() ?? '';
+	const ownerUserId = rawOwnerId && rawOwnerId !== 'local' ? rawOwnerId : null;
+
+	if (!activeUserId) {
+		return ownerUserId === null && env.cloudId === null;
+	}
+	if (ownerUserId === null) {
+		return true;
+	}
+	return ownerUserId === activeUserId;
 }
 
 export class CharacterVaultStore {
@@ -162,22 +172,42 @@ export class CharacterVaultStore {
 	private adapter: VaultStorageAdapter;
 	private cloud: CloudSyncTransport;
 	private initPromise: Promise<void> | null = null;
+	private initSeq = 0;
+	private syncPromise: Promise<{
+		pulled: number;
+		pushed: number;
+		conflicts: SyncConflict[];
+	}> | null = null;
+	private syncPushLocalOnly = false;
 	private readonly instanceId = generateLocalId();
 	private broadcastChannel: BroadcastChannel | null = null;
 	private storageListener: ((e: StorageEvent) => void) | null = null;
+	private unsubscribeAuthCleared: (() => void) | null = null;
 
 	constructor(adapter?: VaultStorageAdapter, cloud?: CloudSyncTransport) {
 		this.adapter = adapter ?? getBrowserVaultAdapter();
 		this.cloud = cloud ?? defaultCloudTransport;
 		this.syncBackendState();
+		this.unsubscribeAuthCleared = onAuthStateCleared(() => {
+			this.clearAuthScopedState();
+		});
 	}
 
-	localCount = $derived(this.envelopes.length);
-	backedUpCount = $derived(this.envelopes.filter((e) => e.cloudId !== null).length);
-	unsyncedCount = $derived(
-		this.envelopes.filter((e) => e.syncStatus === 'local_modified' || e.syncStatus === 'local_only')
-			.length
+	visibleEnvelopes = $derived(
+		this.envelopes.filter((e) => isEnvelopeVisibleForUser(e, this.cloud.getUserId()))
 	);
+	localCount = $derived(this.visibleEnvelopes.length);
+	backedUpCount = $derived(this.visibleEnvelopes.filter((e) => e.cloudId !== null).length);
+	unsyncedCount = $derived(
+		this.visibleEnvelopes.filter(
+			(e) => e.syncStatus === 'local_modified' || e.syncStatus === 'local_only'
+		).length
+	);
+
+	clearAuthScopedState(): void {
+		this.conflicts = [];
+		this.lastError = null;
+	}
 
 	private syncBackendState(): void {
 		const backend = this.adapter.getBackend?.();
@@ -199,6 +229,11 @@ export class CharacterVaultStore {
 	}
 
 	attachBrowserSync(): void {
+		if (!this.unsubscribeAuthCleared) {
+			this.unsubscribeAuthCleared = onAuthStateCleared(() => {
+				this.clearAuthScopedState();
+			});
+		}
 		if (typeof window === 'undefined') return;
 		if (!this.broadcastChannel && typeof BroadcastChannel !== 'undefined') {
 			try {
@@ -238,24 +273,31 @@ export class CharacterVaultStore {
 			window.removeEventListener('storage', this.storageListener);
 			this.storageListener = null;
 		}
+		if (this.unsubscribeAuthCleared) {
+			this.unsubscribeAuthCleared();
+			this.unsubscribeAuthCleared = null;
+		}
 	}
 
 	async init(force = false): Promise<void> {
 		if (this.initialized && !force) return;
 		if (this.initPromise && !force) return this.initPromise;
 
+		const seq = ++this.initSeq;
 		const run = (async () => {
 			try {
 				const [chars, loadedMeta] = await Promise.all([
 					this.adapter.listCharacters(),
 					this.adapter.getMeta()
 				]);
+				if (seq !== this.initSeq) return;
 				this.envelopes = sortEnvelopes(chars);
 				this.meta = { ...DEFAULT_VAULT_META, ...loadedMeta };
 				this.lastError = null;
 				this.initialized = true;
 				this.syncBackendState();
 			} catch (err) {
+				if (seq !== this.initSeq) return;
 				this.lastError = err instanceof Error ? err.message : 'Failed to initialize browser vault.';
 				this.syncBackendState();
 			}
@@ -283,6 +325,7 @@ export class CharacterVaultStore {
 	}
 
 	private upsertStateEnvelope(envelope: LocalCharacterEnvelope): void {
+		this.initSeq += 1;
 		const idx = this.envelopes.findIndex((e) => e.localId === envelope.localId);
 		if (idx >= 0) {
 			const next = [...this.envelopes];
@@ -301,10 +344,11 @@ export class CharacterVaultStore {
 		existingRecord?: CharacterFullRecord | null;
 	}): Promise<LocalCharacterEnvelope> {
 		await this.init();
-		const nowIso = nowIsoString();
 		const existingEnv =
 			(params.localId ? this.getByLocalId(params.localId) : null) ??
 			(params.cloudId ? this.getByCloudId(params.cloudId) : null);
+
+		const nowIso = nextMonotonicIsoString(existingEnv?.localUpdatedAt);
 
 		const localId = existingEnv?.localId ?? params.localId ?? generateLocalId();
 		const cloudId = params.cloudId !== undefined ? params.cloudId : (existingEnv?.cloudId ?? null);
@@ -434,6 +478,7 @@ export class CharacterVaultStore {
 		if (!env) {
 			throw new Error('Character not found in browser vault.');
 		}
+		const preflightLocalUpdatedAt = env.localUpdatedAt;
 
 		const rec = env.record;
 		const payload = {
@@ -475,14 +520,43 @@ export class CharacterVaultStore {
 		}
 
 		const syncedTime = savedCloud.updated_at ?? nowIsoString();
-		const updatedEnv: LocalCharacterEnvelope = {
-			...env,
-			cloudId: savedCloud.id,
-			syncStatus: 'synced',
-			localUpdatedAt: syncedTime,
-			cloudUpdatedAt: syncedTime,
-			record: { ...savedCloud, can_edit: true }
-		};
+		const liveEnv = this.getByLocalId(localId);
+		if (!liveEnv) {
+			// Character was removed locally while the cloud push was in-flight; do not resurrect it
+			this.meta = await this.adapter.setMeta({ lastCloudSyncAt: nowIsoString() });
+			return {
+				...env,
+				cloudId: savedCloud.id,
+				syncStatus: 'synced',
+				localUpdatedAt: syncedTime,
+				cloudUpdatedAt: syncedTime,
+				record: { ...savedCloud, can_edit: true }
+			};
+		}
+
+		const localEditedInFlight = liveEnv.localUpdatedAt !== preflightLocalUpdatedAt;
+		const updatedEnv: LocalCharacterEnvelope = localEditedInFlight
+			? {
+					...liveEnv,
+					cloudId: savedCloud.id,
+					cloudUpdatedAt: syncedTime,
+					syncStatus: 'local_modified',
+					record: {
+						...liveEnv.record,
+						id: savedCloud.id,
+						user_id: savedCloud.user_id ?? liveEnv.record.user_id,
+						campaigns: savedCloud.campaigns ?? liveEnv.record.campaigns,
+						can_edit: true
+					}
+				}
+			: {
+					...liveEnv,
+					cloudId: savedCloud.id,
+					syncStatus: 'synced',
+					localUpdatedAt: syncedTime,
+					cloudUpdatedAt: syncedTime,
+					record: { ...savedCloud, can_edit: true }
+				};
 
 		await this.adapter.putCharacter(updatedEnv);
 		this.syncBackendState();
@@ -493,7 +567,44 @@ export class CharacterVaultStore {
 		return updatedEnv;
 	}
 
-	async syncWithCloud(options?: { pushLocalOnly?: boolean }): Promise<{
+	syncWithCloud(options?: { pushLocalOnly?: boolean }): Promise<{
+		pulled: number;
+		pushed: number;
+		conflicts: SyncConflict[];
+	}> {
+		const wantPushLocalOnly = Boolean(options?.pushLocalOnly);
+		if (this.syncPromise) {
+			if (!wantPushLocalOnly || this.syncPushLocalOnly) {
+				return this.syncPromise;
+			}
+			const prev = this.syncPromise;
+			const followUp = prev
+				.catch(() => undefined)
+				.then(() => this.executeSyncWithCloud({ pushLocalOnly: true }));
+			this.syncPushLocalOnly = true;
+			this.syncPromise = followUp;
+			void followUp.finally(() => {
+				if (this.syncPromise === followUp) {
+					this.syncPromise = null;
+					this.syncPushLocalOnly = false;
+				}
+			});
+			return followUp;
+		}
+
+		const run = this.executeSyncWithCloud({ pushLocalOnly: wantPushLocalOnly });
+		this.syncPushLocalOnly = wantPushLocalOnly;
+		this.syncPromise = run;
+		void run.finally(() => {
+			if (this.syncPromise === run) {
+				this.syncPromise = null;
+				this.syncPushLocalOnly = false;
+			}
+		});
+		return run;
+	}
+
+	private async executeSyncWithCloud(options: { pushLocalOnly: boolean }): Promise<{
 		pulled: number;
 		pushed: number;
 		conflicts: SyncConflict[];
@@ -507,6 +618,7 @@ export class CharacterVaultStore {
 		this.lastError = null;
 		let pulled = 0;
 		let pushed = 0;
+		let mutatedStorage = false;
 		const detectedConflicts: SyncConflict[] = [];
 
 		try {
@@ -523,16 +635,11 @@ export class CharacterVaultStore {
 
 			// 1. Reconcile existing local envelopes with cloud copies
 			for (const env of [...this.envelopes]) {
+				// Never detach, overwrite, or cross-sync envelopes owned by another account
+				if (!isEnvelopeVisibleForUser(env, userId)) {
+					continue;
+				}
 				if (env.cloudId) {
-					// Never detach, overwrite, or cross-sync cloud-linked heroes owned by another account
-					if (
-						userId &&
-						env.record.user_id &&
-						env.record.user_id !== 'local' &&
-						env.record.user_id !== userId
-					) {
-						continue;
-					}
 					const remote = cloudById[env.cloudId];
 					if (!remote) {
 						// Cloud copy was deleted; keep local copy safely as local_only
@@ -545,12 +652,16 @@ export class CharacterVaultStore {
 						};
 						await this.adapter.putCharacter(detached);
 						this.upsertStateEnvelope(detached);
+						mutatedStorage = true;
 						continue;
 					}
 
 					const remoteTime = Date.parse(remote.updated_at ?? '') || 0;
 					const lastKnownCloudTime = Date.parse(env.cloudUpdatedAt ?? '') || 0;
-					const remoteChanged = remoteTime > lastKnownCloudTime + 1000;
+					const normalizedRemoteAt = normalizeIsoTimestamp(remote.updated_at);
+					const normalizedKnownAt = normalizeIsoTimestamp(env.cloudUpdatedAt);
+					const remoteChanged =
+						normalizedRemoteAt !== normalizedKnownAt && remoteTime >= lastKnownCloudTime;
 
 					if (env.syncStatus === 'local_modified' || env.syncStatus === 'cloud_conflict') {
 						if (remoteChanged) {
@@ -560,6 +671,7 @@ export class CharacterVaultStore {
 							};
 							await this.adapter.putCharacter(conflicted);
 							this.upsertStateEnvelope(conflicted);
+							mutatedStorage = true;
 							detectedConflicts.push({
 								localId: env.localId,
 								cloudId: remote.id,
@@ -569,6 +681,7 @@ export class CharacterVaultStore {
 						} else {
 							await this.backupCharacterToCloud(env.localId);
 							pushed += 1;
+							mutatedStorage = true;
 						}
 					} else if (remoteChanged) {
 						const refreshed: LocalCharacterEnvelope = {
@@ -581,10 +694,12 @@ export class CharacterVaultStore {
 						await this.adapter.putCharacter(refreshed);
 						this.upsertStateEnvelope(refreshed);
 						pulled += 1;
+						mutatedStorage = true;
 					}
-				} else if (options?.pushLocalOnly) {
+				} else if (options.pushLocalOnly) {
 					await this.backupCharacterToCloud(env.localId);
 					pushed += 1;
+					mutatedStorage = true;
 				}
 			}
 
@@ -596,10 +711,15 @@ export class CharacterVaultStore {
 				if (existingCloudIds.includes(remote.id)) continue;
 				await this.cacheCloudCharacterLocally(remote);
 				pulled += 1;
+				mutatedStorage = true;
 			}
 
 			this.conflicts = detectedConflicts;
 			this.meta = await this.adapter.setMeta({ lastCloudSyncAt: nowIsoString() });
+			if (mutatedStorage) {
+				this.syncBackendState();
+				this.notifyCrossTabChange();
+			}
 			return { pulled, pushed, conflicts: detectedConflicts };
 		} catch (err) {
 			this.lastError = err instanceof Error ? err.message : 'Cloud backup sync failed.';
@@ -627,7 +747,9 @@ export class CharacterVaultStore {
 				record: { ...conflict.cloud, can_edit: true }
 			};
 			await this.adapter.putCharacter(updated);
+			this.syncBackendState();
 			this.upsertStateEnvelope(updated);
+			this.notifyCrossTabChange();
 		} else if (choice === 'keep_both') {
 			// Save cloud version under the existing envelope, fork local version as a brand new local-only hero
 			const nowIso = nowIsoString();
@@ -654,8 +776,10 @@ export class CharacterVaultStore {
 				record: { ...conflict.cloud, can_edit: true }
 			};
 			await this.adapter.putCharacters([cloudSynced, forked]);
+			this.syncBackendState();
 			this.upsertStateEnvelope(cloudSynced);
 			this.upsertStateEnvelope(forked);
+			this.notifyCrossTabChange();
 		}
 
 		this.conflicts = this.conflicts.filter((c) => c.localId !== localId);
@@ -675,6 +799,7 @@ export class CharacterVaultStore {
 
 		await this.adapter.deleteCharacter(localId);
 		this.syncBackendState();
+		this.initSeq += 1;
 		this.envelopes = this.envelopes.filter((e) => e.localId !== localId);
 		this.conflicts = this.conflicts.filter((c) => c.localId !== localId);
 		this.notifyCrossTabChange();
@@ -685,20 +810,26 @@ export class CharacterVaultStore {
 		this.meta = await this.adapter.setMeta({ autoCloudBackup: enabled });
 	}
 
+	buildVaultBackupBundle(): VaultBackupBundle {
+		return createVaultBackupBundle(this.visibleEnvelopes, loadSavedSourcesPreference());
+	}
+
 	async exportVaultBackupFile(): Promise<{ filename: string; count: number }> {
 		await this.init();
-		const bundle = createVaultBackupBundle(this.envelopes, loadSavedSourcesPreference());
+		const bundle = this.buildVaultBackupBundle();
 		const stamp = nowIsoString().slice(0, 10);
 		const filename = `lastarc-vault-${stamp}.lastarc.json`;
 		triggerJsonDownload(filename, bundle);
 		this.meta = await this.adapter.setMeta({ lastFileBackupAt: nowIsoString() });
-		return { filename, count: this.envelopes.length };
+		return { filename, count: bundle.characters.length };
 	}
 
 	async exportSingleCharacterFile(localId: string): Promise<{ filename: string }> {
 		await this.init();
 		const env = this.getByLocalId(localId);
-		if (!env) throw new Error('Character not found in browser vault.');
+		if (!env || !isEnvelopeVisibleForUser(env, this.cloud.getUserId())) {
+			throw new Error('Character not found in browser vault.');
+		}
 		const payload = createSingleCharacterExport(env);
 		const filename = `${slugifyFilename(env.record.name)}.lastarc-character.json`;
 		triggerJsonDownload(filename, payload);
@@ -711,18 +842,73 @@ export class CharacterVaultStore {
 	): Promise<{ kind: 'vault' | 'character'; addedCount: number; updatedCount: number }> {
 		await this.init();
 		const parsed = parseBackupPayload(rawText);
+		const activeUserId = this.cloud.getUserId();
+		const visible = this.envelopes.filter((e) => isEnvelopeVisibleForUser(e, activeUserId));
+		const hidden = this.envelopes.filter((e) => !isEnvelopeVisibleForUser(e, activeUserId));
+		const hiddenLocalIds: Record<string, true> = Object.create(null);
+		const hiddenCloudIds: Record<string, true> = Object.create(null);
+		for (const env of hidden) {
+			hiddenLocalIds[env.localId] = true;
+			if (env.cloudId) {
+				hiddenCloudIds[env.cloudId] = true;
+			}
+		}
+
+		const sanitizedIncoming = parsed.characters.map((env) => {
+			const collidesWithHidden =
+				Boolean(hiddenLocalIds[env.localId]) ||
+				(env.cloudId !== null && Boolean(hiddenCloudIds[env.cloudId]));
+			const rawOwner = env.record.user_id?.trim() ?? '';
+			const ownerId = rawOwner && rawOwner !== 'local' ? rawOwner : null;
+			const foreignOwned = !activeUserId
+				? ownerId !== null || env.cloudId !== null
+				: ownerId !== null && ownerId !== activeUserId;
+
+			if (!collidesWithHidden && !foreignOwned) {
+				return env;
+			}
+			const nextLocalId = hiddenLocalIds[env.localId] ? generateLocalId() : env.localId;
+			return {
+				...env,
+				localId: nextLocalId,
+				cloudId: null,
+				cloudUpdatedAt: null,
+				syncStatus: 'local_only' as const,
+				record: {
+					...env.record,
+					id: nextLocalId,
+					user_id: activeUserId ?? 'local'
+				}
+			};
+		});
+
 		const { merged, addedCount, updatedCount } = mergeImportedCharacters(
-			this.envelopes,
-			parsed.characters,
+			visible,
+			sanitizedIncoming,
 			mode
 		);
 
-		if (mode === 'replace') {
-			await this.adapter.clearCharacters();
+		const mergedLocalIds: Record<string, true> = Object.create(null);
+		for (const env of merged) {
+			mergedLocalIds[env.localId] = true;
+		}
+		const removedVisibleIds =
+			mode === 'replace' ? visible.map((e) => e.localId).filter((id) => !mergedLocalIds[id]) : [];
+
+		for (const localId of removedVisibleIds) {
+			await this.adapter.deleteCharacter(localId);
 		}
 		await this.adapter.putCharacters(merged);
 		this.syncBackendState();
-		this.envelopes = sortEnvelopes(merged);
+		this.initSeq += 1;
+		this.envelopes = sortEnvelopes([...hidden, ...merged]);
+		if (removedVisibleIds.length > 0) {
+			const removedLookup: Record<string, true> = Object.create(null);
+			for (const id of removedVisibleIds) {
+				removedLookup[id] = true;
+			}
+			this.conflicts = this.conflicts.filter((c) => !removedLookup[c.localId]);
+		}
 		this.notifyCrossTabChange();
 
 		if (parsed.sourcesPreference) {

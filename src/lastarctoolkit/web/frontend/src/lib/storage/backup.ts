@@ -11,6 +11,25 @@ export function nowIsoString(): string {
 	return new Date().toISOString();
 }
 
+export function nextMonotonicIsoString(previousIso?: string | null): string {
+	const nowMs = Date.now();
+	if (previousIso) {
+		const prevMs = Date.parse(previousIso);
+		if (Number.isFinite(prevMs) && nowMs <= prevMs) {
+			return new Date(prevMs + 1).toISOString();
+		}
+	}
+	return new Date(nowMs).toISOString();
+}
+
+export function normalizeIsoTimestamp(value: string | null | undefined): string {
+	if (!value) return '';
+	const trimmed = value.trim();
+	if (!trimmed) return '';
+	const parsed = Date.parse(trimmed);
+	return Number.isFinite(parsed) ? new Date(parsed).toISOString() : trimmed;
+}
+
 export function generateLocalId(): string {
 	if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
 		return crypto.randomUUID();
@@ -44,6 +63,7 @@ export function createSingleCharacterExport(
 		exportedAt: new Date().toISOString(),
 		localId: envelope.localId,
 		cloudId: envelope.cloudId,
+		cloudUpdatedAt: envelope.cloudUpdatedAt,
 		character: JSON.parse(JSON.stringify(envelope.record)) as CharacterFullRecord
 	};
 }
@@ -73,10 +93,7 @@ function sanitizeCharacterRecord(
 		max_mp: typeof raw.max_mp === 'number' ? raw.max_mp : null,
 		init_bonus: typeof raw.init_bonus === 'string' ? raw.init_bonus : null,
 		data,
-		computed:
-			raw.computed && typeof raw.computed === 'object'
-				? (raw.computed as CharacterFullRecord['computed'])
-				: undefined,
+		computed: undefined,
 		campaigns: Array.isArray(raw.campaigns)
 			? (raw.campaigns as CharacterFullRecord['campaigns'])
 			: [],
@@ -140,10 +157,14 @@ export function parseBackupPayload(rawText: string): ParsedBackupPayload {
 
 	if (obj.format === 'lastarc-vault-backup' && Array.isArray(obj.characters)) {
 		const characters = obj.characters
-			.filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+			.filter((item): item is Record<string, unknown> =>
+				Boolean(item && typeof item === 'object' && !Array.isArray(item))
+			)
 			.map((item) => normalizeEnvelope(item));
 		const sourcesPreference =
-			obj.sourcesPreference && typeof obj.sourcesPreference === 'object'
+			obj.sourcesPreference &&
+			typeof obj.sourcesPreference === 'object' &&
+			!Array.isArray(obj.sourcesPreference)
 				? (obj.sourcesPreference as SavedSourcesPreference)
 				: undefined;
 		return { kind: 'vault', characters, sourcesPreference };
@@ -158,6 +179,7 @@ export function parseBackupPayload(rawText: string): ParsedBackupPayload {
 		const env = normalizeEnvelope({
 			localId: obj.localId,
 			cloudId: obj.cloudId,
+			cloudUpdatedAt: obj.cloudUpdatedAt,
 			schemaVersion: obj.schemaVersion,
 			record: obj.character
 		});
@@ -165,7 +187,10 @@ export function parseBackupPayload(rawText: string): ParsedBackupPayload {
 	}
 
 	// Fallback: accept a raw CharacterFullRecord or { name, data } JSON
-	if (typeof obj.name === 'string' || (obj.data && typeof obj.data === 'object')) {
+	if (
+		typeof obj.name === 'string' ||
+		(obj.data && typeof obj.data === 'object' && !Array.isArray(obj.data))
+	) {
 		return {
 			kind: 'character',
 			characters: [normalizeEnvelope({ record: obj })]
@@ -185,9 +210,23 @@ export function mergeImportedCharacters(
 	updatedCount: number;
 } {
 	if (mode === 'replace') {
+		const byLocalId = new Map<string, LocalCharacterEnvelope>();
+		for (const item of incoming) {
+			const prev = byLocalId.get(item.localId);
+			if (!prev) {
+				byLocalId.set(item.localId, { ...item });
+			} else {
+				const prevTime = Date.parse(prev.localUpdatedAt) || 0;
+				const incTime = Date.parse(item.localUpdatedAt) || 0;
+				if (incTime >= prevTime) {
+					byLocalId.set(item.localId, { ...item });
+				}
+			}
+		}
+		const merged = [...byLocalId.values()];
 		return {
-			merged: incoming.map((item) => ({ ...item })),
-			addedCount: incoming.length,
+			merged,
+			addedCount: merged.length,
 			updatedCount: 0
 		};
 	}
@@ -216,6 +255,7 @@ export function mergeImportedCharacters(
 					...inc,
 					localId: matchedLocalId,
 					cloudId: inc.cloudId ?? prev.cloudId,
+					cloudUpdatedAt: inc.cloudUpdatedAt ?? prev.cloudUpdatedAt,
 					syncStatus: (inc.cloudId ?? prev.cloudId) ? 'local_modified' : 'local_only'
 				});
 				updatedCount += 1;
