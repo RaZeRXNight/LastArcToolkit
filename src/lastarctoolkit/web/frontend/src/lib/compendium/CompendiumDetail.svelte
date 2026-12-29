@@ -4,7 +4,7 @@
 	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { cn } from '#lib/utils.js';
-	import { Cancel01Icon } from '@hugeicons/core-free-icons';
+	import { ArrowUpRight01Icon, Cancel01Icon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import ClassDetail from './detail/ClassDetail.svelte';
 	import EquipageDetail from './detail/EquipageDetail.svelte';
@@ -16,6 +16,7 @@
 	import TechnickDetail from './detail/TechnickDetail.svelte';
 	import { CATEGORY_MAP } from '#lib/constants.js';
 	import { resolve } from '$app/paths';
+	import CompendiumItemLink from './CompendiumItemLink.svelte';
 	import {
 		type ClassEntry,
 		type CompendiumEntry,
@@ -33,21 +34,49 @@
 	interface Props {
 		type: ElementType;
 		entry: CompendiumEntry;
+		sourceName?: string | null;
+		showOpenPageLink?: boolean;
+		openPageInNewTab?: boolean;
+		padForSheetClose?: boolean;
+		layout?: 'bounded' | 'sheet' | 'fill';
 		class?: string;
 		onClose?: () => void;
 	}
 
-	let { type, entry, class: className, onClose }: Props = $props();
+	let {
+		type,
+		entry,
+		sourceName,
+		showOpenPageLink = true,
+		openPageInNewTab = false,
+		padForSheetClose = false,
+		layout = 'bounded',
+		class: className,
+		onClose
+	}: Props = $props();
 
 	let categoryMeta = $derived(CATEGORY_MAP[type]);
 </script>
 
 <article
-	class={cn('flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 min-w-0 flex-col gap-4', className)}
+	class={cn(
+		'compendium-detail-panel',
+		layout === 'sheet'
+			? 'compendium-detail-panel--sheet'
+			: layout === 'fill'
+				? 'compendium-detail-panel--fill'
+				: 'compendium-detail-panel--bounded',
+		className
+	)}
 >
 	<!-- Top Banner / Title (Pinned) -->
-	<header class="flex shrink-0 items-start justify-between gap-4">
-		<div class="flex min-w-0 flex-col gap-2">
+	<header
+		class={cn(
+			'flex shrink-0 flex-wrap items-start justify-between gap-3',
+			padForSheetClose && !onClose && 'pe-10'
+		)}
+	>
+		<div class="flex min-w-40 flex-1 flex-col gap-2">
 			<div class="flex flex-wrap items-center gap-2">
 				<Badge variant="default">{categoryMeta.singular}</Badge>
 				{#if type === 'monsters'}
@@ -70,7 +99,7 @@
 						<a
 							href={resolve(`/compendium?type=magick&school=${encodeURIComponent(spell.school)}`)}
 							title={`Filter by Magick School: ${spell.school}`}
-							class="text-xs font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
+							class="dossier-inline-link text-xs"
 						>
 							{spell.school}
 						</a>
@@ -102,19 +131,39 @@
 			<h2 class="text-2xl font-bold tracking-tight wrap-break-word text-foreground">
 				{entry.name}
 			</h2>
+			{#if sourceName}
+				<span class="text-xs text-muted-foreground">Source: {sourceName}</span>
+			{/if}
 		</div>
 
-		{#if onClose}
-			<Button
-				variant="ghost"
-				size="icon-sm"
-				onclick={onClose}
-				aria-label="Close detail panel"
-				class="shrink-0"
-			>
-				<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
-			</Button>
-		{/if}
+		<div class="flex shrink-0 items-center gap-1.5">
+			{#if showOpenPageLink}
+				<CompendiumItemLink
+					as="button"
+					variant="outline"
+					size="xs"
+					{type}
+					target={entry}
+					sourceId={entry.source_id}
+					openInNewTab={openPageInNewTab}
+					ariaLabel={`Open full page for ${entry.name}`}
+				>
+					<span>Open Page</span>
+					<HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} data-icon="inline-end" />
+				</CompendiumItemLink>
+			{/if}
+			{#if onClose}
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					onclick={onClose}
+					aria-label="Close detail panel"
+					class="shrink-0"
+				>
+					<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+				</Button>
+			{/if}
+		</div>
 	</header>
 
 	<Separator class="shrink-0" />
@@ -140,7 +189,9 @@
 			{:else}
 				{@const simple = entry as NamedDescription}
 				{#if simple.description}
-					<p class="text-sm leading-relaxed whitespace-pre-line text-foreground/90">
+					<p
+						class="text-sm leading-relaxed text-wrap wrap-break-word whitespace-pre-line text-foreground/90"
+					>
 						{simple.description}
 					</p>
 				{/if}

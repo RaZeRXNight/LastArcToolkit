@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from lastarctoolkit.database.query.book import book_to_dict, get_books
@@ -36,6 +36,12 @@ from lastarctoolkit.database.query.encounter import (
 from lastarctoolkit.web.backend.apis.auth import (
     CurrentUserDep,
     DbSessionDep,
+)
+from lastarctoolkit.web.backend.apis.caching import (
+    build_weak_etag,
+    check_not_modified,
+    get_catalog_fingerprint,
+    set_public_cache_headers,
 )
 
 router = APIRouter(prefix="/v1/api", tags=["campaigns"])
@@ -90,11 +96,19 @@ class CampaignEncounterRequest(BaseModel):
 
 @router.get("/books")
 def list_books_endpoint(
+    request: Request,
+    response: Response,
     session: DbSessionDep,
-) -> dict[str, Any]:
+) -> Any:
     """List all imported source books."""
 
+    etag = build_weak_etag(get_catalog_fingerprint(session), "books")
+    not_modified = check_not_modified(request, etag=etag)
+    if not_modified is not None:
+        return not_modified
+
     books = get_books(session)
+    set_public_cache_headers(response, etag=etag)
     return {
         "count": len(books),
         "results": [book_to_dict(b) for b in books],

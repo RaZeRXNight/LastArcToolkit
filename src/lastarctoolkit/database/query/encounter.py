@@ -9,6 +9,7 @@ from uuid import UUID
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from lastarctoolkit.database.models.book_models import Monster
 from lastarctoolkit.database.models.web_models import (
     Campaign,
     CampaignEncounter,
@@ -169,21 +170,26 @@ def set_encounter_monsters(
         if count <= 0:
             continue
 
-        monster = get_monster_by_id(session, monster_id)
-        if monster is None:
-            raise ValueError(f"Monster with id {monster_id} not found.")
-
         if monster_id in aggregated:
             aggregated[monster_id]["count"] = min(
                 MAX_MONSTER_COUNT, aggregated[monster_id]["count"] + count
             )
         else:
             aggregated[monster_id] = {
-                "monster": monster,
                 "count": count,
                 "custom_name": entry.get("custom_name"),
                 "notes": entry.get("notes"),
             }
+
+    if aggregated:
+        existing_ids = set(
+            session.scalars(
+                select(Monster.id).where(Monster.id.in_(aggregated.keys()))
+            ).all()
+        )
+        for monster_id in aggregated:
+            if monster_id not in existing_ids:
+                raise ValueError(f"Monster with id {monster_id} not found.")
 
     target.encounter_monsters.clear()
     session.flush()

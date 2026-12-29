@@ -6,18 +6,19 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import (
-    JSON,
     CheckConstraint,
     ForeignKey,
+    Index,
     Integer,
     SmallInteger,
     String,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from ..base import Base
+from ..base import Base, JSONBVariant
 from .books import Book
 
 if TYPE_CHECKING:
@@ -83,7 +84,7 @@ class ClassLevelPerk(Base):
         ForeignKey("base_classes.id", ondelete="CASCADE"), primary_key=True
     )
     level: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
-    features: Mapped[list[str]] = mapped_column(JSON, default=list)
+    features: Mapped[list[str]] = mapped_column(JSONBVariant, default=list)
 
     base_class: Mapped[BaseClass] = relationship(back_populates="level_perks")
 
@@ -139,7 +140,9 @@ class ClassTalent(Base):
     )
     name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text, default="")
-    prerequisites: Mapped[list[str] | None] = mapped_column(JSON, default=list)
+    prerequisites: Mapped[list[str] | None] = mapped_column(
+        JSONBVariant, default=list
+    )
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
 
     tree: Mapped[ClassTalentTree] = relationship(back_populates="talents")
@@ -167,3 +170,11 @@ class ClassTechnick(Base):
 
     base_class: Mapped[BaseClass] = relationship(back_populates="class_technicks")
     technick: Mapped[Technick] = relationship(back_populates="class_technicks")
+
+
+Index(
+    "ix_base_classes_source_lower_name",
+    BaseClass.source_id,
+    func.lower(BaseClass.name),
+)
+Index("ix_base_classes_lower_name", func.lower(BaseClass.name))

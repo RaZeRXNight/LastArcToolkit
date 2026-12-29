@@ -1,0 +1,47 @@
+@layer components {
+	/* Semi-opaque loading backdrop over tables, card grids, and browsers */
+	.loading-overlay {
+		position: absolute;
+		inset: 0;
+		z-index: 20;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background-color: color-mix(in oklab, var(--background) 75%, transparent);
+		backdrop-filter: blur(2px);
+	}
+
+	.loading-overlay-card {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 0.875rem;
+		border-radius: 1rem;
+		border: 1px solid var(--border);
+		background-color: var(--card);
+		padding: 1.5rem 2rem;
+		box-shadow: var(--shadow-lg);
+	}
+
+	/* Scrollable slide-over sheet body */
+	.sheet-body-scroll {
+		display: flex;
+		width: 100%;
+		flex-direction: column;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+
+	/* Full-height content container inside a slide-over sheet */
+	.sheet-panel-full {
+		height: calc(100dvh - 2.5rem);
+		max-height: none;
+	}
+
+	@media (width >= 40rem) {
+		.sheet-panel-full {
+			height: calc(100dvh - 3rem);
+		}
+	}
+}

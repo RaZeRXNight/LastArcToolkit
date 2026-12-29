@@ -1,0 +1,55 @@
+@layer components {
+	/* Styles for src/lib/landing/ (LandingPage) */
+	.landing-main {
+		display: flex;
+		flex: 1 1 0%;
+		flex-direction: column;
+		justify-content: center;
+		gap: 2.5rem;
+		padding-block: 2.5rem;
+	}
+
+	@media (width >= 40rem) {
+		.landing-main {
+			gap: 3rem;
+			padding-block: 4rem;
+		}
+	}
+
+	.landing-masthead {
+		margin-inline: auto;
+		display: flex;
+		width: 100%;
+		max-width: 48rem;
+		flex-direction: column;
+		align-items: center;
+		gap: 1rem;
+		text-align: center;
+	}
+
+	@media (width >= 40rem) {
+		.landing-masthead {
+			gap: 1.25rem;
+		}
+	}
+
+	.landing-modules-grid {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		align-items: stretch;
+		border-top: 1px solid var(--border);
+		padding-top: 2rem;
+	}
+
+	@media (width >= 48rem) {
+		.landing-modules-grid {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+
+	@media (width >= 64rem) {
+		.landing-modules-grid {
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+		}
+	}
+}

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Sequence
 import copy
 from threading import Lock
@@ -14,6 +15,7 @@ from sqlalchemy.orm import Session, joinedload, object_session, selectinload
 
 from lastarctoolkit.database.models.book_models import (
     BaseClass,
+    Book,
     ClassSkill,
     ClassTalentTree,
     ClassTechnick,
@@ -94,11 +96,24 @@ CHARACTER_BUILDER_DEFERRED_SECTIONS: tuple[str, ...] = (
 )
 
 _OPTIONS_CACHE_TTL_SECONDS = 300.0
+_OPTIONS_CACHE_MAX_ENTRIES = 64
 _OPTIONS_CACHE_LOCK = Lock()
-_OPTIONS_CACHE: dict[
+_OPTIONS_CACHE: OrderedDict[
     tuple[int, tuple[UUID, ...] | None, tuple[str, ...]],
     tuple[float, dict[str, Any]],
-] = {}
+] = OrderedDict()
+
+
+def _prune_expired_options_cache_locked(now: float) -> None:
+    """Evict any expired entries from ``_OPTIONS_CACHE`` (caller holds lock)."""
+
+    expired_keys = [
+        key
+        for key, (ts, _payload) in _OPTIONS_CACHE.items()
+        if (now - ts) >= _OPTIONS_CACHE_TTL_SECONDS
+    ]
+    for key in expired_keys:
+        _OPTIONS_CACHE.pop(key, None)
 
 
 def clear_character_builder_options_cache() -> None:
@@ -656,7 +671,8 @@ def character_to_dict(
             class_dicts=class_dicts,
         )
 
-    if not _has_builder_payload(raw_data):
+    has_builder_payload = _has_builder_payload(raw_data)
+    if not has_builder_payload:
         play_map = (
             raw_data.get("play_state")
             if isinstance(raw_data.get("play_state"), dict)
@@ -740,9 +756,13 @@ def character_to_dict(
             else computed["stats"]["max_mp"]
         ),
         "init_bonus": (
-            character.init_bonus
-            if character.init_bonus is not None
-            else computed["stats"]["init_die"]
+            computed["stats"]["init_die"]
+            if has_builder_payload
+            else (
+                character.init_bonus
+                if character.init_bonus is not None
+                else computed["stats"]["init_die"]
+            )
         ),
         "data": raw_data,
         "computed": computed,
@@ -768,30 +788,41 @@ def get_character_builder_options(
     requested_sections = resolve_character_builder_sections(sections)
     requested_set = set(requested_sections)
 
-    if source_ids is not None and len(source_ids) == 0:
-        empty_payload: dict[str, Any] = {}
-        for sec in requested_sections:
-            empty_payload[sec] = (
+    def _empty_payload() -> dict[str, Any]:
+        return {
+            sec: (
                 build_canonical_skills_catalog([]) if sec == "skills" else []
             )
-        return empty_payload
+            for sec in requested_sections
+        }
+
+    effective_source_ids: tuple[UUID, ...] | None = None
+    if source_ids is not None:
+        if len(source_ids) == 0:
+            return _empty_payload()
+        requested_uuid_set = {_resolve_uuid(sid) for sid in source_ids}
+        existing_book_ids = set(session.scalars(select(Book.uuid)).all())
+        effective_source_ids = tuple(
+            sorted(existing_book_ids.intersection(requested_uuid_set))
+        )
+        if not effective_source_ids:
+            return _empty_payload()
 
     bind = session.get_bind()
     cache_key: tuple[int, tuple[UUID, ...] | None, tuple[str, ...]] | None = None
     if use_cache and bind is not None:
-        normalized_sources = (
-            tuple(sorted(source_ids)) if source_ids is not None else None
-        )
-        cache_key = (id(bind), normalized_sources, requested_sections)
+        cache_key = (id(bind), effective_source_ids, requested_sections)
         now = time.monotonic()
         with _OPTIONS_CACHE_LOCK:
+            _prune_expired_options_cache_locked(now)
             cached = _OPTIONS_CACHE.get(cache_key)
-            if cached is not None and (now - cached[0]) < _OPTIONS_CACHE_TTL_SECONDS:
+            if cached is not None:
+                _OPTIONS_CACHE.move_to_end(cache_key)
                 return copy.deepcopy(cached[1])
 
     def _scope(stmt: Any, model: Any) -> Any:
-        if source_ids is not None:
-            return stmt.where(model.source_id.in_(source_ids))
+        if effective_source_ids is not None:
+            return stmt.where(model.source_id.in_(effective_source_ids))
         return stmt
 
     payload: dict[str, Any] = {}
@@ -938,6 +969,11 @@ def get_character_builder_options(
             for m in magick_rows
             if m.school_id is not None
             or (m.description and str(m.description).strip())
+            or (m.time and str(m.time).strip())
+            or (m.target and str(m.target).strip())
+            or (m.check and str(m.check).strip())
+            or (m.special and str(m.special).strip())
+            or bool(m.dc_effects)
         ]
 
     if "performances" in requested_set:
@@ -958,6 +994,10 @@ def get_character_builder_options(
                 **performance_to_dict(p),
             }
             for p in performance_rows
+            if (p.description and str(p.description).strip())
+            or (p.check and str(p.check).strip())
+            or (p.special and str(p.special).strip())
+            or bool(p.dc_effects)
         ]
 
     if "equipage" in requested_set:
@@ -987,8 +1027,13 @@ def get_character_builder_options(
         payload["equipage"] = equipage_payload
 
     if cache_key is not None:
+        now = time.monotonic()
         with _OPTIONS_CACHE_LOCK:
-            _OPTIONS_CACHE[cache_key] = (time.monotonic(), copy.deepcopy(payload))
+            _prune_expired_options_cache_locked(now)
+            _OPTIONS_CACHE[cache_key] = (now, copy.deepcopy(payload))
+            _OPTIONS_CACHE.move_to_end(cache_key)
+            while len(_OPTIONS_CACHE) > _OPTIONS_CACHE_MAX_ENTRIES:
+                _OPTIONS_CACHE.popitem(last=False)
 
     return payload
 
@@ -998,6 +1043,7 @@ __all__ = [
     "CHARACTER_BUILDER_DEFERRED_SECTIONS",
     "CHARACTER_BUILDER_OPTION_SECTIONS",
     "character_to_dict",
+    "class_to_rule_dict",
     "clear_character_builder_options_cache",
     "create_character",
     "delete_character",

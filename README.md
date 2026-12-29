@@ -1,44 +1,45 @@
+![LastArcToolkit Web Interface](docs/assets/homepage.png)
+
 # LastArcToolkit
 
 This program was developed for the Last Arc Analogue Tactics TTRPG.
 
 ## Features
 
-- Extract Details from Last Arc PDF (Demo for now).
-- CLI Interface to interact with features in said PDFs.
-- View a compendium of Entities in the TTRPG.
-- Web User Interface.
+- Extract game data from Last Arc PDFs (Demo Version, Rules Cyclopedia, and Atlas & Gazetteer supplements).
+- Multi-book Compendium with source filtering, dedicated entry pages, and High Arcana spell compatibility.
+- Character Builder and Living Character Sheet with Last Arc combat, shield, weapon range, and scroll/score rules.
+- Local-first offline character storage with JSON backup/import and optional cloud sync.
+- Encounter Builder, live combat tracker, and Campaign roster/rulebook management.
+- CLI and REST API to populate, reset, and query book data.
+
+## Future Features
+
+- Extras tab in CharacterSheet
+- Encounter Builder Local-First Storage
 
 ## Installation
 
 `uv tool install .` in the root directory of the project will install
-LastArcToolkit as a cli tool into your PATH.
+LastArcToolkit as a CLI tool into your `PATH`.
 
 ## Deployment
 
-Users can easily deploy the image using the `compose.yml` file at the
-base of the repo. Users will also need the `.env.exmaple` copying it
-into `.env`.
+Users can deploy the image using `compose.yml` at the root of the repo.
+Copy `.env.example` to `.env` and configure your database connection URL before starting.
 
 ## How to Use
 
-Executing the program through the CLI, here are some commands.
+Common CLI commands:
 
-- `LastArcToolkit --help` will get you started.
-- `LastArcToolkit database populate file.name` will populate the db by
-parsing the target pdf (currently on the demo version).
-- `LastArcToolkit database reset` Will Drop Every Table in your db.
-- `LastArcToolkit query <monsters, races, etc>` will act as a CLI
-to your populated database.
+- `LastArcToolkit --help` — show available commands and options.
+- `LastArcToolkit database populate <file.pdf>` — parse the target PDF and persist its extracted sections into the database.
+- `LastArcToolkit database reset` — drop and recreate every table in the database (use `--yes` to skip confirmation).
+- `LastArcToolkit query <monsters|races|classes|equipage|skills|technicks|magick|magick_schools|high_arcana|performances>` — query the populated database (or pass `-p <file.pdf>` to parse a PDF directly).
+- `LastArcToolkit web dev` / `LastArcToolkit web run` — serve the FastAPI backend and built Svelte frontend.
 
-If serving the web application it'll need the `.env` file to be
-copied from `.env.example`. You'll place the link to your database
-in the environment file.
+When serving the web application, copy `.env.example` to `.env` and set `LASTARC_DATABASE_URL` (defaults to local SQLite when unset).
 
-## Future Features
+## Credits
 
-A Web User Interface that allows users to be able to do the following:
-
-- Create and Manage a Character.
-- Build Encounters and Run them.
-- Query the DB for book elements.
+Credit to the **Last Arc Analogue Tactics** team for creating the Last Arc TTRPG system and rulebooks.

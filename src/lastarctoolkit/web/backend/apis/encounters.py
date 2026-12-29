@@ -5,6 +5,7 @@ from __future__ import annotations
 import threading
 from typing import Annotated, Any
 from uuid import UUID
+from weakref import WeakValueDictionary
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -145,15 +146,33 @@ class EncounterStateUpdateRequest(BaseModel):
     revision: int | None = Field(default=None, ge=1)
 
 
+class _EncounterStateLock:
+    """Weak-referenceable re-entrant lock wrapper to avoid unbounded lock-table growth."""
+
+    __slots__ = ("_lock", "__weakref__")
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+
+    def __enter__(self) -> _EncounterStateLock:
+        self._lock.acquire()
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self._lock.release()
+
+
 _ENCOUNTER_STATE_LOCKS_GUARD = threading.Lock()
-_ENCOUNTER_STATE_LOCKS: dict[UUID, threading.RLock] = {}
+_ENCOUNTER_STATE_LOCKS: WeakValueDictionary[UUID, _EncounterStateLock] = (
+    WeakValueDictionary()
+)
 
 
-def _get_encounter_state_lock(encounter_id: UUID) -> threading.RLock:
+def _get_encounter_state_lock(encounter_id: UUID) -> _EncounterStateLock:
     with _ENCOUNTER_STATE_LOCKS_GUARD:
         lock = _ENCOUNTER_STATE_LOCKS.get(encounter_id)
         if lock is None:
-            lock = threading.RLock()
+            lock = _EncounterStateLock()
             _ENCOUNTER_STATE_LOCKS[encounter_id] = lock
         return lock
 

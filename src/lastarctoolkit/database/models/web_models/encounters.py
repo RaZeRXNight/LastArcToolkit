@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    JSON,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -18,7 +17,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from ..base import Base
+from ..base import Base, JSONBVariant
 
 if TYPE_CHECKING:
     from ..book_models.monsters import Monster
@@ -45,7 +44,9 @@ class Encounter(Base):
     player_count: Mapped[int] = mapped_column(
         Integer, default=4, nullable=False
     )
-    player_levels: Mapped[list[int] | None] = mapped_column(JSON, default=list)
+    player_levels: Mapped[list[int] | None] = mapped_column(
+        JSONBVariant, default=list
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -107,10 +108,10 @@ class EncounterState(Base):
         Integer, default=0, nullable=False
     )
     combatants: Mapped[list[dict[str, Any]]] = mapped_column(
-        JSON, default=list
+        JSONBVariant, default=list
     )
     log: Mapped[list[dict[str, Any]] | None] = mapped_column(
-        JSON, default=list
+        JSONBVariant, default=list
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

@@ -9,7 +9,6 @@
 		COMPENDIUM_DOMAINS,
 		DOMAIN_ICONS
 	} from '#lib/constants.js';
-	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as NavigationMenu from '#lib/components/ui/navigation-menu/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
@@ -29,11 +28,12 @@
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onMount } from 'svelte';
 
-	interface Props {
-		fullWidth?: boolean;
-	}
-
-	let { fullWidth = false }: Props = $props();
+	const CATEGORIES_BY_DOMAIN = Object.fromEntries(
+		COMPENDIUM_DOMAINS.map((domain) => [
+			domain.id,
+			COMPENDIUM_CATEGORIES.filter((c) => c.domain === domain.id)
+		])
+	);
 
 	let isDark = $state(true);
 	let isMobileNav = $state(false);
@@ -49,6 +49,10 @@
 
 	let activeType = $derived.by<ElementType | null>(() => {
 		if (!isCompendiumRoute) return null;
+		const segments = page.url.pathname.split('/').filter(Boolean);
+		if (segments.length >= 2 && isElementType(segments[1])) {
+			return segments[1];
+		}
 		const urlType = page.url.searchParams.get('type');
 		return isElementType(urlType) ? urlType : 'monsters';
 	});
@@ -113,7 +117,7 @@
 		}
 		const prefersDark = savedTheme ? savedTheme === 'dark' : true;
 		applyTheme(prefersDark);
-		void authState.refreshSession();
+		void authState.ensureSession();
 
 		const mediaQuery = window.matchMedia('(max-width: 767px), (hover: none)');
 		isMobileNav = mediaQuery.matches;
@@ -131,16 +135,9 @@
 <svelte:document onpointerdown={handleDocumentPointerDown} />
 <svelte:window onkeydown={handleWindowKeyDown} />
 
-<header
-	class="sticky top-0 z-30 h-(--nav-height) border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
->
-	<div
-		class={cn(
-			'relative flex h-full items-center justify-between gap-2 px-4 sm:gap-4 sm:px-6',
-			fullWidth ? 'w-full' : 'mx-auto max-w-7xl'
-		)}
-	>
-		<div class="flex items-center gap-3 sm:gap-6">
+<header class="sticky-header-bar">
+	<div class="page-container nav-header-inner">
+		<div class="flex min-w-0 items-center gap-2.5 md:gap-3 lg:gap-6">
 			<div bind:this={mobileMenuRef} class="md:hidden">
 				<Button
 					bind:ref={mobileToggleRef}
@@ -156,16 +153,12 @@
 				</Button>
 
 				{#if mobileMenuOpen}
-					<nav
-						id="mobile-nav-dropdown"
-						aria-label="Mobile navigation"
-						class="absolute inset-x-3 top-full z-50 mt-1.5 flex max-h-[calc(100dvh-4.5rem)] flex-col gap-1 overflow-y-auto rounded-2xl bg-popover p-2 text-popover-foreground shadow-2xl ring-1 ring-foreground/5 sm:right-auto sm:left-4 sm:w-88"
-					>
+					<nav id="mobile-nav-dropdown" aria-label="Mobile navigation" class="nav-mobile-dropdown">
 						<button
 							type="button"
 							onclick={() => {
 								mobileCompendiumOpen = !mobileCompendiumOpen;
-								if (!mobileCompendiumOpen) mobileDomainId = '';
+								mobileDomainId = mobileCompendiumOpen ? (activeDomain ?? '') : '';
 							}}
 							aria-expanded={mobileCompendiumOpen}
 							class={cn(
@@ -190,9 +183,7 @@
 						{#if mobileCompendiumOpen}
 							<div class="flex flex-col gap-1 pl-2">
 								{#each COMPENDIUM_DOMAINS as domain (domain.id)}
-									{@const domainCategories = COMPENDIUM_CATEGORIES.filter(
-										(c) => c.domain === domain.id
-									)}
+									{@const domainCategories = CATEGORIES_BY_DOMAIN[domain.id] ?? []}
 									{@const DomainIcon = DOMAIN_ICONS[domain.id]}
 									{@const isDomainActive = activeDomain === domain.id}
 									{@const isDomainOpen = mobileDomainId === domain.id}
@@ -373,21 +364,21 @@
 				{/if}
 			</div>
 
-			<a href={resolve('/')} onclick={closeNavMenus} class="flex items-center gap-3 outline-none">
+			<a
+				href={resolve('/')}
+				onclick={closeNavMenus}
+				class="flex min-w-0 shrink-0 items-center gap-2 outline-none sm:gap-2.5"
+			>
 				<div
-					class="hidden size-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs md:flex"
+					class="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-xs sm:size-9"
 				>
-					<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-5" />
+					<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-4 sm:size-5" />
 				</div>
-				<div class="flex flex-col">
-					<div class="flex items-center gap-2">
-						<span class="text-base font-bold tracking-tight">Last Arc Nexus</span>
-						<Badge variant="secondary" class="hidden sm:inline-flex">Compendium</Badge>
-					</div>
-					<span class="hidden text-xs text-muted-foreground sm:inline">
-						Rules, Bestiary, Classes, Magick & Equipment Reference
-					</span>
-				</div>
+				<span
+					class="truncate text-sm font-bold tracking-tight whitespace-nowrap text-foreground sm:text-base"
+				>
+					Last Arc Tool Kit
+				</span>
 			</a>
 
 			<NavigationMenu.Root
@@ -407,7 +398,7 @@
 						class="static sm:relative"
 					>
 						<NavigationMenu.Trigger
-							class={cn('gap-1.5', isCompendiumRoute && 'bg-muted/60 font-bold')}
+							class={cn('gap-1.5 px-2 lg:px-3', isCompendiumRoute && 'bg-muted/60 font-bold')}
 						>
 							<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-4" />
 							<span>Compendium</span>
@@ -421,9 +412,7 @@
 									class="flex w-full flex-col items-stretch justify-start gap-1 sm:w-80"
 								>
 									{#each COMPENDIUM_DOMAINS as domain (domain.id)}
-										{@const domainCategories = COMPENDIUM_CATEGORIES.filter(
-											(c) => c.domain === domain.id
-										)}
+										{@const domainCategories = CATEGORIES_BY_DOMAIN[domain.id] ?? []}
 										{@const DomainIcon = DOMAIN_ICONS[domain.id]}
 										{@const isDomainActive = activeDomain === domain.id}
 
@@ -559,7 +548,7 @@
 							active={page.url.pathname.startsWith('/characters')}
 							onclick={closeNavMenus}
 							class={cn(
-								'flex items-center gap-1.5 px-3 py-2 text-sm font-medium',
+								'flex items-center gap-1.5 px-2 py-2 text-sm font-medium lg:px-3',
 								page.url.pathname.startsWith('/characters') && 'bg-muted/60 font-bold'
 							)}
 						>
@@ -573,7 +562,10 @@
 							href={resolve('/encounters')}
 							active={page.url.pathname.startsWith('/encounters')}
 							onclick={closeNavMenus}
-							class="flex items-center gap-1.5 px-3 py-2 text-sm font-medium"
+							class={cn(
+								'flex items-center gap-1.5 px-2 py-2 text-sm font-medium lg:px-3',
+								page.url.pathname.startsWith('/encounters') && 'bg-muted/60 font-bold'
+							)}
 						>
 							<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4" />
 							<span>Encounters</span>
@@ -586,7 +578,7 @@
 							active={page.url.pathname.startsWith('/campaigns')}
 							onclick={closeNavMenus}
 							class={cn(
-								'flex items-center gap-1.5 px-3 py-2 text-sm font-medium',
+								'flex items-center gap-1.5 px-2 py-2 text-sm font-medium lg:px-3',
 								page.url.pathname.startsWith('/campaigns') && 'bg-muted/60 font-bold'
 							)}
 						>

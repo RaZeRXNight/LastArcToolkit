@@ -1,0 +1,28 @@
+@layer components {
+	/* Styles for src/lib/campaigns/ (CampaignsPage directory & workspace split) */
+	.campaigns-split {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		align-items: start;
+		gap: 1.5rem;
+	}
+
+	@media (width >= 64rem) {
+		.campaigns-split {
+			grid-template-columns: 22rem minmax(0, 1fr);
+		}
+	}
+
+	.campaign-detail-panel {
+		display: flex;
+		min-height: 20rem;
+		min-width: 0;
+		flex-direction: column;
+		gap: 1rem;
+	}
+
+	.campaign-detail-panel--sheet {
+		height: calc(100dvh - 3rem);
+		max-height: none;
+	}
+}

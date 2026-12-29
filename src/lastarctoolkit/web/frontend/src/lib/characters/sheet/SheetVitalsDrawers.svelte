@@ -15,7 +15,7 @@
 	interface Props {
 		sheet: ComputedCharacterSheet;
 		canEdit: boolean;
-		characterId: string;
+		builderQueryString: string;
 		hpSheetOpen: boolean;
 		mpSheetOpen: boolean;
 		breakSheetOpen: boolean;
@@ -34,7 +34,7 @@
 	let {
 		sheet,
 		canEdit,
-		characterId,
+		builderQueryString,
 		hpSheetOpen = $bindable(false),
 		mpSheetOpen = $bindable(false),
 		breakSheetOpen = $bindable(false),
@@ -63,7 +63,7 @@
 
 <!-- HP MANAGEMENT SHEET -->
 <Sheet.Root bind:open={hpSheetOpen}>
-	<Sheet.Content side="right" class="flex w-full flex-col gap-5 overflow-y-auto p-6 sm:max-w-md">
+	<Sheet.Content side="right" class="sheet-vitals-drawer">
 		<Sheet.Header>
 			<Sheet.Title class="font-serif text-xl font-bold">Hit Points &amp; Second Wind</Sheet.Title>
 			<Sheet.Description>
@@ -95,12 +95,12 @@
 					<Field.FieldLabel for="sheet-hp-custom-delta">
 						Custom Damage / Healing Amount
 					</Field.FieldLabel>
-					<div class="flex items-center gap-2">
+					<div class="flex flex-wrap items-center gap-2">
 						<Input
 							id="sheet-hp-custom-delta"
 							type="number"
 							min="1"
-							class="w-24 font-mono font-bold"
+							class="w-24 font-mono font-bold tabular-nums"
 							bind:value={customHpAmount}
 						/>
 						<Button
@@ -124,7 +124,7 @@
 
 				<Field.Field>
 					<Field.FieldLabel for="sheet-hp-exact">Set Exact Current HP</Field.FieldLabel>
-					<div class="flex items-center gap-2">
+					<div class="flex flex-wrap items-center gap-2">
 						<Input
 							id="sheet-hp-exact"
 							type="number"
@@ -133,7 +133,7 @@
 							value={sheet.play_state.hp_current}
 							onchange={(e) =>
 								onSetExactHp(Number.parseInt((e.currentTarget as HTMLInputElement).value, 10))}
-							class="w-28 font-mono font-bold"
+							class="w-28 font-mono font-bold tabular-nums"
 						/>
 						<Button
 							type="button"
@@ -207,7 +207,7 @@
 
 <!-- MANA MANAGEMENT SHEET -->
 <Sheet.Root bind:open={mpSheetOpen}>
-	<Sheet.Content side="right" class="flex w-full flex-col gap-5 overflow-y-auto p-6 sm:max-w-md">
+	<Sheet.Content side="right" class="sheet-vitals-drawer">
 		<Sheet.Header>
 			<Sheet.Title class="font-serif text-xl font-bold">Mana Points (MP)</Sheet.Title>
 			<Sheet.Description>
@@ -238,12 +238,12 @@
 					<Field.FieldLabel for="sheet-mp-custom-delta">
 						Custom Spend / Restore MP Amount
 					</Field.FieldLabel>
-					<div class="flex items-center gap-2">
+					<div class="flex flex-wrap items-center gap-2">
 						<Input
 							id="sheet-mp-custom-delta"
 							type="number"
 							min="1"
-							class="w-24 font-mono font-bold"
+							class="w-24 font-mono font-bold tabular-nums"
 							bind:value={customMpAmount}
 						/>
 						<Button
@@ -267,7 +267,7 @@
 
 				<Field.Field>
 					<Field.FieldLabel for="sheet-mp-exact">Set Exact Current MP</Field.FieldLabel>
-					<div class="flex items-center gap-2">
+					<div class="flex flex-wrap items-center gap-2">
 						<Input
 							id="sheet-mp-exact"
 							type="number"
@@ -276,7 +276,7 @@
 							value={sheet.play_state.mp_current}
 							onchange={(e) =>
 								onSetExactMp(Number.parseInt((e.currentTarget as HTMLInputElement).value, 10))}
-							class="w-28 font-mono font-bold"
+							class="w-28 font-mono font-bold tabular-nums"
 						/>
 						<Button
 							type="button"
@@ -315,7 +315,7 @@
 
 <!-- BREAK GAUGE SHEET -->
 <Sheet.Root bind:open={breakSheetOpen}>
-	<Sheet.Content side="right" class="flex w-full flex-col gap-5 overflow-y-auto p-6 sm:max-w-md">
+	<Sheet.Content side="right" class="sheet-vitals-drawer">
 		<Sheet.Header>
 			<Sheet.Title class="font-serif text-xl font-bold">Break Gauge Track</Sheet.Title>
 			<Sheet.Description>
@@ -381,7 +381,7 @@
 
 <!-- EXPERIENCE & LEVELING SHEET -->
 <Sheet.Root bind:open={xpSheetOpen}>
-	<Sheet.Content side="right" class="flex w-full flex-col gap-5 overflow-y-auto p-6 sm:max-w-md">
+	<Sheet.Content side="right" class="sheet-vitals-drawer">
 		<Sheet.Header>
 			<Sheet.Title class="font-serif text-xl font-bold">Experience &amp; Leveling</Sheet.Title>
 			<Sheet.Description>
@@ -462,7 +462,7 @@
 					<Button
 						size="sm"
 						class="w-full justify-center bg-amber-500 font-semibold text-amber-950 hover:bg-amber-500/90"
-						href={resolve(`/characters/builder?id=${encodeURIComponent(characterId)}&level_up=1`)}
+						href={resolve(`/characters/builder?${builderQueryString}&level_up=1`)}
 					>
 						<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} data-icon="inline-start" />
 						<span>Level Up in Builder</span>
@@ -492,12 +492,12 @@
 
 				<Field.Field>
 					<Field.FieldLabel for="sheet-xp-custom-delta">Custom Add / Subtract XP</Field.FieldLabel>
-					<div class="flex items-center gap-2">
+					<div class="flex flex-wrap items-center gap-2">
 						<Input
 							id="sheet-xp-custom-delta"
 							type="number"
 							min="1"
-							class="w-28 font-mono font-bold"
+							class="w-28 font-mono font-bold tabular-nums"
 							bind:value={customXpAmount}
 						/>
 						<Button

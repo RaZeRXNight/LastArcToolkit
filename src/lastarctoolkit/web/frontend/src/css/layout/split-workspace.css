@@ -1,0 +1,74 @@
+@layer components {
+	/* Responsive 12-column editorial / ledger split workspace */
+	.split-workspace {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		align-items: start;
+		gap: 1.5rem;
+	}
+
+	@media (width >= 64rem) {
+		.split-workspace {
+			grid-template-columns: repeat(12, minmax(0, 1fr));
+			gap: 2rem;
+		}
+	}
+
+	/* Viewport-fitted modifier for split workspaces inside .viewport-shell */
+	@media (width >= 64rem) {
+		.split-workspace--viewport {
+			min-height: 0;
+			flex: 1 1 0%;
+			grid-template-rows: minmax(0, 1fr);
+			align-items: stretch;
+			overflow: hidden;
+		}
+	}
+
+	/* Sticky desktop sidebar rail for normal scrolling pages */
+	@media (width >= 64rem) {
+		.split-rail-sticky {
+			position: sticky;
+			top: var(--sticky-top-offset);
+		}
+	}
+
+	/* Self-scrolling desktop sidebar rail for viewport-fitted shells */
+	@media (width >= 64rem) {
+		.split-rail-viewport {
+			position: static;
+			max-height: 100%;
+			min-height: 0;
+			align-self: start;
+			overflow-y: auto;
+			overscroll-behavior: contain;
+		}
+	}
+
+	/* Viewport-fitted right stage whose children own their own internal scroll */
+	@media (width >= 64rem) {
+		.split-stage-viewport {
+			height: 100%;
+			min-height: 0;
+			overflow: hidden;
+		}
+	}
+
+	/* Viewport-fitted main stage that scrolls vertically within the shell */
+	@media (width >= 64rem) {
+		.split-stage-scroll {
+			height: 100%;
+			min-height: 0;
+			overflow-y: auto;
+			overscroll-behavior: contain;
+		}
+	}
+
+	/* Reusable internal scroll pane */
+	.scroll-pane {
+		min-height: 0;
+		flex: 1 1 0%;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+}

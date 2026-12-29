@@ -21,6 +21,8 @@ export const DOT_FRAMES = ['.', '..', '...'] as const;
 export const LOADING_DOTS_INTERVAL_MS = 400;
 
 export const EQUIPAGE_RESERVED_KEYS = new Set([
+	'id',
+	'source_id',
 	'name',
 	'category',
 	'cost',
@@ -29,12 +31,14 @@ export const EQUIPAGE_RESERVED_KEYS = new Set([
 	'crafting',
 	'cursed_item',
 	'bulk',
-	'magicks'
+	'magicks',
+	'performances'
 ]);
 
 // --- Auth & Storage ---
 
 export const TOKEN_STORAGE_KEY = 'lastarc_session_token';
+export const COMPENDIUM_SOURCES_STORAGE_KEY = 'lastarc_compendium_sources';
 
 // --- Encounters & Initiative ---
 
@@ -370,6 +374,7 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 					{ value: 'Knives', label: 'Knives' },
 					{ value: 'Polearms', label: 'Polearms' },
 					{ value: 'Swords', label: 'Swords' },
+					{ value: 'Whips', label: 'Whips' },
 					{ value: 'Bows', label: 'Bows' },
 					{ value: 'Crossbows', label: 'Crossbows' },
 					{ value: 'Arrows', label: 'Arrows' },
@@ -380,6 +385,8 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 					{ value: 'Heavy Armour', label: 'Heavy Armour' },
 					{ value: 'Mystic Armour', label: 'Mystic Armour' },
 					{ value: 'Instruments', label: 'Instruments' },
+					{ value: 'Masks', label: 'Masks' },
+					{ value: 'Tomes', label: 'Tomes' },
 					{ value: 'Accessories', label: 'Accessories' },
 					{ value: 'Potions', label: 'Potions' },
 					{ value: 'Poisons', label: 'Poisons' },

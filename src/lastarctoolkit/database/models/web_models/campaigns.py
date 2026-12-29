@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, String, Text, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..base import Base
@@ -22,6 +22,14 @@ class Campaign(Base):
     """A campaign organizing characters, encounters, and enabled book sources."""
 
     __tablename__ = "campaigns"
+    __table_args__ = (
+        Index(
+            "ix_campaigns_public_created_at",
+            "created_at",
+            postgresql_where=text("public IS TRUE"),
+            sqlite_where=text("public = 1"),
+        ),
+    )
 
     campaign_id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid4)
     creator_id: Mapped[UUID] = mapped_column(

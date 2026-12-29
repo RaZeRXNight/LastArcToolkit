@@ -3,9 +3,13 @@ MonsterDefenseData = [
     "DR",
     "Immunity",
     "Resistance",
+    "Resistant",
     "Weakness",
+    "Weak",
     "Threshold",
     "Block",
+    "Parry",
+    "Dodge",
 ]
 monsterLeader = "CR"
 MonsterSizes = {
@@ -26,5 +30,6 @@ SectionNames = {
     "offense": "Offence",
     "statistics": "Statistics",
     "abilities": "Abilities",
+    "legendary abilities": "Abilities",
     "items": "Items",
 }

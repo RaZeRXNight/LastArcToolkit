@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from lastarctoolkit.database.query.campaign import (
@@ -26,7 +26,6 @@ from lastarctoolkit.database.query.character import (
     user_can_view_character,
 )
 from lastarctoolkit.database.query.class_ import (
-    class_to_dict,
     get_class_by_id,
     get_class_by_name,
 )
@@ -45,6 +44,13 @@ from lastarctoolkit.web.backend.apis.auth import (
     CurrentUserDep,
     DbSessionDep,
     OptionalUserDep,
+)
+from lastarctoolkit.web.backend.apis.caching import (
+    build_weak_etag,
+    check_not_modified,
+    get_catalog_fingerprint,
+    set_private_no_cache,
+    set_public_cache_headers,
 )
 
 router = APIRouter(prefix="/v1/api/characters", tags=["characters"])
@@ -118,8 +124,33 @@ class CharacterRollAttributesRequest(BaseModel):
     )
 
 
+def _parse_source_id_list(values: list[str] | None) -> list[UUID] | None:
+    if not values:
+        return None
+    parsed: list[UUID] = []
+    seen: set[UUID] = set()
+    for raw in values:
+        for token in raw.split(","):
+            cleaned = token.strip()
+            if not cleaned:
+                continue
+            try:
+                uid = UUID(cleaned)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Invalid UUID for 'source_id': '{cleaned}'.",
+                ) from exc
+            if uid not in seen:
+                seen.add(uid)
+                parsed.append(uid)
+    return parsed or None
+
+
 @router.get("/options")
 def get_character_options_endpoint(
+    request: Request,
+    response: Response,
     user: OptionalUserDep,
     session: DbSessionDep,
     campaign_id: Annotated[
@@ -129,8 +160,16 @@ def get_character_options_endpoint(
         ),
     ] = None,
     source_id: Annotated[
-        UUID | None,
-        Query(description="Filter character builder options by a specific Book UUID."),
+        list[str] | None,
+        Query(
+            description="Filter character builder options by one or more Book UUIDs (repeatable or comma-separated)."
+        ),
+    ] = None,
+    sources: Annotated[
+        str | None,
+        Query(
+            description="Explicit source mode ('all' or 'none') when no source_id values are supplied."
+        ),
     ] = None,
     sections: Annotated[
         str | None,
@@ -141,7 +180,7 @@ def get_character_options_endpoint(
             )
         ),
     ] = None,
-) -> dict[str, Any]:
+) -> Any:
     """Return races, classes, skills, technicks, spells, performances, and equipage for the Character Builder."""
 
     source_ids: list[UUID] | None = None
@@ -167,11 +206,22 @@ def get_character_options_endpoint(
         ]
         source_ids = enabled_ids
 
-    if source_id is not None:
+    normalized_sources_mode = sources.strip().lower() if sources else ""
+    if normalized_sources_mode and normalized_sources_mode not in {"all", "none"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid value for 'sources': '{sources}'. Expected 'all' or 'none'.",
+        )
+
+    requested_source_ids = _parse_source_id_list(source_id)
+    if normalized_sources_mode == "none" and not requested_source_ids:
+        source_ids = []
+    elif requested_source_ids is not None:
         if source_ids is not None:
-            source_ids = [sid for sid in source_ids if sid == source_id]
+            allowed_set = set(source_ids)
+            source_ids = [sid for sid in requested_source_ids if sid in allowed_set]
         else:
-            source_ids = [source_id]
+            source_ids = requested_source_ids
 
     parsed_sections = (
         [part.strip() for part in sections.split(",") if part.strip()]
@@ -179,14 +229,38 @@ def get_character_options_endpoint(
         else None
     )
 
+    public_etag: str | None = None
+    if campaign_id is None:
+        public_etag = build_weak_etag(
+            get_catalog_fingerprint(session),
+            "character-options",
+            {
+                "source_ids": (
+                    sorted(str(sid) for sid in source_ids)
+                    if source_ids is not None
+                    else None
+                ),
+                "sections": sorted(parsed_sections) if parsed_sections else None,
+            },
+        )
+        not_modified = check_not_modified(request, etag=public_etag)
+        if not_modified is not None:
+            return not_modified
+
     try:
-        return get_character_builder_options(
+        payload = get_character_builder_options(
             session,
             source_ids=source_ids,
             sections=parsed_sections,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if campaign_id is not None:
+        set_private_no_cache(response)
+    elif public_etag is not None:
+        set_public_cache_headers(response, etag=public_etag)
+    return payload
 
 
 @router.post("/calculate")
@@ -247,7 +321,7 @@ def calculate_character_endpoint(
             elif entry.get("class_name"):
                 mc_obj = get_class_by_name(session, str(entry["class_name"]))
                 if mc_obj is not None:
-                    class_dicts.append(class_to_dict(mc_obj))
+                    class_dicts.append(class_to_rule_dict(mc_obj))
     deferred_opts = get_character_builder_options(session, sections=["deferred"])
 
     try:

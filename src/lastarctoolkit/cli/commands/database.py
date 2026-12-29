@@ -6,6 +6,10 @@ from typing import Annotated, Any
 import typer
 
 from lastarctoolkit.database import (
+    apply_postgres_trgm_indexes,
+    apply_supabase_rls_lockdown,
+    build_postgres_trgm_index_ddl,
+    build_supabase_rls_lockdown_ddl,
     get_source_name,
     populate_database,
     reset_database,
@@ -87,3 +91,56 @@ def reset(
     reset_database()
     typer.echo("Database has been reset.")
     return True
+
+
+@database_app.command(
+    name="harden-postgres",
+    help="Apply (or print with --dry-run) PostgreSQL pg_trgm GIN indexes and Supabase RLS lockdown DDL.",
+)
+def harden_postgres(
+    trgm: Annotated[
+        bool,
+        typer.Option(
+            "--trgm/--no-trgm",
+            help="Create concurrent pg_trgm GIN search indexes on Compendium text columns.",
+        ),
+    ] = True,
+    rls: Annotated[
+        bool,
+        typer.Option(
+            "--rls/--no-rls",
+            help="Enable Row-Level Security and revoke anon/authenticated PostgREST privileges.",
+        ),
+    ] = False,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            help="Print the SQL DDL statements without executing them.",
+        ),
+    ] = False,
+) -> list[str]:
+    """Apply or preview PostgreSQL production hardening statements."""
+
+    statements: list[str] = []
+    if dry_run:
+        if trgm:
+            statements.extend(build_postgres_trgm_index_ddl())
+        if rls:
+            statements.extend(build_supabase_rls_lockdown_ddl())
+        for stmt in statements:
+            typer.echo(f"{stmt};")
+        return statements
+
+    if trgm:
+        statements.extend(apply_postgres_trgm_indexes())
+    if rls:
+        statements.extend(apply_supabase_rls_lockdown())
+
+    if not statements:
+        typer.echo(
+            "No PostgreSQL hardening statements executed (active engine is not PostgreSQL or all options disabled)."
+        )
+    else:
+        typer.echo(f"Applied {len(statements)} PostgreSQL hardening statement(s).")
+    return statements

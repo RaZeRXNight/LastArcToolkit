@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isOfflineError, serverStatus } from '#lib/api/status.svelte.js';
 	import { authState } from '#lib/auth/client.svelte.js';
 	import {
 		fetchCampaigns,
@@ -6,25 +7,30 @@
 		type CampaignRecord,
 		type CharacterRecord
 	} from '#lib/campaigns/types.js';
+	import CompendiumEntrySheet from '#lib/characters/CompendiumEntrySheet.svelte';
+	import type { MonsterEntry } from '#lib/compendium/types.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
-	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
+	import ConfirmActionDialog from '#lib/shared/ConfirmActionDialog.svelte';
+	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
-		AlertCircleIcon,
-		CheckmarkCircle02Icon,
+		CloudOffIcon,
+		HardDriveIcon,
 		Login01Icon,
 		PlayIcon,
+		RefreshIcon,
 		Sword01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import EncounterBestiaryBrowser from './EncounterBestiaryBrowser.svelte';
 	import EncounterDifficultyBanner from './EncounterDifficultyBanner.svelte';
 	import EncounterRosterPanel from './EncounterRosterPanel.svelte';
@@ -34,6 +40,7 @@
 		buildCombatantsFromRoster,
 		buildPartyCharacters,
 		calculateEncounterApi,
+		calculateEncounterLocally,
 		createEmptyDifficulty,
 		createEncounterApi,
 		deleteEncounterApi,
@@ -41,7 +48,9 @@
 		fetchBuilderMonsters,
 		fetchEncounterById,
 		fetchEncounters,
+		resolveTrackerLaunchStrategy,
 		rollAllInitiatives,
+		shouldAbortAfterAsyncTrackerStep,
 		sortCombatantsByInitiative,
 		startEncounterStateApi,
 		syncCombatantsWithPartyAndRoster,
@@ -75,7 +84,7 @@
 
 	// Bestiary Catalog & Party Sources State
 	let monsters = $state.raw<BuilderMonsterEntry[]>([]);
-	let monsterCache = $state<Record<number, BuilderMonsterEntry>>({});
+	let monsterCache = $state.raw<Record<number, BuilderMonsterEntry>>({});
 	let books = $state.raw<BookSource[]>([]);
 	let campaigns = $state.raw<CampaignRecord[]>([]);
 	let userCharacters = $state.raw<CharacterRecord[]>([]);
@@ -91,6 +100,98 @@
 			buildPartyCharacters({ playerCount: 4, playerLevels: [1, 1, 1, 1], partyLevel: 1 })
 		),
 		log: []
+	});
+
+	type PendingEncounterConfirm =
+		| { kind: 'delete_encounter'; id: string; name: string; foeCount: number }
+		| {
+				kind: 'remove_roster_monster';
+				monsterId: number;
+				name: string;
+				count: number;
+				customName: string | null;
+		  }
+		| {
+				kind: 'remove_combatant';
+				instanceId: string;
+				name: string;
+				type: CombatantInstance['type'];
+		  }
+		| {
+				kind: 'reset_tracker_roster';
+				rollInit: boolean;
+				combatantCount: number;
+				roundNumber: number;
+		  };
+
+	let confirmDialogOpen = $state(false);
+	let pendingConfirm = $state.raw<PendingEncounterConfirm | null>(null);
+
+	let confirmDialogConfig = $derived.by(() => {
+		if (!pendingConfirm) {
+			return {
+				title: '',
+				description: '',
+				details: [] as string[],
+				confirmLabel: 'Confirm',
+				confirmingLabel: 'Working...',
+				iconKind: 'delete' as 'delete' | 'reset'
+			};
+		}
+		if (pendingConfirm.kind === 'delete_encounter') {
+			return {
+				title: `Delete "${pendingConfirm.name}"?`,
+				description: `Permanently delete the saved encounter "${pendingConfirm.name}" and its saved combat state? This action cannot be undone.`,
+				details:
+					pendingConfirm.foeCount > 0
+						? [
+								`Currently includes ${pendingConfirm.foeCount} ${pendingConfirm.foeCount === 1 ? 'adversary' : 'adversaries'} in the roster.`
+							]
+						: [],
+				confirmLabel: 'Delete Encounter',
+				confirmingLabel: 'Deleting...',
+				iconKind: 'delete' as const
+			};
+		}
+		if (pendingConfirm.kind === 'remove_roster_monster') {
+			const details: string[] = [];
+			if (pendingConfirm.customName) {
+				details.push(`Custom label: "${pendingConfirm.customName}"`);
+			}
+			details.push('Matching adversaries will also be synced in the combat tracker.');
+			return {
+				title: `Remove "${pendingConfirm.name}"?`,
+				description: `Remove ${pendingConfirm.count > 1 ? `${pendingConfirm.count} × ` : ''}${pendingConfirm.name} from this encounter roster?`,
+				details,
+				confirmLabel: 'Remove Monster',
+				confirmingLabel: 'Removing...',
+				iconKind: 'delete' as const
+			};
+		}
+		if (pendingConfirm.kind === 'remove_combatant') {
+			return {
+				title: `Remove "${pendingConfirm.name}"?`,
+				description: `Remove ${pendingConfirm.name} from the active combat tracker?`,
+				details: [
+					'Their tracked HP, MP, initiative, and active conditions in this encounter will be cleared.'
+				],
+				confirmLabel: 'Remove Combatant',
+				confirmingLabel: 'Removing...',
+				iconKind: 'delete' as const
+			};
+		}
+		return {
+			title: 'Reset combat tracker from roster?',
+			description:
+				'Rebuild all combatants from the current encounter roster and roll fresh initiatives?',
+			details: [
+				`Current tracker has ${pendingConfirm.combatantCount} ${pendingConfirm.combatantCount === 1 ? 'combatant' : 'combatants'} on Round ${pendingConfirm.roundNumber}.`,
+				'Tracked HP/MP changes, conditions, defeated states, and custom combatants will be overwritten.'
+			],
+			confirmLabel: 'Reset Tracker',
+			confirmingLabel: 'Resetting...',
+			iconKind: 'reset' as const
+		};
 	});
 
 	let selectedSourceId = $state('');
@@ -110,13 +211,24 @@
 	let userSelectedViewMode = false;
 
 	let loadingBestiary = $state(true);
+	let bestiaryOffline = $state(false);
 	let savingEncounter = $state(false);
 	let savingState = $state(false);
-	let errorMessage = $state<string | null>(null);
-	let statusMessage = $state<string | null>(null);
 
-	// Mobile Roster Drawer
+	// Mobile Roster Drawer & Monster Inspect Sheet
 	let mobileRosterOpen = $state(false);
+	let inspectMonsterSheetOpen = $state(false);
+	let inspectMonsterEntry = $state.raw<MonsterEntry | null>(null);
+
+	let inspectMonsterSourceName = $derived.by(() => {
+		if (!inspectMonsterEntry?.source_id) return null;
+		return books.find((b) => b.uuid === inspectMonsterEntry?.source_id)?.name ?? null;
+	});
+
+	function handleInspectMonster(monster: BuilderMonsterEntry) {
+		inspectMonsterEntry = monster;
+		inspectMonsterSheetOpen = true;
+	}
 
 	let difficulty = $state.raw<EncounterDifficulty>(createEmptyDifficulty(4, [1, 1, 1, 1]));
 	let calcController: AbortController | null = null;
@@ -127,6 +239,8 @@
 	let loadEncounterRevision = 0;
 	let encounterSelectionRevision = 0;
 	let stateRevision = 0;
+	let localStateEditRevision = 0;
+	let isMounted = true;
 
 	interface EncounterRequestSnapshot {
 		name: string;
@@ -210,16 +324,30 @@
 					init_bonus: cc.character!.init_bonus
 				})) ?? [];
 
+		const localVaultCharacters: PartyCharacterCombatInput[] = characterVault.visibleEnvelopes.map(
+			(env) => ({
+				id: env.cloudId ?? env.localId,
+				name: env.record.name,
+				level: env.record.level,
+				max_hp: env.record.max_hp ?? env.record.computed?.stats.max_hp ?? null,
+				max_mp: env.record.max_mp ?? env.record.computed?.stats.max_mp ?? null,
+				init_bonus: env.record.init_bonus ?? env.record.computed?.stats.init_die ?? null,
+				agi: env.record.computed?.attributes.agi ?? null
+			})
+		);
+
 		const ownCharacters: PartyCharacterCombatInput[] = activeCampaign
 			? []
-			: userCharacters.map((c) => ({
-					id: c.id,
-					name: c.name,
-					level: c.level,
-					max_hp: c.max_hp,
-					max_mp: c.max_mp,
-					init_bonus: c.init_bonus
-				}));
+			: userCharacters.length > 0
+				? userCharacters.map((c) => ({
+						id: c.id,
+						name: c.name,
+						level: c.level,
+						max_hp: c.max_hp,
+						max_mp: c.max_mp,
+						init_bonus: c.init_bonus
+					}))
+				: localVaultCharacters;
 
 		return buildPartyCharacters({
 			playerCount,
@@ -231,7 +359,7 @@
 	}
 
 	function syncTrackerCombatants(
-		options: { rollInitiative?: boolean; preserveExisting?: boolean } = {}
+		options: { rollInitiative?: boolean; preserveExisting?: boolean; isLocalEdit?: boolean } = {}
 	) {
 		const nextCombatants = syncCombatantsWithPartyAndRoster(
 			stateData.combatants,
@@ -247,6 +375,9 @@
 			Math.min(stateData.active_turn_index, Math.max(0, nextCombatants.length - 1))
 		);
 		stateRevision += 1;
+		if (options.isLocalEdit !== false) {
+			localStateEditRevision += 1;
+		}
 		stateData = {
 			...stateData,
 			combatants: nextCombatants,
@@ -283,13 +414,23 @@
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (calcController !== controller || !isSameAccount(expectedUserId)) return;
-			errorMessage =
-				err instanceof Error ? err.message : 'Failed to calculate encounter difficulty.';
+			// Fall back to deterministic local Last Arc APL + CR/3 calculation when offline or unauthenticated
+			difficulty = calculateEncounterLocally({
+				player_count: playerCount,
+				player_levels: playerLevels,
+				monsters: roster
+			});
+			if (!isOfflineError(err) && !serverStatus.offline && authState.isAuthenticated) {
+				toast.error(
+					err instanceof Error ? err.message : 'Failed to calculate encounter difficulty.'
+				);
+			}
 		}
 	}
 
 	function syncUrl() {
-		if (typeof window === 'undefined') return;
+		if (!isMounted || typeof window === 'undefined') return;
+		if (window.location.pathname !== resolve('/encounters')) return;
 		const url = new URL(window.location.href);
 		if (encounterId) url.searchParams.set('id', encounterId);
 		else url.searchParams.delete('id');
@@ -339,6 +480,7 @@
 				return;
 			}
 			monsters = res.results;
+			bestiaryOffline = false;
 			const nextCache = { ...monsterCache };
 			for (const m of res.results) {
 				nextCache[m.id] = m;
@@ -347,7 +489,12 @@
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (abortController !== controller || !isSameAccount(expectedUserId)) return;
-			errorMessage = err instanceof Error ? err.message : 'Failed to load bestiary.';
+			if (isOfflineError(err) || serverStatus.offline) {
+				bestiaryOffline = true;
+				monsters = [];
+			} else {
+				toast.error(err instanceof Error ? err.message : 'Failed to load bestiary.');
+			}
 		} finally {
 			if (abortController === controller && isSameAccount(expectedUserId)) {
 				loadingBestiary = false;
@@ -471,7 +618,7 @@
 					log: [...(record.state.log ?? [])]
 				};
 			} else {
-				syncTrackerCombatants({ preserveExisting: true });
+				syncTrackerCombatants({ preserveExisting: true, isLocalEdit: false });
 			}
 		}
 		syncUrl();
@@ -564,11 +711,26 @@
 	function handleUpdateMonsterCount(monsterId: number, nextCount: number) {
 		const normalizedCount = Math.min(MAX_MONSTER_COUNT, Math.trunc(nextCount));
 		if (normalizedCount <= 0) {
-			roster = roster.filter((r) => r.monster_id !== monsterId);
-		} else {
 			const item = roster.find((r) => r.monster_id === monsterId);
-			if (item) item.count = normalizedCount;
+			if (!item) return;
+			pendingConfirm = {
+				kind: 'remove_roster_monster',
+				monsterId,
+				name: item.monster?.name ?? `Monster #${item.monster_id}`,
+				count: item.count,
+				customName: item.custom_name?.trim() || null
+			};
+			confirmDialogOpen = true;
+			return;
 		}
+		const item = roster.find((r) => r.monster_id === monsterId);
+		if (item) item.count = normalizedCount;
+		syncTrackerCombatants({ preserveExisting: true });
+		void refreshDifficulty();
+	}
+
+	function confirmRemoveRosterMonster(monsterId: number) {
+		roster = roster.filter((r) => r.monster_id !== monsterId);
 		syncTrackerCombatants({ preserveExisting: true });
 		void refreshDifficulty();
 	}
@@ -582,6 +744,10 @@
 	}
 
 	async function handleSaveEncounter(): Promise<EncounterRecord | null> {
+		if (serverStatus.offline) {
+			toast.error('Cannot save encounters while the server is offline.');
+			return null;
+		}
 		if (!authState.isAuthenticated) {
 			authState.openSheet('sign-in');
 			return null;
@@ -594,9 +760,8 @@
 		const requestSnapshot = captureEncounterRequestSnapshot();
 		stateRevision += 1;
 		const startStateRevision = stateRevision;
+		const startLocalEditRev = localStateEditRevision;
 		savingEncounter = true;
-		errorMessage = null;
-		statusMessage = null;
 
 		try {
 			const monsterPayload = roster.map((r) => ({
@@ -632,7 +797,7 @@
 					return null;
 				}
 				applyEncounterRecord(saved, {
-					preserveLocalState: stateRevision !== startStateRevision,
+					preserveLocalState: localStateEditRevision !== startLocalEditRev,
 					requestSnapshot
 				});
 				await refreshSavedEncounters();
@@ -644,7 +809,7 @@
 				) {
 					return null;
 				}
-				statusMessage = 'Encounter saved.';
+				toast.success('Encounter saved.');
 				return saved;
 			} else {
 				const localStateSnapshot: EncounterStateData = {
@@ -699,7 +864,7 @@
 						state: persistedState
 					};
 					applyEncounterRecord(mergedRecord, {
-						preserveLocalState: stateRevision !== startStateRevision,
+						preserveLocalState: localStateEditRevision !== startLocalEditRev,
 						requestSnapshot
 					});
 					await refreshSavedEncounters();
@@ -711,7 +876,7 @@
 					) {
 						return null;
 					}
-					statusMessage = 'Encounter saved.';
+					toast.success('Encounter saved.');
 					return mergedRecord;
 				} catch (stateErr) {
 					if (stateErr instanceof DOMException && stateErr.name === 'AbortError') return null;
@@ -727,7 +892,7 @@
 						preserveLocalState: true,
 						requestSnapshot
 					});
-					if (stateRevision === startStateRevision) {
+					if (localStateEditRevision === startLocalEditRev) {
 						stateData = localStateSnapshot;
 					}
 					await refreshSavedEncounters();
@@ -739,10 +904,11 @@
 					) {
 						return null;
 					}
-					errorMessage =
+					toast.error(
 						stateErr instanceof Error
 							? stateErr.message
-							: 'Encounter created, but failed to save combat state.';
+							: 'Encounter created, but failed to save combat state.'
+					);
 					return null;
 				}
 			}
@@ -755,7 +921,7 @@
 			) {
 				return null;
 			}
-			errorMessage = err instanceof Error ? err.message : 'Failed to save encounter.';
+			toast.error(err instanceof Error ? err.message : 'Failed to save encounter.');
 			return null;
 		} finally {
 			if (isSameAccount(expectedUserId)) {
@@ -773,6 +939,7 @@
 		roster = [];
 		difficulty = createEmptyDifficulty(playerCount, playerLevels);
 		stateRevision += 1;
+		localStateEditRevision += 1;
 		stateData = {
 			status: 'building',
 			round_number: 1,
@@ -780,17 +947,25 @@
 			combatants: buildCombatantsFromRoster([], getPartyCharacters(), { rollInitiative: false }),
 			log: []
 		};
-		statusMessage = null;
-		errorMessage = null;
 		activeTab = 'builder';
 		syncUrl();
 	}
 
-	async function handleDeleteEncounter() {
+	function requestDeleteEncounter() {
 		if (!encounterId) return;
+		const totalFoes = roster.reduce((acc, item) => acc + item.count, 0);
+		pendingConfirm = {
+			kind: 'delete_encounter',
+			id: encounterId,
+			name: encounterName.trim() || 'Saved Encounter',
+			foeCount: totalFoes
+		};
+		confirmDialogOpen = true;
+	}
+
+	async function handleDeleteEncounter(targetId: string) {
 		invalidatePendingEncounterLoads();
 		encounterSelectionRevision += 1;
-		const targetId = encounterId;
 		const expectedUserId = getActiveUserId();
 		const signal = workspaceController?.signal;
 		try {
@@ -801,11 +976,11 @@
 			}
 			await refreshSavedEncounters();
 			if (signal?.aborted || !isSameAccount(expectedUserId)) return;
-			statusMessage = 'Encounter deleted.';
+			toast.success('Encounter deleted.');
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (!isSameAccount(expectedUserId)) return;
-			errorMessage = err instanceof Error ? err.message : 'Failed to delete encounter.';
+			toast.error(err instanceof Error ? err.message : 'Failed to delete encounter.');
 		}
 	}
 
@@ -816,8 +991,6 @@
 		const expectedUserId = getActiveUserId();
 		const controller = new AbortController();
 		loadEncounterController = controller;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			const record = await fetchEncounterById(id, controller.signal);
 			if (
@@ -831,7 +1004,7 @@
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (rev !== loadEncounterRevision || !isSameAccount(expectedUserId)) return;
-			errorMessage = err instanceof Error ? err.message : 'Failed to load encounter.';
+			toast.error(err instanceof Error ? err.message : 'Failed to load encounter.');
 		} finally {
 			if (loadEncounterController === controller) {
 				loadEncounterController = null;
@@ -844,6 +1017,7 @@
 			rollInitiative: rollInit
 		});
 		stateRevision += 1;
+		localStateEditRevision += 1;
 		stateData = {
 			...stateData,
 			status: 'active',
@@ -857,14 +1031,25 @@
 		const expectedUserId = getActiveUserId();
 		const signal = workspaceController?.signal;
 		const startSelectionRev = encounterSelectionRevision;
-		if (stateData.combatants.length === 0 || stateData.status === 'building') {
-			const expectedStateRevAfterSave = stateRevision + 1;
+		const strategy = resolveTrackerLaunchStrategy({
+			combatantCount: stateData.combatants.length,
+			status: stateData.status,
+			isAuthenticated: authState.isAuthenticated,
+			isOffline: serverStatus.offline
+		});
+
+		if (strategy === 'local_only') {
+			populateLocalTracker(true);
+		} else if (strategy === 'save_and_start_cloud') {
+			const startLocalEditRev = localStateEditRevision;
 			const saved = await handleSaveEncounter();
 			if (
-				signal?.aborted ||
-				!isSameAccount(expectedUserId) ||
-				encounterSelectionRevision !== startSelectionRev ||
-				stateRevision !== expectedStateRevAfterSave
+				shouldAbortAfterAsyncTrackerStep({
+					aborted: Boolean(signal?.aborted),
+					sameAccount: isSameAccount(expectedUserId),
+					selectionChanged: encounterSelectionRevision !== startSelectionRev,
+					localEditChanged: localStateEditRevision !== startLocalEditRev
+				})
 			) {
 				return;
 			}
@@ -872,6 +1057,7 @@
 				const targetEncounterId = saved.id;
 				stateRevision += 1;
 				const startRev = stateRevision;
+				const startStartLocalEditRev = localStateEditRevision;
 				try {
 					const startedState = await startEncounterStateApi(
 						targetEncounterId,
@@ -883,11 +1069,13 @@
 						signal
 					);
 					if (
-						signal?.aborted ||
-						!isSameAccount(expectedUserId) ||
-						encounterSelectionRevision !== startSelectionRev ||
-						encounterId !== targetEncounterId ||
-						stateRevision !== startRev
+						shouldAbortAfterAsyncTrackerStep({
+							aborted: Boolean(signal?.aborted),
+							sameAccount: isSameAccount(expectedUserId),
+							selectionChanged: encounterSelectionRevision !== startSelectionRev,
+							localEditChanged: localStateEditRevision !== startStartLocalEditRev,
+							encounterIdMismatch: encounterId !== targetEncounterId
+						})
 					) {
 						return;
 					}
@@ -907,11 +1095,13 @@
 				} catch (err) {
 					if (err instanceof DOMException && err.name === 'AbortError') return;
 					if (
-						signal?.aborted ||
-						!isSameAccount(expectedUserId) ||
-						encounterSelectionRevision !== startSelectionRev ||
-						encounterId !== targetEncounterId ||
-						stateRevision !== startRev
+						shouldAbortAfterAsyncTrackerStep({
+							aborted: Boolean(signal?.aborted),
+							sameAccount: isSameAccount(expectedUserId),
+							selectionChanged: encounterSelectionRevision !== startSelectionRev,
+							localEditChanged: localStateEditRevision !== startStartLocalEditRev,
+							encounterIdMismatch: encounterId !== targetEncounterId
+						})
 					) {
 						return;
 					}
@@ -938,6 +1128,7 @@
 		const startSelectionRev = encounterSelectionRevision;
 		stateRevision += 1;
 		const startStateRevision = stateRevision;
+		const startLocalEditRev = localStateEditRevision;
 		const expectedUserId = getActiveUserId();
 		const signal = workspaceController?.signal;
 		savingState = true;
@@ -958,11 +1149,11 @@
 			) {
 				return;
 			}
-			if (stateRevision === startStateRevision) {
+			if (localStateEditRevision === startLocalEditRev) {
 				stateRevision = Math.max(stateRevision, updated.revision ?? startStateRevision);
 				stateData = updated;
 			}
-			statusMessage = 'Combat state saved.';
+			toast.success('Combat state saved.');
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (
@@ -973,7 +1164,7 @@
 			) {
 				return;
 			}
-			errorMessage = err instanceof Error ? err.message : 'Failed to save combat state.';
+			toast.error(err instanceof Error ? err.message : 'Failed to save combat state.');
 		} finally {
 			if (isSameAccount(expectedUserId)) {
 				savingState = false;
@@ -986,10 +1177,23 @@
 		updater: (c: CombatantInstance) => CombatantInstance
 	) {
 		stateRevision += 1;
+		localStateEditRevision += 1;
 		stateData = {
 			...stateData,
 			combatants: stateData.combatants.map((c) => (c.instance_id === instanceId ? updater(c) : c))
 		};
+	}
+
+	function requestRemoveCombatant(instanceId: string) {
+		const target = stateData.combatants.find((c) => c.instance_id === instanceId);
+		if (!target) return;
+		pendingConfirm = {
+			kind: 'remove_combatant',
+			instanceId,
+			name: target.name,
+			type: target.type
+		};
+		confirmDialogOpen = true;
 	}
 
 	function handleRemoveCombatant(instanceId: string) {
@@ -1002,11 +1206,97 @@
 				? preservedIdx
 				: Math.max(0, Math.min(stateData.active_turn_index, Math.max(0, next.length - 1)));
 		stateRevision += 1;
+		localStateEditRevision += 1;
 		stateData = {
 			...stateData,
 			combatants: next,
 			active_turn_index: clampedTurn
 		};
+	}
+
+	function requestRebuildFromRoster(rollInit: boolean) {
+		if (stateData.combatants.length === 0) {
+			executeRebuildFromRoster(rollInit);
+			return;
+		}
+		pendingConfirm = {
+			kind: 'reset_tracker_roster',
+			rollInit,
+			combatantCount: stateData.combatants.length,
+			roundNumber: stateData.round_number
+		};
+		confirmDialogOpen = true;
+	}
+
+	function executeRebuildFromRoster(rollInit: boolean) {
+		populateLocalTracker(rollInit);
+		if (encounterId) {
+			const targetEncounterId = encounterId;
+			const expectedUserId = getActiveUserId();
+			const startSelectionRev = encounterSelectionRevision;
+			const startRev = stateRevision;
+			const startLocalEditRev = localStateEditRevision;
+			const signal = workspaceController?.signal;
+			void startEncounterStateApi(
+				targetEncounterId,
+				{
+					include_campaign_characters: true,
+					roll_initiative: rollInit,
+					revision: startRev
+				},
+				signal
+			)
+				.then((res) => {
+					if (
+						signal?.aborted ||
+						!isSameAccount(expectedUserId) ||
+						encounterSelectionRevision !== startSelectionRev ||
+						encounterId !== targetEncounterId ||
+						localStateEditRevision !== startLocalEditRev
+					) {
+						return;
+					}
+					stateRevision = Math.max(stateRevision, res.revision ?? 0) + 1;
+					stateData = {
+						...res,
+						combatants: syncCombatantsWithPartyAndRoster(
+							res.combatants,
+							roster,
+							getPartyCharacters(),
+							{ rollInitiative: rollInit, preserveExisting: false }
+						)
+					};
+				})
+				.catch((err) => {
+					if (err instanceof DOMException && err.name === 'AbortError') return;
+					if (
+						signal?.aborted ||
+						!isSameAccount(expectedUserId) ||
+						encounterSelectionRevision !== startSelectionRev ||
+						encounterId !== targetEncounterId ||
+						localStateEditRevision !== startLocalEditRev
+					) {
+						return;
+					}
+					toast.error(err instanceof Error ? err.message : 'Failed to reset encounter state.');
+				});
+		}
+	}
+
+	async function handleConfirmEncounterAction() {
+		const action = pendingConfirm;
+		if (!action) return;
+		if (action.kind === 'delete_encounter') {
+			await handleDeleteEncounter(action.id);
+		} else if (action.kind === 'remove_roster_monster') {
+			confirmRemoveRosterMonster(action.monsterId);
+		} else if (action.kind === 'remove_combatant') {
+			handleRemoveCombatant(action.instanceId);
+		} else if (action.kind === 'reset_tracker_roster') {
+			executeRebuildFromRoster(action.rollInit);
+		}
+		confirmDialogOpen = false;
+		pendingConfirm = null;
 	}
 
 	function handleAddCustomCombatant(custom: {
@@ -1041,6 +1331,7 @@
 				)
 			: stateData.active_turn_index;
 		stateRevision += 1;
+		localStateEditRevision += 1;
 		stateData = {
 			...stateData,
 			status: 'active',
@@ -1052,7 +1343,6 @@
 	async function initFromUrl() {
 		if (typeof window === 'undefined') return;
 		const expectedUserId = getActiveUserId();
-		if (!expectedUserId) return;
 		workspaceController?.abort();
 		const controller = new AbortController();
 		workspaceController = controller;
@@ -1067,19 +1357,34 @@
 		}
 
 		try {
+			await characterVault.init();
+			if (
+				controller.signal.aborted ||
+				workspaceController !== controller ||
+				!isSameAccount(expectedUserId)
+			) {
+				return;
+			}
+
 			let booksErrorMessage: string | null = null;
 			const booksPromise = fetchBooks(controller.signal).catch((err): BookSource[] => {
 				if (err instanceof DOMException && err.name === 'AbortError') {
 					throw err;
 				}
-				booksErrorMessage = err instanceof Error ? err.message : 'Failed to load source books.';
+				if (!isOfflineError(err) && !serverStatus.offline) {
+					booksErrorMessage = err instanceof Error ? err.message : 'Failed to load source books.';
+				}
 				return [];
 			});
 
 			const [loadedBooks, loadedCampaigns, loadedUserCharacters] = await Promise.all([
 				booksPromise,
-				fetchCampaigns(true, controller.signal),
-				fetchUserCharacters(controller.signal)
+				expectedUserId
+					? fetchCampaigns(true, controller.signal).catch(() => [] as CampaignRecord[])
+					: Promise.resolve([] as CampaignRecord[]),
+				expectedUserId
+					? fetchUserCharacters(controller.signal).catch(() => [] as CharacterRecord[])
+					: Promise.resolve([] as CharacterRecord[])
 			]);
 			if (
 				controller.signal.aborted ||
@@ -1091,10 +1396,15 @@
 			books = loadedBooks;
 			if (booksErrorMessage) {
 				selectedSourceId = '';
-				errorMessage = booksErrorMessage;
+				toast.error(booksErrorMessage);
 			}
 			campaigns = loadedCampaigns;
 			userCharacters = loadedUserCharacters;
+
+			const fallbackPartyLevels =
+				loadedUserCharacters.length > 0
+					? loadedUserCharacters.map((c) => c.level)
+					: characterVault.visibleEnvelopes.map((e) => e.record.level);
 
 			if (urlCampaignId) {
 				selectedCampaignId = urlCampaignId;
@@ -1110,35 +1420,26 @@
 						customLevelsMode = activeChars.some((c) => c.level !== activeChars[0].level);
 					}
 				}
-			} else if (!urlEncounterId && loadedUserCharacters.length > 0) {
-				playerCount = Math.max(playerCount, loadedUserCharacters.length);
+			} else if (!urlEncounterId && fallbackPartyLevels.length > 0) {
+				playerCount = Math.max(playerCount, fallbackPartyLevels.length);
 				playerLevels = Array.from(
 					{ length: playerCount },
-					(_, idx) => loadedUserCharacters[idx]?.level ?? partyLevel
+					(_, idx) => fallbackPartyLevels[idx] ?? partyLevel
 				);
 				partyLevel = playerLevels[0] ?? 1;
 				customLevelsMode = playerLevels.some((l) => l !== playerLevels[0]);
 			}
 
 			if (!urlEncounterId) {
-				syncTrackerCombatants({ preserveExisting: false });
+				syncTrackerCombatants({ preserveExisting: false, isLocalEdit: false });
 				void refreshDifficulty();
 			}
 
 			await Promise.all([
 				loadBestiary(),
-				refreshSavedEncounters(),
-				urlEncounterId ? handleLoadEncounter(urlEncounterId) : Promise.resolve()
+				expectedUserId ? refreshSavedEncounters() : Promise.resolve(),
+				expectedUserId && urlEncounterId ? handleLoadEncounter(urlEncounterId) : Promise.resolve()
 			]);
-			if (
-				!controller.signal.aborted &&
-				workspaceController === controller &&
-				isSameAccount(expectedUserId) &&
-				booksErrorMessage &&
-				!errorMessage
-			) {
-				errorMessage = booksErrorMessage;
-			}
 		} catch (err) {
 			if (err instanceof DOMException && err.name === 'AbortError') return;
 			if (
@@ -1148,7 +1449,9 @@
 			) {
 				return;
 			}
-			errorMessage = err instanceof Error ? err.message : 'Failed to initialize encounter builder.';
+			if (!isOfflineError(err) && !serverStatus.offline) {
+				toast.error(err instanceof Error ? err.message : 'Failed to initialize encounter builder.');
+			}
 		}
 	}
 
@@ -1161,7 +1464,7 @@
 		}
 	});
 
-	let lastAuthUserId: string | null = null;
+	let lastAuthKey: string | null = null;
 
 	function resetWorkspaceState() {
 		invalidatePendingEncounterLoads();
@@ -1194,6 +1497,7 @@
 		savedEncounters = [];
 		difficulty = createEmptyDifficulty(4, [1, 1, 1, 1]);
 		stateRevision += 1;
+		localStateEditRevision += 1;
 		stateData = {
 			status: 'building',
 			round_number: 1,
@@ -1206,28 +1510,25 @@
 		};
 		savingEncounter = false;
 		savingState = false;
-		errorMessage = null;
-		statusMessage = null;
 		mobileRosterOpen = false;
+		inspectMonsterSheetOpen = false;
+		inspectMonsterEntry = null;
 		loadingBestiary = false;
+		bestiaryOffline = false;
 	}
 
 	$effect(() => {
 		if (!authState.initialized) return;
-		const currentUserId = authState.user?.id ?? null;
-		if (!currentUserId) {
-			lastAuthUserId = null;
-			resetWorkspaceState();
-			return;
-		}
-		if (currentUserId !== lastAuthUserId) {
-			lastAuthUserId = currentUserId;
+		const authKey = authState.user?.id ?? '__local__';
+		if (authKey !== lastAuthKey) {
+			lastAuthKey = authKey;
 			resetWorkspaceState();
 			void initFromUrl();
 		}
 	});
 
 	onMount(() => {
+		isMounted = true;
 		const mediaQuery = window.matchMedia('(max-width: 767px)');
 		if (!userSelectedViewMode) {
 			viewMode = mediaQuery.matches ? 'cards' : 'table';
@@ -1238,7 +1539,21 @@
 			}
 		};
 		mediaQuery.addEventListener('change', handleMediaChange);
-		return () => mediaQuery.removeEventListener('change', handleMediaChange);
+		return () => {
+			isMounted = false;
+			invalidatePendingEncounterLoads();
+			workspaceController?.abort();
+			workspaceController = null;
+			abortController?.abort();
+			abortController = null;
+			calcController?.abort();
+			calcController = null;
+			if (debounceTimer) {
+				clearTimeout(debounceTimer);
+				debounceTimer = null;
+			}
+			mediaQuery.removeEventListener('change', handleMediaChange);
+		};
 	});
 </script>
 
@@ -1246,7 +1561,7 @@
 	<title>{encounterName} — Last Arc Encounter Builder & Tracker</title>
 </svelte:head>
 
-<main class="mx-auto flex max-w-7xl flex-col gap-4 px-4 py-4 sm:px-6">
+<main class="page-container page-main gap-5">
 	<!-- Page Header + Mode Switcher -->
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<div class="flex flex-col gap-0.5">
@@ -1263,6 +1578,7 @@
 		</div>
 
 		<Tabs.Root
+			class="w-full sm:w-auto"
 			value={activeTab}
 			onValueChange={(val) => {
 				if (val === 'builder' || val === 'tracker') {
@@ -1271,16 +1587,18 @@
 				}
 			}}
 		>
-			<Tabs.List>
-				<Tabs.Trigger value="builder" class="gap-1.5 px-4">
-					<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4" />
-					<span>Encounter Builder</span>
+			<Tabs.List class="grid w-full grid-cols-2 sm:inline-flex sm:w-fit">
+				<Tabs.Trigger value="builder" class="min-w-0 gap-1.5 px-2.5 sm:px-4">
+					<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-4 shrink-0" />
+					<span class="truncate sm:hidden">Builder</span>
+					<span class="hidden sm:inline">Encounter Builder</span>
 				</Tabs.Trigger>
-				<Tabs.Trigger value="tracker" class="gap-1.5 px-4">
-					<HugeiconsIcon icon={PlayIcon} strokeWidth={2} class="size-4" />
-					<span>Live Combat Tracker</span>
+				<Tabs.Trigger value="tracker" class="min-w-0 gap-1.5 px-2.5 sm:px-4">
+					<HugeiconsIcon icon={PlayIcon} strokeWidth={2} class="size-4 shrink-0" />
+					<span class="truncate sm:hidden">Tracker</span>
+					<span class="hidden sm:inline">Live Combat Tracker</span>
 					{#if stateData.combatants.length > 0}
-						<Badge variant="default" class="ms-1 px-1.5 py-0 text-[10px]">
+						<Badge variant="default" class="ms-1 shrink-0 px-1.5 py-0 text-[10px]">
 							{stateData.combatants.length}
 						</Badge>
 					{/if}
@@ -1289,54 +1607,66 @@
 		</Tabs.Root>
 	</div>
 
-	<!-- Status / Error Banners -->
-	{#if errorMessage}
-		<Alert.Root variant="destructive">
-			<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-			<Alert.Title>Encounter Error</Alert.Title>
-			<Alert.Description>{errorMessage}</Alert.Description>
-		</Alert.Root>
-	{/if}
-
-	{#if statusMessage}
-		<Alert.Root>
-			<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
-			<Alert.Title>{statusMessage}</Alert.Title>
-		</Alert.Root>
-	{/if}
-
 	<!-- Main Workspace -->
 	{#if !authState.initialized}
 		<Card.Root class="flex items-center justify-center py-16">
 			<Spinner class="size-8 text-primary" />
 		</Card.Root>
-	{:else if !authState.isAuthenticated}
-		<Card.Root class="py-12">
-			<Empty.Root>
-				<Empty.Header>
-					<Empty.Media variant="icon">
-						<HugeiconsIcon icon={Login01Icon} strokeWidth={2} />
-					</Empty.Media>
-					<Empty.Title>Sign in to access the Encounter Architect &amp; Tracker</Empty.Title>
-					<Empty.Description>
-						Authentication is required to build, save, and run encounters or link campaign party
-						rosters.
-					</Empty.Description>
-				</Empty.Header>
-				<Empty.Content>
-					<div class="flex flex-wrap items-center justify-center gap-2">
-						<Button variant="default" size="sm" onclick={() => authState.openSheet('sign-in')}>
-							<HugeiconsIcon icon={Login01Icon} strokeWidth={2} data-icon="inline-start" />
-							<span>Sign In</span>
-						</Button>
-						<Button variant="outline" size="sm" onclick={() => authState.openSheet('sign-up')}>
-							<span>Create Account</span>
-						</Button>
-					</div>
-				</Empty.Content>
-			</Empty.Root>
-		</Card.Root>
 	{:else}
+		{#if !authState.isAuthenticated}
+			<Alert.Root>
+				<HugeiconsIcon icon={serverStatus.offline ? CloudOffIcon : Login01Icon} strokeWidth={2} />
+				<Alert.Title>
+					{serverStatus.offline
+						? 'Offline Local Mode — Encounter Architect & Combat Tracker'
+						: 'Guest / Local Preview Mode'}
+				</Alert.Title>
+				<Alert.Description class="flex flex-wrap items-center justify-between gap-2">
+					<span>
+						{#if serverStatus.offline}
+							Party combatants can use your locally stored characters ({characterVault.localCount} in
+							browser vault) and local APL rules. Bestiary lookup and cloud encounter saving resume when
+							the server reconnects.
+						{:else}
+							Browse the bestiary, balance encounters, and run the Live Combat Tracker with your
+							local vault characters. Sign in to save encounters or link campaigns.
+						{/if}
+					</span>
+					<div class="flex flex-wrap items-center gap-2">
+						{#if serverStatus.offline}
+							<Button variant="outline" size="xs" href={resolve('/characters')}>
+								<HugeiconsIcon icon={HardDriveIcon} strokeWidth={2} data-icon="inline-start" />
+								<span>Local Characters</span>
+							</Button>
+							<Button
+								variant="outline"
+								size="xs"
+								disabled={serverStatus.checking}
+								onclick={async () => {
+									const online = await serverStatus.checkConnection();
+									if (online) {
+										await authState.refreshSession();
+										await initFromUrl();
+									}
+								}}
+							>
+								<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+								<span>Retry</span>
+							</Button>
+						{:else}
+							<Button variant="default" size="xs" onclick={() => authState.openSheet('sign-in')}>
+								<HugeiconsIcon icon={Login01Icon} strokeWidth={2} data-icon="inline-start" />
+								<span>Sign In</span>
+							</Button>
+							<Button variant="outline" size="xs" onclick={() => authState.openSheet('sign-up')}>
+								<span>Create Account</span>
+							</Button>
+						{/if}
+					</div>
+				</Alert.Description>
+			</Alert.Root>
+		{/if}
+
 		<div class="flex min-w-0 flex-col gap-4">
 			{#if activeTab === 'builder'}
 				<!-- Party Configuration & Last Arc Difficulty Gauge -->
@@ -1403,9 +1733,10 @@
 							onUpdateMonsterCustomName={handleUpdateMonsterCustomName}
 							onSaveEncounter={() => void handleSaveEncounter()}
 							onNewEncounter={handleNewEncounter}
-							onDeleteEncounter={() => void handleDeleteEncounter()}
+							onDeleteEncounter={requestDeleteEncounter}
 							onLoadEncounter={(id) => void handleLoadEncounter(id)}
 							onLaunchTracker={() => void handleLaunchTracker()}
+							onInspectMonster={handleInspectMonster}
 						/>
 					</div>
 
@@ -1432,6 +1763,8 @@
 							{offset}
 							pageSize={PAGE_SIZE}
 							loading={loadingBestiary}
+							offline={bestiaryOffline || serverStatus.offline}
+							onRetry={() => void initFromUrl()}
 							onSearchChange={(val) => {
 								searchQuery = val;
 								scheduleBestiaryLoad();
@@ -1484,6 +1817,7 @@
 								void loadBestiary();
 							}}
 							onAddMonster={handleAddMonster}
+							onInspectMonster={handleInspectMonster}
 						/>
 					</div>
 				</div>
@@ -1496,80 +1830,31 @@
 					onPrevTurn={() => {
 						const next = advanceTurn(stateData, -1);
 						stateRevision += 1;
+						localStateEditRevision += 1;
 						stateData = { ...stateData, ...next };
 					}}
 					onNextTurn={() => {
 						const next = advanceTurn(stateData, 1);
 						stateRevision += 1;
+						localStateEditRevision += 1;
 						stateData = { ...stateData, ...next };
 					}}
 					onRollAllInitiatives={() => {
 						stateRevision += 1;
+						localStateEditRevision += 1;
 						stateData = {
 							...stateData,
 							combatants: rollAllInitiatives(stateData.combatants),
 							active_turn_index: 0
 						};
 					}}
-					onRebuildFromRoster={(rollInit) => {
-						populateLocalTracker(rollInit);
-						if (encounterId) {
-							const targetEncounterId = encounterId;
-							const expectedUserId = getActiveUserId();
-							const startSelectionRev = encounterSelectionRevision;
-							const startRev = stateRevision;
-							const signal = workspaceController?.signal;
-							void startEncounterStateApi(
-								targetEncounterId,
-								{
-									include_campaign_characters: true,
-									roll_initiative: rollInit,
-									revision: startRev
-								},
-								signal
-							)
-								.then((res) => {
-									if (
-										signal?.aborted ||
-										!isSameAccount(expectedUserId) ||
-										encounterSelectionRevision !== startSelectionRev ||
-										encounterId !== targetEncounterId ||
-										stateRevision !== startRev
-									) {
-										return;
-									}
-									stateRevision = Math.max(stateRevision, res.revision ?? 0) + 1;
-									stateData = {
-										...res,
-										combatants: syncCombatantsWithPartyAndRoster(
-											res.combatants,
-											roster,
-											getPartyCharacters(),
-											{ rollInitiative: rollInit, preserveExisting: false }
-										)
-									};
-								})
-								.catch((err) => {
-									if (err instanceof DOMException && err.name === 'AbortError') return;
-									if (
-										signal?.aborted ||
-										!isSameAccount(expectedUserId) ||
-										encounterSelectionRevision !== startSelectionRev ||
-										encounterId !== targetEncounterId ||
-										stateRevision !== startRev
-									) {
-										return;
-									}
-									errorMessage =
-										err instanceof Error ? err.message : 'Failed to reset encounter state.';
-								});
-						}
-					}}
+					onRebuildFromRoster={requestRebuildFromRoster}
 					onUpdateCombatant={handleUpdateCombatant}
-					onRemoveCombatant={handleRemoveCombatant}
+					onRemoveCombatant={requestRemoveCombatant}
 					onAddCustomCombatant={handleAddCustomCombatant}
 					onSortByInitiative={() => {
 						stateRevision += 1;
+						localStateEditRevision += 1;
 						stateData = {
 							...stateData,
 							combatants: sortCombatantsByInitiative(stateData.combatants)
@@ -1590,7 +1875,7 @@
 
 <!-- Mobile Slide-Over Roster Sheet (< xl) -->
 <Sheet.Root bind:open={mobileRosterOpen}>
-	<Sheet.Content side="right" class="w-full overflow-y-auto p-6 sm:max-w-xl">
+	<Sheet.Content side="right" class="sheet-body-scroll p-6 sm:max-w-xl">
 		<Sheet.Header class="sr-only">
 			<Sheet.Title>{encounterName} Roster</Sheet.Title>
 			<Sheet.Description>Manage encounter monsters, title, and notes.</Sheet.Description>
@@ -1609,12 +1894,37 @@
 			onUpdateMonsterCustomName={handleUpdateMonsterCustomName}
 			onSaveEncounter={() => void handleSaveEncounter()}
 			onNewEncounter={handleNewEncounter}
-			onDeleteEncounter={() => void handleDeleteEncounter()}
+			onDeleteEncounter={requestDeleteEncounter}
 			onLoadEncounter={(id) => void handleLoadEncounter(id)}
 			onLaunchTracker={() => {
 				mobileRosterOpen = false;
 				void handleLaunchTracker();
 			}}
+			onInspectMonster={(monster) => {
+				mobileRosterOpen = false;
+				handleInspectMonster(monster);
+			}}
 		/>
 	</Sheet.Content>
 </Sheet.Root>
+
+<CompendiumEntrySheet
+	bind:open={inspectMonsterSheetOpen}
+	type="monsters"
+	entry={inspectMonsterEntry}
+	sourceName={inspectMonsterSourceName}
+/>
+
+<ConfirmActionDialog
+	bind:open={confirmDialogOpen}
+	title={confirmDialogConfig.title}
+	description={confirmDialogConfig.description}
+	details={confirmDialogConfig.details}
+	confirmLabel={confirmDialogConfig.confirmLabel}
+	confirmingLabel={confirmDialogConfig.confirmingLabel}
+	iconKind={confirmDialogConfig.iconKind}
+	onConfirm={handleConfirmEncounterAction}
+	onCancel={() => {
+		pendingConfirm = null;
+	}}
+/>

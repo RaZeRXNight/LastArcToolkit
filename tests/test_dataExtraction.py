@@ -298,3 +298,301 @@ Talents Divine Caress, Healer’s Blessing I, Lay on Hands
     ]
     assert monster["offence"]["spells"] == ["Cleanse", "Cure", "Dispel"]
 
+
+def test_high_arcana_is_parsed_separately_from_spells() -> None:
+    monster = parse_monster(
+        """Fae Mother
+CR 15
+Pure Neutral Medium Wood Elf Initiate 7/Druid 8
+XP 3,000
+Defence
+Ref 31 (flat-footed 28), Fort 30, Will 34
+DR 7; Threshold 30
+Offence
+Ranged Sage’s Staff +23 (3d8+7)
+Spells (Spellcraft +23/+21*) Barrier, Cleanse, Windburst,
+Whirlwind
+High Arcana Adamant Spell, Intensified Spell, Multi-spell
+Statistics
+Attributes Str 14, Agi 16, Vit 14, Int 16, Mnd 18, Chr 10
+"""
+    )
+
+    assert monster["offence"]["spells"] == [
+        "Barrier",
+        "Cleanse",
+        "Windburst",
+        "Whirlwind",
+    ]
+    assert monster["offence"]["high_arcana"] == [
+        "Adamant Spell",
+        "Intensified Spell",
+        "Multi-spell",
+    ]
+
+
+def test_spaced_and_dagger_annotated_attack_bonuses_are_parsed() -> None:
+    monster = parse_monster(
+        """Zilant
+CR 16
+Pure Neutral Huge Dragon 16; Aggressive
+XP 3,200
+Defence
+Ref 25 (flat-footed 25), Fort 34, Will 30
+DR 15; Threshold 49
+Offence
+Melee Bite + 28 (2d6+18)
+Melee Slam +21† (1d8+17†) or
+Ranged Lob +24 (1d8+14)
+Statistics
+Attributes Str 31, Agi 10, Vit 25, Int 8, Mnd 17, Chr 10
+"""
+    )
+
+    assert monster["offence"]["attacks"] == [
+        {"type": "Melee", "name": "Bite", "bonus": "+28", "damage": "2d6+18"},
+        {"type": "Melee", "name": "Slam", "bonus": "+21†", "damage": "1d8+17†"},
+        {"type": "Ranged", "name": "Lob", "bonus": "+24", "damage": "1d8+14"},
+    ]
+
+
+def test_comma_separated_fast_healing_and_threshold_are_split() -> None:
+    monster = parse_monster(
+        """Tortoise, Great
+CR 9
+Neutral Huge Beast 10; Defensive
+XP 1,800
+Defence
+Ref 17 (flat-footed 17), Fort 28, Will 22
+DR 10; Fast Healing 13*, Threshold 43
+Statistics
+Attributes Str 28, Agi 6, Vit 24, Int 2, Mnd 13, Chr 6
+"""
+    )
+
+    assert monster["defence"]["dr"] == "10"
+    assert monster["defence"]["fast_healing"] == "13*"
+    assert monster["defence"]["threshold"] == "43"
+
+
+def test_parry_defence_and_wrapped_effects_immunity_are_parsed() -> None:
+    highwayman = parse_monster(
+        """Highwayman
+CR 6
+Neutral Evil Medium Human Rogue 6
+XP 1,200
+Defence
+Ref 30 (flat-footed 27), Fort 23, Will 21
+DR 6; Threshold 23
+Resistance Electric
+Parry Main-Gauche +22/20*
+"""
+    )
+    assert highwayman["defence"]["resistance"] == ["Electric"]
+    assert highwayman["defence"]["parry"] == "Main-Gauche +22/20*"
+
+    treant = parse_monster(
+        """Treant
+CR 11
+Pure Neutral Huge Fae 11; Defensive
+XP 2,200
+Defence
+Ref 19 (flat-footed 19), Fort 27, Will 25
+DR 10; Fast Healing 12*; Threshold 42
+Immunity Blind, Confusion, Disease, Fear
+Effects, Petrify, Sleep
+"""
+    )
+    assert treant["defence"]["immunity"] == [
+        "Blind",
+        "Confusion",
+        "Disease",
+        "Fear Effects",
+        "Petrify",
+        "Sleep",
+    ]
+
+
+def test_gazetteer_multipage_legendary_cr_dash_and_defence_variants() -> None:
+    monsters = monsterParser(
+        """Continued
+Abaddon (The Fell Angel)
+CR 23
+Pure Evil Huge Legendary Infernal CR 20
+XP 13,800
+HP 385
+MP 240
+Init d8
+Speed 8 squares
+Special Senses Dark Vision; Passive Perception 34
+Defence
+Ref 36 (flat-footed 28), Fort 43, Will 39
+DR 15; Threshold 53
+Immunity Curse of Lycanthropy, Curse
+of Vampyrism
+Resistant Dark
+Weak Holy
+Dodge +19
+Abaddon (The Fell Angel) (Continued)
+CR 23
+Offence
+Melee Sacrificial Dagger+20 (15*)
+Melee Royal Sword +20** (2d10+19**)†
+Melee Bite +26 (2d6+16) or,
+Statistics
+Attributes Str 38, Agi 26, Vit 36, Int 28, Mnd 28, Chr 34
+Legendary Abilities
+Deen: Double the MP cost of any spell.
+Apple Jack
+CR -
+Corrupt Neutral Legendary Small Fae 7
+XP -
+HP 63
+Defence
+Ref 26, Fort 22, Will 21
+Offence
+Melee Slam +11 (1d3+6)
+"""
+    ).parse()
+
+    assert [m["name"] for m in monsters] == [
+        "Abaddon (The Fell Angel)",
+        "Apple Jack",
+    ]
+    abaddon, apple_jack = monsters
+    assert abaddon["header"]["type"] == "Legendary Infernal"
+    assert abaddon["header"]["level"] == "20"
+    assert abaddon["header"]["senses"] == "Dark Vision; Passive Perception 34"
+    assert abaddon["defence"]["immunity"] == [
+        "Curse of Lycanthropy",
+        "Curse of Vampyrism",
+    ]
+    assert abaddon["defence"]["resistance"] == ["Dark"]
+    assert abaddon["defence"]["weakness"] == ["Holy"]
+    assert abaddon["defence"]["dodge"] == "+19"
+    assert abaddon["offence"]["attacks"] == [
+        {"type": "Melee", "name": "Sacrificial Dagger", "bonus": "+20", "damage": "15*"},
+        {"type": "Melee", "name": "Royal Sword", "bonus": "+20**", "damage": "2d10+19**"},
+        {"type": "Melee", "name": "Bite", "bonus": "+26", "damage": "2d6+16"},
+    ]
+    assert abaddon["abilities"] == [
+        {"name": "Deen", "description": "Double the MP cost of any spell."}
+    ]
+
+    assert apple_jack["header"]["cr"] == "-"
+    assert apple_jack["header"]["alignment"] == "Corrupt Neutral"
+    assert apple_jack["header"]["size"] == "Small"
+    assert apple_jack["header"]["type"] == "Legendary Fae"
+    assert apple_jack["header"]["level"] == "7"
+
+
+def test_gazetteer_parenthetical_behaviors_zodiacs_multiclass_and_initiative() -> None:
+    monsters = monsterParser(
+        """Hog, Wild
+CR 3
+Neutral Medium Beast 4 (aggressive)
+XP 600
+HP 32
+Defence
+Ref 16
+Wolf, Timber
+CR 8
+Neutral Medium Beast 9 (territorial/
+aggressive*)
+XP 1,600
+Defence
+Ref 20
+Wyrdspawn
+CR 10
+Corrupt Evil Medium Infernal* 11 (aggressive)
+XP 2,000
+Defence
+Ref 22
+Vouivre
+CR -
+Pure Good Legendary Neutral Small Dragon 12 Defensive
+XP -
+Defence
+Ref 29
+Brother Oswin (The Exiled Scholar)
+CR 5
+Neutral Good Medium Human Nonheroic 3/Bard 4 (Cancer)
+XP 1,000
+Defence
+Ref 18
+Sniq
+CR 15
+Corrupt Evil Small Legendary Hobgoblin Warrior 15 (Gemini)
+XP 3,000
+Defence
+Ref 28
+Goblin Trapper
+CR 5
+Corrupt Evil Small Goblin Nonheroic 4/Ranger 3/Shikari 1
+XP 1,000
+HP 44
+Initiative d10
+Speed 6 squares
+Defence
+Ref 23
+Holy Dragoon Aspirant
+CR 7
+Pure Neutral Human Nonheroic 3/Initiate 1/Warrior 3/Dragoon 1
+XP 1,400
+Defence
+Ref 22
+"""
+    ).parse()
+
+    by_name = {m["name"]: m for m in monsters}
+
+    hog = by_name["Hog, Wild"]["header"]
+    assert hog["alignment"] == "Neutral"
+    assert hog["size"] == "Medium"
+    assert hog["type"] == "Beast"
+    assert hog["level"] == "4"
+    assert hog["behavior"] == "Aggressive"
+
+    wolf = by_name["Wolf, Timber"]["header"]
+    assert wolf["size"] == "Medium"
+    assert wolf["type"] == "Beast"
+    assert wolf["level"] == "9"
+    assert wolf["behavior"] == "Territorial/Aggressive*"
+
+    wyrd = by_name["Wyrdspawn"]["header"]
+    assert wyrd["size"] == "Medium"
+    assert wyrd["type"] == "Infernal*"
+    assert wyrd["level"] == "11"
+    assert wyrd["behavior"] == "Aggressive"
+
+    vouivre = by_name["Vouivre"]["header"]
+    assert vouivre["size"] == "Small"
+    assert vouivre["type"] == "Legendary Dragon"
+    assert vouivre["level"] == "12"
+    assert vouivre["behavior"] == "Defensive"
+
+    oswin = by_name["Brother Oswin (The Exiled Scholar)"]["header"]
+    assert oswin["size"] == "Medium"
+    assert oswin["type"] == "Human Nonheroic 3/Bard 4"
+    assert oswin["level"] == "7"
+    assert "behavior" not in oswin
+
+    sniq = by_name["Sniq"]["header"]
+    assert sniq["size"] == "Small"
+    assert sniq["type"] == "Legendary Hobgoblin Warrior"
+    assert sniq["level"] == "15"
+    assert "behavior" not in sniq
+
+    trapper = by_name["Goblin Trapper"]["header"]
+    assert trapper["size"] == "Small"
+    assert trapper["type"] == "Goblin Nonheroic 4/Ranger 3/Shikari 1"
+    assert trapper["level"] == "8"
+    assert trapper["init"] == "d10"
+    assert "description" not in trapper
+
+    aspirant = by_name["Holy Dragoon Aspirant"]["header"]
+    assert "size" not in aspirant
+    assert aspirant["type"] == "Human Nonheroic 3/Initiate 1/Warrior 3/Dragoon 1"
+    assert aspirant["level"] == "8"
+
+

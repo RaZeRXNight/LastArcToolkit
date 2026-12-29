@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 import logging
 from pathlib import Path
 from threading import Lock
@@ -12,7 +13,7 @@ from weakref import WeakSet
 
 from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy.pool import QueuePool, StaticPool
+from sqlalchemy.pool import NullPool, QueuePool, StaticPool
 
 from lastarctoolkit.database.models.base import Base
 from lastarctoolkit.database.models.book_models import Book
@@ -35,6 +36,14 @@ DEFAULT_POOL_RECYCLE = settings.lastarc_db_pool_recycle
 DEFAULT_POOL_PRE_PING = settings.lastarc_db_pool_pre_ping
 DEFAULT_POOL_USE_LIFO = settings.lastarc_db_pool_use_lifo
 DEFAULT_ECHO_POOL = settings.lastarc_db_echo_pool
+DEFAULT_USE_NULL_POOL = settings.lastarc_db_use_null_pool
+DEFAULT_DISABLE_PREPARED_STATEMENTS = (
+    settings.lastarc_db_disable_prepared_statements
+)
+DEFAULT_STATEMENT_TIMEOUT_MS = settings.lastarc_db_statement_timeout_ms
+DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT_MS = (
+    settings.lastarc_db_idle_in_transaction_timeout_ms
+)
 
 
 def _normalize_url(url: str) -> str:
@@ -71,28 +80,110 @@ def _begin_sqlite_transaction(conn: Any) -> None:
         conn.exec_driver_sql("BEGIN")
 
 
+def _build_postgres_connect_args(
+    normalized_url: str,
+    existing_connect_args: dict[str, Any] | None = None,
+    *,
+    statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
+    idle_in_transaction_timeout_ms: int = DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+    disable_prepared_statements: bool = DEFAULT_DISABLE_PREPARED_STATEMENTS,
+) -> dict[str, Any]:
+    """Build PostgreSQL driver ``connect_args`` with safety timeouts and PgBouncer support."""
+
+    connect_args = dict(existing_connect_args or {})
+
+    option_tokens: list[str] = []
+    existing_options = str(connect_args.get("options") or "").strip()
+    if existing_options:
+        option_tokens.append(existing_options)
+
+    if (
+        statement_timeout_ms > 0
+        and "statement_timeout" not in existing_options
+    ):
+        option_tokens.append(f"-c statement_timeout={int(statement_timeout_ms)}")
+    if (
+        idle_in_transaction_timeout_ms > 0
+        and "idle_in_transaction_session_timeout" not in existing_options
+    ):
+        option_tokens.append(
+            f"-c idle_in_transaction_session_timeout={int(idle_in_transaction_timeout_ms)}"
+        )
+
+    if option_tokens:
+        connect_args["options"] = " ".join(option_tokens)
+
+    # psycopg3 enables server-side prepared statements automatically; disable them
+    # when running behind PgBouncer / Supabase Transaction Mode (:6543).
+    if (
+        disable_prepared_statements
+        and normalized_url.startswith("postgresql+psycopg://")
+        and "prepare_threshold" not in connect_args
+    ):
+        connect_args["prepare_threshold"] = None
+
+    return connect_args
+
+
 def _build_engine(url: str, **engine_kwargs: Any) -> Engine:
     normalized_url = _normalize_url(url)
     kwargs: dict[str, Any] = {}
     is_sqlite = normalized_url.startswith("sqlite")
+    caller_kwargs = dict(engine_kwargs)
+    use_null_pool = bool(
+        caller_kwargs.pop("use_null_pool", DEFAULT_USE_NULL_POOL)
+    )
+    disable_prepared_statements = bool(
+        caller_kwargs.pop(
+            "disable_prepared_statements",
+            DEFAULT_DISABLE_PREPARED_STATEMENTS or use_null_pool,
+        )
+    )
+    statement_timeout_ms = int(
+        caller_kwargs.pop("statement_timeout_ms", DEFAULT_STATEMENT_TIMEOUT_MS)
+    )
+    idle_in_transaction_timeout_ms = int(
+        caller_kwargs.pop(
+            "idle_in_transaction_timeout_ms",
+            DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+        )
+    )
+
     if is_sqlite:
         kwargs["connect_args"] = {"check_same_thread": False}
         if normalized_url in {"sqlite://", "sqlite:///:memory:"}:
             kwargs["poolclass"] = StaticPool
+        kwargs.update(caller_kwargs)
     else:
-        kwargs.update(
-            {
-                "poolclass": QueuePool,
-                "pool_size": DEFAULT_POOL_SIZE,
-                "max_overflow": DEFAULT_MAX_OVERFLOW,
-                "pool_timeout": DEFAULT_POOL_TIMEOUT,
-                "pool_recycle": DEFAULT_POOL_RECYCLE,
-                "pool_pre_ping": DEFAULT_POOL_PRE_PING,
-                "pool_use_lifo": DEFAULT_POOL_USE_LIFO,
-                "echo_pool": DEFAULT_ECHO_POOL,
-            }
+        caller_poolclass = caller_kwargs.get("poolclass")
+        effective_null_pool = use_null_pool or caller_poolclass is NullPool
+        if effective_null_pool:
+            kwargs["poolclass"] = NullPool
+        else:
+            kwargs.update(
+                {
+                    "poolclass": QueuePool,
+                    "pool_size": DEFAULT_POOL_SIZE,
+                    "max_overflow": DEFAULT_MAX_OVERFLOW,
+                    "pool_timeout": DEFAULT_POOL_TIMEOUT,
+                    "pool_recycle": DEFAULT_POOL_RECYCLE,
+                    "pool_pre_ping": DEFAULT_POOL_PRE_PING,
+                    "pool_use_lifo": DEFAULT_POOL_USE_LIFO,
+                    "echo_pool": DEFAULT_ECHO_POOL,
+                }
+            )
+        caller_connect_args = caller_kwargs.pop("connect_args", None)
+        kwargs.update(caller_kwargs)
+        pg_connect_args = _build_postgres_connect_args(
+            normalized_url,
+            caller_connect_args,
+            statement_timeout_ms=statement_timeout_ms,
+            idle_in_transaction_timeout_ms=idle_in_transaction_timeout_ms,
+            disable_prepared_statements=disable_prepared_statements,
         )
-    kwargs.update(engine_kwargs)
+        if pg_connect_args:
+            kwargs["connect_args"] = pg_connect_args
+
     built_engine = create_engine(normalized_url, **kwargs)
     if is_sqlite:
         event.listen(built_engine, "connect", _configure_sqlite_connection)
@@ -165,6 +256,11 @@ def reset_database(target_engine: Engine | None = None) -> Engine:
         Base.metadata.drop_all(active_engine)
         Base.metadata.create_all(active_engine)
         _initialized_engines.add(active_engine)
+    from lastarctoolkit.database.query.character import (
+        clear_character_builder_options_cache,
+    )
+
+    clear_character_builder_options_cache()
     return active_engine
 
 
@@ -178,6 +274,21 @@ def get_session(target_engine: Engine | None = None) -> Iterator[Session]:
     else:
         with SessionLocal() as session:
             yield session
+
+
+def _next_book_timestamp(previous: datetime | None) -> datetime:
+    """Return a UTC timestamp strictly greater than *previous* (microsecond precision)."""
+
+    now = datetime.now(timezone.utc)
+    if previous is not None:
+        prev_utc = (
+            previous.replace(tzinfo=timezone.utc)
+            if previous.tzinfo is None
+            else previous.astimezone(timezone.utc)
+        )
+        if now <= prev_utc:
+            now = prev_utc + timedelta(microseconds=1)
+    return now
 
 
 def populate_database(
@@ -236,6 +347,7 @@ def populate_database(
         if monsters:
             create_monsters(active_session, book, monsters)
 
+        book.last_updated = _next_book_timestamp(book.last_updated)
         active_session.flush()
         from lastarctoolkit.database.query.character import (
             clear_character_builder_options_cache,
@@ -254,6 +366,105 @@ def populate_database(
         return book
 
 
+_POSTGRES_TRGM_SEARCH_TARGETS: tuple[tuple[str, str], ...] = (
+    ("monsters", "name"),
+    ("monsters", "description"),
+    ("races", "name"),
+    ("base_classes", "name"),
+    ("skills", "name"),
+    ("technicks", "name"),
+    ("magicks", "name"),
+    ("magick_schools", "name"),
+    ("high_arcana", "name"),
+    ("performances", "name"),
+    ("equipage", "name"),
+    ("equipage", "description"),
+)
+
+
+def build_postgres_trgm_index_ddl() -> list[str]:
+    """Return PostgreSQL DDL enabling ``pg_trgm`` and concurrent GIN search indexes.
+
+    Each ``CREATE INDEX CONCURRENTLY`` statement must execute outside a transaction
+    (autocommit isolation) to avoid blocking concurrent reads and writes.
+    """
+
+    statements = ["CREATE EXTENSION IF NOT EXISTS pg_trgm"]
+    for table_name, column_name in _POSTGRES_TRGM_SEARCH_TARGETS:
+        idx_name = f"ix_{table_name}_{column_name}_trgm"
+        statements.append(
+            f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {idx_name} "
+            f"ON {table_name} USING gin ({column_name} gin_trgm_ops)"
+        )
+    return statements
+
+
+def apply_postgres_trgm_indexes(target_engine: Engine | None = None) -> list[str]:
+    """Create PostgreSQL ``pg_trgm`` GIN indexes concurrently in autocommit mode."""
+
+    active_engine = target_engine or engine
+    if active_engine.dialect.name != "postgresql":
+        return []
+    ddl_statements = build_postgres_trgm_index_ddl()
+    with active_engine.connect().execution_options(
+        isolation_level="AUTOCOMMIT"
+    ) as conn:
+        for stmt in ddl_statements:
+            conn.execute(text(stmt))
+    return ddl_statements
+
+
+def build_supabase_rls_lockdown_ddl(
+    table_names: list[str] | None = None,
+) -> list[str]:
+    """Return idempotent PostgreSQL DDL enabling RLS and revoking PostgREST role access.
+
+    Last Arc Toolkit authorizes users through its FastAPI backend rather than direct
+    Supabase PostgREST access. Enabling RLS with no permissive policies for ``anon``
+    and ``authenticated`` (plus revoking table privileges from those roles) blocks
+    accidental direct client exposure on Supabase deployments while preserving full
+    access for the backend's direct Postgres role.
+    """
+
+    # Ensure all ORM models are registered on Base.metadata before enumerating tables.
+    import lastarctoolkit.database.models  # noqa: F401
+
+    targets = (
+        sorted(table_names)
+        if table_names is not None
+        else sorted(Base.metadata.tables.keys())
+    )
+    statements: list[str] = []
+    for table_name in targets:
+        statements.append(
+            f'ALTER TABLE "{table_name}" ENABLE ROW LEVEL SECURITY'
+        )
+        statements.append(
+            f"DO $$ BEGIN "
+            f"IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN "
+            f'REVOKE ALL ON TABLE "{table_name}" FROM anon; '
+            f"END IF; "
+            f"IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN "
+            f'REVOKE ALL ON TABLE "{table_name}" FROM authenticated; '
+            f"END IF; "
+            f"END $$"
+        )
+    return statements
+
+
+def apply_supabase_rls_lockdown(target_engine: Engine | None = None) -> list[str]:
+    """Apply RLS lockdown statements on PostgreSQL engines (no-op on SQLite)."""
+
+    active_engine = target_engine or engine
+    if active_engine.dialect.name != "postgresql":
+        return []
+    ddl_statements = build_supabase_rls_lockdown_ddl()
+    with active_engine.begin() as conn:
+        for stmt in ddl_statements:
+            conn.execute(text(stmt))
+    return ddl_statements
+
+
 def get_source_name(path: str) -> str:
     """Derive a canonical book name from a PDF file path."""
 
@@ -262,14 +473,22 @@ def get_source_name(path: str) -> str:
 
 __all__ = [
     "DEFAULT_DATABASE_URL",
+    "DEFAULT_DISABLE_PREPARED_STATEMENTS",
     "DEFAULT_ECHO_POOL",
+    "DEFAULT_IDLE_IN_TRANSACTION_TIMEOUT_MS",
     "DEFAULT_MAX_OVERFLOW",
     "DEFAULT_POOL_PRE_PING",
     "DEFAULT_POOL_RECYCLE",
     "DEFAULT_POOL_SIZE",
     "DEFAULT_POOL_TIMEOUT",
     "DEFAULT_POOL_USE_LIFO",
+    "DEFAULT_STATEMENT_TIMEOUT_MS",
+    "DEFAULT_USE_NULL_POOL",
     "SessionLocal",
+    "apply_postgres_trgm_indexes",
+    "apply_supabase_rls_lockdown",
+    "build_postgres_trgm_index_ddl",
+    "build_supabase_rls_lockdown_ddl",
     "configure_database",
     "engine",
     "get_session",

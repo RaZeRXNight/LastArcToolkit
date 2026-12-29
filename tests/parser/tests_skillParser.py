@@ -305,3 +305,38 @@ Use this skill to resolve attack rolls made with light weapons.
 def test_parser_requires_text_input() -> None:
     with pytest.raises(TypeError, match="text must be a string"):
         skillParser(None)  # type: ignore[arg-type]
+
+
+def test_parser_drops_skills_without_description() -> None:
+    skills = skillParser(
+        """Acrobatics (Agi)
+        Armour Check Penalty
+        Alchemy (Int)
+        Craft poisons, potions, and accessories.
+        """
+    ).parse()
+
+    assert [s["name"] for s in skills] == ["Alchemy"]
+
+
+def test_parser_keeps_skill_with_actions_or_footer_when_intro_prose_absent() -> None:
+    skills = skillParser(
+        """Acrobatics (Agi)
+        Armour Check Penalty
+        Balance: Move across narrow surfaces at half speed.
+        Time: Part of movement.
+        """
+    ).parse()
+
+    assert len(skills) == 1
+    assert skills[0]["name"] == "Acrobatics"
+    assert skills[0]["description"] == ""
+    assert skills[0]["actions"] == [
+        {
+            "name": "Balance",
+            "trained_only": False,
+            "description": "Move across narrow surfaces at half speed.",
+        }
+    ]
+    assert skills[0]["time"] == "Part of movement."
+

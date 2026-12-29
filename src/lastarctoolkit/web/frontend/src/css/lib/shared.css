@@ -1,0 +1,107 @@
+@layer components {
+	/* Styles for src/lib/shared/ (shared typography, stat pills, rules summaries) */
+	.section-eyebrow {
+		font-size: 0.75rem;
+		line-height: 1rem;
+		font-weight: 600;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		color: var(--secondary);
+	}
+
+	.dark .section-eyebrow {
+		color: var(--accent);
+	}
+
+	.section-eyebrow--muted {
+		color: var(--muted-foreground);
+	}
+
+	.dark .section-eyebrow--muted {
+		color: var(--muted-foreground);
+	}
+
+	.field-eyebrow {
+		display: block;
+		font-size: 0.6875rem;
+		line-height: 1rem;
+		font-weight: 600;
+		letter-spacing: 0.05em;
+		text-transform: uppercase;
+		color: var(--muted-foreground);
+	}
+
+	.stat-pill {
+		display: flex;
+		max-width: 100%;
+		min-width: 0;
+		flex-direction: column;
+		gap: 0.125rem;
+		overflow: hidden;
+		border-radius: var(--radius-lg);
+		border: 1px solid var(--border);
+		background-color: color-mix(in oklab, var(--muted) 40%, transparent);
+		padding: 0.5rem 0.75rem;
+	}
+
+	.rules-tile {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+		gap: 0.125rem;
+		border-radius: var(--radius-lg);
+		border: 1px solid var(--border);
+		background-color: color-mix(in oklab, var(--muted) 40%, transparent);
+		padding: 0.5rem 0.625rem;
+	}
+
+	.rules-compact-strip {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.25rem;
+		border-radius: var(--radius-lg);
+		border: 1px solid color-mix(in oklab, var(--border) 70%, transparent);
+		background-color: color-mix(in oklab, var(--muted) 30%, transparent);
+		padding: 0.25rem 0.5rem;
+	}
+
+	/* Filter / quick-select pill button shared across landing & compendium */
+	.filter-pill {
+		border-radius: 9999px;
+		border: 1px solid var(--border);
+		background-color: var(--card);
+		padding: 0.25rem 0.75rem;
+		font-size: 0.75rem;
+		line-height: 1rem;
+		font-weight: 500;
+		color: var(--muted-foreground);
+		transition:
+			color 150ms ease-out,
+			background-color 150ms ease-out,
+			border-color 150ms ease-out;
+	}
+
+	.filter-pill:hover {
+		border-color: var(--secondary);
+		color: var(--foreground);
+	}
+
+	.dark .filter-pill:hover {
+		border-color: var(--accent);
+		color: var(--accent);
+	}
+
+	.filter-pill:focus-visible {
+		outline: none;
+		box-shadow: 0 0 0 2px var(--ring);
+	}
+
+	.filter-pill--active,
+	.filter-pill--active:hover,
+	.dark .filter-pill--active:hover {
+		border-color: var(--primary);
+		background-color: var(--primary);
+		color: var(--primary-foreground);
+	}
+}

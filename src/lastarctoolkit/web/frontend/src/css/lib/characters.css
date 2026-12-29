@@ -1,0 +1,327 @@
+@layer components {
+	/* Styles for src/lib/characters/ (CharactersPage, CharacterBuilderPage, CharacterSheetPage) */
+
+	/* ==========================================================================
+	   Character Builder — Separate Mobile (<48rem), Tablet (48–64rem), Desktop (>=64rem)
+	   ========================================================================== */
+
+	.builder-main {
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+		padding-top: 0;
+		padding-bottom: 9rem;
+	}
+
+	@media (width >= 48rem) {
+		.builder-main {
+			height: var(--viewport-body-height);
+			max-height: var(--viewport-body-height);
+			overflow: hidden;
+			padding-block: 1rem;
+		}
+	}
+
+	/* Mobile-only (< 48rem) top sticky subbar, inline name row, and fixed bottom action bar */
+	.builder-mobile-header {
+		position: sticky;
+		top: var(--nav-height);
+		z-index: 20;
+		display: block;
+		margin-inline: -1rem;
+		border-bottom: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+		background-color: color-mix(in oklab, var(--background) 95%, transparent);
+		padding-inline: 1rem;
+		backdrop-filter: blur(8px);
+	}
+
+	@supports (backdrop-filter: blur(0)) {
+		.builder-mobile-header {
+			background-color: color-mix(in oklab, var(--background) 85%, transparent);
+		}
+	}
+
+	@media (width >= 40rem) {
+		.builder-mobile-header {
+			margin-inline: -1.5rem;
+			padding-inline: 1.5rem;
+		}
+	}
+
+	.builder-mobile-name-row {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding-top: 0.25rem;
+	}
+
+	.builder-mobile-bottom-bar {
+		position: fixed;
+		inset-inline: 0;
+		bottom: 0;
+		z-index: 30;
+		display: block;
+		border-top: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+		background-color: color-mix(in oklab, var(--background) 95%, transparent);
+		padding-inline: 1rem;
+		padding-top: 0.625rem;
+		padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+		box-shadow: var(--shadow-lg);
+		backdrop-filter: blur(8px);
+	}
+
+	@supports (backdrop-filter: blur(0)) {
+		.builder-mobile-bottom-bar {
+			background-color: color-mix(in oklab, var(--background) 90%, transparent);
+		}
+	}
+
+	@media (width >= 48rem) {
+		.builder-mobile-header,
+		.builder-mobile-name-row,
+		.builder-mobile-bottom-bar {
+			display: none;
+		}
+	}
+
+	/* Tablet-only (48rem <= width < 64rem) single-row command bar */
+	.builder-tablet-header {
+		display: none;
+	}
+
+	@media (width >= 48rem) and (width < 64rem) {
+		.builder-tablet-header {
+			display: flex;
+			flex-shrink: 0;
+			align-items: center;
+			justify-content: space-between;
+			gap: 0.625rem;
+			border-radius: 1rem;
+			border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+			background-color: color-mix(in oklab, var(--card) 70%, transparent);
+			padding: 0.5rem 0.875rem;
+		}
+	}
+
+	/* Desktop-only (>= 64rem) full command bar */
+	.builder-desktop-header {
+		display: none;
+	}
+
+	@media (width >= 64rem) {
+		.builder-desktop-header {
+			display: flex;
+			flex-shrink: 0;
+			align-items: center;
+			justify-content: space-between;
+			gap: 0.75rem;
+			border-radius: 1rem;
+			border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+			background-color: color-mix(in oklab, var(--card) 70%, transparent);
+			padding: 0.625rem 1rem;
+		}
+	}
+
+	/* Responsive workbench: 1-col mobile -> 2-col tablet -> 3-col desktop */
+	.builder-workbench {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		align-items: start;
+		gap: 1rem;
+	}
+
+	@media (width >= 48rem) {
+		.builder-workbench {
+			min-height: 0;
+			flex: 1 1 0%;
+			grid-template-columns: 13.5rem minmax(0, 1fr);
+			grid-template-rows: minmax(0, 1fr);
+			align-items: stretch;
+			overflow: hidden;
+		}
+	}
+
+	@media (width >= 64rem) {
+		.builder-workbench {
+			gap: 1.25rem;
+			grid-template-columns: 14.5rem minmax(0, 1fr) 19.5rem;
+		}
+	}
+
+	/* Left step rail: visible on Tablet & Desktop (>= 48rem) */
+	.builder-step-rail-aside {
+		display: none;
+	}
+
+	@media (width >= 48rem) {
+		.builder-step-rail-aside {
+			display: flex;
+			height: 100%;
+			min-height: 0;
+			flex-direction: column;
+		}
+	}
+
+	/* Tablet-only Previous/Next controls pinned at bottom of Step Rail */
+	.builder-tablet-step-nav {
+		display: none;
+	}
+
+	@media (width >= 48rem) and (width < 64rem) {
+		.builder-tablet-step-nav {
+			margin-top: 0.75rem;
+			display: flex;
+			flex-shrink: 0;
+			flex-direction: column;
+			gap: 0.5rem;
+			border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+			padding-top: 0.75rem;
+		}
+	}
+
+	/* Right Live Character Summary sidebar: visible on Desktop only (>= 64rem) */
+	.builder-summary-aside {
+		display: none;
+	}
+
+	@media (width >= 64rem) {
+		.builder-summary-aside {
+			display: flex;
+			height: 100%;
+			min-height: 0;
+			flex-direction: column;
+		}
+	}
+
+	/* Center active step stage */
+	.builder-stage {
+		display: block;
+		min-width: 0;
+	}
+
+	@media (width >= 48rem) {
+		.builder-stage {
+			height: 100%;
+			min-height: 0;
+			overflow-y: auto;
+			overscroll-behavior: contain;
+			padding-right: 0.25rem;
+			padding-bottom: 0.25rem;
+		}
+	}
+
+	/* Viewport-fitted step cards (Steps 2, 3, 6, 7, 8, 9) on Tablet & Desktop */
+	@media (width >= 48rem) {
+		.builder-step-card-fill {
+			height: 100%;
+			min-height: 0;
+		}
+	}
+
+	/* Scrollable list area inside step cards: bounded on mobile, flex-filled on tablet/desktop */
+	.builder-step-scroll-list {
+		height: max(20rem, 55dvh);
+		overflow: hidden;
+		padding-inline-end: 0.5rem;
+	}
+
+	@media (width >= 48rem) {
+		.builder-step-scroll-list {
+			height: auto;
+			min-height: 0;
+			flex: 1 1 0%;
+			padding-inline-end: 0.75rem;
+		}
+	}
+
+	/* Full-card scroll pane (Steps 2, 3, 6, 8) that naturally flows on mobile and fills on tablet/desktop */
+	.builder-step-scroll-pane {
+		min-height: 0;
+		flex: 1 1 0%;
+	}
+
+	@media (width >= 48rem) {
+		.builder-step-scroll-pane {
+			overflow: hidden;
+			padding-inline-end: 0.75rem;
+		}
+	}
+
+	/* ==========================================================================
+	   Character Sheet — Split-rail living sheet
+	   ========================================================================== */
+
+	.sheet-main {
+		display: flex;
+		min-width: 0;
+		flex: 1 1 0%;
+		flex-direction: column;
+		gap: 0.75rem;
+		padding-top: 1rem;
+		padding-bottom: 6rem;
+	}
+
+	@media (width >= 64rem) {
+		.sheet-main {
+			min-height: 0;
+			overflow: hidden;
+			padding-block: 1rem;
+		}
+	}
+
+	.sheet-sidebar {
+		display: none;
+		min-height: 0;
+		min-width: 0;
+		flex-direction: column;
+	}
+
+	@media (width >= 64rem) {
+		.sheet-sidebar {
+			grid-column: span 4 / span 4;
+			display: flex;
+			height: 100%;
+			overflow: hidden;
+		}
+	}
+
+	.sheet-combat-skills-panel {
+		display: flex;
+		min-height: 0;
+		min-width: 0;
+		flex-direction: column;
+		overflow: hidden;
+		border-radius: 0.75rem;
+		border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+		background-color: color-mix(in oklab, var(--card) 40%, transparent);
+	}
+
+	@media (width < 64rem) {
+		.sheet-combat-skills-panel {
+			min-height: 16rem;
+			max-height: calc(var(--viewport-body-height) - 13.5rem);
+		}
+	}
+
+	@media (width >= 64rem) {
+		.sheet-combat-skills-panel {
+			flex: 1 1 54%;
+		}
+	}
+
+	.sheet-vitals-drawer {
+		display: flex;
+		width: 100%;
+		flex-direction: column;
+		gap: 1.25rem;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: 1.5rem;
+	}
+
+	@media (width >= 40rem) {
+		.sheet-vitals-drawer {
+			max-width: 28rem;
+		}
+	}
+}

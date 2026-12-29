@@ -6,17 +6,18 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from sqlalchemy import (
-    JSON,
     Column,
     ForeignKey,
+    Index,
     String,
     Table,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from ..base import Base
+from ..base import Base, JSONBVariant
 from .books import Book
 from .races import racial_technicks
 
@@ -52,7 +53,9 @@ class Technick(Base):
     )
     name: Mapped[str] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text, default="")
-    prerequisites: Mapped[list[str] | None] = mapped_column(JSON, default=list)
+    prerequisites: Mapped[list[str] | None] = mapped_column(
+        JSONBVariant, default=list
+    )
     special: Mapped[str | None] = mapped_column(Text, default="")
 
     source: Mapped[Book] = relationship(back_populates="technicks")
@@ -68,3 +71,11 @@ class Technick(Base):
     monsters: Mapped[list[Monster]] = relationship(
         secondary=monster_technicks, back_populates="technicks"
     )
+
+
+Index(
+    "ix_technicks_source_lower_name",
+    Technick.source_id,
+    func.lower(Technick.name),
+)
+Index("ix_technicks_lower_name", func.lower(Technick.name))

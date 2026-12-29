@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 from uuid import UUID
 
-from sqlalchemy import Select, func, or_
+from sqlalchemy import Select, false, func, or_
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.shared.constants import (
@@ -68,7 +68,7 @@ def apply_query_options(
     stmt: Select[tuple[TModel]],
     model: Any,
     *,
-    source_id: UUID | None = None,
+    source_id: UUID | Sequence[UUID] | None = None,
     query: str | None = None,
     search_columns: Sequence[Any] = (),
     ilike_filters: Sequence[tuple[Any, str | None]] = (),
@@ -100,7 +100,18 @@ def apply_query_options(
         raise ValueError(f"Unsupported sort_by '{sort_by}'")
 
     if source_id is not None:
-        stmt = stmt.where(model.source_id == source_id)
+        if isinstance(source_id, (UUID, str)):
+            stmt = stmt.where(model.source_id == resolve_uuid(source_id))
+        else:
+            unique_source_ids = tuple(
+                dict.fromkeys(resolve_uuid(sid) for sid in source_id)
+            )
+            if not unique_source_ids:
+                stmt = stmt.where(false())
+            elif len(unique_source_ids) == 1:
+                stmt = stmt.where(model.source_id == unique_source_ids[0])
+            else:
+                stmt = stmt.where(model.source_id.in_(unique_source_ids))
 
     cleaned_query = query.strip() if isinstance(query, str) else ""
     if cleaned_query and search_columns:
@@ -333,6 +344,25 @@ def get_element_query_spec(
     return get_element_query_registry()[resolved]
 
 
+def _serialize_record(
+    spec: ElementQuerySpec,
+    record: Any,
+    *,
+    include_metadata: bool = False,
+) -> dict[str, Any]:
+    data = spec.serializer(record)
+    if not include_metadata:
+        return data
+    serialized = dict(data)
+    record_id = getattr(record, "id", None)
+    if record_id is not None:
+        serialized["id"] = record_id
+    record_source_id = getattr(record, "source_id", None)
+    if record_source_id is not None:
+        serialized["source_id"] = str(record_source_id)
+    return serialized
+
+
 def query_elements(
     element_type: ElementType | str,
     *,
@@ -344,6 +374,7 @@ def query_elements(
     session: Session | None = None,
     path: str | Path | None = None,
     pdf_parser_cls: Callable[[str], Any] | None = None,
+    include_metadata: bool = False,
 ) -> list[dict[str, Any]]:
     """Query and serialize compendium elements by *element_type* from the DB or a PDF."""
 
@@ -409,7 +440,10 @@ def query_elements(
             limit=resolved_limit,
             offset=resolved_offset,
         )
-        return [spec.serializer(record) for record in records]
+        return [
+            _serialize_record(spec, record, include_metadata=include_metadata)
+            for record in records
+        ]
 
     from lastarctoolkit.database import get_session, init_db
 
@@ -423,7 +457,10 @@ def query_elements(
             limit=resolved_limit,
             offset=resolved_offset,
         )
-        return [spec.serializer(record) for record in records]
+        return [
+            _serialize_record(spec, record, include_metadata=include_metadata)
+            for record in records
+        ]
 
 
 __all__ = [

@@ -69,7 +69,7 @@
 		if (!open) resetFields();
 	}}
 >
-	<Sheet.Content side="right" class="flex w-full flex-col gap-6 overflow-y-auto p-6 sm:max-w-md">
+	<Sheet.Content side="right" class="auth-sheet-content">
 		<Sheet.Header>
 			<Sheet.Title class="flex items-center gap-2 text-xl font-bold">
 				<HugeiconsIcon icon={UserCircleIcon} strokeWidth={2} />

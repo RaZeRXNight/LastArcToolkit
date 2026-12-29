@@ -16,11 +16,16 @@ import type {
 	ComputedClassTalentBudget,
 	ComputedSkillEntry,
 	DefenceKey,
+	EquipageOption,
 	RaceOption,
 	RaceRules,
 	RolledAttributePair,
+	ShieldBlockSummary,
+	ShieldClassification,
+	ShieldSkillOption,
 	SkillOption,
 	TechnickOption,
+	UnarmedStrikeSummary,
 	WeaponAttackSummary,
 	WeaponClassification,
 	WeaponSkillOption
@@ -173,12 +178,19 @@ export const SIZE_RANKS: Record<string, number> = {
 	colossal: 8
 };
 
+export const OVERSIZED_STR_ONE_HANDED_THRESHOLD = 15;
+export const SHIELD_STR_ONE_HANDED_THRESHOLD = OVERSIZED_STR_ONE_HANDED_THRESHOLD;
+export const SHIELD_NON_PROFICIENT_CHECK_PENALTY = -5;
+export const SHIELD_PROFICIENT_CUMULATIVE_PENALTY = -5;
+export const SHIELD_NON_PROFICIENT_CUMULATIVE_PENALTY = -10;
+
 export const MELEE_WEAPON_CATEGORIES = new Set([
 	'axes',
 	'bludgeons',
 	'knives',
 	'polearms',
-	'swords'
+	'swords',
+	'whips'
 ]);
 export const RANGED_WEAPON_CATEGORIES = new Set(['bows', 'crossbows']);
 export const WEAPON_CATEGORIES = new Set([
@@ -186,6 +198,9 @@ export const WEAPON_CATEGORIES = new Set([
 	...RANGED_WEAPON_CATEGORIES,
 	'staves'
 ]);
+
+export const ACCESSORY_SLOT_COUNT = 2;
+export const UNARMED_DIE_PROGRESSION = ['1d3', '1d4', '1d6', '1d8', '1d10', '1d12'] as const;
 
 export const LORE_SUBSKILLS: readonly string[] = [
 	'Lore (Arcane)',
@@ -1021,27 +1036,250 @@ export function getSizeRank(size: string | null | undefined): number | null {
 	return rank === undefined ? null : rank;
 }
 
+export function parseSignedBonus(rawBonus: string | number | null | undefined): number {
+	if (rawBonus == null) return 0;
+	if (typeof rawBonus === 'number') return Number.isFinite(rawBonus) ? Math.trunc(rawBonus) : 0;
+	const text = String(rawBonus).trim();
+	if (!text || text === '-') return 0;
+	const match = text.match(/[-+]?\d+/);
+	return match ? Number.parseInt(match[0], 10) : 0;
+}
+
+export function hasShieldProficiency(allTechnicks: readonly string[]): boolean {
+	return allTechnicks.some(
+		(t) =>
+			String(t)
+				.replace(/[*†]+$/, '')
+				.trim()
+				.toLowerCase() === 'shield proficiency'
+	);
+}
+
+export function canWieldOversizedOneHanded(wielderStr: number = 10): boolean {
+	const strScore = Number.isFinite(wielderStr) ? Math.trunc(wielderStr) : 10;
+	return strScore >= OVERSIZED_STR_ONE_HANDED_THRESHOLD;
+}
+
+/**
+ * Classify a shield relative to the wielder's size and Strength score:
+ * - Light Shield (1+ size smaller): Light Weapon or 1-Handed (2+ sizes smaller: Light Weapon only). 1/10 Bulk, 1H.
+ * - Standard Shield (same size): 1-Handed weapon skill. 1 Bulk, 1H.
+ * - Heavy Shield (1+ size larger): 2-Handed weapon skill (15+ Str may instead use 1-Handed). 2 Bulk.
+ */
+export function classifyShieldForWielder(
+	shield: { size?: string | null },
+	wielderSize: string | null | undefined = 'Medium',
+	wielderStr: number = 10
+): ShieldClassification {
+	const wielderRank = getSizeRank(wielderSize) ?? SIZE_RANKS.medium;
+	const shieldRank = getSizeRank(shield.size);
+	const sizeDiff = shieldRank !== null ? wielderRank - shieldRank : 0;
+
+	if (shieldRank !== null && sizeDiff >= 1) {
+		const mustUseLightSkill = sizeDiff >= 2;
+		return {
+			size_class: 'light',
+			size_label: 'Light Shield',
+			size_diff: sizeDiff,
+			is_light: true,
+			is_standard: false,
+			is_heavy: false,
+			must_use_light_skill: mustUseLightSkill,
+			can_use_one_handed_with_str: false,
+			requires_str_15_for_1h: false,
+			allowed_skills: mustUseLightSkill ? ['Light Weapon'] : ['Light Weapon', '1-Handed'],
+			bulk: 0.1,
+			bulk_label: '1/10 Bulk',
+			hands_required: 1
+		};
+	}
+
+	if (shieldRank !== null && sizeDiff <= -1) {
+		const canUse1H = canWieldOversizedOneHanded(wielderStr);
+		return {
+			size_class: 'heavy',
+			size_label: 'Heavy Shield',
+			size_diff: sizeDiff,
+			is_light: false,
+			is_standard: false,
+			is_heavy: true,
+			must_use_light_skill: false,
+			can_use_one_handed_with_str: canUse1H,
+			requires_str_15_for_1h: true,
+			allowed_skills: canUse1H ? ['1-Handed', '2-Handed'] : ['2-Handed'],
+			bulk: 2,
+			bulk_label: '2 Bulk',
+			hands_required: canUse1H ? 1 : 2
+		};
+	}
+
+	return {
+		size_class: 'standard',
+		size_label: 'Standard Shield',
+		size_diff: sizeDiff,
+		is_light: false,
+		is_standard: true,
+		is_heavy: false,
+		must_use_light_skill: false,
+		can_use_one_handed_with_str: false,
+		requires_str_15_for_1h: false,
+		allowed_skills: ['1-Handed'],
+		bulk: 1,
+		bulk_label: '1 Bulk',
+		hands_required: 1
+	};
+}
+
+export function getShieldHandsRequired(
+	shield: { size?: string | null },
+	wielderSize: string | null | undefined = 'Medium',
+	wielderStr: number = 10
+): 1 | 2 {
+	return classifyShieldForWielder(shield, wielderSize, wielderStr).hands_required;
+}
+
+export function getShieldBlockSummary(
+	shield: {
+		id?: number | string | null;
+		name?: string;
+		category?: string | null;
+		size?: string | null;
+		attack_bonus?: string | number | null;
+	},
+	sheet: Pick<ComputedCharacterSheet, 'stats' | 'attributes' | 'technicks' | 'skills'> & {
+		effects?: ComputedCharacterSheet['effects'];
+	},
+	preferredSkill?: string | null
+): ShieldBlockSummary {
+	const wielderSize = sheet.stats?.size ?? 'Medium';
+	const wielderStr = sheet.attributes?.str ?? 10;
+	const classification = classifyShieldForWielder(shield, wielderSize, wielderStr);
+
+	const allTechnicks = sheet.technicks?.all ?? [];
+	const hasWeaponFinesse = allTechnicks.some(
+		(t) => t.replace(/\*+$/, '').trim().toLowerCase() === 'weapon finesse'
+	);
+	const proficient = hasShieldProficiency(allTechnicks);
+	const proficiencyPenalty = proficient ? 0 : SHIELD_NON_PROFICIENT_CHECK_PENALTY;
+	const cumulativePenalty = proficient
+		? SHIELD_PROFICIENT_CUMULATIVE_PENALTY
+		: SHIELD_NON_PROFICIENT_CUMULATIVE_PENALTY;
+	const shieldAttackBonus = parseSignedBonus(shield.attack_bonus);
+
+	const shieldItemKey = getEquipageItemKey({
+		id: shield.id,
+		name: shield.name ?? '',
+		category: shield.category ?? 'Shields'
+	});
+
+	let effectAttackBonus = 0;
+	const appliedShieldEffects: string[] = [];
+	for (const eff of sheet.effects ?? []) {
+		if (!eff.active) continue;
+		if (eff.weapon_scoped) {
+			if (!eff.source_item_key || eff.source_item_key !== shieldItemKey) continue;
+		}
+		const val = eff.value || 0;
+		if (!val) continue;
+		if (eff.target === 'attack' || eff.target === 'melee_attack') {
+			effectAttackBonus += val;
+			appliedShieldEffects.push(`${eff.source_name}: ${eff.label}`);
+		}
+	}
+
+	const skillOptions: ShieldSkillOption[] = classification.allowed_skills.map((skillName) => {
+		const entry = sheet.skills.list.find((s) => s.name === skillName);
+		return {
+			skill_name: skillName,
+			block_mod:
+				(entry?.modifier ?? 0) + shieldAttackBonus + proficiencyPenalty + effectAttackBonus,
+			trained: Boolean(entry?.trained)
+		};
+	});
+
+	let chosenOption: ShieldSkillOption;
+	if (preferredSkill && classification.allowed_skills.includes(preferredSkill)) {
+		chosenOption = skillOptions.find((opt) => opt.skill_name === preferredSkill) ?? skillOptions[0];
+	} else if (skillOptions.length > 1) {
+		chosenOption = [...skillOptions].sort((a, b) => {
+			if (b.block_mod !== a.block_mod) return b.block_mod - a.block_mod;
+			if (b.trained !== a.trained) return Number(b.trained) - Number(a.trained);
+			const aPref =
+				a.skill_name === 'Light Weapon' ? (hasWeaponFinesse ? 1 : 0) : hasWeaponFinesse ? 0 : 1;
+			const bPref =
+				b.skill_name === 'Light Weapon' ? (hasWeaponFinesse ? 1 : 0) : hasWeaponFinesse ? 0 : 1;
+			return bPref - aPref;
+		})[0];
+	} else {
+		chosenOption = skillOptions[0];
+	}
+
+	const baseBlockMod = chosenOption.block_mod;
+	return {
+		size_class: classification.size_class,
+		size_label: classification.size_label,
+		bulk: classification.bulk,
+		bulk_label: classification.bulk_label,
+		hands_required: classification.hands_required,
+		proficient,
+		proficiency_penalty: proficiencyPenalty,
+		cumulative_block_penalty: cumulativePenalty,
+		shield_attack_bonus: shieldAttackBonus,
+		effect_attack_bonus: effectAttackBonus,
+		applied_shield_effects: appliedShieldEffects,
+		skill_name: chosenOption.skill_name,
+		block_mod: baseBlockMod,
+		allowed_skills: classification.allowed_skills,
+		skill_options: skillOptions,
+		must_use_light_skill: classification.must_use_light_skill,
+		can_use_one_handed_with_str: classification.can_use_one_handed_with_str,
+		requires_str_15_for_1h: classification.requires_str_15_for_1h,
+		consecutive_block_mods: [
+			baseBlockMod,
+			baseBlockMod + cumulativePenalty,
+			baseBlockMod + 2 * cumulativePenalty
+		]
+	};
+}
+
+/**
+ * Classify a weapon relative to the wielder's size and Strength:
+ * - Light (1+ size smaller melee weapon): can be thrown; Light Weapon or 1-Handed (2+ sizes smaller: Light Weapon only). 1/10 Bulk, 1H.
+ * - Larger / Heavy (1+ size larger than wielder): requires 2 hands (2-Handed skill for melee),
+ *   except creatures with 15+ Str may wield it 1-handed (shared with Heavy Shields).
+ * - Bows are the only outlier and always require 2 hands regardless of size or Strength;
+ *   Crossbows follow normal size-based handedness and the 15+ Str rule.
+ */
 export function classifyWeaponForWielder(
 	weapon: { category?: string | null; size?: string | null },
-	wielderSize: string | null | undefined = 'Medium'
+	wielderSize: string | null | undefined = 'Medium',
+	wielderStr: number = 10
 ): WeaponClassification {
 	const cat = String(weapon.category ?? '')
 		.trim()
 		.toLowerCase();
 	const isMelee = MELEE_WEAPON_CATEGORIES.has(cat);
+	const isBow = cat === 'bows';
 	const isRanged = RANGED_WEAPON_CATEGORIES.has(cat);
 	const isStaff = cat === 'staves';
 
 	const wielderRank = getSizeRank(wielderSize) ?? SIZE_RANKS.medium;
 	let weaponRank = getSizeRank(weapon.size);
-	if (weaponRank === null && cat === 'knives') {
-		weaponRank = SIZE_RANKS.tiny;
+	if (weaponRank === null) {
+		if (cat === 'knives') {
+			weaponRank = SIZE_RANKS.tiny;
+		} else if (cat === 'polearms') {
+			weaponRank = SIZE_RANKS.large;
+		}
 	}
 
 	const sizeDiff = weaponRank !== null ? wielderRank - weaponRank : 0;
 	const isLight = isMelee && weaponRank !== null && sizeDiff >= 1;
+	const isHeavy = weaponRank !== null && sizeDiff <= -1;
 	const mustUseLightSkill = isLight && sizeDiff >= 2;
 	const canBeThrown = isLight;
+	const requiresStr15For1H = isHeavy && !isBow;
+	const canUseOneHandedWithStr = requiresStr15For1H && canWieldOversizedOneHanded(wielderStr);
 
 	let allowedSkills: string[];
 	if (isRanged) {
@@ -1050,19 +1288,94 @@ export function classifyWeaponForWielder(
 		allowedSkills = ['Spellcraft'];
 	} else if (isLight) {
 		allowedSkills = mustUseLightSkill ? ['Light Weapon'] : ['Light Weapon', '1-Handed'];
-	} else if (cat === 'polearms' || (isMelee && weaponRank !== null && sizeDiff <= -1)) {
-		allowedSkills = ['2-Handed'];
+	} else if (isMelee && isHeavy) {
+		allowedSkills = canUseOneHandedWithStr ? ['1-Handed', '2-Handed'] : ['2-Handed'];
 	} else {
 		allowedSkills = ['1-Handed'];
 	}
 
+	const handsRequired: 1 | 2 = isBow ? 2 : isHeavy ? (canUseOneHandedWithStr ? 1 : 2) : 1;
+
 	return {
 		is_light: isLight,
+		is_heavy: isHeavy,
 		must_use_light_skill: mustUseLightSkill,
 		can_be_thrown: canBeThrown,
+		can_use_one_handed_with_str: canUseOneHandedWithStr,
+		requires_str_15_for_1h: requiresStr15For1H,
+		hands_required: handsRequired,
 		size_diff: sizeDiff,
 		allowed_skills: allowedSkills,
 		light_bulk: isLight ? 0.1 : null
+	};
+}
+
+export function getWeaponHandsRequired(
+	weapon: { category?: string | null; size?: string | null },
+	wielderSize: string | null | undefined = 'Medium',
+	wielderStr: number = 10
+): 1 | 2 {
+	return classifyWeaponForWielder(weapon, wielderSize, wielderStr).hands_required;
+}
+
+export interface EquipmentAcquisitionResult {
+	ok: boolean;
+	error?: string;
+	equipment: CharacterEquipmentItem[];
+	gold_current: number;
+	cost: number;
+}
+
+export function applyEquipmentAcquisition(params: {
+	equipment: CharacterEquipmentItem[];
+	currentGold: number;
+	item: CharacterEquipmentItem;
+	mode: 'buy' | 'give';
+}): EquipmentAcquisitionResult {
+	const { equipment, currentGold, item, mode } = params;
+	const safeGold = Math.max(0, Math.trunc(currentGold));
+	const unitCost = Math.max(0, parseCostValue(item.cost ?? item.cost_value));
+
+	if (mode === 'buy' && unitCost > safeGold) {
+		return {
+			ok: false,
+			error: `Not enough gil to buy ${item.name} (costs ${unitCost.toLocaleString()} gil, have ${safeGold.toLocaleString()} gil). Use Give to add it without spending currency.`,
+			equipment,
+			gold_current: safeGold,
+			cost: unitCost
+		};
+	}
+
+	const lowName = item.name.trim().toLowerCase();
+	const lowCat = (item.category ?? '').trim().toLowerCase();
+	const existingIdx = equipment.findIndex(
+		(e) =>
+			e.name.trim().toLowerCase() === lowName && (e.category ?? '').trim().toLowerCase() === lowCat
+	);
+
+	let nextEquipment: CharacterEquipmentItem[];
+	if (existingIdx >= 0) {
+		nextEquipment = [...equipment];
+		nextEquipment[existingIdx] = {
+			...nextEquipment[existingIdx],
+			quantity: nextEquipment[existingIdx].quantity + Math.max(1, Math.trunc(item.quantity || 1))
+		};
+	} else {
+		nextEquipment = [
+			...equipment,
+			{
+				...item,
+				cost_value: unitCost,
+				quantity: Math.max(1, Math.trunc(item.quantity || 1))
+			}
+		];
+	}
+
+	return {
+		ok: true,
+		equipment: nextEquipment,
+		gold_current: mode === 'buy' ? safeGold - unitCost : safeGold,
+		cost: mode === 'buy' ? unitCost : 0
 	};
 }
 
@@ -1078,7 +1391,7 @@ export function getWeaponAttackSummary(
 	sheet: ComputedCharacterSheet,
 	preferredSkill?: string | null
 ): WeaponAttackSummary {
-	const classification = classifyWeaponForWielder(weapon, sheet.stats.size);
+	const classification = classifyWeaponForWielder(weapon, sheet.stats.size, sheet.attributes.str);
 	const strMod = sheet.attribute_modifiers.str;
 	const agiMod = sheet.attribute_modifiers.agi;
 	const mndMod = sheet.attribute_modifiers.mnd;
@@ -1189,8 +1502,12 @@ export function getWeaponAttackSummary(
 		attack_mod: (chosenEntry?.attack_mod ?? 0) + effectAttackBonus,
 		damage_mod: damageMod + effectDamageBonus,
 		is_light: classification.is_light,
+		is_heavy: classification.is_heavy,
 		must_use_light_skill: classification.must_use_light_skill,
 		can_be_thrown: classification.can_be_thrown,
+		can_use_one_handed_with_str: classification.can_use_one_handed_with_str,
+		requires_str_15_for_1h: classification.requires_str_15_for_1h,
+		hands_required: classification.hands_required,
 		finesse_applied: finesseApplied,
 		allowed_skills: classification.allowed_skills,
 		skill_options: adjustedSkillOptions,
@@ -1551,8 +1868,16 @@ export function calculateCharacterSheet(
 
 	// Equipment & Armour
 	const inventoryItems: CharacterEquipmentItem[] = (buildData.equipment ?? []).map((item) => {
+		const rawBulk = item.bulk;
+		const hasExplicitBulk =
+			rawBulk != null && String(rawBulk).trim() !== '' && String(rawBulk).trim() !== '-';
 		let bulkVal = parseBulkValue(item.bulk ?? item.bulk_value);
-		if (bulkVal === 0 && classifyWeaponForWielder(item, raceRules.size).is_light) {
+		const catLow = (item.category || 'General Equipment').trim().toLowerCase();
+		if (catLow.includes('shield')) {
+			if (!hasExplicitBulk && (item.size || bulkVal === 0)) {
+				bulkVal = classifyShieldForWielder(item, raceRules.size, finalAttributes.str).bulk;
+			}
+		} else if (bulkVal === 0 && classifyWeaponForWielder(item, raceRules.size).is_light) {
 			bulkVal = 0.1;
 		}
 		return {
@@ -1569,26 +1894,48 @@ export function calculateCharacterSheet(
 	const isArmourCategory = (catLow: string): boolean =>
 		catLow.includes('armour') || catLow.includes('armor');
 	const isShieldCategory = (catLow: string): boolean => catLow.includes('shield');
+	const isAccessoryCategory = (catLow: string): boolean =>
+		catLow === 'accessories' || catLow === 'accessory';
+	const isTomeCategory = (catLow: string): boolean => catLow === 'tomes' || catLow === 'tome';
 
 	let equippedArmour: CharacterEquipmentItem | null = null;
 	let equippedShield: CharacterEquipmentItem | null = null;
 	const equippedWeapons: CharacterEquipmentItem[] = [];
+	const equippedAccessories: CharacterEquipmentItem[] = [];
+	const equippedTomes: CharacterEquipmentItem[] = [];
+	const equippedOther: CharacterEquipmentItem[] = [];
 
 	for (const item of inventoryItems) {
 		if (!item.equipped) continue;
 		const catLow = item.category.toLowerCase();
-		if (isArmourCategory(catLow) && !equippedArmour) {
-			equippedArmour = item;
-		} else if (isShieldCategory(catLow) && !equippedShield) {
-			equippedShield = item;
-		} else if (
-			['axes', 'bludgeons', 'knives', 'polearms', 'swords', 'bows', 'crossbows', 'staves'].includes(
-				catLow
-			)
-		) {
+		if (isArmourCategory(catLow)) {
+			if (!equippedArmour) {
+				equippedArmour = item;
+			}
+		} else if (isShieldCategory(catLow)) {
+			if (!equippedShield) {
+				equippedShield = item;
+			}
+		} else if (WEAPON_CATEGORIES.has(catLow)) {
 			equippedWeapons.push(item);
+		} else if (isAccessoryCategory(catLow)) {
+			equippedAccessories.push(item);
+		} else if (isTomeCategory(catLow)) {
+			equippedTomes.push(item);
+		} else {
+			equippedOther.push(item);
 		}
 	}
+
+	const handsUsed =
+		equippedWeapons.reduce(
+			(sum, w) => sum + getWeaponHandsRequired(w, raceRules.size, finalAttributes.str),
+			0
+		) +
+		(equippedShield
+			? getShieldHandsRequired(equippedShield, raceRules.size, finalAttributes.str)
+			: 0);
+	const freeHands = Math.max(0, 2 - handsUsed);
 
 	let armourRefBonus = 0;
 	let armourDr = 0;
@@ -1757,7 +2104,7 @@ export function calculateCharacterSheet(
 	const breakThreshold =
 		fortitudeDefence + effectEval.totals.break_threshold + (misc.break_threshold || 0);
 
-	const baseInitDie = Math.max(...resolvedClasses.map((c) => c.rules.init_die));
+	const baseInitDie = classRules.init_die;
 	const initDieSides = stepDownInitDie(baseInitDie, effectEval.totals.init_die_steps);
 	const initDie =
 		buildData.is_quick_create && buildData.custom_init_bonus?.trim()
@@ -1875,6 +2222,62 @@ export function calculateCharacterSheet(
 			description: sk.description
 		};
 	});
+
+	const unarmedSkillEntry = computedSkills.find((s) => s.name.toLowerCase() === 'unarmed');
+	const highestBrawlerTier =
+		(allTechCounts['brawler iii'] ?? 0) > 0
+			? 3
+			: (allTechCounts['brawler ii'] ?? 0) > 0
+				? 2
+				: (allTechCounts['brawler i'] ?? 0) > 0
+					? 1
+					: 0;
+	const holdingNoItems = equippedWeapons.length === 0 && !equippedShield;
+	const activeBrawlerTier = holdingNoItems ? highestBrawlerTier : 0;
+	const baseUnarmedDieIdx = raceRules.size === 'Small' ? 0 : 1;
+	const unarmedDieIdx = Math.min(
+		UNARMED_DIE_PROGRESSION.length - 1,
+		baseUnarmedDieIdx + activeBrawlerTier
+	);
+
+	let unarmedEffectAtk = 0;
+	let unarmedEffectDmg = 0;
+	const unarmedAppliedEffects: string[] = [];
+	for (const eff of effectEval.effects) {
+		if (!eff.active || eff.weapon_scoped) continue;
+		const val = eff.value || 0;
+		if (!val) continue;
+		if (eff.target === 'attack' || eff.target === 'melee_attack') {
+			unarmedEffectAtk += val;
+			unarmedAppliedEffects.push(`${eff.source_name}: ${eff.label}`);
+		} else if (eff.target === 'damage' || eff.target === 'melee_damage') {
+			unarmedEffectDmg += val;
+			unarmedAppliedEffects.push(`${eff.source_name}: ${eff.label}`);
+		}
+	}
+
+	const shieldProficient = hasShieldProficiency(allTechnicks);
+	const equippedShieldBlock: ShieldBlockSummary | null = equippedShield
+		? getShieldBlockSummary(equippedShield, {
+				stats: { size: raceRules.size } as ComputedCharacterSheet['stats'],
+				attributes: finalAttributes,
+				technicks: { all: allTechnicks } as ComputedCharacterSheet['technicks'],
+				skills: { list: computedSkills } as ComputedCharacterSheet['skills'],
+				effects: effectEval.effects
+			})
+		: null;
+
+	const unarmedStrike: UnarmedStrikeSummary = {
+		skill_name: 'Unarmed',
+		attack_mod: (unarmedSkillEntry?.modifier ?? halfLevel + strMod) + unarmedEffectAtk,
+		damage_die: UNARMED_DIE_PROGRESSION[unarmedDieIdx],
+		damage_mod: strMod + unarmedEffectDmg,
+		damage_type: 'Blunt',
+		brawler_tier: activeBrawlerTier,
+		uses_agi: Boolean(hasAgileManoeuvres && agiMod > strMod),
+		provokes_counterattack: highestBrawlerTier === 0,
+		applied_effects: unarmedAppliedEffects
+	};
 
 	if (trainedSkills.length > trainedSkillSlots) {
 		warnings.push(
@@ -2218,7 +2621,14 @@ export function calculateCharacterSheet(
 			items: inventoryItems,
 			equipped_armour: equippedArmour,
 			equipped_shield: equippedShield,
+			equipped_shield_block: equippedShieldBlock,
+			shield_proficient: shieldProficient,
 			equipped_weapons: equippedWeapons,
+			equipped_accessories: equippedAccessories,
+			equipped_tomes: equippedTomes,
+			equipped_other: equippedOther,
+			free_hands: freeHands,
+			unarmed_strike: unarmedStrike,
 			effective_acp: effectiveAcp
 		},
 		bio,
@@ -2310,7 +2720,8 @@ export function createDefaultBuildData(options?: {
 			fort: 0,
 			will: 0,
 			break_threshold: 0
-		}
+		},
+		enabled_source_ids: null
 	};
 }
 
@@ -2476,12 +2887,59 @@ export function extractBuildDataFromRecord(
 			will: Number(rawMisc.will ?? 0),
 			break_threshold: Number(rawMisc.break_threshold ?? 0)
 		},
+		enabled_source_ids: Array.isArray(raw.enabled_source_ids)
+			? (raw.enabled_source_ids as unknown[])
+					.filter((item): item is string => typeof item === 'string')
+					.map((s) => s.trim())
+					.filter(Boolean)
+			: raw.enabled_source_ids === null
+				? null
+				: undefined,
 		play_state: rawPlay,
 		is_quick_create: isQuickCreate,
 		custom_max_hp: record.max_hp,
 		custom_max_mp: record.max_mp,
 		custom_init_bonus: record.init_bonus
 	};
+}
+
+export function hydrateEquipmentFromCatalog(
+	equipment: readonly CharacterEquipmentItem[],
+	catalog: readonly EquipageOption[]
+): CharacterEquipmentItem[] {
+	if (catalog.length === 0 || equipment.length === 0) {
+		return [...equipment];
+	}
+	return equipment.map((item) => {
+		const needsHydration =
+			!item.size ||
+			item.attack_bonus === undefined ||
+			(item.damage === undefined && item.reflex_bonus === undefined && item.effect === undefined);
+		if (!needsHydration) return item;
+		const lowName = item.name.trim().toLowerCase();
+		const lowCat = (item.category ?? '').trim().toLowerCase();
+		const matched =
+			(item.id != null ? catalog.find((e) => e.id === item.id) : undefined) ??
+			catalog.find(
+				(e) => e.name.toLowerCase() === lowName && e.category.toLowerCase() === lowCat
+			) ??
+			catalog.find((e) => e.name.toLowerCase() === lowName);
+		if (!matched) return item;
+		return {
+			...item,
+			id: item.id ?? matched.id,
+			size: item.size || matched.size,
+			attack_bonus: item.attack_bonus ?? matched.attack_bonus,
+			damage: item.damage || matched.damage,
+			damage_type: item.damage_type || matched.damage_type,
+			reflex_bonus: item.reflex_bonus ?? matched.reflex_bonus,
+			damage_reduction: item.damage_reduction ?? matched.damage_reduction,
+			max_agility_bonus: item.max_agility_bonus ?? matched.max_agility_bonus,
+			armour_check_penalty: item.armour_check_penalty ?? matched.armour_check_penalty,
+			effect: item.effect ?? matched.effect,
+			description: item.description || matched.description
+		};
+	});
 }
 
 export function serializeBuildDataToPayload(
@@ -2526,6 +2984,9 @@ export function serializeBuildDataToPayload(
 			bonus_languages: build.bonus_languages,
 			bio: sheet.bio,
 			misc_modifiers: build.misc_modifiers,
+			...(build.enabled_source_ids !== undefined
+				? { enabled_source_ids: build.enabled_source_ids }
+				: {}),
 			play_state: sheet.play_state
 		}
 	};

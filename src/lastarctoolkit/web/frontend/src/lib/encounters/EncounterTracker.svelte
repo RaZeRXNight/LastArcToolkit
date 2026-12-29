@@ -85,12 +85,10 @@
 </script>
 
 <!-- Split 80/20 Combat Tracker Workspace (Roster -> Details) -->
-<div class="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,4fr)_minmax(0,2fr)]">
+<div class="encounter-tracker-grid">
 	<!-- Left (60%): Combatant Turn Order List -->
 	{#if stateData.combatants.length === 0}
-		<Card.Root
-			class="flex items-center justify-center py-10 lg:h-[calc(100dvh-11.5rem)] lg:max-h-184 lg:min-h-104"
-		>
+		<Card.Root class="encounter-tracker-panel flex items-center justify-center py-10">
 			<Empty.Root>
 				<Empty.Header>
 					<Empty.Media variant="icon">
@@ -111,9 +109,7 @@
 			</Empty.Root>
 		</Card.Root>
 	{:else}
-		<Card.Root
-			class="flex flex-col gap-0 py-3 lg:h-[calc(100dvh-11.5rem)] lg:max-h-184 lg:min-h-104"
-		>
+		<Card.Root class="encounter-tracker-panel flex flex-col gap-0 py-3">
 			<Card.Header
 				class="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3.5 pt-0 pb-2.5"
 			>

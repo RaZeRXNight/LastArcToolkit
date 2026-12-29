@@ -16,13 +16,13 @@
 		LOADING_DOTS_INTERVAL_MS,
 		MAX_MONSTER_COUNT
 	} from '#lib/constants.js';
-	import { resolve } from '$app/paths';
 	import {
 		ArrowDown01Icon,
 		ArrowLeft01Icon,
 		ArrowRight01Icon,
 		ArrowUp01Icon,
 		Cancel01Icon,
+		CloudOffIcon,
 		EyeIcon,
 		FilterHorizontalIcon,
 		GridViewIcon,
@@ -52,7 +52,9 @@
 		offset: number;
 		pageSize: number;
 		loading: boolean;
+		offline?: boolean;
 		onViewModeChange?: (mode: 'table' | 'cards') => void;
+		onRetry?: () => void;
 		onSearchChange: (val: string) => void;
 		onSourceChange: (val: string) => void;
 		onFilterChange: (key: 'cr' | 'monster_type' | 'size' | 'level', val: string) => void;
@@ -62,6 +64,7 @@
 		onPageChange: (nextOffset: number) => void;
 		onResetFilters: () => void;
 		onAddMonster: (monster: BuilderMonsterEntry) => void;
+		onInspectMonster: (monster: BuilderMonsterEntry) => void;
 	}
 
 	let {
@@ -81,7 +84,9 @@
 		offset,
 		pageSize,
 		loading,
+		offline = false,
 		onViewModeChange,
+		onRetry,
 		onSearchChange,
 		onSourceChange,
 		onFilterChange,
@@ -90,7 +95,8 @@
 		onToggleSortColumn,
 		onPageChange,
 		onResetFilters,
-		onAddMonster
+		onAddMonster,
+		onInspectMonster
 	}: Props = $props();
 
 	let filtersOpen = $state(false);
@@ -413,7 +419,29 @@
 		{/if}
 
 		<!-- Monster Catalog Results (Table or Mobile-Friendly Cards) -->
-		{#if !loading && monsters.length === 0}
+		{#if !loading && monsters.length === 0 && offline}
+			<Empty.Root class="py-8">
+				<Empty.Header>
+					<Empty.Media variant="icon">
+						<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
+					</Empty.Media>
+					<Empty.Title>Bestiary catalog unavailable offline</Empty.Title>
+					<Empty.Description>
+						Connect to the Last Arc API server to search creatures. You can still configure party
+						levels, review APL thresholds, and run the Live Combat Tracker using your locally stored
+						characters.
+					</Empty.Description>
+				</Empty.Header>
+				{#if onRetry}
+					<Empty.Content>
+						<Button variant="outline" size="sm" onclick={onRetry}>
+							<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+							Retry Connection
+						</Button>
+					</Empty.Content>
+				{/if}
+			</Empty.Root>
+		{:else if !loading && monsters.length === 0}
 			<Empty.Root class="py-8">
 				<Empty.Header>
 					<Empty.Media variant="icon">
@@ -442,14 +470,13 @@
 							<Card.Root class="py-3 transition-all hover:border-primary/50">
 								<Card.Header class="flex flex-col gap-2 px-3.5 py-0">
 									<div class="flex items-start justify-between gap-2">
-										<a
-											href={resolve(
-												`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
-											)}
+										<button
+											type="button"
+											onclick={() => onInspectMonster(m)}
 											class="min-w-0 text-left text-sm font-bold text-foreground hover:text-primary hover:underline"
 										>
 											{m.name}
-										</a>
+										</button>
 										<div class="flex shrink-0 items-center gap-1">
 											{#if inRosterCount > 0}
 												<Badge variant="default" class="px-1.5 py-0 font-mono text-[10px]">
@@ -486,11 +513,9 @@
 											<Button
 												variant="ghost"
 												size="icon-xs"
-												href={resolve(
-													`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
-												)}
-												aria-label={`View ${m.name} in Compendium`}
-												title="View in Compendium"
+												onclick={() => onInspectMonster(m)}
+												aria-label={`Inspect ${m.name} statblock`}
+												title="Inspect statblock"
 											>
 												<HugeiconsIcon icon={EyeIcon} strokeWidth={2} />
 											</Button>
@@ -517,13 +542,8 @@
 				</ScrollArea.Root>
 
 				{#if loading}
-					<div
-						{@attach trackLoadingDots}
-						class="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-background/75 backdrop-blur-[2px]"
-					>
-						<div
-							class="flex flex-col items-center justify-center gap-3.5 rounded-2xl border border-border bg-card px-8 py-6 shadow-lg"
-						>
+					<div {@attach trackLoadingDots} class="loading-overlay rounded-lg">
+						<div class="loading-overlay-card">
 							<Spinner class="size-10 text-primary" />
 							<p class="text-sm font-semibold text-foreground">
 								Loading<span class="inline-block w-4 text-start">{loadingDots}</span>
@@ -533,9 +553,7 @@
 				{/if}
 			</div>
 		{:else}
-			<div
-				class="flex h-[calc(100dvh-23rem)] max-h-124 min-h-60 flex-col gap-0 overflow-hidden rounded-lg border border-border"
-			>
+			<div class="encounter-bestiary-table">
 				<!-- Fixed Table Header (outside ScrollArea) -->
 				<div class="shrink-0 border-b border-border bg-muted/40">
 					<Table.Root class="table-fixed">
@@ -567,14 +585,13 @@
 										<Table.Cell class="whitespace-normal">
 											<div class="flex flex-col gap-0.5">
 												<div class="flex flex-wrap items-center gap-1.5">
-													<a
-														href={resolve(
-															`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
-														)}
+													<button
+														type="button"
+														onclick={() => onInspectMonster(m)}
 														class="text-left font-bold text-foreground hover:text-primary hover:underline"
 													>
 														{m.name}
-													</a>
+													</button>
 													{#if inRosterCount > 0}
 														<Badge variant="default" class="px-1.5 py-0 font-mono text-[10px]">
 															&times;{inRosterCount}
@@ -603,11 +620,9 @@
 												<Button
 													variant="ghost"
 													size="icon-xs"
-													href={resolve(
-														`/compendium?type=monsters&query=${encodeURIComponent(m.name)}&item=${encodeURIComponent(m.name)}`
-													)}
-													aria-label={`View ${m.name} in Compendium`}
-													title="View in Compendium"
+													onclick={() => onInspectMonster(m)}
+													aria-label={`Inspect ${m.name} statblock`}
+													title="Inspect statblock"
 												>
 													<HugeiconsIcon icon={EyeIcon} strokeWidth={2} />
 												</Button>
@@ -634,13 +649,8 @@
 					</ScrollArea.Root>
 
 					{#if loading}
-						<div
-							{@attach trackLoadingDots}
-							class="absolute inset-0 z-10 flex items-center justify-center bg-background/75 backdrop-blur-[2px]"
-						>
-							<div
-								class="flex flex-col items-center justify-center gap-3.5 rounded-2xl border border-border bg-card px-8 py-6 shadow-lg"
-							>
+						<div {@attach trackLoadingDots} class="loading-overlay">
+							<div class="loading-overlay-card">
 								<Spinner class="size-10 text-primary" />
 								<p class="text-sm font-semibold text-foreground">
 									Loading<span class="inline-block w-4 text-start">{loadingDots}</span>

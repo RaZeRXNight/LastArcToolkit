@@ -25,6 +25,7 @@
 		isCampaignCreator: boolean;
 		busy: boolean;
 		detailTab?: 'characters' | 'encounters' | 'sources';
+		layout?: 'inline' | 'sheet';
 		class?: string;
 		onClose?: () => void;
 		onOpenBuilder: () => void;
@@ -53,6 +54,7 @@
 		isCampaignCreator,
 		busy,
 		detailTab = $bindable('characters'),
+		layout = 'inline',
 		class: className,
 		onClose,
 		onOpenBuilder,
@@ -79,7 +81,13 @@
 	});
 </script>
 
-<article class={cn('flex min-h-80 min-w-0 flex-col gap-4', className)}>
+<article
+	class={cn(
+		'campaign-detail-panel',
+		layout === 'sheet' && 'campaign-detail-panel--sheet',
+		className
+	)}
+>
 	<!-- Pinned Campaign Header -->
 	<header class="flex shrink-0 flex-wrap items-start justify-between gap-3">
 		<div class="flex min-w-0 flex-1 flex-col gap-1.5">

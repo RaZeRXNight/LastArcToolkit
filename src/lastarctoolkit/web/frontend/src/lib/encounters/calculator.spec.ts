@@ -1,17 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { authState } from '#lib/auth/client.svelte.js';
 import {
+	CR_XP_TABLE,
 	advanceTurn,
 	applyCombatantDelta,
 	buildCombatantsFromRoster,
 	buildPartyCharacters,
 	calculateEncounterApi,
+	calculateEncounterLocally,
 	createEmptyDifficulty,
 	formatInitDie,
 	parseInitDie,
 	parseStatInt,
+	parseXpValue,
 	resolveStatInput,
+	resolveTrackerLaunchStrategy,
 	rollAllInitiatives,
+	shouldAbortAfterAsyncTrackerStep,
 	sortCombatantsByInitiative,
 	startEncounterStateApi,
 	syncCombatantsWithPartyAndRoster,
@@ -399,5 +404,341 @@ describe('Encounter Tracker & Client Helpers', () => {
 		expect(startRes.revision).toBe(3);
 		expect(putRes.revision).toBe(4);
 		expect(putRes.round_number).toBe(2);
+	});
+
+	it('calculates Last Arc APL and CR/3 encounter difficulty locally as an offline fallback', () => {
+		const diff = calculateEncounterLocally({
+			player_count: 4,
+			player_levels: [3, 3, 3, 3],
+			monsters: [
+				{
+					monster_id: 1,
+					count: 3,
+					monster: {
+						id: 1,
+						source_id: 'book-1',
+						name: 'Skeleton Knight',
+						header: { cr: '4', level: '4', xp: '600' }
+					}
+				}
+			]
+		});
+		expect(diff.effective_apl).toBe(3);
+		expect(diff.total_cr).toBe(12);
+		expect(diff.encounter_score).toBe(4);
+		expect(diff.is_balanced).toBe(true);
+		expect(diff.difficulty).toBe('moderate');
+		expect(diff.total_xp).toBe(1800);
+
+		const overleveled = calculateEncounterLocally({
+			player_count: 4,
+			player_levels: [1, 1, 1, 1],
+			monsters: [
+				{
+					monster_id: 2,
+					count: 1,
+					monster: {
+						id: 2,
+						source_id: 'book-1',
+						name: 'Ancient Wyrm',
+						header: { cr: '9', level: '10', xp: '3200' }
+					}
+				}
+			]
+		});
+		expect(overleveled.is_balanced).toBe(false);
+		expect(overleveled.difficulty).toBe('deadly');
+		expect(overleveled.overleveled_enemies).toContain('Ancient Wyrm (Lv 10)');
+	});
+
+	it('maintains backend parity for offline encounter difficulty (overleveled, clamped thresholds, comma/CR XP, underleveled warnings, effective_cr/floor/padding)', () => {
+		// 1. Overleveled enemy forces difficulty = 'deadly' even when encounter_score <= deadly_score
+		const overleveled = calculateEncounterLocally({
+			player_count: 4,
+			player_levels: [1, 1, 1, 1],
+			monsters: [
+				{
+					monster_id: 10,
+					count: 1,
+					monster: {
+						id: 10,
+						source_id: 'book-1',
+						name: 'Ancient Wyrm',
+						header: { cr: '9', level: '10', xp: '1,800' }
+					}
+				}
+			]
+		});
+		expect(overleveled.encounter_score).toBe(3);
+		expect(overleveled.effective_cr).toBe(3);
+		expect(overleveled.difficulty).toBe('deadly');
+		expect(overleveled.is_balanced).toBe(false);
+		expect(overleveled.warnings.some((w) => w.includes('APL + 5'))).toBe(true);
+
+		// 2. Clamped thresholds & totalCr <= 0 guard for low effective_apl (1x Lv1 -> effective_apl = -2)
+		const zeroCr = calculateEncounterLocally({
+			player_count: 1,
+			player_levels: [1],
+			monsters: [
+				{
+					monster_id: 11,
+					count: 1,
+					monster: {
+						id: 11,
+						source_id: 'book-1',
+						name: 'Harmless Slime',
+						header: { cr: '0', level: '0', xp: '0' }
+					}
+				}
+			]
+		});
+		expect(zeroCr.effective_apl).toBe(-2);
+		expect(zeroCr.difficulty).toBe('trivial');
+
+		const lowHalfCr = calculateEncounterLocally({
+			player_count: 1,
+			player_levels: [1],
+			monsters: [
+				{
+					monster_id: 12,
+					count: 1,
+					monster: {
+						id: 12,
+						source_id: 'book-1',
+						name: 'Rat',
+						header: { cr: '1/2', level: '1', xp: '' }
+					}
+				}
+			]
+		});
+		// score = 0.5 / 3 = 0.17 < easyScore(max(0.25, -3) = 0.25) -> trivial
+		expect(lowHalfCr.difficulty).toBe('trivial');
+		expect(lowHalfCr.total_xp).toBe(CR_XP_TABLE['1/2']);
+
+		const lowEasyCr = calculateEncounterLocally({
+			player_count: 1,
+			player_levels: [1],
+			monsters: [
+				{
+					monster_id: 13,
+					count: 1,
+					monster: {
+						id: 13,
+						source_id: 'book-1',
+						name: 'Goblin',
+						header: { cr: '1', level: '1' }
+					}
+				}
+			]
+		});
+		// score = 1 / 3 = 0.33 >= 0.25 and < 0.5 -> easy
+		expect(lowEasyCr.difficulty).toBe('easy');
+
+		// 3. Comma-formatted integers in parseStatInt and CR_XP_TABLE fallback when xp_value/header.xp missing or 0
+		expect(parseStatInt('1,200', 0)).toBe(1200);
+		expect(parseStatInt('12,500 XP', 0)).toBe(12500);
+		expect(parseXpValue('1,200', '6')).toBe(1200);
+		expect(parseXpValue('', '6')).toBe(1200);
+		expect(parseXpValue(0, '1/3')).toBe(65);
+		expect(parseXpValue(undefined, 0.25)).toBe(50);
+		expect(parseXpValue(undefined, '30')).toBe(6000);
+
+		const xpFallback = calculateEncounterLocally({
+			player_count: 4,
+			player_levels: [6, 6, 6, 6],
+			monsters: [
+				{
+					monster_id: 14,
+					count: 1,
+					monster: {
+						id: 14,
+						source_id: 'book-1',
+						name: 'Comma Dragon',
+						header: { cr: '6', level: '6', xp: '1,200' }
+					}
+				},
+				{
+					monster_id: 15,
+					count: 1,
+					monster: {
+						id: 15,
+						source_id: 'book-1',
+						name: 'No-XP Dragon',
+						xp_value: 0,
+						header: { cr: '6', level: '6', xp: '' }
+					}
+				}
+			]
+		});
+		expect(xpFallback.total_xp).toBe(2400);
+
+		// 4. Underleveled threshold is effective_apl - 3 and emits warning only when ALL enemies are underleveled
+		const allUnderleveled = calculateEncounterLocally({
+			player_count: 4,
+			player_levels: [6, 6, 6, 6],
+			monsters: [
+				{
+					monster_id: 16,
+					count: 2,
+					monster: {
+						id: 16,
+						source_id: 'book-1',
+						name: 'Goblin',
+						header: { cr: '1', level: '2' }
+					}
+				}
+			]
+		});
+		expect(allUnderleveled.underleveled_enemies).toEqual(['Goblin (Lv 2)']);
+		expect(allUnderleveled.warnings).toContain(
+			"All enemies are significantly below the party's APL and may offer little challenge."
+		);
+
+		const mixedLevels = calculateEncounterLocally({
+			player_count: 4,
+			player_levels: [6, 6, 6, 6],
+			monsters: [
+				{
+					monster_id: 16,
+					count: 1,
+					monster: {
+						id: 16,
+						source_id: 'book-1',
+						name: 'Goblin',
+						header: { cr: '1', level: '2' }
+					}
+				},
+				{
+					monster_id: 17,
+					count: 1,
+					monster: {
+						id: 17,
+						source_id: 'book-1',
+						name: 'Hobgoblin Captain',
+						header: { cr: '5', level: '5' }
+					}
+				}
+			]
+		});
+		expect(mixedLevels.underleveled_enemies).toEqual(['Goblin (Lv 2)']);
+		expect(mixedLevels.warnings.some((w) => w.includes('significantly below'))).toBe(false);
+
+		// 5. effective_cr equals encounter_score, xp_per_player uses Math.floor, short player_levels are padded
+		const floorAndEffectiveCr = calculateEncounterLocally({
+			player_count: 3,
+			player_levels: [3, 3, 3],
+			monsters: [
+				{
+					monster_id: 18,
+					count: 1,
+					monster: {
+						id: 18,
+						source_id: 'book-1',
+						name: 'Dire Wolf',
+						header: { cr: '3', level: '3', xp: '200' }
+					}
+				}
+			]
+		});
+		expect(floorAndEffectiveCr.total_cr).toBe(3);
+		expect(floorAndEffectiveCr.encounter_score).toBe(1);
+		expect(floorAndEffectiveCr.effective_cr).toBe(1);
+		expect(floorAndEffectiveCr.xp_per_player).toBe(66);
+
+		const paddedEmpty = createEmptyDifficulty(4, [2, 6]);
+		expect(paddedEmpty.player_levels).toEqual([2, 6, 6, 6]);
+		expect(paddedEmpty.average_party_level).toBe(5);
+		expect(paddedEmpty.effective_apl).toBe(5);
+	});
+
+	it('launches combat tracker locally for guests and offline users and guards authenticated saves by local edits', () => {
+		// Guest online in building state -> skips cloud save and launches local tracker
+		expect(
+			resolveTrackerLaunchStrategy({
+				combatantCount: 4,
+				status: 'building',
+				isAuthenticated: false,
+				isOffline: false
+			})
+		).toBe('local_only');
+
+		// Authenticated offline in building state -> skips cloud save and launches local tracker
+		expect(
+			resolveTrackerLaunchStrategy({
+				combatantCount: 4,
+				status: 'building',
+				isAuthenticated: true,
+				isOffline: true
+			})
+		).toBe('local_only');
+
+		// Guest with empty active tracker -> populates locally
+		expect(
+			resolveTrackerLaunchStrategy({
+				combatantCount: 0,
+				status: 'active',
+				isAuthenticated: false,
+				isOffline: false
+			})
+		).toBe('local_only');
+
+		// Authenticated online in building state -> saves and starts on server
+		expect(
+			resolveTrackerLaunchStrategy({
+				combatantCount: 4,
+				status: 'building',
+				isAuthenticated: true,
+				isOffline: false
+			})
+		).toBe('save_and_start_cloud');
+
+		// Already active tracker with combatants -> switches directly without re-saving
+		expect(
+			resolveTrackerLaunchStrategy({
+				combatantCount: 5,
+				status: 'active',
+				isAuthenticated: true,
+				isOffline: false
+			})
+		).toBe('already_active');
+
+		// Higher server revision during save (without concurrent local edit) must NOT abort launch
+		expect(
+			shouldAbortAfterAsyncTrackerStep({
+				aborted: false,
+				sameAccount: true,
+				selectionChanged: false,
+				localEditChanged: false
+			})
+		).toBe(false);
+
+		// Concurrent local user edit during save/start MUST abort cleanly
+		expect(
+			shouldAbortAfterAsyncTrackerStep({
+				aborted: false,
+				sameAccount: true,
+				selectionChanged: false,
+				localEditChanged: true
+			})
+		).toBe(true);
+
+		// Account switch, selection change, abort, or encounter ID mismatch MUST abort
+		expect(
+			shouldAbortAfterAsyncTrackerStep({
+				aborted: false,
+				sameAccount: false,
+				selectionChanged: false,
+				localEditChanged: false
+			})
+		).toBe(true);
+		expect(
+			shouldAbortAfterAsyncTrackerStep({
+				aborted: false,
+				sameAccount: true,
+				selectionChanged: false,
+				localEditChanged: false,
+				encounterIdMismatch: true
+			})
+		).toBe(true);
 	});
 });

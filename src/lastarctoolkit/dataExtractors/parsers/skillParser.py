@@ -183,9 +183,8 @@ class skillParser:
     @classmethod
     def _parse_summary_table(
         cls, lines: list[str]
-    ) -> tuple[dict[str, dict[str, Any]], list[str], list[tuple[int, int]]]:
+    ) -> tuple[dict[str, dict[str, Any]], list[tuple[int, int]]]:
         summary: dict[str, dict[str, Any]] = {}
-        order: list[str] = []
         spans: list[tuple[int, int]] = []
         num_classes = len(SkillClasses)
 
@@ -227,8 +226,6 @@ class skillParser:
                     "armour_check_penalty": acp.casefold() == "yes",
                     "classes": classes,
                 }
-                if key not in order:
-                    order.append(key)
                 cursor += 3 + num_classes
 
             while cursor < len(lines) and (
@@ -241,7 +238,7 @@ class skillParser:
             spans.append((index, cursor))
             index = cursor
 
-        return summary, order, spans
+        return summary, spans
 
     @staticmethod
     def _new_skill(
@@ -381,11 +378,21 @@ class skillParser:
         record["retry"] = join_lines(footer_lines["retry"])
         return record
 
+    @staticmethod
+    def _has_content(record: dict[str, Any]) -> bool:
+        return bool(
+            record["description"]
+            or record["actions"]
+            or record["additional"]
+            or record["time"]
+            or record["retry"]
+        )
+
     def parse(self) -> list[dict[str, Any]]:
         """Return all skill entries found in this parser's source text."""
 
         lines = self._lines(self.text)
-        summary, summary_order, table_spans = self._parse_summary_table(lines)
+        summary, table_spans = self._parse_summary_table(lines)
 
         in_table = [False] * len(lines)
         for start, end in table_spans:
@@ -421,21 +428,15 @@ class skillParser:
 
             assert name is not None and attribute is not None
             is_weapon = name.casefold() in self._weapon_skills
-            skills.append(
-                self._parse_skill_section(
-                    name,
-                    attribute,
-                    section,
-                    summary.get(name.casefold()),
-                    inherited_acp=weapon_acp if is_weapon else False,
-                    inherited_additional=weapon_additional if is_weapon else "",
-                )
+            record = self._parse_skill_section(
+                name,
+                attribute,
+                section,
+                summary.get(name.casefold()),
+                inherited_acp=weapon_acp if is_weapon else False,
+                inherited_additional=weapon_additional if is_weapon else "",
             )
-
-        if not skills and summary_order:
-            for key in summary_order:
-                entry = summary[key]
-                skills.append(self._new_skill(
-                    entry["name"], entry["attribute"], entry))
+            if self._has_content(record):
+                skills.append(record)
 
         return skills

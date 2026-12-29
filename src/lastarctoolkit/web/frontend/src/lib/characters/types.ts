@@ -1,4 +1,5 @@
-import { authFetch } from '#lib/auth/client.svelte.js';
+import { authFetch, onAuthStateCleared } from '#lib/auth/client.svelte.js';
+import { QueryCache } from '#lib/cache/queryCache.js';
 import type {
 	ClassLevelPerk,
 	ClassTalentTree,
@@ -24,11 +25,61 @@ export type CharacterOptionSection =
 
 export interface WeaponClassification {
 	is_light: boolean;
+	is_heavy: boolean;
 	must_use_light_skill: boolean;
 	can_be_thrown: boolean;
+	can_use_one_handed_with_str: boolean;
+	requires_str_15_for_1h: boolean;
+	hands_required: 1 | 2;
 	size_diff: number;
 	allowed_skills: string[];
 	light_bulk: number | null;
+}
+
+export type ShieldSizeClass = 'light' | 'standard' | 'heavy';
+
+export interface ShieldClassification {
+	size_class: ShieldSizeClass;
+	size_label: string;
+	size_diff: number;
+	is_light: boolean;
+	is_standard: boolean;
+	is_heavy: boolean;
+	must_use_light_skill: boolean;
+	can_use_one_handed_with_str: boolean;
+	requires_str_15_for_1h: boolean;
+	allowed_skills: string[];
+	bulk: number;
+	bulk_label: string;
+	hands_required: 1 | 2;
+}
+
+export interface ShieldSkillOption {
+	skill_name: string;
+	block_mod: number;
+	trained: boolean;
+}
+
+export interface ShieldBlockSummary {
+	size_class: ShieldSizeClass;
+	size_label: string;
+	bulk: number;
+	bulk_label: string;
+	hands_required: 1 | 2;
+	proficient: boolean;
+	proficiency_penalty: number;
+	cumulative_block_penalty: number;
+	shield_attack_bonus: number;
+	effect_attack_bonus?: number;
+	applied_shield_effects?: string[];
+	skill_name: string;
+	block_mod: number;
+	allowed_skills: string[];
+	skill_options: ShieldSkillOption[];
+	must_use_light_skill: boolean;
+	can_use_one_handed_with_str: boolean;
+	requires_str_15_for_1h: boolean;
+	consecutive_block_mods: [number, number, number];
 }
 
 export interface WeaponSkillOption {
@@ -42,14 +93,30 @@ export interface WeaponAttackSummary {
 	attack_mod: number;
 	damage_mod: number;
 	is_light: boolean;
+	is_heavy: boolean;
 	must_use_light_skill: boolean;
 	can_be_thrown: boolean;
+	can_use_one_handed_with_str: boolean;
+	requires_str_15_for_1h: boolean;
+	hands_required: 1 | 2;
 	finesse_applied: boolean;
 	allowed_skills: string[];
 	skill_options: WeaponSkillOption[];
 	effect_attack_bonus?: number;
 	effect_damage_bonus?: number;
 	applied_weapon_effects?: string[];
+}
+
+export interface UnarmedStrikeSummary {
+	skill_name: string;
+	attack_mod: number;
+	damage_die: string;
+	damage_mod: number;
+	damage_type: string;
+	brawler_tier: number;
+	uses_agi: boolean;
+	provokes_counterattack: boolean;
+	applied_effects: string[];
 }
 
 export interface RaceRules {
@@ -177,6 +244,7 @@ export interface EquipageOption {
 	cursed_item?: string | null;
 	bulk?: string | null;
 	magicks?: string[];
+	performances?: string[];
 	damage?: string;
 	damage_type?: string;
 	attack_bonus?: string;
@@ -187,6 +255,7 @@ export interface EquipageOption {
 	damage_reduction?: string;
 	slot?: string;
 	effect?: string;
+	fields_of_study?: string;
 	[key: string]: unknown;
 }
 
@@ -202,6 +271,7 @@ export interface CharacterBuilderOptions {
 
 export interface CharacterEquipmentItem {
 	id?: number;
+	source_id?: string;
 	name: string;
 	category: string;
 	cost?: string;
@@ -222,6 +292,9 @@ export interface CharacterEquipmentItem {
 	damage_reduction?: string;
 	slot?: string;
 	effect?: string;
+	fields_of_study?: string;
+	magicks?: string[];
+	performances?: string[];
 }
 
 export interface CharacterBioData {
@@ -333,6 +406,7 @@ export interface CharacterBuildData {
 		will: number;
 		break_threshold: number;
 	};
+	enabled_source_ids?: string[] | null;
 	play_state?: Partial<CharacterPlayState>;
 	is_quick_create?: boolean;
 	custom_max_hp?: number | null;
@@ -492,7 +566,14 @@ export interface ComputedCharacterSheet {
 		items: CharacterEquipmentItem[];
 		equipped_armour: CharacterEquipmentItem | null;
 		equipped_shield: CharacterEquipmentItem | null;
+		equipped_shield_block: ShieldBlockSummary | null;
+		shield_proficient: boolean;
 		equipped_weapons: CharacterEquipmentItem[];
+		equipped_accessories: CharacterEquipmentItem[];
+		equipped_tomes: CharacterEquipmentItem[];
+		equipped_other: CharacterEquipmentItem[];
+		free_hands: number;
+		unarmed_strike: UnarmedStrikeSummary;
 		effective_acp: number;
 	};
 	bio: CharacterBioData;
@@ -528,55 +609,82 @@ export interface CharacterFullRecord {
 }
 
 const OPTIONS_CACHE_TTL_MS = 5 * 60 * 1000;
-const optionsCache = new Map<
-	string,
-	{ timestamp: number; data: Partial<CharacterBuilderOptions> }
->();
-const optionsInFlight = new Map<string, Promise<Partial<CharacterBuilderOptions>>>();
+const optionsCache = new QueryCache<Partial<CharacterBuilderOptions>>({
+	ttlMs: OPTIONS_CACHE_TTL_MS,
+	maxEntries: 40
+});
 
 export function clearCharacterOptionsCache(): void {
 	optionsCache.clear();
-	optionsInFlight.clear();
 }
+
+export function invalidateCampaignCharacterOptions(campaignId?: string | null): void {
+	if (!campaignId) {
+		optionsCache.deleteWhere((key) => !key.startsWith('|'));
+		return;
+	}
+	const prefix = `${campaignId}|`;
+	optionsCache.deleteWhere((key) => key.startsWith(prefix));
+}
+
+onAuthStateCleared(() => {
+	invalidateCampaignCharacterOptions();
+});
 
 function buildOptionsCacheKey(params?: {
 	campaign_id?: string | null;
 	source_id?: string | null;
+	source_ids?: readonly string[] | null;
 	sections?: CharacterOptionSection | CharacterOptionSection[] | null;
 }): string {
 	const camp = params?.campaign_id ?? '';
-	const src = params?.source_id ?? '';
+	let src = 'all';
+	if (params?.source_ids !== undefined) {
+		if (params.source_ids === null) {
+			src = 'all';
+		} else if (params.source_ids.length === 0) {
+			src = 'none';
+		} else {
+			src = [...new Set(params.source_ids.map((s) => s.trim()).filter(Boolean))].sort().join(',');
+		}
+	} else if (params?.source_id) {
+		src = params.source_id.trim();
+	}
 	const sec = Array.isArray(params?.sections)
 		? [...params.sections].sort().join(',')
 		: (params?.sections ?? 'all');
 	return `${camp}|${src}|${sec}`;
 }
 
-export async function fetchCharacterOptionsSection(
+export function fetchCharacterOptionsSection(
 	params?: {
 		campaign_id?: string | null;
 		source_id?: string | null;
+		source_ids?: readonly string[] | null;
 		sections?: CharacterOptionSection | CharacterOptionSection[] | null;
 		bypassCache?: boolean;
+		fetch?: typeof fetch;
 	},
 	signal?: AbortSignal
 ): Promise<Partial<CharacterBuilderOptions>> {
 	const cacheKey = buildOptionsCacheKey(params);
-	const now = Date.now();
-	if (!params?.bypassCache) {
-		const cached = optionsCache.get(cacheKey);
-		if (cached && now - cached.timestamp < OPTIONS_CACHE_TTL_MS) {
-			return cached.data;
-		}
-		if (!signal) {
-			const inflight = optionsInFlight.get(cacheKey);
-			if (inflight) return inflight;
-		}
-	}
 
 	const search = new URLSearchParams();
 	if (params?.campaign_id) search.set('campaign_id', params.campaign_id);
-	if (params?.source_id) search.set('source_id', params.source_id);
+	if (params?.source_ids !== undefined) {
+		if (params.source_ids !== null) {
+			const cleaned = [...new Set(params.source_ids.map((s) => s.trim()).filter(Boolean))];
+			if (cleaned.length === 0) {
+				search.set('sources', 'none');
+			} else {
+				for (const sid of cleaned) {
+					search.append('source_id', sid);
+				}
+			}
+		}
+	} else if (params?.source_id) {
+		search.set('source_id', params.source_id);
+	}
 	if (params?.sections) {
 		const secStr = Array.isArray(params.sections) ? params.sections.join(',') : params.sections;
 		if (secStr) search.set('sections', secStr);
@@ -584,33 +692,30 @@ export async function fetchCharacterOptionsSection(
 	const qs = search.toString();
 	const url = qs ? `/v1/api/characters/options?${qs}` : '/v1/api/characters/options';
 
-	const requestPromise = (async () => {
-		const res = await authFetch(url, { signal });
-		const payload = await res.json().catch(() => ({}));
-		if (!res.ok) {
-			throw new Error(
-				payload?.detail ? String(payload.detail) : 'Failed to load character builder options.'
-			);
-		}
-		const typed = payload as Partial<CharacterBuilderOptions>;
-		optionsCache.set(cacheKey, { timestamp: Date.now(), data: typed });
-		return typed;
-	})();
-
-	if (!signal) {
-		optionsInFlight.set(cacheKey, requestPromise);
-		requestPromise.finally(() => {
-			if (optionsInFlight.get(cacheKey) === requestPromise) {
-				optionsInFlight.delete(cacheKey);
+	return optionsCache.getOrFetch(
+		cacheKey,
+		async (innerSignal) => {
+			const res = await authFetch(url, { signal: innerSignal }, params?.fetch);
+			const payload = await res.json().catch(() => ({}));
+			if (!res.ok) {
+				throw new Error(
+					payload?.detail ? String(payload.detail) : 'Failed to load character builder options.'
+				);
 			}
-		});
-	}
-
-	return requestPromise;
+			return payload as Partial<CharacterBuilderOptions>;
+		},
+		{ signal, bypassCache: params?.bypassCache }
+	);
 }
 
 export async function fetchCharacterOptions(
-	params?: { campaign_id?: string | null; source_id?: string | null },
+	params?: {
+		campaign_id?: string | null;
+		source_id?: string | null;
+		source_ids?: readonly string[] | null;
+		bypassCache?: boolean;
+		fetch?: typeof fetch;
+	},
 	signal?: AbortSignal
 ): Promise<CharacterBuilderOptions> {
 	const data = await fetchCharacterOptionsSection(params, signal);

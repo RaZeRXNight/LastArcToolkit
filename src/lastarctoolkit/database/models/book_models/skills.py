@@ -8,10 +8,12 @@ from uuid import UUID
 from sqlalchemy import (
     Boolean,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -100,3 +102,11 @@ class MonsterSkill(Base):
     monster: Mapped[Monster] = relationship(back_populates="skill_links")
     skill: Mapped[Skill] = relationship(back_populates="monster_skills")
     source: Mapped[Book] = relationship(back_populates="monster_skills")
+
+
+Index(
+    "ix_skills_source_lower_name",
+    Skill.source_id,
+    func.lower(Skill.name),
+)
+Index("ix_skills_lower_name", func.lower(Skill.name))

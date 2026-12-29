@@ -1,0 +1,35 @@
+@layer base {
+	* {
+		@apply border-border outline-ring/50;
+	}
+
+	body {
+		@apply bg-background text-foreground;
+		letter-spacing: var(--tracking-normal);
+	}
+
+	:where(button:not(:disabled), a[data-slot='button']:not([aria-disabled='true'])) {
+		cursor: pointer;
+		-webkit-tap-highlight-color: transparent;
+		transition:
+			color 150ms ease-out,
+			background-color 150ms ease-out,
+			border-color 150ms ease-out,
+			text-decoration-color 150ms ease-out,
+			box-shadow 150ms ease-out,
+			opacity 150ms ease-out,
+			scale 150ms ease-out,
+			translate 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		:where(button:not(:disabled), a[data-slot='button']:not([aria-disabled='true'])):hover {
+			translate: 0 -2px;
+		}
+
+		:where(button:not(:disabled), a[data-slot='button']:not([aria-disabled='true'])):active {
+			translate: 0 0;
+			scale: 0.98;
+		}
+	}
+}

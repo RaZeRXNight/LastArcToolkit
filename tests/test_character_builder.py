@@ -793,8 +793,8 @@ def test_multiclassing_last_arc_rules() -> None:
         "will": 2,
     }
 
-    # Initiative: higher die size max(d8, d10) -> d10
-    assert sheet["stats"]["init_die"] == "d10"
+    # Initiative: uses base/primary (starting) class die (Warrior 1d8, ignoring multiclass Initiate 1d10)
+    assert sheet["stats"]["init_die"] == "d8"
 
     # Skills: Starting class slots only (Warrior 6 + Int 1 = 7), but Initiate's Medicine is now a class skill
     assert sheet["skills"]["slots_total"] == 7
@@ -860,6 +860,53 @@ def test_multiclassing_last_arc_rules() -> None:
     assert any(
         "Arcane Study" in w and "prerequisites" in w for w in kress["warnings"]
     )
+
+    # Reverse class order: Initiate primary (1d10) + Warrior multiclass (1d8) -> d10
+    # and Improved Initiative steps down from the primary class's die (d10 -> d8)
+    initiate_primary = calculate_character_sheet(
+        {
+            "level": 3,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 12,
+                "vit": 12,
+                "agi": 10,
+                "int": 10,
+                "mnd": 14,
+                "chr": 10,
+            },
+            "classes": [
+                {"class_id": 2, "class_name": "Initiate", "level": 2},
+                {"class_id": 1, "class_name": "Warrior", "level": 1},
+            ],
+        },
+        class_dict=initiate,
+        class_dicts=[initiate, warrior],
+    )
+    assert initiate_primary["stats"]["init_die"] == "d10"
+
+    initiate_primary_improved = calculate_character_sheet(
+        {
+            "level": 3,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 12,
+                "vit": 12,
+                "agi": 10,
+                "int": 10,
+                "mnd": 14,
+                "chr": 10,
+            },
+            "classes": [
+                {"class_id": 2, "class_name": "Initiate", "level": 2},
+                {"class_id": 1, "class_name": "Warrior", "level": 1},
+            ],
+            "character_technicks": ["Improved Initiative"],
+        },
+        class_dict=initiate,
+        class_dicts=[initiate, warrior],
+    )
+    assert initiate_primary_improved["stats"]["init_die"] == "d8"
 
 
 def test_review_fixes_character_and_effects_parity() -> None:
@@ -1011,6 +1058,7 @@ def test_review_fixes_character_and_effects_parity() -> None:
                 "name": "Warrior",
                 "hit_points": "Warriors begin play at 1st level with 30+Vit. At every level thereafter, gain 6+Vit.",
                 "mana_points": "Warriors begin play at 1st level with 6+Mnd. At every level thereafter, gain 2+Mnd.",
+                "initiative": "1d8",
             },
         )
         c2 = create_class(
@@ -1020,6 +1068,7 @@ def test_review_fixes_character_and_effects_parity() -> None:
                 "name": "Warrior",
                 "hit_points": "Warriors begin play at 1st level with 20+Vit. At every level thereafter, gain 10+Vit.",
                 "mana_points": "Warriors begin play at 1st level with 6+Mnd. At every level thereafter, gain 2+Mnd.",
+                "initiative": "1d10",
             },
         )
         session.flush()
@@ -1084,6 +1133,16 @@ def test_review_fixes_character_and_effects_parity() -> None:
         assert len(mc_dict["computed"]["classes"]) == 2
         # Lv1 c1 (30) + Lv2 c1 (6) + Lv1 c2 (10) = 46 (proves c2's distinct rules matched by ID!)
         assert mc_dict["computed"]["stats"]["max_hp"] == 46
+        # Primary class initiative die (c1: 1d8) wins over multiclass (c2: 1d10)
+        assert mc_dict["computed"]["stats"]["init_die"] == "d8"
+        assert mc_dict["init_bonus"] == "d8"
+
+        # Pre-existing builder character with stale stored init_bonus still serializes primary class init_die
+        mc_char.init_bonus = "d10"
+        session.flush()
+        stale_mc_dict = character_to_dict(mc_char, viewer_user_id=user.id)
+        assert stale_mc_dict["init_bonus"] == "d8"
+        assert stale_mc_dict["computed"]["stats"]["init_die"] == "d8"
 
         # Scalar-only level or class_id patch rejected when data.classes exists
         with pytest.raises(ValueError, match="data.classes"):
@@ -1139,3 +1198,305 @@ def test_review_fixes_character_and_effects_parity() -> None:
         },
     )
     assert too_many_resp.status_code == 400
+
+
+def test_character_options_multi_source_filtering() -> None:
+    """GET /v1/api/characters/options supports repeatable/comma source_id and sources=none."""
+
+    from lastarctoolkit.database.query.book import create_book
+    from lastarctoolkit.database.query.character import (
+        clear_character_builder_options_cache,
+    )
+    from lastarctoolkit.database.query.class_ import create_class
+
+    configure_database("sqlite://")
+    init_db()
+    clear_character_builder_options_cache()
+
+    with get_session() as session:
+        book1 = create_book(session, name="Rules Cyclopedia")
+        book2 = create_book(session, name="Atlas & Gazetteer")
+        book3 = create_book(session, name="Unused Supplement")
+        create_class(session, book1, {"name": "Rogue", "initiative": "1d6"})
+        create_class(session, book2, {"name": "Warden", "initiative": "1d8"})
+        create_class(session, book3, {"name": "Chronomancer", "initiative": "1d10"})
+        session.commit()
+        b1, b2 = str(book1.uuid), str(book2.uuid)
+
+    app = create_app()
+    client = TestClient(app)
+
+    # All sources
+    all_resp = client.get("/v1/api/characters/options?sections=classes")
+    assert all_resp.status_code == 200
+    assert {c["name"] for c in all_resp.json()["classes"]} == {
+        "Rogue",
+        "Warden",
+        "Chronomancer",
+    }
+
+    # Repeatable source_id
+    multi_resp = client.get(
+        f"/v1/api/characters/options?sections=classes&source_id={b1}&source_id={b2}"
+    )
+    assert multi_resp.status_code == 200
+    assert {c["name"] for c in multi_resp.json()["classes"]} == {"Rogue", "Warden"}
+
+    # Comma-separated source_id
+    comma_resp = client.get(
+        f"/v1/api/characters/options?sections=classes&source_id={b1},{b2}"
+    )
+    assert comma_resp.status_code == 200
+    assert {c["name"] for c in comma_resp.json()["classes"]} == {"Rogue", "Warden"}
+
+    # Explicit sources=none
+    none_resp = client.get("/v1/api/characters/options?sections=classes&sources=none")
+    assert none_resp.status_code == 200
+    assert none_resp.json()["classes"] == []
+
+    # Validation errors
+    assert (
+        client.get("/v1/api/characters/options?source_id=not-a-uuid").status_code == 400
+    )
+    assert (
+        client.get("/v1/api/characters/options?sources=invalid").status_code == 400
+    )
+
+
+def test_shield_size_proficiency_bulk_and_block_rules() -> None:
+    """Verify Last Arc shield size skills, STR 15 rule, bulk, attack_bonus, and proficiency penalties."""
+
+    from lastarctoolkit.shared.character_logic import (
+        calculate_character_sheet,
+        classify_shield_for_wielder,
+        get_shield_block_summary,
+    )
+
+    # 1. Medium wielder classifications
+    pelta = classify_shield_for_wielder({"size": "Tiny"}, "Medium", 10)
+    assert pelta["size_class"] == "light"
+    assert pelta["must_use_light_skill"] is True
+    assert pelta["allowed_skills"] == ["Light Weapon"]
+    assert pelta["bulk"] == 0.1
+    assert pelta["hands_required"] == 1
+
+    targe = classify_shield_for_wielder({"size": "Small"}, "Medium", 10)
+    assert targe["size_class"] == "light"
+    assert targe["must_use_light_skill"] is False
+    assert targe["allowed_skills"] == ["Light Weapon", "1-Handed"]
+    assert targe["bulk"] == 0.1
+    assert targe["hands_required"] == 1
+
+    heater = classify_shield_for_wielder({"size": "Medium"}, "Medium", 10)
+    assert heater["size_class"] == "standard"
+    assert heater["allowed_skills"] == ["1-Handed"]
+    assert heater["bulk"] == 1.0
+    assert heater["hands_required"] == 1
+
+    war_door_low_str = classify_shield_for_wielder({"size": "Large"}, "Medium", 14)
+    assert war_door_low_str["size_class"] == "heavy"
+    assert war_door_low_str["can_use_one_handed_with_str"] is False
+    assert war_door_low_str["allowed_skills"] == ["2-Handed"]
+    assert war_door_low_str["bulk"] == 2.0
+    assert war_door_low_str["hands_required"] == 2
+
+    war_door_high_str = classify_shield_for_wielder({"size": "Large"}, "Medium", 15)
+    assert war_door_high_str["size_class"] == "heavy"
+    assert war_door_high_str["can_use_one_handed_with_str"] is True
+    assert war_door_high_str["allowed_skills"] == ["1-Handed", "2-Handed"]
+    assert war_door_high_str["bulk"] == 2.0
+    assert war_door_high_str["hands_required"] == 1
+
+    # 2. Proficient warrior with Heavy Shield (+2 War-Door) and STR 16
+    prof_sheet = calculate_character_sheet(
+        {
+            "level": 4,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 16,
+                "vit": 12,
+                "agi": 10,
+                "int": 10,
+                "mnd": 10,
+                "chr": 10,
+            },
+            "trained_skills": ["1-Handed"],
+            "character_technicks": ["Shield Proficiency"],
+            "equipment": [
+                {
+                    "name": "War-Door",
+                    "category": "Shields",
+                    "cost": "7,300",
+                    "attack_bonus": "+2",
+                    "size": "Large",
+                    "equipped": True,
+                }
+            ],
+        }
+    )
+    assert prof_sheet["equipment"]["shield_proficient"] is True
+    assert prof_sheet["equipment"]["bulk_total"] == 2.0
+    shd_block = prof_sheet["equipment"]["equipped_shield_block"]
+    assert shd_block is not None
+    assert shd_block["size_class"] == "heavy"
+    assert shd_block["proficient"] is True
+    assert shd_block["proficiency_penalty"] == 0
+    assert shd_block["cumulative_block_penalty"] == -5
+    assert shd_block["skill_name"] == "1-Handed"
+    # floor(4/2)=2 + Str(+3) + Trained(+5) + Shield(+2) = +12
+    assert shd_block["block_mod"] == 12
+    assert shd_block["consecutive_block_mods"] == [12, 7, 2]
+
+    # Switching preferred skill to 2-Handed uses untrained 2-Handed: 2 + 3 + 0 + 2 = +7
+    alt_block = get_shield_block_summary(
+        prof_sheet["equipment"]["equipped_shield"],
+        prof_sheet,
+        preferred_skill="2-Handed",
+    )
+    assert alt_block["skill_name"] == "2-Handed"
+    assert alt_block["block_mod"] == 7
+
+    # 3. Non-proficient character with Light Shield (Bronze Pelta, Tiny, -)
+    unprof_sheet = calculate_character_sheet(
+        {
+            "level": 2,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 10,
+                "vit": 10,
+                "agi": 14,
+                "int": 10,
+                "mnd": 10,
+                "chr": 10,
+            },
+            "trained_skills": ["Light Weapon"],
+            "equipment": [
+                {
+                    "name": "Bronze Pelta",
+                    "category": "Shields",
+                    "cost": "100",
+                    "attack_bonus": "-",
+                    "size": "Tiny",
+                    "equipped": True,
+                }
+            ],
+        }
+    )
+    assert unprof_sheet["equipment"]["shield_proficient"] is False
+    assert unprof_sheet["equipment"]["bulk_total"] == 0.1
+    unprof_block = unprof_sheet["equipment"]["equipped_shield_block"]
+    assert unprof_block is not None
+    assert unprof_block["size_class"] == "light"
+    assert unprof_block["must_use_light_skill"] is True
+    assert unprof_block["skill_name"] == "Light Weapon"
+    assert unprof_block["proficiency_penalty"] == -5
+    assert unprof_block["cumulative_block_penalty"] == -10
+    # floor(2/2)=1 + Agi(+2) + Trained(+5) + Shield(0) - Non-prof(5) = +3
+    assert unprof_block["block_mod"] == 3
+    assert unprof_block["consecutive_block_mods"] == [3, -7, -17]
+
+
+def test_oversized_str_15_one_handed_applies_to_larger_weapons_and_crossbows_but_not_bows() -> None:
+    from lastarctoolkit.shared.character_logic import (
+        classify_weapon_for_wielder,
+        get_weapon_attack_summary,
+        get_weapon_hands_required,
+    )
+
+    # Larger melee weapons (Swords, Polearms): 2H below 15 Str, 1H or 2H at 15+ Str
+    greatsword_low = classify_weapon_for_wielder(
+        {"category": "Swords", "size": "Large"}, "Medium", 14
+    )
+    assert greatsword_low["is_heavy"] is True
+    assert greatsword_low["requires_str_15_for_1h"] is True
+    assert greatsword_low["can_use_one_handed_with_str"] is False
+    assert greatsword_low["allowed_skills"] == ["2-Handed"]
+    assert greatsword_low["hands_required"] == 2
+
+    greatsword_high = classify_weapon_for_wielder(
+        {"category": "Swords", "size": "Large"}, "Medium", 15
+    )
+    assert greatsword_high["is_heavy"] is True
+    assert greatsword_high["can_use_one_handed_with_str"] is True
+    assert greatsword_high["allowed_skills"] == ["1-Handed", "2-Handed"]
+    assert greatsword_high["hands_required"] == 1
+
+    assert (
+        get_weapon_hands_required({"category": "Polearms", "size": "Large"}, "Medium", 14)
+        == 2
+    )
+    assert (
+        get_weapon_hands_required({"category": "Polearms", "size": "Large"}, "Medium", 15)
+        == 1
+    )
+
+    # Crossbows do not share the Bow 2-hand outlier rule
+    assert (
+        get_weapon_hands_required({"category": "Crossbows", "size": "Small"}, "Medium", 10)
+        == 1
+    )
+    assert (
+        get_weapon_hands_required({"category": "Crossbows", "size": "Medium"}, "Medium", 10)
+        == 1
+    )
+    assert (
+        get_weapon_hands_required({"category": "Crossbows", "size": "Large"}, "Medium", 14)
+        == 2
+    )
+    assert (
+        get_weapon_hands_required({"category": "Crossbows", "size": "Large"}, "Medium", 15)
+        == 1
+    )
+    # Small wielder with Medium crossbow (1 size larger): 2H below 15 Str, 1H at 15+ Str
+    assert (
+        get_weapon_hands_required({"category": "Crossbows", "size": "Medium"}, "Small", 14)
+        == 2
+    )
+    assert (
+        get_weapon_hands_required({"category": "Crossbows", "size": "Medium"}, "Small", 15)
+        == 1
+    )
+
+    # Bows are the only outlier: always 2-handed regardless of size or Strength
+    bow_high_str = classify_weapon_for_wielder(
+        {"category": "Bows", "size": "Medium"}, "Medium", 18
+    )
+    assert bow_high_str["hands_required"] == 2
+    assert bow_high_str["can_use_one_handed_with_str"] is False
+    assert bow_high_str["requires_str_15_for_1h"] is False
+    assert (
+        get_weapon_hands_required({"category": "Bows", "size": "Small"}, "Medium", 18) == 2
+    )
+    assert (
+        get_weapon_hands_required({"category": "Bows", "size": "Large"}, "Medium", 18) == 2
+    )
+
+    # STR 16 character with Large Greatsword can toggle between 1-Handed (1x Str dmg) and 2-Handed (2x Str dmg)
+    high_str_sheet = calculate_character_sheet(
+        {
+            "level": 4,
+            "attribute_method": "manual",
+            "base_attributes": {
+                "str": 16,
+                "vit": 12,
+                "agi": 10,
+                "int": 10,
+                "mnd": 10,
+                "chr": 10,
+            },
+            "trained_skills": ["1-Handed"],
+        }
+    )
+    gs = {"name": "Greatsword", "category": "Swords", "size": "Large", "damage": "2d6"}
+    as_1h = get_weapon_attack_summary(gs, high_str_sheet)
+    assert as_1h["hands_required"] == 1
+    assert as_1h["can_use_one_handed_with_str"] is True
+    assert as_1h["allowed_skills"] == ["1-Handed", "2-Handed"]
+    assert as_1h["skill_name"] == "1-Handed"
+    assert as_1h["damage_mod"] == 3  # 1x Str
+
+    as_2h = get_weapon_attack_summary(gs, high_str_sheet, preferred_skill="2-Handed")
+    assert as_2h["skill_name"] == "2-Handed"
+    assert as_2h["damage_mod"] == 6  # 2x Str
+
+

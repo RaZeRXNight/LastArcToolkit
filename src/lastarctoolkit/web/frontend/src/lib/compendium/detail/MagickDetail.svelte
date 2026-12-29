@@ -9,11 +9,11 @@
 	let { spell }: Props = $props();
 </script>
 
-<section class="grid grid-cols-1 gap-2 sm:grid-cols-4">
-	{@render statPill('School', spell.school)}
-	{@render statPill('MP Cost', spell.mp_cost)}
-	{@render statPill('Casting Time', spell.time)}
-	{@render statPill('Target', spell.target)}
+<section class="flex min-w-0 flex-wrap items-stretch justify-evenly gap-2">
+	{@render statPill('School', spell.school, 'min-w-28 flex-1')}
+	{@render statPill('MP Cost', spell.mp_cost, 'min-w-28 flex-1')}
+	{@render statPill('Casting Time', spell.time, 'min-w-28 flex-1')}
+	{@render statPill('Target', spell.target, 'min-w-36 flex-1')}
 </section>
 
 {#if spell.check}
@@ -21,11 +21,11 @@
 {/if}
 
 {#if spell.description}
-	<section class="flex flex-col gap-2">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-			Effect Overview
-		</h3>
-		<p class="text-sm leading-relaxed whitespace-pre-line text-foreground/90">
+	<section class="flex min-w-0 flex-col gap-2">
+		<h3 class="section-eyebrow section-eyebrow--muted">Effect Overview</h3>
+		<p
+			class="text-sm leading-relaxed text-wrap wrap-break-word whitespace-pre-line text-foreground/90"
+		>
 			{spell.description}
 		</p>
 	</section>

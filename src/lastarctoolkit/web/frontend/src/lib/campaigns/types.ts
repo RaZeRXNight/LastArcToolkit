@@ -1,5 +1,10 @@
 import { authFetch } from '#lib/auth/client.svelte.js';
-import type { CharacterCampaignSummary, ComputedCharacterSheet } from '#lib/characters/types.js';
+import {
+	invalidateCampaignCharacterOptions,
+	type CharacterCampaignSummary,
+	type ComputedCharacterSheet
+} from '#lib/characters/types.js';
+import { invalidateCampaignBuilderMonsters } from '#lib/encounters/calculator.js';
 
 export interface CharacterRecord {
 	id: string;
@@ -147,7 +152,10 @@ export async function updateCampaignSourcesApi(
 			payload?.detail ? String(payload.detail) : 'Failed to update campaign sources.'
 		);
 	}
-	return payload as CampaignRecord;
+	const updated = payload as CampaignRecord;
+	invalidateCampaignCharacterOptions(campaignId);
+	invalidateCampaignBuilderMonsters(campaignId);
+	return updated;
 }
 
 export async function upsertCampaignCharacterApi(

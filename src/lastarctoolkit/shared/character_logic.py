@@ -150,8 +150,14 @@ SIZE_RANKS: dict[str, int] = {
     "colossal": 8,
 }
 
+OVERSIZED_STR_ONE_HANDED_THRESHOLD = 15
+SHIELD_STR_ONE_HANDED_THRESHOLD = OVERSIZED_STR_ONE_HANDED_THRESHOLD
+SHIELD_NON_PROFICIENT_CHECK_PENALTY = -5
+SHIELD_PROFICIENT_CUMULATIVE_PENALTY = -5
+SHIELD_NON_PROFICIENT_CUMULATIVE_PENALTY = -10
+
 MELEE_WEAPON_CATEGORIES: frozenset[str] = frozenset(
-    {"axes", "bludgeons", "knives", "polearms", "swords"}
+    {"axes", "bludgeons", "knives", "polearms", "swords", "whips"}
 )
 RANGED_WEAPON_CATEGORIES: frozenset[str] = frozenset({"bows", "crossbows"})
 WEAPON_CATEGORIES: frozenset[str] = (
@@ -1035,20 +1041,280 @@ def get_size_rank(size: str | None) -> int | None:
     return SIZE_RANKS.get(str(size).strip().casefold())
 
 
+def parse_signed_bonus(raw_bonus: Any) -> int:
+    """Parse an optional signed bonus string such as ``'+2'``, ``'-'``, or ``None``."""
+
+    if raw_bonus is None:
+        return 0
+    if isinstance(raw_bonus, (int, float)) and not isinstance(raw_bonus, bool):
+        return int(raw_bonus)
+    text = str(raw_bonus).strip()
+    if not text or text == "-":
+        return 0
+    match = _INT_RE.search(text)
+    return int(match.group(0)) if match else 0
+
+
+def can_wield_oversized_one_handed(wielder_str: int = 10) -> bool:
+    """Return whether a creature with *wielder_str* meets the 15+ Str threshold to wield larger gear 1-handed."""
+
+    try:
+        str_score = int(wielder_str)
+    except TypeError, ValueError:
+        str_score = 10
+    return str_score >= OVERSIZED_STR_ONE_HANDED_THRESHOLD
+
+
+def has_shield_proficiency(all_technicks: Iterable[str]) -> bool:
+    """Return whether the character has the ``Shield Proficiency`` technick."""
+
+    for tech in all_technicks:
+        norm = str(tech).rstrip("*†").strip().casefold()
+        if norm == "shield proficiency":
+            return True
+    return False
+
+
+def classify_shield_for_wielder(
+    shield: Mapping[str, Any],
+    wielder_size: str | None = "Medium",
+    wielder_str: int = 10,
+) -> dict[str, Any]:
+    """Classify a shield relative to the wielder's size and Strength.
+
+    - Light Shield (1+ size smaller than wielder): Light Weapon or 1-Handed
+      (2+ sizes smaller must use Light Weapon). 1/10 Bulk, 1H.
+    - Standard Shield (same size as wielder): 1-Handed weapon skill. 1 Bulk, 1H.
+    - Heavy Shield (1+ size larger than wielder): 2-Handed weapon skill
+      (creatures with 15+ Str may instead use 1-Handed). 2 Bulk.
+    """
+
+    wielder_rank = get_size_rank(wielder_size)
+    if wielder_rank is None:
+        wielder_rank = SIZE_RANKS["medium"]
+
+    raw_shield_size = shield.get("size")
+    shield_rank = get_size_rank(str(raw_shield_size)) if raw_shield_size else None
+    size_diff = (wielder_rank - shield_rank) if shield_rank is not None else 0
+    str_score = int(wielder_str or 10)
+
+    if shield_rank is not None and size_diff >= 1:
+        must_use_light = size_diff >= 2
+        allowed_skills = (
+            ["Light Weapon"] if must_use_light else ["Light Weapon", "1-Handed"]
+        )
+        return {
+            "size_class": "light",
+            "size_label": "Light Shield",
+            "size_diff": size_diff,
+            "is_light": True,
+            "is_standard": False,
+            "is_heavy": False,
+            "must_use_light_skill": must_use_light,
+            "can_use_one_handed_with_str": False,
+            "requires_str_15_for_1h": False,
+            "allowed_skills": allowed_skills,
+            "bulk": 0.1,
+            "bulk_label": "1/10 Bulk",
+            "hands_required": 1,
+        }
+
+    if shield_rank is not None and size_diff <= -1:
+        can_use_1h = can_wield_oversized_one_handed(str_score)
+        allowed_skills = ["1-Handed", "2-Handed"] if can_use_1h else ["2-Handed"]
+        return {
+            "size_class": "heavy",
+            "size_label": "Heavy Shield",
+            "size_diff": size_diff,
+            "is_light": False,
+            "is_standard": False,
+            "is_heavy": True,
+            "must_use_light_skill": False,
+            "can_use_one_handed_with_str": can_use_1h,
+            "requires_str_15_for_1h": True,
+            "allowed_skills": allowed_skills,
+            "bulk": 2.0,
+            "bulk_label": "2 Bulk",
+            "hands_required": 1 if can_use_1h else 2,
+        }
+
+    return {
+        "size_class": "standard",
+        "size_label": "Standard Shield",
+        "size_diff": size_diff,
+        "is_light": False,
+        "is_standard": True,
+        "is_heavy": False,
+        "must_use_light_skill": False,
+        "can_use_one_handed_with_str": False,
+        "requires_str_15_for_1h": False,
+        "allowed_skills": ["1-Handed"],
+        "bulk": 1.0,
+        "bulk_label": "1 Bulk",
+        "hands_required": 1,
+    }
+
+
+def get_shield_hands_required(
+    shield: Mapping[str, Any],
+    wielder_size: str | None = "Medium",
+    wielder_str: int = 10,
+) -> int:
+    """Return 1 or 2 hands required to wield *shield* for a creature of *wielder_size* and *wielder_str*."""
+
+    return int(
+        classify_shield_for_wielder(shield, wielder_size, wielder_str)["hands_required"]
+    )
+
+
+def get_shield_block_summary(
+    shield: Mapping[str, Any],
+    sheet: Mapping[str, Any],
+    *,
+    preferred_skill: str | None = None,
+) -> dict[str, Any]:
+    """Compute active Shield Block check modifiers, proficiency penalties, and consecutive block steps."""
+
+    stats = sheet.get("stats") if isinstance(sheet.get("stats"), Mapping) else {}
+    wielder_size = str(stats.get("size") or "Medium")
+    attrs = (
+        sheet.get("attributes") if isinstance(sheet.get("attributes"), Mapping) else {}
+    )
+    wielder_str = int(attrs.get("str", 10))
+
+    classification = classify_shield_for_wielder(shield, wielder_size, wielder_str)
+
+    technicks = (
+        sheet.get("technicks") if isinstance(sheet.get("technicks"), Mapping) else {}
+    )
+    all_technicks = technicks.get("all") or []
+    has_weapon_finesse = any(
+        str(t).rstrip("*").strip().casefold() == "weapon finesse" for t in all_technicks
+    )
+    proficient = has_shield_proficiency(all_technicks)
+    proficiency_penalty = 0 if proficient else SHIELD_NON_PROFICIENT_CHECK_PENALTY
+    cumulative_penalty = (
+        SHIELD_PROFICIENT_CUMULATIVE_PENALTY
+        if proficient
+        else SHIELD_NON_PROFICIENT_CUMULATIVE_PENALTY
+    )
+    shield_attack_bonus = parse_signed_bonus(shield.get("attack_bonus"))
+
+    cat = str(shield.get("category") or "shields").strip().casefold()
+    shield_id = shield.get("id")
+    shield_item_key = (
+        f"id:{shield_id}"
+        if shield_id is not None and str(shield_id).strip() != ""
+        else f"{cat}:{str(shield.get('name') or '').strip().casefold()}"
+    )
+
+    effect_attack_bonus = 0
+    applied_shield_effects: list[str] = []
+    for eff in sheet.get("effects") or []:
+        if not isinstance(eff, Mapping) or not eff.get("active"):
+            continue
+        if eff.get("weapon_scoped"):
+            eff_item_key = str(eff.get("source_item_key") or "")
+            if not eff_item_key or eff_item_key != shield_item_key:
+                continue
+        val = int(eff.get("value") or 0)
+        if not val:
+            continue
+        target = str(eff.get("target") or "")
+        if target in {"attack", "melee_attack"}:
+            effect_attack_bonus += val
+            applied_shield_effects.append(
+                f"{eff.get('source_name', '')}: {eff.get('label', '')}".strip(": ")
+            )
+
+    skills_section = (
+        sheet.get("skills") if isinstance(sheet.get("skills"), Mapping) else {}
+    )
+    skills_list = skills_section.get("list") or []
+    skill_by_name = {
+        str(s.get("name")): s
+        for s in skills_list
+        if isinstance(s, Mapping) and s.get("name")
+    }
+
+    allowed_skills: list[str] = list(classification["allowed_skills"])
+    skill_options = [
+        {
+            "skill_name": s_name,
+            "block_mod": int(skill_by_name.get(s_name, {}).get("modifier", 0))
+            + shield_attack_bonus
+            + proficiency_penalty
+            + effect_attack_bonus,
+            "trained": bool(skill_by_name.get(s_name, {}).get("trained", False)),
+        }
+        for s_name in allowed_skills
+    ]
+
+    if preferred_skill and preferred_skill in allowed_skills:
+        chosen_opt = next(
+            (opt for opt in skill_options if opt["skill_name"] == preferred_skill),
+            skill_options[0],
+        )
+    elif len(skill_options) > 1:
+
+        def _rank_shield_option(opt: dict[str, Any]) -> tuple[int, int, int]:
+            is_light_opt = 1 if opt["skill_name"] == "Light Weapon" else 0
+            return (
+                int(opt["block_mod"]),
+                1 if opt["trained"] else 0,
+                is_light_opt if has_weapon_finesse else (1 - is_light_opt),
+            )
+
+        chosen_opt = max(skill_options, key=_rank_shield_option)
+    else:
+        chosen_opt = skill_options[0]
+
+    base_block_mod = int(chosen_opt["block_mod"])
+    return {
+        "size_class": classification["size_class"],
+        "size_label": classification["size_label"],
+        "bulk": classification["bulk"],
+        "bulk_label": classification["bulk_label"],
+        "hands_required": classification["hands_required"],
+        "proficient": proficient,
+        "proficiency_penalty": proficiency_penalty,
+        "cumulative_block_penalty": cumulative_penalty,
+        "shield_attack_bonus": shield_attack_bonus,
+        "effect_attack_bonus": effect_attack_bonus,
+        "applied_shield_effects": applied_shield_effects,
+        "skill_name": chosen_opt["skill_name"],
+        "block_mod": base_block_mod,
+        "allowed_skills": allowed_skills,
+        "skill_options": skill_options,
+        "must_use_light_skill": classification["must_use_light_skill"],
+        "can_use_one_handed_with_str": classification["can_use_one_handed_with_str"],
+        "requires_str_15_for_1h": classification["requires_str_15_for_1h"],
+        "consecutive_block_mods": [
+            base_block_mod,
+            base_block_mod + cumulative_penalty,
+            base_block_mod + (2 * cumulative_penalty),
+        ],
+    }
+
+
 def classify_weapon_for_wielder(
     weapon: Mapping[str, Any],
     wielder_size: str | None = "Medium",
+    wielder_str: int = 10,
 ) -> dict[str, Any]:
-    """Classify a weapon relative to the wielder's size according to Last Arc Light weapon rules.
+    """Classify a weapon relative to the wielder's size and Strength.
 
-    Light: A weapon that is one or more size categories smaller than the wielder is considered
-    to be light. Light weapons can be thrown and may be used with either the 1-Handed or
-    Light Weapon skill. Weapons that are two or more size categories smaller than the wielder
-    must be used with the Light Weapon skill. 1/10 Bulk.
+    - Light (1+ size smaller melee weapon): can be thrown; Light Weapon or 1-Handed
+      (2+ sizes smaller must use Light Weapon). 1/10 Bulk, 1H.
+    - Larger / Heavy (1+ size larger than wielder): requires 2 hands (2-Handed skill for melee),
+      except creatures with 15+ Str may wield it 1-handed (shared with Heavy Shields).
+    - Bows are the only outlier and always require 2 hands regardless of size or Strength;
+      Crossbows follow normal size-based handedness and the 15+ Str rule.
     """
 
     cat = str(weapon.get("category") or "").strip().casefold()
     is_melee = cat in MELEE_WEAPON_CATEGORIES
+    is_bow = cat == "bows"
     is_ranged = cat in RANGED_WEAPON_CATEGORIES
     is_staff = cat == "staves"
 
@@ -1057,15 +1323,22 @@ def classify_weapon_for_wielder(
         wielder_rank = SIZE_RANKS["medium"]
 
     raw_weapon_size = weapon.get("size")
-    weapon_rank = get_size_rank(
-        str(raw_weapon_size)) if raw_weapon_size else None
-    if weapon_rank is None and cat == "knives":
-        weapon_rank = SIZE_RANKS["tiny"]
+    weapon_rank = get_size_rank(str(raw_weapon_size)) if raw_weapon_size else None
+    if weapon_rank is None:
+        if cat == "knives":
+            weapon_rank = SIZE_RANKS["tiny"]
+        elif cat == "polearms":
+            weapon_rank = SIZE_RANKS["large"]
 
     size_diff = (wielder_rank - weapon_rank) if weapon_rank is not None else 0
     is_light = is_melee and weapon_rank is not None and size_diff >= 1
+    is_heavy = weapon_rank is not None and size_diff <= -1
     must_use_light_skill = is_light and size_diff >= 2
     can_be_thrown = is_light
+    requires_str_15_for_1h = is_heavy and not is_bow
+    can_use_one_handed_with_str = requires_str_15_for_1h and can_wield_oversized_one_handed(
+        wielder_str
+    )
 
     if is_ranged:
         allowed_skills = ["Ranged"]
@@ -1073,24 +1346,46 @@ def classify_weapon_for_wielder(
         allowed_skills = ["Spellcraft"]
     elif is_light:
         allowed_skills = (
-            ["Light Weapon"] if must_use_light_skill else [
-                "Light Weapon", "1-Handed"]
+            ["Light Weapon"] if must_use_light_skill else ["Light Weapon", "1-Handed"]
         )
-    elif cat == "polearms" or (
-        is_melee and weapon_rank is not None and size_diff <= -1
-    ):
-        allowed_skills = ["2-Handed"]
+    elif is_melee and is_heavy:
+        allowed_skills = (
+            ["1-Handed", "2-Handed"] if can_use_one_handed_with_str else ["2-Handed"]
+        )
     else:
         allowed_skills = ["1-Handed"]
 
+    if is_bow:
+        hands_required = 2
+    elif is_heavy:
+        hands_required = 1 if can_use_one_handed_with_str else 2
+    else:
+        hands_required = 1
+
     return {
         "is_light": is_light,
+        "is_heavy": is_heavy,
         "must_use_light_skill": must_use_light_skill,
         "can_be_thrown": can_be_thrown,
+        "can_use_one_handed_with_str": can_use_one_handed_with_str,
+        "requires_str_15_for_1h": requires_str_15_for_1h,
+        "hands_required": hands_required,
         "size_diff": size_diff,
         "allowed_skills": allowed_skills,
         "light_bulk": 0.1 if is_light else None,
     }
+
+
+def get_weapon_hands_required(
+    weapon: Mapping[str, Any],
+    wielder_size: str | None = "Medium",
+    wielder_str: int = 10,
+) -> int:
+    """Return 1 or 2 hands required to wield *weapon* for a creature of *wielder_size* and *wielder_str*."""
+
+    return int(
+        classify_weapon_for_wielder(weapon, wielder_size, wielder_str)["hands_required"]
+    )
 
 
 def get_weapon_attack_summary(
@@ -1099,12 +1394,15 @@ def get_weapon_attack_summary(
     *,
     preferred_skill: str | None = None,
 ) -> dict[str, Any]:
-    """Compute attack skill, attack modifier, damage modifier, and Light/Finesse traits."""
+    """Compute attack skill, attack modifier, damage modifier, and Light/Heavy/Finesse traits."""
 
-    stats = sheet.get("stats") if isinstance(
-        sheet.get("stats"), Mapping) else {}
+    stats = sheet.get("stats") if isinstance(sheet.get("stats"), Mapping) else {}
     wielder_size = str(stats.get("size") or "Medium")
-    classification = classify_weapon_for_wielder(weapon, wielder_size)
+    attrs = (
+        sheet.get("attributes") if isinstance(sheet.get("attributes"), Mapping) else {}
+    )
+    wielder_str = int(attrs.get("str", 10))
+    classification = classify_weapon_for_wielder(weapon, wielder_size, wielder_str)
 
     attr_mods = (
         sheet.get("attribute_modifiers")
@@ -1246,8 +1544,12 @@ def get_weapon_attack_summary(
         "attack_mod": int(chosen_entry.get("modifier", 0)) + effect_attack_bonus,
         "damage_mod": damage_mod + effect_damage_bonus,
         "is_light": classification["is_light"],
+        "is_heavy": classification["is_heavy"],
         "must_use_light_skill": classification["must_use_light_skill"],
         "can_be_thrown": classification["can_be_thrown"],
+        "can_use_one_handed_with_str": classification["can_use_one_handed_with_str"],
+        "requires_str_15_for_1h": classification["requires_str_15_for_1h"],
+        "hands_required": classification["hands_required"],
         "finesse_applied": finesse_applied,
         "allowed_skills": allowed_skills,
         "skill_options": skill_options,
@@ -1785,14 +2087,25 @@ def calculate_character_sheet(
                 qty = max(1, int(item.get("quantity", 1) or 1))
                 cost_each = parse_cost_value(item.get("cost"))
                 raw_bulk = item.get("bulk")
+                has_explicit_bulk = raw_bulk is not None and str(raw_bulk).strip() not in {
+                    "",
+                    "-",
+                }
                 bulk_each = parse_bulk_value(
-                    raw_bulk if raw_bulk is not None else item.get(
-                        "bulk_value")
+                    raw_bulk if raw_bulk is not None else item.get("bulk_value")
                 )
-                weapon_class = classify_weapon_for_wielder(
-                    item, race_rules["size"])
-                if bulk_each == 0.0 and weapon_class["is_light"]:
-                    bulk_each = 0.1
+                cat_low = str(item.get("category") or "General Equipment").strip().casefold()
+                if "shield" in cat_low:
+                    if not has_explicit_bulk and (item.get("size") or bulk_each == 0.0):
+                        bulk_each = classify_shield_for_wielder(
+                            item, race_rules["size"], final_attributes["str"]
+                        )["bulk"]
+                else:
+                    weapon_class = classify_weapon_for_wielder(
+                        item, race_rules["size"]
+                    )
+                    if bulk_each == 0.0 and weapon_class["is_light"]:
+                        bulk_each = 0.1
                 inventory_items.append(
                     {
                         **dict(item),
@@ -1825,16 +2138,7 @@ def calculate_character_sheet(
             equipped_armour = item
         elif _is_shield_category(cat_low) and equipped_shield is None:
             equipped_shield = item
-        elif cat_low in {
-            "axes",
-            "bludgeons",
-            "knives",
-            "polearms",
-            "swords",
-            "bows",
-            "crossbows",
-            "staves",
-        }:
+        elif cat_low in WEAPON_CATEGORIES:
             equipped_weapons.append(item)
 
     # Check Armour Proficiency & Armour Check Penalty
@@ -2021,7 +2325,7 @@ def calculate_character_sheet(
         fortitude_defence + int(eff_totals["break_threshold"]) + misc_threshold
     )
 
-    base_init_die = max(int(c["rules"]["init_die"]) for c in resolved_classes)
+    base_init_die = int(class_rules["init_die"])
     init_die_sides = step_down_init_die(
         base_init_die, int(eff_totals["init_die_steps"])
     )
@@ -2618,6 +2922,21 @@ def calculate_character_sheet(
             "items": inventory_items,
             "equipped_armour": equipped_armour,
             "equipped_shield": equipped_shield,
+            "equipped_shield_block": (
+                get_shield_block_summary(
+                    equipped_shield,
+                    {
+                        "stats": {"size": race_rules["size"]},
+                        "attributes": final_attributes,
+                        "technicks": {"all": all_technicks},
+                        "skills": {"list": computed_skills},
+                        "effects": effect_eval["effects"],
+                    },
+                )
+                if equipped_shield is not None
+                else None
+            ),
+            "shield_proficient": has_shield_proficiency(all_technicks),
             "equipped_weapons": equipped_weapons,
             "effective_acp": effective_acp,
         },
@@ -2650,12 +2969,17 @@ __all__ = [
     "MAX_BUILDER_LEVEL",
     "MELEE_WEAPON_CATEGORIES",
     "MIN_CHARACTER_LEVEL",
+    "OVERSIZED_STR_ONE_HANDED_THRESHOLD",
     "PERFORM_SUBSKILLS",
     "POINT_BUY_BUDGET",
     "POINT_BUY_COSTS",
     "POINT_BUY_MAX_SCORE",
     "POINT_BUY_MIN_SCORE",
     "RANGED_WEAPON_CATEGORIES",
+    "SHIELD_NON_PROFICIENT_CHECK_PENALTY",
+    "SHIELD_NON_PROFICIENT_CUMULATIVE_PENALTY",
+    "SHIELD_PROFICIENT_CUMULATIVE_PENALTY",
+    "SHIELD_STR_ONE_HANDED_THRESHOLD",
     "SIZE_RANKS",
     "STANDARD_ARRAY",
     "WEAPON_CATEGORIES",
@@ -2665,16 +2989,23 @@ __all__ = [
     "calculate_hero_points",
     "calculate_point_buy_cost",
     "calculate_xp_progress",
+    "can_wield_oversized_one_handed",
+    "classify_shield_for_wielder",
     "classify_weapon_for_wielder",
     "evaluate_prerequisites",
     "expand_class_skill_names",
+    "get_shield_block_summary",
+    "get_shield_hands_required",
     "get_size_rank",
     "get_weapon_attack_summary",
+    "get_weapon_hands_required",
+    "has_shield_proficiency",
     "normalize_attribute_key",
     "parse_bulk_value",
     "parse_class_rules",
     "parse_cost_value",
     "parse_race_rules",
+    "parse_signed_bonus",
     "roll_attribute_pairs",
     "step_down_init_die",
     "validate_standard_array",

@@ -1,4 +1,6 @@
-import { authFetch } from '#lib/auth/client.svelte.js';
+import { authFetch, onAuthStateCleared } from '#lib/auth/client.svelte.js';
+import { QueryCache } from '#lib/cache/queryCache.js';
+import { fetchCompendiumBooks, type CompendiumFetchOptions } from '#lib/compendium/types.js';
 import {
 	DEFAULT_INIT_DIE,
 	DIE_PATTERN,
@@ -21,13 +23,66 @@ import type {
 
 export { DEFAULT_INIT_DIE, MAX_INIT_DIE, MAX_MONSTER_COUNT, MIN_INIT_DIE, VALID_INIT_DICE };
 
+export const CR_XP_TABLE: Record<string, number> = {
+	'1/8': 25,
+	'1/4': 50,
+	'1/3': 65,
+	'1/2': 100,
+	'1': 200,
+	'2': 400,
+	'3': 600,
+	'4': 800,
+	'5': 1000,
+	'6': 1200,
+	'7': 1400,
+	'8': 1600,
+	'9': 1800,
+	'10': 2000,
+	'11': 2200,
+	'12': 2400,
+	'13': 2600,
+	'14': 2800,
+	'15': 3000,
+	'16': 3200,
+	'17': 3400,
+	'18': 3600,
+	'19': 3800,
+	'20': 4000,
+	'21': 4200,
+	'22': 4400,
+	'23': 4600,
+	'24': 4800,
+	'25': 5000
+};
+
+const STANDARD_PARTY_SIZE = 4;
+const MAX_PARTY_SIZE = 20;
+const MAX_CHARACTER_LEVEL = 25;
+const ENCOUNTER_CR_DIVISOR = 3;
+const MAX_BALANCED_APL_DELTA = 3;
+const MAX_ENEMY_LEVEL_ABOVE_APL = 5;
+const MIN_ENEMY_LEVEL_BELOW_APL = 3;
+const XP_PER_CR = 200;
+
+const FRACTIONAL_CR_KEYS: readonly [number, string][] = [
+	[1 / 8, '1/8'],
+	[1 / 4, '1/4'],
+	[1 / 3, '1/3'],
+	[1 / 2, '1/2']
+];
+
+function round2(value: number): number {
+	return Math.round(value * 100) / 100 || 0;
+}
+
 export function parseStatInt(
 	raw: string | number | null | undefined,
 	defaultValue: number = 0
 ): number {
 	if (raw === null || raw === undefined) return defaultValue;
 	if (typeof raw === 'number' && Number.isFinite(raw)) return Math.trunc(raw);
-	const match = INT_PATTERN.exec(String(raw));
+	const cleaned = String(raw).replace(/,/g, '');
+	const match = INT_PATTERN.exec(cleaned);
 	return match ? Number.parseInt(match[0], 10) : defaultValue;
 }
 
@@ -95,34 +150,96 @@ export function extractAgiScore(
 	return defaultValue;
 }
 
+function resolvePartyMetrics(
+	playerCount: number = STANDARD_PARTY_SIZE,
+	playerLevels: number[] = [1, 1, 1, 1]
+): {
+	count: number;
+	levels: number[];
+	baseApl: number;
+	adj: number;
+	effectiveApl: number;
+} {
+	const count = Math.min(
+		MAX_PARTY_SIZE,
+		Math.max(1, Math.trunc(playerCount || STANDARD_PARTY_SIZE))
+	);
+	const sanitized = (playerLevels ?? [])
+		.slice(0, MAX_PARTY_SIZE)
+		.filter((lv): lv is number => typeof lv === 'number' && Number.isFinite(lv))
+		.map((lv) => Math.min(MAX_CHARACTER_LEVEL, Math.max(1, Math.trunc(lv))));
+
+	let levels: number[];
+	if (sanitized.length === 0) {
+		levels = Array.from({ length: count }, () => 1);
+	} else if (sanitized.length < count) {
+		const padLevel = sanitized[sanitized.length - 1];
+		levels = [...sanitized, ...Array.from({ length: count - sanitized.length }, () => padLevel)];
+	} else {
+		levels = sanitized.slice(0, count);
+	}
+
+	const baseApl = levels.reduce((s, l) => s + l, 0) / levels.length;
+	const adj = count - STANDARD_PARTY_SIZE;
+	const effectiveApl = baseApl + adj;
+	return { count, levels, baseApl, adj, effectiveApl };
+}
+
+function buildDifficultyThresholds(effectiveApl: number) {
+	const easyScore = Math.max(0.25, effectiveApl - 1);
+	const moderateScore = Math.max(0.5, effectiveApl);
+	const hardScore = Math.max(1.0, effectiveApl + 1.5);
+	const deadlyScore = Math.max(1.5, effectiveApl + MAX_BALANCED_APL_DELTA);
+
+	const easyCr = round2(easyScore * ENCOUNTER_CR_DIVISOR);
+	const modCr = round2(moderateScore * ENCOUNTER_CR_DIVISOR);
+	const hardCr = round2(hardScore * ENCOUNTER_CR_DIVISOR);
+	const deadlyCr = round2(deadlyScore * ENCOUNTER_CR_DIVISOR);
+
+	return {
+		easyScore,
+		moderateScore,
+		hardScore,
+		deadlyScore,
+		cr_thresholds: {
+			easy: easyCr,
+			moderate: modCr,
+			hard: hardCr,
+			deadly: deadlyCr
+		},
+		thresholds: {
+			easy: Math.round(easyCr * XP_PER_CR),
+			moderate: Math.round(modCr * XP_PER_CR),
+			hard: Math.round(hardCr * XP_PER_CR),
+			deadly: Math.round(deadlyCr * XP_PER_CR)
+		}
+	};
+}
+
 export function createEmptyDifficulty(
 	playerCount: number = 4,
 	playerLevels: number[] = [1, 1, 1, 1]
 ): EncounterDifficulty {
-	const count = Math.max(1, Math.trunc(playerCount || 4));
-	const levels =
-		playerLevels.length > 0 ? playerLevels.slice(0, count) : Array.from({ length: count }, () => 1);
-	const avg = Math.round((levels.reduce((s, l) => s + l, 0) / levels.length) * 100) / 100;
-	const adj = count - 4;
-	const effectiveApl = Math.round((avg + adj) * 100) / 100;
-	const maxBalancedScore = Math.round((effectiveApl + 3) * 100) / 100;
-
-	const easyCr = Math.round(Math.max(0.25, effectiveApl - 1) * 3 * 100) / 100;
-	const modCr = Math.round(Math.max(0.5, effectiveApl) * 3 * 100) / 100;
-	const hardCr = Math.round(Math.max(1.0, effectiveApl + 1.5) * 3 * 100) / 100;
-	const deadlyCr = Math.round(Math.max(1.5, effectiveApl + 3) * 3 * 100) / 100;
+	const { count, levels, baseApl, adj, effectiveApl } = resolvePartyMetrics(
+		playerCount,
+		playerLevels
+	);
+	const roundedAvg = round2(baseApl);
+	const roundedEffectiveApl = round2(effectiveApl);
+	const maxBalancedScore = round2(effectiveApl + MAX_BALANCED_APL_DELTA);
+	const { cr_thresholds, thresholds } = buildDifficultyThresholds(effectiveApl);
 
 	return {
 		player_count: count,
 		player_levels: levels,
-		average_party_level: avg,
+		average_party_level: roundedAvg,
 		party_size_adjustment: adj,
-		effective_apl: effectiveApl,
+		effective_apl: roundedEffectiveApl,
 		total_monsters: 0,
 		total_cr: 0,
 		encounter_score: 0,
 		effective_cr: 0,
-		apl_delta: -effectiveApl,
+		apl_delta: round2(-effectiveApl),
 		max_balanced_score: maxBalancedScore,
 		is_balanced: false,
 		max_enemy_level: 0,
@@ -133,18 +250,232 @@ export function createEmptyDifficulty(
 		total_xp: 0,
 		xp_per_player: 0,
 		difficulty: 'trivial',
-		cr_thresholds: {
-			easy: easyCr,
-			moderate: modCr,
-			hard: hardCr,
-			deadly: deadlyCr
-		},
-		thresholds: {
-			easy: Math.round(easyCr * 200),
-			moderate: Math.round(modCr * 200),
-			hard: Math.round(hardCr * 200),
-			deadly: Math.round(deadlyCr * 200)
+		cr_thresholds,
+		thresholds
+	};
+}
+
+function parseCrNumeric(raw: string | number | null | undefined): number {
+	if (raw === null || raw === undefined) return 0;
+	if (typeof raw === 'number') return Number.isFinite(raw) ? Math.max(0, raw) : 0;
+	const cleaned = raw.trim();
+	if (!cleaned) return 0;
+	const frac = /^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/.exec(cleaned);
+	if (frac) {
+		const num = Number.parseFloat(frac[1]);
+		const denom = Number.parseFloat(frac[2]);
+		return denom > 0 ? Math.max(0, num / denom) : 0;
+	}
+	const parsed = Number.parseFloat(cleaned);
+	if (Number.isFinite(parsed)) return Math.max(0, parsed);
+	const intMatch = INT_PATTERN.exec(cleaned.replace(/,/g, ''));
+	return intMatch ? Math.max(0, Number.parseInt(intMatch[0], 10)) : 0;
+}
+
+function normalizeCrTableKey(cr: string | number): string | null {
+	const crKey = String(cr).trim();
+	if (Object.hasOwn(CR_XP_TABLE, crKey)) {
+		return crKey;
+	}
+	const numericCr = parseCrNumeric(cr);
+	if (numericCr <= 0) return null;
+	for (const [fracVal, fracKey] of FRACTIONAL_CR_KEYS) {
+		if (Math.abs(numericCr - fracVal) <= 1e-2) {
+			return fracKey;
 		}
+	}
+	const nearestInt = Math.round(numericCr);
+	if (nearestInt >= 1 && Math.abs(numericCr - nearestInt) <= 1e-6) {
+		const intKey = String(nearestInt);
+		if (Object.hasOwn(CR_XP_TABLE, intKey)) {
+			return intKey;
+		}
+	}
+	return null;
+}
+
+export function parseXpValue(
+	xp: string | number | null | undefined,
+	cr?: string | number | null
+): number {
+	if (typeof xp === 'number' && Number.isFinite(xp)) {
+		const val = Math.max(0, Math.trunc(xp));
+		if (val > 0) return val;
+	} else if (typeof xp === 'string' && xp.trim()) {
+		const parsed = parseStatInt(xp, -1);
+		if (parsed > 0) return parsed;
+	}
+
+	if (cr !== null && cr !== undefined) {
+		const tableKey = normalizeCrTableKey(cr);
+		if (tableKey !== null) {
+			return CR_XP_TABLE[tableKey];
+		}
+		const numericCr = parseCrNumeric(cr);
+		if (numericCr > 0) {
+			return Math.round(numericCr * XP_PER_CR);
+		}
+	}
+	return 0;
+}
+
+export function calculateEncounterLocally(params: {
+	player_count: number;
+	player_levels: number[];
+	monsters: EncounterMonsterItem[];
+}): EncounterDifficulty {
+	const { count, levels, baseApl, adj, effectiveApl } = resolvePartyMetrics(
+		params.player_count,
+		params.player_levels
+	);
+	const thresholdData = buildDifficultyThresholds(effectiveApl);
+	const roundedAvg = round2(baseApl);
+	const roundedEffectiveApl = round2(effectiveApl);
+	const maxBalancedScore = round2(effectiveApl + MAX_BALANCED_APL_DELTA);
+	const base: EncounterDifficulty = {
+		player_count: count,
+		player_levels: levels,
+		average_party_level: roundedAvg,
+		party_size_adjustment: adj,
+		effective_apl: roundedEffectiveApl,
+		total_monsters: 0,
+		total_cr: 0,
+		encounter_score: 0,
+		effective_cr: 0,
+		apl_delta: round2(-effectiveApl),
+		max_balanced_score: maxBalancedScore,
+		is_balanced: false,
+		max_enemy_level: 0,
+		min_enemy_level: 0,
+		overleveled_enemies: [],
+		underleveled_enemies: [],
+		warnings: [],
+		total_xp: 0,
+		xp_per_player: 0,
+		difficulty: 'trivial',
+		cr_thresholds: thresholdData.cr_thresholds,
+		thresholds: thresholdData.thresholds
+	};
+	if (params.monsters.length === 0) return base;
+
+	let totalMonsters = 0;
+	let totalCr = 0;
+	let totalXp = 0;
+	let maxEnemyLevel = 0;
+	let minEnemyLevel: number | null = null;
+	let activeEntryCount = 0;
+	let underleveledEntryCount = 0;
+	const overleveled: string[] = [];
+	const underleveled: string[] = [];
+
+	for (const item of params.monsters) {
+		const qty = Math.min(MAX_MONSTER_COUNT, Math.max(0, Math.trunc(item.count || 0)));
+		if (qty <= 0) continue;
+
+		const rawCr = item.monster?.header?.cr ?? item.monster?.cr_value;
+		const cr =
+			typeof item.monster?.cr_value === 'number' && Number.isFinite(item.monster.cr_value)
+				? Math.max(0, item.monster.cr_value)
+				: parseCrNumeric(item.monster?.header?.cr);
+		const rawXp =
+			typeof item.monster?.xp_value === 'number' &&
+			Number.isFinite(item.monster.xp_value) &&
+			item.monster.xp_value > 0
+				? item.monster.xp_value
+				: item.monster?.header?.xp;
+		const xp = parseXpValue(rawXp, rawCr);
+
+		const rawLevel = item.monster?.header?.level;
+		const hasExplicitLevel =
+			rawLevel !== null && rawLevel !== undefined && String(rawLevel).trim() !== '';
+		const lvl = hasExplicitLevel ? parseCrNumeric(rawLevel) : cr;
+
+		activeEntryCount += 1;
+		totalMonsters += qty;
+		totalCr += cr * qty;
+		totalXp += xp * qty;
+
+		if (lvl > maxEnemyLevel) maxEnemyLevel = lvl;
+		if (minEnemyLevel === null || lvl < minEnemyLevel) minEnemyLevel = lvl;
+
+		const label = item.custom_name?.trim() || item.monster?.name || `Monster #${item.monster_id}`;
+		const displayLabel = `${label} (Lv ${round2(lvl)})`;
+		if (lvl > effectiveApl + MAX_ENEMY_LEVEL_ABOVE_APL) {
+			if (!overleveled.includes(displayLabel)) {
+				overleveled.push(displayLabel);
+			}
+		} else if (lvl < effectiveApl - MIN_ENEMY_LEVEL_BELOW_APL) {
+			underleveledEntryCount += 1;
+			if (!underleveled.includes(displayLabel)) {
+				underleveled.push(displayLabel);
+			}
+		}
+	}
+
+	if (totalMonsters === 0) return base;
+
+	const roundedTotalCr = round2(totalCr);
+	const encounterScoreRaw = totalCr / ENCOUNTER_CR_DIVISOR;
+	const encounterScore = round2(encounterScoreRaw);
+	const aplDelta = round2(encounterScoreRaw - effectiveApl);
+	const isBalanced =
+		totalMonsters > 0 &&
+		encounterScoreRaw <= effectiveApl + MAX_BALANCED_APL_DELTA &&
+		overleveled.length === 0;
+
+	let difficulty: EncounterDifficulty['difficulty'];
+	if (totalMonsters === 0 || totalCr <= 0) {
+		difficulty = 'trivial';
+	} else if (encounterScoreRaw > thresholdData.deadlyScore || overleveled.length > 0) {
+		difficulty = 'deadly';
+	} else if (encounterScoreRaw > thresholdData.hardScore) {
+		difficulty = 'hard';
+	} else if (encounterScoreRaw >= thresholdData.moderateScore) {
+		difficulty = 'moderate';
+	} else if (encounterScoreRaw >= thresholdData.easyScore) {
+		difficulty = 'easy';
+	} else {
+		difficulty = 'trivial';
+	}
+
+	const warnings: string[] = [];
+	if (overleveled.length > 0) {
+		warnings.push(
+			`Enemy level exceeds APL + ${MAX_ENEMY_LEVEL_ABOVE_APL} cap: ${overleveled.join(', ')}.`
+		);
+	}
+	if (encounterScoreRaw > effectiveApl + MAX_BALANCED_APL_DELTA) {
+		warnings.push(
+			`Encounter score (${encounterScore}) exceeds adjusted APL (${roundedEffectiveApl}) by more than ${MAX_BALANCED_APL_DELTA}.`
+		);
+	}
+	if (
+		underleveled.length > 0 &&
+		totalMonsters > 0 &&
+		activeEntryCount > 0 &&
+		underleveledEntryCount === activeEntryCount
+	) {
+		warnings.push(
+			"All enemies are significantly below the party's APL and may offer little challenge."
+		);
+	}
+
+	return {
+		...base,
+		total_monsters: totalMonsters,
+		total_cr: roundedTotalCr,
+		encounter_score: encounterScore,
+		effective_cr: encounterScore,
+		apl_delta: aplDelta,
+		is_balanced: isBalanced,
+		max_enemy_level: round2(maxEnemyLevel),
+		min_enemy_level: minEnemyLevel !== null ? round2(minEnemyLevel) : 0,
+		overleveled_enemies: overleveled,
+		underleveled_enemies: underleveled,
+		warnings,
+		total_xp: totalXp,
+		xp_per_player: count > 0 ? Math.floor(totalXp / count) : 0,
+		difficulty
 	};
 }
 
@@ -476,6 +807,39 @@ export function advanceTurn(
 	};
 }
 
+export type TrackerLaunchStrategy = 'already_active' | 'local_only' | 'save_and_start_cloud';
+
+export function resolveTrackerLaunchStrategy(params: {
+	combatantCount: number;
+	status: EncounterStateData['status'];
+	isAuthenticated: boolean;
+	isOffline: boolean;
+}): TrackerLaunchStrategy {
+	if (params.combatantCount > 0 && params.status !== 'building') {
+		return 'already_active';
+	}
+	if (!params.isAuthenticated || params.isOffline) {
+		return 'local_only';
+	}
+	return 'save_and_start_cloud';
+}
+
+export function shouldAbortAfterAsyncTrackerStep(params: {
+	aborted: boolean;
+	sameAccount: boolean;
+	selectionChanged: boolean;
+	localEditChanged: boolean;
+	encounterIdMismatch?: boolean;
+}): boolean {
+	return (
+		params.aborted ||
+		!params.sameAccount ||
+		params.selectionChanged ||
+		params.localEditChanged ||
+		Boolean(params.encounterIdMismatch)
+	);
+}
+
 // --- API Helpers ---
 
 export async function calculateEncounterApi(
@@ -512,17 +876,42 @@ export async function calculateEncounterApi(
 	return payload as EncounterDifficulty;
 }
 
-export async function fetchBooks(signal?: AbortSignal): Promise<BookSource[]> {
-	const res = await authFetch('/v1/api/books', { signal });
-	const payload = await res.json().catch(() => ({}));
-	if (!res.ok) {
-		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to load source books.');
-	}
-	const data = payload as { count?: number; results?: BookSource[] };
-	return data.results ?? [];
+const BUILDER_MONSTERS_CACHE_TTL_MS = 2 * 60 * 1000;
+const builderMonstersCache = new QueryCache<{ count: number; results: BuilderMonsterEntry[] }>({
+	ttlMs: BUILDER_MONSTERS_CACHE_TTL_MS,
+	maxEntries: 60
+});
+
+export function clearBuilderMonstersCache(): void {
+	builderMonstersCache.clear();
 }
 
-export async function fetchBuilderMonsters(
+export function invalidateCampaignBuilderMonsters(campaignId?: string | null): void {
+	if (!campaignId) {
+		builderMonstersCache.deleteWhere((key) => key.includes('campaign_id='));
+		return;
+	}
+	const encoded = `campaign_id=${encodeURIComponent(campaignId)}`;
+	builderMonstersCache.deleteWhere((key) => key.includes(encoded));
+}
+
+onAuthStateCleared(() => {
+	invalidateCampaignBuilderMonsters();
+});
+
+export async function fetchBooks(
+	signalOrOptions?: AbortSignal | CompendiumFetchOptions
+): Promise<BookSource[]> {
+	const books = await fetchCompendiumBooks(signalOrOptions);
+	return books.map((book) => ({
+		uuid: book.uuid,
+		name: book.name,
+		created_at: book.created_at ?? null,
+		last_updated: book.last_updated ?? null
+	}));
+}
+
+export function fetchBuilderMonsters(
 	params: {
 		campaign_id?: string | null;
 		source_id?: string | null;
@@ -536,6 +925,8 @@ export async function fetchBuilderMonsters(
 		sort_order?: 'asc' | 'desc';
 		limit?: number;
 		offset?: number;
+		bypassCache?: boolean;
+		fetch?: typeof fetch;
 	},
 	signal?: AbortSignal
 ): Promise<{ count: number; results: BuilderMonsterEntry[] }> {
@@ -553,12 +944,21 @@ export async function fetchBuilderMonsters(
 	search.set('limit', String(params.limit ?? PAGE_SIZE));
 	if (params.offset && params.offset > 0) search.set('offset', String(params.offset));
 
-	const res = await authFetch(`/v1/api/encounters/monsters?${search.toString()}`, { signal });
-	if (!res.ok) {
-		const payload = await res.json().catch(() => ({}));
-		throw new Error(payload?.detail ? String(payload.detail) : 'Failed to load bestiary monsters.');
-	}
-	return (await res.json()) as { count: number; results: BuilderMonsterEntry[] };
+	const url = `/v1/api/encounters/monsters?${search.toString()}`;
+	return builderMonstersCache.getOrFetch(
+		url,
+		async (innerSignal) => {
+			const res = await authFetch(url, { signal: innerSignal }, params.fetch);
+			if (!res.ok) {
+				const payload = await res.json().catch(() => ({}));
+				throw new Error(
+					payload?.detail ? String(payload.detail) : 'Failed to load bestiary monsters.'
+				);
+			}
+			return (await res.json()) as { count: number; results: BuilderMonsterEntry[] };
+		},
+		{ signal, bypassCache: params.bypassCache }
+	);
 }
 
 export async function fetchEncounters(

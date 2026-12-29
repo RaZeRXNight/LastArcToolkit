@@ -26,8 +26,13 @@
 		entries: CompendiumEntry[];
 		selectedKey: string | null;
 		loading?: boolean;
+		layout?: 'bounded' | 'fill';
+		preserveScroll?: boolean;
+		scrollResetKey?: string | number;
+		viewportRef?: HTMLElement | null;
 		class?: string;
 		cardAction?: Snippet<[CompendiumEntry]>;
+		footer?: Snippet;
 		onSelectEntry: (entry: CompendiumEntry) => void;
 	}
 
@@ -36,15 +41,22 @@
 		entries,
 		selectedKey,
 		loading = false,
+		layout = 'bounded',
+		preserveScroll = false,
+		scrollResetKey,
+		viewportRef = $bindable<HTMLElement | null>(null),
 		class: className,
 		cardAction,
+		footer,
 		onSelectEntry
 	}: Props = $props();
 
-	let viewportRef = $state<HTMLElement | null>(null);
-
 	$effect(() => {
-		void entries;
+		if (preserveScroll) {
+			void scrollResetKey;
+		} else {
+			void entries;
+		}
 		viewportRef?.scrollTo({ top: 0, left: 0 });
 	});
 
@@ -95,12 +107,13 @@
 
 <div
 	class={cn(
-		'relative flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 flex-col overflow-hidden rounded-2xl',
+		'endless-scroll-shell rounded-2xl',
+		layout === 'fill' ? 'endless-scroll-shell--fill' : 'endless-scroll-shell--bounded',
 		className
 	)}
 >
-	<ScrollArea.Root bind:viewportRef orientation="vertical" class="min-h-0 flex-1 pe-3">
-		<div class="grid grid-cols-1 gap-4 p-0.5 sm:grid-cols-2" aria-busy={loading}>
+	<ScrollArea.Root bind:viewportRef orientation="vertical" class="min-h-0 flex-1 lg:pe-3">
+		<div class="grid min-w-0 grid-cols-1 gap-3 p-0.5 sm:grid-cols-2 sm:gap-4" aria-busy={loading}>
 			{#each entries as entry (getEntryKey(activeType, entry))}
 				{@const entryKey = getEntryKey(activeType, entry)}
 				{@const isSelected = selectedKey === entryKey}
@@ -240,7 +253,7 @@
 							{@const t = entry as TechnickEntry}
 							<div class="flex flex-wrap items-center gap-1">
 								{#if t.prerequisites && t.prerequisites.length > 0}
-									{#each t.prerequisites as pre (pre)}
+									{#each t.prerequisites as pre, idx (`${pre}-${idx}`)}
 										<Badge variant="outline" class="text-[11px]">{pre}</Badge>
 									{/each}
 								{:else}
@@ -268,17 +281,15 @@
 				</Card.Root>
 			{/each}
 		</div>
+		{#if footer}
+			{@render footer()}
+		{/if}
 	</ScrollArea.Root>
 
 	{#if loading}
 		<!-- Darkening backdrop over the card grid + centered rounded box -->
-		<div
-			{@attach trackLoadingDots}
-			class="absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-background/75 backdrop-blur-[2px]"
-		>
-			<div
-				class="flex flex-col items-center justify-center gap-3.5 rounded-2xl border border-border bg-card px-8 py-6 shadow-lg"
-			>
+		<div {@attach trackLoadingDots} class="loading-overlay rounded-2xl">
+			<div class="loading-overlay-card">
 				<Spinner class="size-10 text-primary" />
 				<p class="text-sm font-semibold text-foreground">
 					Loading<span class="inline-block w-4 text-start">{loadingDots}</span>

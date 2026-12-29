@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from lastarctoolkit.database.models.book_models import (
@@ -112,7 +112,7 @@ _PERFORMANCE_SORT_COLUMNS: dict[str, Any] = {
 
 def get_performances(
     session: Session,
-    source_id: UUID | None = None,
+    source_id: UUID | Sequence[UUID] | None = None,
     *,
     query: str | None = None,
     name: str | None = None,
@@ -121,11 +121,23 @@ def get_performances(
     sort_order: str = "asc",
     limit: int | None = None,
     offset: int | None = None,
+    include_stubs: bool = False,
 ) -> list[Performance]:
     """Return :class:`Performance` records matching the supplied filters."""
 
+    base_stmt = select(Performance).options(selectinload(Performance.dc_effects))
+    if not include_stubs:
+        base_stmt = base_stmt.where(
+            or_(
+                func.trim(func.coalesce(Performance.description, "")) != "",
+                func.trim(func.coalesce(Performance.check, "")) != "",
+                func.trim(func.coalesce(Performance.special, "")) != "",
+                Performance.dc_effects.any(),
+            )
+        )
+
     stmt = apply_query_options(
-        select(Performance).options(selectinload(Performance.dc_effects)),
+        base_stmt,
         Performance,
         source_id=source_id,
         query=query,

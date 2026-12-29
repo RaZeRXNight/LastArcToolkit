@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { serverStatus } from '#lib/api/status.svelte.js';
 	import { authState } from '#lib/auth/client.svelte.js';
-	import * as Alert from '#lib/components/ui/alert/index.js';
+	import ConfirmActionDialog from '#lib/shared/ConfirmActionDialog.svelte';
+	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
@@ -15,13 +17,16 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
-		AlertCircleIcon,
-		CheckmarkCircle02Icon,
+		CloudOffIcon,
 		Globe02Icon,
+		HardDriveIcon,
 		Login01Icon,
+		RefreshIcon,
 		UserGroupIcon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import { onMount } from 'svelte';
+	import { toast } from 'svelte-sonner';
 	import CampaignDetail from './CampaignDetail.svelte';
 	import CampaignList from './CampaignList.svelte';
 	import CampaignToolbar from './CampaignToolbar.svelte';
@@ -53,14 +58,90 @@
 
 	let loading = $state(true);
 	let busy = $state(false);
-	let errorMessage = $state<string | null>(null);
-	let statusMessage = $state<string | null>(null);
+	let isMounted = true;
+	let loadController: AbortController | null = null;
 
 	// Create Campaign Form State
 	let showCreateForm = $state(false);
 	let newCampaignName = $state('');
 	let newCampaignDesc = $state('');
 	let newCampaignPublic = $state(true);
+
+	type PendingCampaignConfirm =
+		| {
+				kind: 'delete_campaign';
+				campaignId: string;
+				campaignName: string;
+				characterCount: number;
+				encounterCount: number;
+		  }
+		| {
+				kind: 'remove_character';
+				campaignId: string;
+				campaignName: string;
+				characterId: string;
+				characterName: string;
+		  }
+		| {
+				kind: 'detach_encounter';
+				campaignId: string;
+				campaignName: string;
+				encounterId: string;
+				encounterName: string;
+		  };
+
+	let confirmDialogOpen = $state(false);
+	let pendingConfirm = $state.raw<PendingCampaignConfirm | null>(null);
+
+	let confirmDialogConfig = $derived.by(() => {
+		if (!pendingConfirm) {
+			return {
+				title: '',
+				description: '',
+				details: [] as string[],
+				confirmLabel: 'Confirm',
+				confirmingLabel: 'Working...'
+			};
+		}
+		if (pendingConfirm.kind === 'delete_campaign') {
+			const details: string[] = [];
+			if (pendingConfirm.characterCount > 0) {
+				details.push(
+					`Unlinks ${pendingConfirm.characterCount} party ${pendingConfirm.characterCount === 1 ? 'character' : 'characters'} (characters themselves are not deleted).`
+				);
+			}
+			if (pendingConfirm.encounterCount > 0) {
+				details.push(
+					`Unlinks ${pendingConfirm.encounterCount} linked ${pendingConfirm.encounterCount === 1 ? 'encounter' : 'encounters'}.`
+				);
+			}
+			return {
+				title: `Delete "${pendingConfirm.campaignName}"?`,
+				description: `This will permanently delete the campaign "${pendingConfirm.campaignName}" and its source settings. This action cannot be undone.`,
+				details,
+				confirmLabel: 'Delete Campaign',
+				confirmingLabel: 'Deleting...'
+			};
+		}
+		if (pendingConfirm.kind === 'remove_character') {
+			return {
+				title: `Remove "${pendingConfirm.characterName}"?`,
+				description: `Remove ${pendingConfirm.characterName} from "${pendingConfirm.campaignName}"?`,
+				details: [
+					'The character itself will not be deleted — you can re-assign them to this campaign anytime.'
+				],
+				confirmLabel: 'Remove Character',
+				confirmingLabel: 'Removing...'
+			};
+		}
+		return {
+			title: `Detach "${pendingConfirm.encounterName}"?`,
+			description: `Detach "${pendingConfirm.encounterName}" from "${pendingConfirm.campaignName}"?`,
+			details: ["The encounter will be removed from this campaign's encounter list."],
+			confirmLabel: 'Detach Encounter',
+			confirmingLabel: 'Detaching...'
+		};
+	});
 
 	let filteredCampaigns = $derived.by(() => {
 		const q = searchQuery.trim().toLowerCase();
@@ -92,11 +173,12 @@
 	);
 
 	function selectCampaign(campaign: CampaignRecord | null, openMobileDrawer = false) {
+		if (!isMounted) return;
 		selectedCampaignId = campaign?.campaign_id ?? null;
 		if (openMobileDrawer && campaign && typeof window !== 'undefined' && window.innerWidth < 1024) {
 			mobileSheetOpen = true;
 		}
-		if (typeof window !== 'undefined') {
+		if (typeof window !== 'undefined' && window.location.pathname === resolve('/campaigns')) {
 			const url = new URL(window.location.href);
 			if (campaign) url.searchParams.set('id', campaign.campaign_id);
 			else url.searchParams.delete('id');
@@ -109,14 +191,19 @@
 	}
 
 	async function loadAll(preferredCampaignId?: string | null) {
+		loadController?.abort();
+		const controller = new AbortController();
+		loadController = controller;
 		loading = true;
-		errorMessage = null;
 		try {
 			const [loadedCampaigns, loadedBooks, loadedChars] = await Promise.all([
-				fetchCampaigns(true),
-				fetchBooks(),
-				authState.isAuthenticated ? fetchUserCharacters() : Promise.resolve([])
+				fetchCampaigns(true, controller.signal),
+				fetchBooks(controller.signal),
+				authState.isAuthenticated ? fetchUserCharacters(controller.signal) : Promise.resolve([])
 			]);
+			if (controller.signal.aborted || loadController !== controller || !isMounted) {
+				return;
+			}
 			campaigns = loadedCampaigns;
 			books = loadedBooks;
 			userCharacters = loadedChars;
@@ -132,9 +219,13 @@
 				null;
 			selectCampaign(matched, Boolean(explicitMatch));
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to load campaigns.';
+			if (err instanceof DOMException && err.name === 'AbortError') return;
+			if (controller.signal.aborted || loadController !== controller || !isMounted) return;
+			toast.error(err instanceof Error ? err.message : 'Failed to load campaigns.');
 		} finally {
-			loading = false;
+			if (loadController === controller && isMounted) {
+				loading = false;
+			}
 		}
 	}
 
@@ -149,8 +240,6 @@
 			return;
 		}
 		busy = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			const created = await createCampaignApi({
 				name: newCampaignName.trim() || 'Untitled Campaign',
@@ -162,9 +251,9 @@
 			newCampaignName = '';
 			newCampaignDesc = '';
 			showCreateForm = false;
-			statusMessage = `Created campaign "${created.name}".`;
+			toast.success(`Created campaign "${created.name}".`);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Unable to create campaign.';
+			toast.error(err instanceof Error ? err.message : 'Unable to create campaign.');
 		} finally {
 			busy = false;
 		}
@@ -174,36 +263,42 @@
 		if (!selectedCampaign) return;
 		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
 			const updated = await updateCampaignApi(targetCampaignId, data);
 			replaceUpdatedCampaign(updated);
-			statusMessage = 'Campaign settings updated.';
+			toast.success('Campaign settings updated.');
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Unable to update campaign.';
+			toast.error(err instanceof Error ? err.message : 'Unable to update campaign.');
 		} finally {
 			busy = false;
 		}
 	}
 
-	async function handleDeleteCampaign() {
+	function requestDeleteCampaign() {
 		if (!selectedCampaign) return;
-		const deletedId = selectedCampaign.campaign_id;
+		pendingConfirm = {
+			kind: 'delete_campaign',
+			campaignId: selectedCampaign.campaign_id,
+			campaignName: selectedCampaign.name,
+			characterCount: selectedCampaign.characters.length,
+			encounterCount: selectedCampaign.encounters.length
+		};
+		confirmDialogOpen = true;
+	}
+
+	async function handleDeleteCampaign(targetCampaignId: string) {
 		busy = true;
-		errorMessage = null;
-		statusMessage = null;
 		try {
-			await deleteCampaignApi(deletedId);
-			const remaining = campaigns.filter((c) => c.campaign_id !== deletedId);
+			await deleteCampaignApi(targetCampaignId);
+			const remaining = campaigns.filter((c) => c.campaign_id !== targetCampaignId);
 			campaigns = remaining;
-			if (selectedCampaignId === deletedId) {
+			if (selectedCampaignId === targetCampaignId) {
 				mobileSheetOpen = false;
 				selectCampaign(remaining[0] ?? null, false);
 			}
-			statusMessage = 'Campaign deleted.';
+			toast.success('Campaign deleted.');
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Unable to delete campaign.';
+			toast.error(err instanceof Error ? err.message : 'Unable to delete campaign.');
 		} finally {
 			busy = false;
 		}
@@ -214,7 +309,6 @@
 		const targetCampaignId = selectedCampaign.campaign_id;
 		const currentSources = selectedCampaign.sources;
 		busy = true;
-		errorMessage = null;
 		try {
 			const existingMap: Record<string, boolean> = {};
 			for (const b of books) {
@@ -232,7 +326,7 @@
 			const updated = await updateCampaignSourcesApi(targetCampaignId, payload);
 			replaceUpdatedCampaign(updated);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to update source books.';
+			toast.error(err instanceof Error ? err.message : 'Failed to update source books.');
 		} finally {
 			busy = false;
 		}
@@ -248,16 +342,23 @@
 		if (!pendingUnassignedCharacter) return false;
 		const { campaignId, character } = pendingUnassignedCharacter;
 		busy = true;
-		errorMessage = null;
 		try {
 			const updated = await upsertCampaignCharacterApi(campaignId, character.id, true);
 			pendingUnassignedCharacter = null;
 			replaceUpdatedCampaign(updated);
-			statusMessage = `Added ${character.name} to the campaign roster.`;
+			toast.success(`Added ${character.name} to the campaign roster.`);
 			return true;
 		} catch (err) {
 			const reason = err instanceof Error ? err.message : 'Failed to assign character.';
-			errorMessage = `Character "${character.name}" was saved, but could not be assigned to the campaign: ${reason}`;
+			toast.error(
+				`Character "${character.name}" was saved, but could not be assigned to the campaign: ${reason}`,
+				{
+					action: {
+						label: 'Retry Assignment',
+						onClick: () => void retryPendingCharacterAssignment()
+					}
+				}
+			);
 			return false;
 		} finally {
 			busy = false;
@@ -294,7 +395,6 @@
 		}
 
 		busy = true;
-		errorMessage = null;
 		let createdChar: CharacterRecord;
 		try {
 			createdChar = await createCharacterApi(data);
@@ -305,7 +405,7 @@
 				signature
 			};
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to create character.';
+			toast.error(err instanceof Error ? err.message : 'Failed to create character.');
 			busy = false;
 			return false;
 		}
@@ -314,11 +414,19 @@
 			const updated = await upsertCampaignCharacterApi(targetCampaignId, createdChar.id, true);
 			pendingUnassignedCharacter = null;
 			replaceUpdatedCampaign(updated);
-			statusMessage = `Added ${createdChar.name} to the campaign roster.`;
+			toast.success(`Added ${createdChar.name} to the campaign roster.`);
 			return true;
 		} catch (err) {
 			const reason = err instanceof Error ? err.message : 'Failed to assign character.';
-			errorMessage = `Character "${createdChar.name}" was saved, but could not be assigned to the campaign: ${reason}`;
+			toast.error(
+				`Character "${createdChar.name}" was saved, but could not be assigned to the campaign: ${reason}`,
+				{
+					action: {
+						label: 'Retry Assignment',
+						onClick: () => void retryPendingCharacterAssignment()
+					}
+				}
+			);
 			return false;
 		} finally {
 			busy = false;
@@ -329,12 +437,11 @@
 		if (!selectedCampaign || !characterId) return;
 		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
-		errorMessage = null;
 		try {
 			const updated = await upsertCampaignCharacterApi(targetCampaignId, characterId, true);
 			replaceUpdatedCampaign(updated);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to assign character.';
+			toast.error(err instanceof Error ? err.message : 'Failed to assign character.');
 		} finally {
 			busy = false;
 		}
@@ -344,27 +451,37 @@
 		if (!selectedCampaign) return;
 		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
-		errorMessage = null;
 		try {
 			const updated = await upsertCampaignCharacterApi(targetCampaignId, characterId, active);
 			replaceUpdatedCampaign(updated);
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to update character status.';
+			toast.error(err instanceof Error ? err.message : 'Failed to update character status.');
 		} finally {
 			busy = false;
 		}
 	}
 
-	async function handleRemoveCampaignCharacter(characterId: string) {
+	function requestRemoveCampaignCharacter(characterId: string) {
 		if (!selectedCampaign) return;
-		const targetCampaignId = selectedCampaign.campaign_id;
+		const entry = selectedCampaign.characters.find((cc) => cc.character_id === characterId);
+		pendingConfirm = {
+			kind: 'remove_character',
+			campaignId: selectedCampaign.campaign_id,
+			campaignName: selectedCampaign.name,
+			characterId,
+			characterName: entry?.character?.name ?? 'Character'
+		};
+		confirmDialogOpen = true;
+	}
+
+	async function handleRemoveCampaignCharacter(targetCampaignId: string, characterId: string) {
 		busy = true;
-		errorMessage = null;
 		try {
 			const updated = await removeCampaignCharacterApi(targetCampaignId, characterId);
 			replaceUpdatedCampaign(updated);
+			toast.success('Removed character from campaign.');
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to remove character.';
+			toast.error(err instanceof Error ? err.message : 'Failed to remove character.');
 		} finally {
 			busy = false;
 		}
@@ -377,33 +494,57 @@
 		if (!selectedCampaign) return false;
 		const targetCampaignId = selectedCampaign.campaign_id;
 		busy = true;
-		errorMessage = null;
 		try {
 			const updated = await attachOrCreateCampaignEncounterApi(targetCampaignId, data);
 			replaceUpdatedCampaign(updated);
-			statusMessage = 'Created new campaign encounter.';
+			toast.success('Created new campaign encounter.');
 			return true;
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to create encounter.';
+			toast.error(err instanceof Error ? err.message : 'Failed to create encounter.');
 			return false;
 		} finally {
 			busy = false;
 		}
 	}
 
-	async function handleDetachEncounter(encounterId: string) {
+	function requestDetachEncounter(encounterId: string) {
 		if (!selectedCampaign) return;
-		const targetCampaignId = selectedCampaign.campaign_id;
+		const entry = selectedCampaign.encounters.find((ce) => ce.encounter_id === encounterId);
+		pendingConfirm = {
+			kind: 'detach_encounter',
+			campaignId: selectedCampaign.campaign_id,
+			campaignName: selectedCampaign.name,
+			encounterId,
+			encounterName: entry?.name ?? 'Encounter'
+		};
+		confirmDialogOpen = true;
+	}
+
+	async function handleDetachEncounter(targetCampaignId: string, encounterId: string) {
 		busy = true;
-		errorMessage = null;
 		try {
 			const updated = await detachCampaignEncounterApi(targetCampaignId, encounterId);
 			replaceUpdatedCampaign(updated);
+			toast.success('Detached encounter from campaign.');
 		} catch (err) {
-			errorMessage = err instanceof Error ? err.message : 'Failed to detach encounter.';
+			toast.error(err instanceof Error ? err.message : 'Failed to detach encounter.');
 		} finally {
 			busy = false;
 		}
+	}
+
+	async function handleConfirmCampaignAction() {
+		const action = pendingConfirm;
+		if (!action) return;
+		if (action.kind === 'delete_campaign') {
+			await handleDeleteCampaign(action.campaignId);
+		} else if (action.kind === 'remove_character') {
+			await handleRemoveCampaignCharacter(action.campaignId, action.characterId);
+		} else if (action.kind === 'detach_encounter') {
+			await handleDetachEncounter(action.campaignId, action.encounterId);
+		}
+		confirmDialogOpen = false;
+		pendingConfirm = null;
 	}
 
 	function handleOpenEncounter(encounterId: string, mode: 'builder' | 'tracker') {
@@ -423,6 +564,8 @@
 		if (!authState.initialized) return;
 		const currentUserId = authState.user?.id ?? null;
 		if (!currentUserId) {
+			loadController?.abort();
+			loadController = null;
 			lastAuthUserId = null;
 			campaigns = [];
 			books = [];
@@ -433,20 +576,25 @@
 			newCampaignName = '';
 			newCampaignDesc = '';
 			newCampaignPublic = true;
-			errorMessage = null;
-			statusMessage = null;
 			pendingUnassignedCharacter = null;
 			loading = false;
 			return;
 		}
 		if (currentUserId !== lastAuthUserId) {
 			lastAuthUserId = currentUserId;
-			errorMessage = null;
-			statusMessage = null;
 			const params = new URLSearchParams(window.location.search);
 			const initialId = params.get('id');
 			void loadAll(initialId);
 		}
+	});
+
+	onMount(() => {
+		isMounted = true;
+		return () => {
+			isMounted = false;
+			loadController?.abort();
+			loadController = null;
+		};
 	});
 </script>
 
@@ -454,7 +602,7 @@
 	<title>Campaigns — Last Arc Toolkit</title>
 </svelte:head>
 
-<main class="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
+<main class="page-container page-main">
 	<CampaignToolbar
 		campaignCount={filteredCampaigns.length}
 		{searchQuery}
@@ -464,33 +612,6 @@
 		onFilterScopeChange={(scope) => (filterScope = scope)}
 		onToggleCreateForm={() => (showCreateForm = !showCreateForm)}
 	/>
-
-	{#if errorMessage}
-		<Alert.Root variant="destructive">
-			<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={2} />
-			<Alert.Title>Campaign Error</Alert.Title>
-			<Alert.Description class="flex flex-wrap items-center justify-between gap-2">
-				<span>{errorMessage}</span>
-				{#if pendingUnassignedCharacter}
-					<Button
-						variant="outline"
-						size="xs"
-						disabled={busy}
-						onclick={() => void retryPendingCharacterAssignment()}
-					>
-						Retry Assignment
-					</Button>
-				{/if}
-			</Alert.Description>
-		</Alert.Root>
-	{/if}
-
-	{#if statusMessage}
-		<Alert.Root>
-			<HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} />
-			<Alert.Title>{statusMessage}</Alert.Title>
-		</Alert.Root>
-	{/if}
 
 	<!-- Expandable Create Campaign Card -->
 	{#if showCreateForm}
@@ -567,6 +688,48 @@
 		<Card.Root class="flex items-center justify-center py-16">
 			<Spinner class="size-8 text-primary" />
 		</Card.Root>
+	{:else if !authState.isAuthenticated && serverStatus.offline}
+		<Card.Root class="py-12">
+			<Empty.Root>
+				<Empty.Header>
+					<Empty.Media variant="icon">
+						<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
+					</Empty.Media>
+					<Empty.Title>Campaigns require a live server connection</Empty.Title>
+					<Empty.Description>
+						The Last Arc API server is currently offline. Shared campaigns and party sync will
+						resume automatically once reconnected — meanwhile your locally stored characters remain
+						ready in your browser vault.
+					</Empty.Description>
+				</Empty.Header>
+				<Empty.Content>
+					<div class="flex flex-wrap items-center justify-center gap-2">
+						<Button
+							variant="default"
+							size="sm"
+							disabled={serverStatus.checking}
+							onclick={async () => {
+								const online = await serverStatus.checkConnection();
+								if (online) {
+									await authState.refreshSession();
+								}
+							}}
+						>
+							<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+							<span>{serverStatus.checking ? 'Checking...' : 'Retry Connection'}</span>
+						</Button>
+						<Button variant="outline" size="sm" href={resolve('/characters')}>
+							<HugeiconsIcon icon={HardDriveIcon} strokeWidth={2} data-icon="inline-start" />
+							<span>
+								Local Characters{characterVault.localCount > 0
+									? ` (${characterVault.localCount})`
+									: ''}
+							</span>
+						</Button>
+					</div>
+				</Empty.Content>
+			</Empty.Root>
+		</Card.Root>
 	{:else if !authState.isAuthenticated}
 		<Card.Root class="py-12">
 			<Empty.Root>
@@ -594,7 +757,7 @@
 			</Empty.Root>
 		</Card.Root>
 	{:else}
-		<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
+		<div class="campaigns-split">
 			<section aria-label="Campaign Directory" class="flex min-w-0 flex-col gap-4">
 				<CampaignList
 					campaigns={filteredCampaigns}
@@ -642,14 +805,14 @@
 								)}
 							onOpenEncounter={handleOpenEncounter}
 							onToggleCharacterActive={(id, active) => void handleToggleCharacterActive(id, active)}
-							onRemoveCharacter={(id) => void handleRemoveCampaignCharacter(id)}
+							onRemoveCharacter={requestRemoveCampaignCharacter}
 							onAssignExistingCharacter={(id) => void handleAssignExistingCharacter(id)}
 							onCreateAndAssignCharacter={handleCreateAndAssignCharacter}
-							onDetachEncounter={(id) => void handleDetachEncounter(id)}
+							onDetachEncounter={requestDetachEncounter}
 							onCreateEncounter={handleCreateCampaignEncounter}
 							onToggleBookSource={(id, enabled) => void handleToggleBookSource(id, enabled)}
 							onSaveSettings={(data) => void handleSaveSettings(data)}
-							onDeleteCampaign={() => void handleDeleteCampaign()}
+							onDeleteCampaign={requestDeleteCampaign}
 						/>
 					</Card.Root>
 				{/if}
@@ -676,7 +839,7 @@
 				{isCampaignCreator}
 				{busy}
 				bind:detailTab
-				class="h-[calc(100dvh-3rem)] max-h-none"
+				layout="sheet"
 				onOpenBuilder={() => {
 					mobileSheetOpen = false;
 					void goto(
@@ -685,15 +848,29 @@
 				}}
 				onOpenEncounter={handleOpenEncounter}
 				onToggleCharacterActive={(id, active) => void handleToggleCharacterActive(id, active)}
-				onRemoveCharacter={(id) => void handleRemoveCampaignCharacter(id)}
+				onRemoveCharacter={requestRemoveCampaignCharacter}
 				onAssignExistingCharacter={(id) => void handleAssignExistingCharacter(id)}
 				onCreateAndAssignCharacter={handleCreateAndAssignCharacter}
-				onDetachEncounter={(id) => void handleDetachEncounter(id)}
+				onDetachEncounter={requestDetachEncounter}
 				onCreateEncounter={handleCreateCampaignEncounter}
 				onToggleBookSource={(id, enabled) => void handleToggleBookSource(id, enabled)}
 				onSaveSettings={(data) => void handleSaveSettings(data)}
-				onDeleteCampaign={() => void handleDeleteCampaign()}
+				onDeleteCampaign={requestDeleteCampaign}
 			/>
 		{/if}
 	</Sheet.Content>
 </Sheet.Root>
+
+<ConfirmActionDialog
+	bind:open={confirmDialogOpen}
+	title={confirmDialogConfig.title}
+	description={confirmDialogConfig.description}
+	details={confirmDialogConfig.details}
+	confirmLabel={confirmDialogConfig.confirmLabel}
+	confirmingLabel={confirmDialogConfig.confirmingLabel}
+	{busy}
+	onConfirm={handleConfirmCampaignAction}
+	onCancel={() => {
+		pendingConfirm = null;
+	}}
+/>

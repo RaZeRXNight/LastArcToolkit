@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CompendiumItemLink from '#lib/compendium/CompendiumItemLink.svelte';
 	import MonsterDetail from '#lib/compendium/detail/MonsterDetail.svelte';
 	import type { MonsterEntry } from '#lib/compendium/types.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
@@ -7,20 +8,22 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
-	import { resolve } from '$app/paths';
+	import WeaponRangeReferenceTable from '#lib/shared/WeaponRangeReferenceTable.svelte';
 	import {
 		ArrowLeft01Icon,
 		ArrowRight01Icon,
+		ArrowUpRight01Icon,
 		DiceFaces05Icon,
-		EyeIcon,
 		FloppyDiskIcon,
 		PlusSignIcon,
 		RefreshIcon,
-		SkullIcon
+		SkullIcon,
+		Target02Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import type { BuilderMonsterEntry, CombatantInstance, EncounterStateData } from './types.js';
@@ -112,7 +115,7 @@
 	}
 </script>
 
-<Card.Root class="flex flex-col gap-0 py-3 lg:h-[calc(100dvh-11.5rem)] lg:max-h-184 lg:min-h-104">
+<Card.Root class="encounter-tracker-panel flex flex-col gap-0 py-3">
 	<!-- Header: Top Tracker Control Bar -->
 	<Card.Header class="flex shrink-0 flex-col gap-2.5 border-b border-border px-3.5 pt-0 pb-3">
 		<div class="flex flex-wrap items-center justify-between gap-2">
@@ -193,6 +196,25 @@
 				{/if}
 				<span>Save State</span>
 			</Button>
+
+			<Popover.Root>
+				<Popover.Trigger>
+					{#snippet child({ props })}
+						<Button
+							{...props}
+							variant="outline"
+							size="xs"
+							title="View Last Arc weapon range penalties"
+						>
+							<HugeiconsIcon icon={Target02Icon} strokeWidth={2} data-icon="inline-start" />
+							<span>Ranges</span>
+						</Button>
+					{/snippet}
+				</Popover.Trigger>
+				<Popover.Content align="end" class="w-80 p-3 sm:w-96">
+					<WeaponRangeReferenceTable />
+				</Popover.Content>
+			</Popover.Root>
 		</div>
 
 		<!-- Expandable Add Custom Combatant / Reinforcement Form -->
@@ -307,14 +329,13 @@
 					<div class="flex flex-wrap items-baseline gap-2">
 						<h3 class="text-lg font-bold tracking-tight text-foreground">
 							{#if selectedMonster}
-								<a
-									href={resolve(
-										`/compendium?type=monsters&query=${encodeURIComponent(selectedMonster.name)}&item=${encodeURIComponent(selectedMonster.name)}`
-									)}
+								<CompendiumItemLink
+									type="monsters"
+									target={selectedMonster}
 									class="hover:text-primary hover:underline"
 								>
 									{effectiveMonster.name}
-								</a>
+								</CompendiumItemLink>
 							{:else}
 								{effectiveMonster.name}
 							{/if}
@@ -329,15 +350,17 @@
 				</div>
 
 				{#if selectedMonster}
-					<a
-						href={resolve(
-							`/compendium?type=monsters&query=${encodeURIComponent(selectedMonster.name)}&item=${encodeURIComponent(selectedMonster.name)}`
-						)}
-						class="inline-flex items-center gap-1 text-xs font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
+					<CompendiumItemLink
+						as="button"
+						variant="outline"
+						size="xs"
+						type="monsters"
+						target={selectedMonster}
+						ariaLabel={`Open full page for ${selectedMonster.name}`}
 					>
-						<HugeiconsIcon icon={EyeIcon} strokeWidth={2} class="size-3.5" />
-						<span>Compendium</span>
-					</a>
+						<span>Open Page</span>
+						<HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} data-icon="inline-end" />
+					</CompendiumItemLink>
 				{/if}
 			</div>
 

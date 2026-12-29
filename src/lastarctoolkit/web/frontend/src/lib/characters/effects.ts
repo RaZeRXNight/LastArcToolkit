@@ -215,6 +215,7 @@ const WEAPON_CATEGORY_SET = new Set([
 	'knives',
 	'polearms',
 	'swords',
+	'whips',
 	'bows',
 	'crossbows',
 	'staves'

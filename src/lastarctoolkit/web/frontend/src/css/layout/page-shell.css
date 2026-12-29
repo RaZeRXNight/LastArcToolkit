@@ -1,0 +1,178 @@
+@layer components {
+	/* Root application frame */
+	.app-shell {
+		display: flex;
+		min-height: 100dvh;
+		width: 100%;
+		min-width: 0;
+		flex-direction: column;
+		overflow-x: clip;
+		scroll-padding-top: var(--sticky-top-offset);
+		background-color: var(--background);
+		color: var(--foreground);
+	}
+
+	/* Standard horizontal container aligned with the global header */
+	.page-container {
+		margin-inline: auto;
+		width: 100%;
+		max-width: var(--page-max-width);
+		min-width: 0;
+		padding-inline: 1rem;
+	}
+
+	.page-container--wide {
+		max-width: var(--page-wide-max-width);
+	}
+
+	@media (width >= 40rem) {
+		.page-container {
+			padding-inline: 1.5rem;
+		}
+	}
+
+	/* Vertically distributed page wrapper (main + footer) */
+	.page-shell {
+		display: flex;
+		min-width: 0;
+		flex: 1 1 0%;
+		flex-direction: column;
+		justify-content: space-between;
+	}
+
+	/* Standard scrolling <main> stack */
+	.page-main {
+		display: flex;
+		flex: 1 1 0%;
+		flex-direction: column;
+		gap: 1.5rem;
+		padding-block: 1.5rem;
+	}
+
+	/* Desktop viewport-fitted shell (locks to remaining height below NavMenu on lg+) */
+	.viewport-shell {
+		display: flex;
+		min-width: 0;
+		flex: 1 1 0%;
+		flex-direction: column;
+	}
+
+	@media (width >= 64rem) {
+		.viewport-shell {
+			height: var(--viewport-body-height);
+			max-height: var(--viewport-body-height);
+			min-height: 0;
+			flex: none;
+			overflow: hidden;
+		}
+	}
+
+	/* Inner <main> inside a .viewport-shell */
+	.viewport-shell-main {
+		display: flex;
+		flex: 1 1 0%;
+		flex-direction: column;
+		padding-block: 1rem;
+	}
+
+	@media (width >= 64rem) {
+		.viewport-shell-main {
+			min-height: 0;
+			overflow: hidden;
+			padding-block: 1.25rem;
+		}
+	}
+
+	/* Minimal page footer */
+	.page-footer {
+		flex-shrink: 0;
+		border-top: 1px solid var(--border);
+	}
+
+	@media print {
+		.page-footer {
+			display: none;
+		}
+	}
+
+	.page-footer-inner {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		padding-block: 1rem;
+		text-align: center;
+	}
+
+	@media (width >= 40rem) {
+		.page-footer-inner {
+			flex-direction: row;
+			text-align: left;
+		}
+	}
+
+	/* Frosted sticky global header */
+	.sticky-header-bar {
+		position: sticky;
+		top: 0;
+		z-index: 30;
+		height: var(--nav-height);
+		border-bottom: 1px solid var(--border);
+		background-color: color-mix(in oklab, var(--background) 95%, transparent);
+		backdrop-filter: blur(8px);
+	}
+
+	@supports (backdrop-filter: blur(0)) {
+		.sticky-header-bar {
+			background-color: color-mix(in oklab, var(--background) 85%, transparent);
+		}
+	}
+
+	/* Frosted sticky mobile subheader pinned directly beneath NavMenu */
+	.sticky-subbar {
+		position: sticky;
+		top: var(--nav-height);
+		z-index: 20;
+		border-bottom: 1px solid var(--border);
+		background-color: color-mix(in oklab, var(--background) 95%, transparent);
+		backdrop-filter: blur(8px);
+	}
+
+	@supports (backdrop-filter: blur(0)) {
+		.sticky-subbar {
+			background-color: color-mix(in oklab, var(--background) 85%, transparent);
+		}
+	}
+
+	@media (width >= 64rem) {
+		.sticky-subbar {
+			display: none;
+		}
+	}
+
+	/* Fixed mobile bottom navigation / action bar with safe-area padding */
+	.mobile-bottom-bar {
+		position: fixed;
+		inset-inline: 0;
+		bottom: 0;
+		z-index: 30;
+		border-top: 1px solid var(--border);
+		background-color: color-mix(in oklab, var(--background) 95%, transparent);
+		padding-top: 0.5rem;
+		padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+		backdrop-filter: blur(8px);
+	}
+
+	@supports (backdrop-filter: blur(0)) {
+		.mobile-bottom-bar {
+			background-color: color-mix(in oklab, var(--background) 90%, transparent);
+		}
+	}
+
+	@media (width >= 64rem) {
+		.mobile-bottom-bar {
+			display: none;
+		}
+	}
+}
