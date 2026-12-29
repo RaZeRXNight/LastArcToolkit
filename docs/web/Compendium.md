@@ -5,7 +5,7 @@ Stub overview for the multi-book Compendium browser, item detail views, and High
 ## Web Interface
 
 - **Browser (`/compendium`)**: Category switching across all 10 `ElementType` collections, multi-source book toggle popover, field filtering, sorting, pagination, URL history synchronization, table/card layout toggle, and inline detail drawer.
-- **Standalone Item Pages (`/compendium/[type]/[item]`)**: Dedicated dossier views for Bestiary entries, Magick spells (including High Arcana compatibility), and editorial dossiers for classes, races, skills, technicks, performances, and equipage.
+- **Standalone Item Pages (`/compendium/[type]/[item]`)**: Dedicated dossier views for Bestiary entries (with ranged/thrown attack range bands), Magick spells (including High Arcana compatibility), and editorial dossiers for classes, races, skills, technicks, performances, and equipage (including weapon range bands and Shield Block / size rules).
 
 ### Frontend Source Files
 
@@ -40,6 +40,10 @@ Stub overview for the multi-book Compendium browser, item detail views, and High
   - [`src/lastarctoolkit/web/frontend/src/lib/compendium/item/BestiaryItemView.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/compendium/item/BestiaryItemView.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/compendium/item/EditorialDossierView.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/compendium/item/EditorialDossierView.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/compendium/item/MagickItemView.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/compendium/item/MagickItemView.svelte)
+- **Shared Rule Displays**:
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/weaponRanges.ts`](../../src/lastarctoolkit/web/frontend/src/lib/shared/weaponRanges.ts)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeDisplay.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeDisplay.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/ShieldRulesDisplay.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/ShieldRulesDisplay.svelte)
 
 ## Backend Logic & API
 

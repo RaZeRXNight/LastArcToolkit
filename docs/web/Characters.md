@@ -12,9 +12,9 @@
   6. **Select Skills**: Train class skills (including individual `Lore` fields and `Perform` categories) with automatic skill check modifier math (`floor(level / 2) + attr_mod + 5`) and `Skill Focus` (+5) support.
   7. **Select Technicks**: Automatic starting class technicks plus prerequisite-validated Character Technicks (odd levels + Human `Versatile`) and Class Bonus Technicks (even levels).
   8. **Select a Talent**: Class talent tree browser with prerequisite validation (`1` at Lv 1, `+1` every odd level).
-  9. **Purchase Starting Equipment**: Class starting gold budget, Level 1 Common gear filter, equipment loadout with live Bulk, Reflex, DR, and Armour Check Penalty updates, plus `Arcane Study` spells and `Bardic Study` performances.
+  9. **Purchase Starting Equipment**: Class starting gold budget, Level 1 Common gear filter, equipment loadout with live Bulk (including size-derived shield Bulk), Reflex, DR, and Armour Check Penalty updates, `Arcane Study` spells, `Bardic Study` performances, and confirmation prompts for removing items, removing multiclasses, or resetting manual attributes.
   10. **Finishing Touches**: Character name, ethos, bonus languages (`Int` + `Linguist`), physical appearance, background notes, and campaign assignment.
-- **Interactive Living Character Sheet (`/characters/sheet?id=<uuid>`)**: Full character sheet with desktop sidebar and mobile header/bottom nav, live play trackers for Current HP, Second Wind, Current MP, 6-step Break Gauge track (`0` down to `-5`), daily Hero Point pips, Gold pouch, equipped gear toggles (with slot replacement prompt), weapon attack/damage summaries, General & Extra Actions tabs, skills table, talents, technicks, and spellbook.
+- **Interactive Living Character Sheet (`/characters/sheet?id=<uuid>`)**: Full character sheet with desktop sidebar and mobile header/bottom nav, live play trackers for Current HP, Second Wind, Current MP, 6-step Break Gauge track (`0` down to `-5`), daily Hero Point pips, Gold pouch, equipped gear toggles (with slot replacement and deletion confirmation dialogs), weapon attack/damage & range band summaries, shared `15+ Str` one-handed wielding for larger weapons (including crossbows, with bows as the only 2-handed outlier) and heavy shields, active Shield Block reaction tracking (Light/Standard/Heavy sizing, Light Shield `Light Weapon`/`1-Handed` skill switching, cumulative `-5`/`-10` block penalties), per-empty-hand **Unarmed Strike** slots (up to two when both hands are free), searchable/filterable Equipage tab (auto-filtering from empty Armour/Tome/Accessory slots and Buy Equipment), General & Extra Actions tabs, skills table, talents, technicks, and spellbook.
 - **Campaign Character Listing (`/campaigns`)**: Campaign party tab displaying each assigned character's race, class, level, HP/MP, defences, initiative die, active status toggle, and direct links to view their Character Sheet or launch the Character Builder for that campaign.
 
 ### Frontend Source Files
@@ -63,6 +63,12 @@
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetTalentsTechnicksTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetTalentsTechnicksTab.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetBioTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetBioTab.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/BuyEquipmentSheet.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/BuyEquipmentSheet.svelte)
+- **Shared Frontend Helpers & Dialogs**:
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/weaponRanges.ts`](../../src/lastarctoolkit/web/frontend/src/lib/shared/weaponRanges.ts)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeDisplay.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeDisplay.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/equipageFilters.ts`](../../src/lastarctoolkit/web/frontend/src/lib/shared/equipageFilters.ts)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/ShieldRulesDisplay.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/ShieldRulesDisplay.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/ConfirmActionDialog.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/ConfirmActionDialog.svelte)
 
 ## Backend Logic
 

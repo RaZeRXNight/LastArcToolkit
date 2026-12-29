@@ -7,11 +7,14 @@ import {
 	calculateHeroPoints,
 	calculatePointBuyCost,
 	calculateXpProgress,
+	classifyShieldForWielder,
 	classifyWeaponForWielder,
 	createDefaultBuildData,
 	evaluatePrerequisites,
 	extractBuildDataFromRecord,
 	getBreakGaugePenalties,
+	getShieldBlockSummary,
+	getShieldHandsRequired,
 	getWeaponAttackSummary,
 	getWeaponHandsRequired,
 	matchesClassEntry,
@@ -1477,11 +1480,17 @@ describe('Last Arc Character Calculator', () => {
 		// 1-handed weapon equipped, no shield => 1 empty hand left for Unarmed Strike
 		expect(loadedSheet.equipment.free_hands).toBe(1);
 
-		// 3. Two-handed weapon occupies both hands (0 free hands)
-		expect(getWeaponHandsRequired({ category: 'Bows', size: 'Medium' }, 'Medium')).toBe(2);
-		expect(getWeaponHandsRequired({ category: 'Polearms', size: 'Medium' }, 'Medium')).toBe(2);
-		expect(getWeaponHandsRequired({ category: 'Swords', size: 'Large' }, 'Medium')).toBe(2);
-		expect(getWeaponHandsRequired({ category: 'Swords', size: 'Medium' }, 'Medium')).toBe(1);
+		// 3. Handedness for weapons: bows always 2H; larger weapons 2H below 15 Str and 1H at 15+ Str
+		expect(getWeaponHandsRequired({ category: 'Bows', size: 'Medium' }, 'Medium', 18)).toBe(2);
+		expect(getWeaponHandsRequired({ category: 'Polearms', size: 'Large' }, 'Medium', 14)).toBe(2);
+		expect(getWeaponHandsRequired({ category: 'Polearms', size: 'Large' }, 'Medium', 15)).toBe(1);
+		expect(getWeaponHandsRequired({ category: 'Swords', size: 'Large' }, 'Medium', 14)).toBe(2);
+		expect(getWeaponHandsRequired({ category: 'Swords', size: 'Large' }, 'Medium', 15)).toBe(1);
+		expect(getWeaponHandsRequired({ category: 'Swords', size: 'Medium' }, 'Medium', 10)).toBe(1);
+		expect(getWeaponHandsRequired({ category: 'Crossbows', size: 'Small' }, 'Medium', 10)).toBe(1);
+		expect(getWeaponHandsRequired({ category: 'Crossbows', size: 'Medium' }, 'Medium', 10)).toBe(1);
+		expect(getWeaponHandsRequired({ category: 'Crossbows', size: 'Large' }, 'Medium', 14)).toBe(2);
+		expect(getWeaponHandsRequired({ category: 'Crossbows', size: 'Large' }, 'Medium', 15)).toBe(1);
 	});
 
 	it('deducts gil on buy, blocks unaffordable purchases, and preserves gil on give', () => {
@@ -1531,5 +1540,264 @@ describe('Last Arc Character Calculator', () => {
 		expect(given.cost).toBe(0);
 		expect(given.equipment).toHaveLength(1);
 		expect(given.equipment[0].quantity).toBe(2);
+	});
+
+	it('applies Last Arc Shield size rules, STR 15 1-handed rule, automatic bulk, attack_bonus, and Shield Proficiency penalties', () => {
+		const smallRace: RaceOption = {
+			id: 21,
+			source_id: 'src',
+			name: 'Halfling',
+			metadata: { size: 'Small' }
+		};
+
+		// Light Shields (1 or 2 sizes smaller than Medium)
+		const pelta = classifyShieldForWielder({ size: 'Tiny' }, 'Medium', 10);
+		expect(pelta.size_class).toBe('light');
+		expect(pelta.must_use_light_skill).toBe(true);
+		expect(pelta.allowed_skills).toEqual(['Light Weapon']);
+		expect(pelta.bulk).toBe(0.1);
+		expect(pelta.hands_required).toBe(1);
+
+		const targe = classifyShieldForWielder({ size: 'Small' }, 'Medium', 10);
+		expect(targe.size_class).toBe('light');
+		expect(targe.must_use_light_skill).toBe(false);
+		expect(targe.allowed_skills).toEqual(['Light Weapon', '1-Handed']);
+		expect(targe.bulk).toBe(0.1);
+
+		// Standard Shield (same size as wielder)
+		const heater = classifyShieldForWielder({ size: 'Medium' }, 'Medium', 10);
+		expect(heater.size_class).toBe('standard');
+		expect(heater.allowed_skills).toEqual(['1-Handed']);
+		expect(heater.bulk).toBe(1);
+		expect(heater.hands_required).toBe(1);
+
+		// Small wielder: Small shield is Standard (1 Bulk), Medium shield is Heavy (2 Bulk)
+		expect(classifyShieldForWielder({ size: 'Small' }, 'Small', 10).size_class).toBe('standard');
+		expect(classifyShieldForWielder({ size: 'Medium' }, 'Small', 12).size_class).toBe('heavy');
+		expect(getShieldHandsRequired({ size: 'Medium' }, 'Small', 12)).toBe(2);
+		expect(getShieldHandsRequired({ size: 'Medium' }, 'Small', 15)).toBe(1);
+
+		// Heavy Shield (Large for Medium): STR < 15 => 2-Handed (2H); STR >= 15 => 1-Handed or 2-Handed (1H)
+		const pridwenLowStr = classifyShieldForWielder({ size: 'Large' }, 'Medium', 14);
+		expect(pridwenLowStr.size_class).toBe('heavy');
+		expect(pridwenLowStr.can_use_one_handed_with_str).toBe(false);
+		expect(pridwenLowStr.allowed_skills).toEqual(['2-Handed']);
+		expect(pridwenLowStr.bulk).toBe(2);
+		expect(pridwenLowStr.hands_required).toBe(2);
+
+		const pridwenHighStr = classifyShieldForWielder({ size: 'Large' }, 'Medium', 15);
+		expect(pridwenHighStr.size_class).toBe('heavy');
+		expect(pridwenHighStr.can_use_one_handed_with_str).toBe(true);
+		expect(pridwenHighStr.allowed_skills).toEqual(['1-Handed', '2-Handed']);
+		expect(pridwenHighStr.hands_required).toBe(1);
+
+		// Proficient character with Heavy Shield (Pridwen +5) and STR 16
+		const profSheet = calculateCharacterSheet({
+			level: 4,
+			attribute_method: 'manual',
+			base_attributes: { str: 16, vit: 12, agi: 10, int: 10, mnd: 10, chr: 10 },
+			trained_skills: ['1-Handed'],
+			character_technicks: ['Shield Proficiency'],
+			equipment: [
+				{
+					name: 'Pridwen',
+					category: 'Shields',
+					cost: '30,700',
+					cost_value: 30700,
+					attack_bonus: '+5',
+					size: 'Large',
+					bulk_value: 0,
+					quantity: 1,
+					equipped: true
+				}
+			]
+		});
+		expect(profSheet.equipment.shield_proficient).toBe(true);
+		expect(profSheet.equipment.bulk_total).toBe(2);
+		expect(profSheet.equipment.free_hands).toBe(1);
+		const block = profSheet.equipment.equipped_shield_block!;
+		expect(block.size_class).toBe('heavy');
+		expect(block.proficient).toBe(true);
+		expect(block.proficiency_penalty).toBe(0);
+		expect(block.cumulative_block_penalty).toBe(-5);
+		expect(block.skill_name).toBe('1-Handed');
+		// floor(4/2)=2 + Str(+3) + Trained(+5) + Shield(+5) = +15
+		expect(block.block_mod).toBe(15);
+		expect(block.consecutive_block_mods).toEqual([15, 10, 5]);
+
+		// Override to 2-Handed skill
+		const twoHandedOpt = getShieldBlockSummary(
+			profSheet.equipment.equipped_shield!,
+			profSheet,
+			'2-Handed'
+		);
+		expect(twoHandedOpt.skill_name).toBe('2-Handed');
+		expect(twoHandedOpt.block_mod).toBe(10); // 2 + 3 + 0 + 5
+
+		// Non-proficient Small character with Tiny Light Shield (Orcish Madu +1)
+		const unprofSmall = calculateCharacterSheet(
+			{
+				level: 2,
+				attribute_method: 'manual',
+				base_attributes: { str: 10, vit: 10, agi: 16, int: 10, mnd: 10, chr: 10 },
+				trained_skills: ['Light Weapon'],
+				equipment: [
+					{
+						name: 'Orcish Madu',
+						category: 'Shields',
+						cost: '1,300',
+						cost_value: 1300,
+						attack_bonus: '+1',
+						size: 'Tiny',
+						bulk_value: 0,
+						quantity: 1,
+						equipped: true
+					}
+				]
+			},
+			{ race: smallRace }
+		);
+		expect(unprofSmall.equipment.shield_proficient).toBe(false);
+		expect(unprofSmall.equipment.bulk_total).toBe(0.1);
+		const smallBlock = unprofSmall.equipment.equipped_shield_block!;
+		expect(smallBlock.size_class).toBe('light');
+		expect(smallBlock.must_use_light_skill).toBe(false); // 1 size smaller than Small
+		expect(smallBlock.allowed_skills).toEqual(['Light Weapon', '1-Handed']);
+		expect(smallBlock.skill_name).toBe('Light Weapon');
+		// floor(2/2)=1 + Agi(+3) + Trained(+5) + Shield(+1) - Non-prof(5) = +5
+		expect(smallBlock.block_mod).toBe(5);
+		expect(smallBlock.cumulative_block_penalty).toBe(-10);
+		expect(smallBlock.consecutive_block_mods).toEqual([5, -5, -15]);
+
+		// Switching Light Shield skill between Light Weapon and 1-Handed mirrors weapon skill switching
+		const oneHandedSmallBlock = getShieldBlockSummary(
+			unprofSmall.equipment.equipped_shield!,
+			unprofSmall,
+			'1-Handed'
+		);
+		expect(oneHandedSmallBlock.skill_name).toBe('1-Handed');
+		// floor(2/2)=1 + Str(0) + Untrained(0) + Shield(+1) - Non-prof(5) = -3
+		expect(oneHandedSmallBlock.block_mod).toBe(-3);
+		expect(oneHandedSmallBlock.skill_options).toEqual([
+			{ skill_name: 'Light Weapon', block_mod: 5, trained: true },
+			{ skill_name: '1-Handed', block_mod: -3, trained: false }
+		]);
+
+		// Light Shield (Small for Medium) with equal Str/Agi tie-breaks toward Light Weapon when Weapon Finesse is taken
+		const tieSheet = calculateCharacterSheet({
+			level: 2,
+			attribute_method: 'manual',
+			base_attributes: { str: 14, vit: 10, agi: 14, int: 10, mnd: 10, chr: 10 },
+			trained_skills: ['Light Weapon', '1-Handed'],
+			character_technicks: ['Shield Proficiency', 'Weapon Finesse'],
+			equipment: [
+				{
+					name: 'Spiked Pavis',
+					category: 'Shields',
+					attack_bonus: '+1',
+					size: 'Small',
+					cost_value: 3100,
+					bulk_value: 0,
+					quantity: 1,
+					equipped: true
+				}
+			]
+		});
+		expect(tieSheet.equipment.equipped_shield_block?.allowed_skills).toEqual([
+			'Light Weapon',
+			'1-Handed'
+		]);
+		expect(tieSheet.equipment.equipped_shield_block?.skill_name).toBe('Light Weapon');
+		expect(
+			getShieldBlockSummary(tieSheet.equipment.equipped_shield!, tieSheet, '1-Handed').skill_name
+		).toBe('1-Handed');
+	});
+
+	it('applies the shared 15+ Str oversized one-handed rule to larger weapons and crossbows, with bows as the only outlier', () => {
+		const lowStrSheet = calculateCharacterSheet({
+			level: 4,
+			attribute_method: 'manual',
+			base_attributes: { str: 14, vit: 10, agi: 12, int: 10, mnd: 10, chr: 10 },
+			trained_skills: ['1-Handed', '2-Handed', 'Ranged'],
+			equipment: [
+				{
+					name: 'Greatsword',
+					category: 'Swords',
+					size: 'Large',
+					damage: '2d6',
+					cost_value: 500,
+					bulk_value: 2,
+					quantity: 1,
+					equipped: true
+				}
+			]
+		});
+		expect(lowStrSheet.equipment.free_hands).toBe(0);
+		const lowStrGs = getWeaponAttackSummary(lowStrSheet.equipment.equipped_weapons[0], lowStrSheet);
+		expect(lowStrGs.hands_required).toBe(2);
+		expect(lowStrGs.can_use_one_handed_with_str).toBe(false);
+		expect(lowStrGs.allowed_skills).toEqual(['2-Handed']);
+		expect(lowStrGs.damage_mod).toBe(4); // 2x Str (+2)
+
+		const highStrSheet = calculateCharacterSheet({
+			level: 4,
+			attribute_method: 'manual',
+			base_attributes: { str: 16, vit: 10, agi: 12, int: 10, mnd: 10, chr: 10 },
+			trained_skills: ['1-Handed', 'Ranged'],
+			equipment: [
+				{
+					name: 'Greatsword',
+					category: 'Swords',
+					size: 'Large',
+					damage: '2d6',
+					cost_value: 500,
+					bulk_value: 2,
+					quantity: 1,
+					equipped: true
+				}
+			]
+		});
+		// STR 16 wields Large Greatsword in 1 hand -> 1 free hand remains
+		expect(highStrSheet.equipment.free_hands).toBe(1);
+		const highStrGs1H = getWeaponAttackSummary(
+			highStrSheet.equipment.equipped_weapons[0],
+			highStrSheet
+		);
+		expect(highStrGs1H.hands_required).toBe(1);
+		expect(highStrGs1H.can_use_one_handed_with_str).toBe(true);
+		expect(highStrGs1H.allowed_skills).toEqual(['1-Handed', '2-Handed']);
+		expect(highStrGs1H.skill_name).toBe('1-Handed');
+		expect(highStrGs1H.damage_mod).toBe(3); // 1x Str (+3)
+
+		const highStrGs2H = getWeaponAttackSummary(
+			highStrSheet.equipment.equipped_weapons[0],
+			highStrSheet,
+			'2-Handed'
+		);
+		expect(highStrGs2H.skill_name).toBe('2-Handed');
+		expect(highStrGs2H.damage_mod).toBe(6); // 2x Str (+3)
+
+		// Crossbows follow size + 15+ Str; Bows always require 2 hands
+		const largeXbowLow = getWeaponAttackSummary(
+			{ name: 'Arbalest', category: 'Crossbows', size: 'Large', damage: '2d8' },
+			lowStrSheet
+		);
+		expect(largeXbowLow.hands_required).toBe(2);
+		expect(largeXbowLow.can_use_one_handed_with_str).toBe(false);
+
+		const largeXbowHigh = getWeaponAttackSummary(
+			{ name: 'Arbalest', category: 'Crossbows', size: 'Large', damage: '2d8' },
+			highStrSheet
+		);
+		expect(largeXbowHigh.hands_required).toBe(1);
+		expect(largeXbowHigh.can_use_one_handed_with_str).toBe(true);
+
+		const bowHigh = getWeaponAttackSummary(
+			{ name: 'Longbow', category: 'Bows', size: 'Medium', damage: '2d6' },
+			highStrSheet
+		);
+		expect(bowHigh.hands_required).toBe(2);
+		expect(bowHigh.can_use_one_handed_with_str).toBe(false);
+		expect(bowHigh.requires_str_15_for_1h).toBe(false);
 	});
 });

@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
+	import WeaponRangeDisplay from '#lib/shared/WeaponRangeDisplay.svelte';
+	import { resolveMonsterAttackWeaponRange } from '#lib/shared/weaponRanges.js';
 	import { formatCommaSpacing, formatMonsterAttack, type MonsterEntry } from '../types.js';
 	import { entityLink, statPill } from './DetailPrimitives.svelte';
 
@@ -121,11 +123,12 @@
 				<span class="text-xs font-medium text-muted-foreground">Attacks</span>
 				<ul class="flex min-w-0 flex-col gap-1.5">
 					{#each off.attacks as attack, index (`${formatMonsterAttack(attack)}-${index}`)}
+						{@const attackRange = resolveMonsterAttackWeaponRange(attack, { monsterSize: h.size })}
 						<li
-							class="min-w-0 overflow-hidden rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-wrap wrap-break-word"
+							class="flex min-w-0 flex-col gap-1.5 overflow-hidden rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-wrap wrap-break-word"
 						>
 							{#if typeof attack === 'string'}
-								{attack}
+								<span>{attack}</span>
 							{:else}
 								<div class="flex flex-wrap items-center gap-x-2 gap-y-1">
 									{#if attack.type}
@@ -150,6 +153,9 @@
 										</span>
 									{/if}
 								</div>
+							{/if}
+							{#if attackRange}
+								<WeaponRangeDisplay profile={attackRange} variant="compact" />
 							{/if}
 						</li>
 					{/each}

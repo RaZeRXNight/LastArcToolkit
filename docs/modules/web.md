@@ -35,6 +35,20 @@ Client-rendered SvelteKit application shell (`ssr = false`), global navigation h
   - [`src/lastarctoolkit/web/frontend/src/lib/utils.ts`](../../src/lastarctoolkit/web/frontend/src/lib/utils.ts)
   - [`src/lastarctoolkit/web/frontend/src/lib/index.ts`](../../src/lastarctoolkit/web/frontend/src/lib/index.ts)
 
+## Frontend Shared Rules & Dialogs
+
+Cross-feature frontend helpers and UI primitives shared across the Compendium, Characters, Campaigns, Encounters, and Vault: Last Arc weapon range band calculations/tables, Equipage tab filtering, active Shield Block rule summaries, and reusable destructive-action confirmation dialogs.
+
+- **Used By**: [Compendium](../web/Compendium.md) | [Characters](../web/Characters.md) | [Campaign](../web/Campaign.md) | [Encounter Builder](../web/EncounterBuilder.md) | [Offline Storage & Caching](../web/OfflineStorage.md)
+- **Source Files**:
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/index.ts`](../../src/lastarctoolkit/web/frontend/src/lib/shared/index.ts)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/weaponRanges.ts`](../../src/lastarctoolkit/web/frontend/src/lib/shared/weaponRanges.ts)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeDisplay.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeDisplay.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeReferenceTable.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeReferenceTable.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/equipageFilters.ts`](../../src/lastarctoolkit/web/frontend/src/lib/shared/equipageFilters.ts)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/ShieldRulesDisplay.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/ShieldRulesDisplay.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/ConfirmActionDialog.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/ConfirmActionDialog.svelte)
+
 ## Authentication
 
 BetterAuth-compatible email/password sign-up, sign-in, sign-out, HTTP-only session cookie & bearer token resolution, and reactive frontend auth state.

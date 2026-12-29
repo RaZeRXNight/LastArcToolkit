@@ -2,6 +2,8 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
+	import WeaponRangeDisplay from '#lib/shared/WeaponRangeDisplay.svelte';
+	import { resolveMonsterAttackWeaponRange } from '#lib/shared/weaponRanges.js';
 	import { resolve } from '$app/paths';
 	import {
 		ArrowLeft01Icon,
@@ -523,7 +525,10 @@
 				{#if off.attacks && off.attacks.length > 0}
 					<div class="grid grid-cols-1 gap-2.5 md:grid-cols-2 xl:grid-cols-3">
 						{#each off.attacks as attack, index (`${formatMonsterAttack(attack)}-${index}`)}
-							<div class="flex flex-col gap-1 rounded-md border border-border bg-muted/40 p-3">
+							{@const attackRange = resolveMonsterAttackWeaponRange(attack, {
+								monsterSize: h.size
+							})}
+							<div class="flex flex-col gap-1.5 rounded-md border border-border bg-muted/40 p-3">
 								{#if typeof attack === 'string'}
 									<span class="text-sm font-medium text-foreground">{attack}</span>
 								{:else}
@@ -542,6 +547,9 @@
 											{[attack.damage, attack.notes].filter(Boolean).join(' · ')}
 										</p>
 									{/if}
+								{/if}
+								{#if attackRange}
+									<WeaponRangeDisplay profile={attackRange} variant="compact" />
 								{/if}
 							</div>
 						{/each}

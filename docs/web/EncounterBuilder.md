@@ -3,8 +3,8 @@
 ## Web Interface
 
 - Split-pane tactical builder and live tracker inspired by AideDD and Redcap.press.
-- **Builder Mode**: Filterable Bestiary browser (`cr`, `monster_type`, `size`, `alignment`, `level`, `source_id`), party configuration (`player_count`, `player_levels` or linked campaign party), monster quantity steppers, and real-time Last Arc difficulty & XP gauge.
-- **Tracker Mode**: Initiative-sorted turn order, round/turn progression, HP & MP adjustment controls, condition tags, and inline monster statblock drawer.
+- **Builder Mode**: Filterable Bestiary browser (`cr`, `monster_type`, `size`, `alignment`, `level`, `source_id`), party configuration (`player_count`, `player_levels` or linked campaign party), monster quantity steppers, confirmation dialogs for deleting encounters or removing roster entries, and real-time Last Arc difficulty & XP gauge.
+- **Tracker Mode**: Initiative-sorted turn order, round/turn progression, HP & MP adjustment controls, condition tags, weapon range reference popover (`Ranges`), inline monster statblock drawer (with ranged/thrown attack range bands), and confirmation dialogs for removing combatants or resetting the tracker roster.
 
 ### Frontend Source Files
 
@@ -19,6 +19,10 @@
 - [`src/lastarctoolkit/web/frontend/src/lib/encounters/tracker/CombatantCard.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/encounters/tracker/CombatantCard.svelte)
 - [`src/lastarctoolkit/web/frontend/src/lib/encounters/calculator.ts`](../../src/lastarctoolkit/web/frontend/src/lib/encounters/calculator.ts)
 - [`src/lastarctoolkit/web/frontend/src/lib/encounters/types.ts`](../../src/lastarctoolkit/web/frontend/src/lib/encounters/types.ts)
+- [`src/lastarctoolkit/web/frontend/src/lib/shared/weaponRanges.ts`](../../src/lastarctoolkit/web/frontend/src/lib/shared/weaponRanges.ts)
+- [`src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeDisplay.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeDisplay.svelte)
+- [`src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeReferenceTable.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeReferenceTable.svelte)
+- [`src/lastarctoolkit/web/frontend/src/lib/shared/ConfirmActionDialog.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/ConfirmActionDialog.svelte)
 
 ## Backend Logic
 

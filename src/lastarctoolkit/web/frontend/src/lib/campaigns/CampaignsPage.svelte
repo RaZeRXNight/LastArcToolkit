@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { serverStatus } from '#lib/api/status.svelte.js';
 	import { authState } from '#lib/auth/client.svelte.js';
+	import ConfirmActionDialog from '#lib/shared/ConfirmActionDialog.svelte';
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -65,6 +66,82 @@
 	let newCampaignName = $state('');
 	let newCampaignDesc = $state('');
 	let newCampaignPublic = $state(true);
+
+	type PendingCampaignConfirm =
+		| {
+				kind: 'delete_campaign';
+				campaignId: string;
+				campaignName: string;
+				characterCount: number;
+				encounterCount: number;
+		  }
+		| {
+				kind: 'remove_character';
+				campaignId: string;
+				campaignName: string;
+				characterId: string;
+				characterName: string;
+		  }
+		| {
+				kind: 'detach_encounter';
+				campaignId: string;
+				campaignName: string;
+				encounterId: string;
+				encounterName: string;
+		  };
+
+	let confirmDialogOpen = $state(false);
+	let pendingConfirm = $state.raw<PendingCampaignConfirm | null>(null);
+
+	let confirmDialogConfig = $derived.by(() => {
+		if (!pendingConfirm) {
+			return {
+				title: '',
+				description: '',
+				details: [] as string[],
+				confirmLabel: 'Confirm',
+				confirmingLabel: 'Working...'
+			};
+		}
+		if (pendingConfirm.kind === 'delete_campaign') {
+			const details: string[] = [];
+			if (pendingConfirm.characterCount > 0) {
+				details.push(
+					`Unlinks ${pendingConfirm.characterCount} party ${pendingConfirm.characterCount === 1 ? 'character' : 'characters'} (characters themselves are not deleted).`
+				);
+			}
+			if (pendingConfirm.encounterCount > 0) {
+				details.push(
+					`Unlinks ${pendingConfirm.encounterCount} linked ${pendingConfirm.encounterCount === 1 ? 'encounter' : 'encounters'}.`
+				);
+			}
+			return {
+				title: `Delete "${pendingConfirm.campaignName}"?`,
+				description: `This will permanently delete the campaign "${pendingConfirm.campaignName}" and its source settings. This action cannot be undone.`,
+				details,
+				confirmLabel: 'Delete Campaign',
+				confirmingLabel: 'Deleting...'
+			};
+		}
+		if (pendingConfirm.kind === 'remove_character') {
+			return {
+				title: `Remove "${pendingConfirm.characterName}"?`,
+				description: `Remove ${pendingConfirm.characterName} from "${pendingConfirm.campaignName}"?`,
+				details: [
+					'The character itself will not be deleted — you can re-assign them to this campaign anytime.'
+				],
+				confirmLabel: 'Remove Character',
+				confirmingLabel: 'Removing...'
+			};
+		}
+		return {
+			title: `Detach "${pendingConfirm.encounterName}"?`,
+			description: `Detach "${pendingConfirm.encounterName}" from "${pendingConfirm.campaignName}"?`,
+			details: ["The encounter will be removed from this campaign's encounter list."],
+			confirmLabel: 'Detach Encounter',
+			confirmingLabel: 'Detaching...'
+		};
+	});
 
 	let filteredCampaigns = $derived.by(() => {
 		const q = searchQuery.trim().toLowerCase();
@@ -197,15 +274,25 @@
 		}
 	}
 
-	async function handleDeleteCampaign() {
+	function requestDeleteCampaign() {
 		if (!selectedCampaign) return;
-		const deletedId = selectedCampaign.campaign_id;
+		pendingConfirm = {
+			kind: 'delete_campaign',
+			campaignId: selectedCampaign.campaign_id,
+			campaignName: selectedCampaign.name,
+			characterCount: selectedCampaign.characters.length,
+			encounterCount: selectedCampaign.encounters.length
+		};
+		confirmDialogOpen = true;
+	}
+
+	async function handleDeleteCampaign(targetCampaignId: string) {
 		busy = true;
 		try {
-			await deleteCampaignApi(deletedId);
-			const remaining = campaigns.filter((c) => c.campaign_id !== deletedId);
+			await deleteCampaignApi(targetCampaignId);
+			const remaining = campaigns.filter((c) => c.campaign_id !== targetCampaignId);
 			campaigns = remaining;
-			if (selectedCampaignId === deletedId) {
+			if (selectedCampaignId === targetCampaignId) {
 				mobileSheetOpen = false;
 				selectCampaign(remaining[0] ?? null, false);
 			}
@@ -374,13 +461,25 @@
 		}
 	}
 
-	async function handleRemoveCampaignCharacter(characterId: string) {
+	function requestRemoveCampaignCharacter(characterId: string) {
 		if (!selectedCampaign) return;
-		const targetCampaignId = selectedCampaign.campaign_id;
+		const entry = selectedCampaign.characters.find((cc) => cc.character_id === characterId);
+		pendingConfirm = {
+			kind: 'remove_character',
+			campaignId: selectedCampaign.campaign_id,
+			campaignName: selectedCampaign.name,
+			characterId,
+			characterName: entry?.character?.name ?? 'Character'
+		};
+		confirmDialogOpen = true;
+	}
+
+	async function handleRemoveCampaignCharacter(targetCampaignId: string, characterId: string) {
 		busy = true;
 		try {
 			const updated = await removeCampaignCharacterApi(targetCampaignId, characterId);
 			replaceUpdatedCampaign(updated);
+			toast.success('Removed character from campaign.');
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to remove character.');
 		} finally {
@@ -408,18 +507,44 @@
 		}
 	}
 
-	async function handleDetachEncounter(encounterId: string) {
+	function requestDetachEncounter(encounterId: string) {
 		if (!selectedCampaign) return;
-		const targetCampaignId = selectedCampaign.campaign_id;
+		const entry = selectedCampaign.encounters.find((ce) => ce.encounter_id === encounterId);
+		pendingConfirm = {
+			kind: 'detach_encounter',
+			campaignId: selectedCampaign.campaign_id,
+			campaignName: selectedCampaign.name,
+			encounterId,
+			encounterName: entry?.name ?? 'Encounter'
+		};
+		confirmDialogOpen = true;
+	}
+
+	async function handleDetachEncounter(targetCampaignId: string, encounterId: string) {
 		busy = true;
 		try {
 			const updated = await detachCampaignEncounterApi(targetCampaignId, encounterId);
 			replaceUpdatedCampaign(updated);
+			toast.success('Detached encounter from campaign.');
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to detach encounter.');
 		} finally {
 			busy = false;
 		}
+	}
+
+	async function handleConfirmCampaignAction() {
+		const action = pendingConfirm;
+		if (!action) return;
+		if (action.kind === 'delete_campaign') {
+			await handleDeleteCampaign(action.campaignId);
+		} else if (action.kind === 'remove_character') {
+			await handleRemoveCampaignCharacter(action.campaignId, action.characterId);
+		} else if (action.kind === 'detach_encounter') {
+			await handleDetachEncounter(action.campaignId, action.encounterId);
+		}
+		confirmDialogOpen = false;
+		pendingConfirm = null;
 	}
 
 	function handleOpenEncounter(encounterId: string, mode: 'builder' | 'tracker') {
@@ -680,14 +805,14 @@
 								)}
 							onOpenEncounter={handleOpenEncounter}
 							onToggleCharacterActive={(id, active) => void handleToggleCharacterActive(id, active)}
-							onRemoveCharacter={(id) => void handleRemoveCampaignCharacter(id)}
+							onRemoveCharacter={requestRemoveCampaignCharacter}
 							onAssignExistingCharacter={(id) => void handleAssignExistingCharacter(id)}
 							onCreateAndAssignCharacter={handleCreateAndAssignCharacter}
-							onDetachEncounter={(id) => void handleDetachEncounter(id)}
+							onDetachEncounter={requestDetachEncounter}
 							onCreateEncounter={handleCreateCampaignEncounter}
 							onToggleBookSource={(id, enabled) => void handleToggleBookSource(id, enabled)}
 							onSaveSettings={(data) => void handleSaveSettings(data)}
-							onDeleteCampaign={() => void handleDeleteCampaign()}
+							onDeleteCampaign={requestDeleteCampaign}
 						/>
 					</Card.Root>
 				{/if}
@@ -723,15 +848,29 @@
 				}}
 				onOpenEncounter={handleOpenEncounter}
 				onToggleCharacterActive={(id, active) => void handleToggleCharacterActive(id, active)}
-				onRemoveCharacter={(id) => void handleRemoveCampaignCharacter(id)}
+				onRemoveCharacter={requestRemoveCampaignCharacter}
 				onAssignExistingCharacter={(id) => void handleAssignExistingCharacter(id)}
 				onCreateAndAssignCharacter={handleCreateAndAssignCharacter}
-				onDetachEncounter={(id) => void handleDetachEncounter(id)}
+				onDetachEncounter={requestDetachEncounter}
 				onCreateEncounter={handleCreateCampaignEncounter}
 				onToggleBookSource={(id, enabled) => void handleToggleBookSource(id, enabled)}
 				onSaveSettings={(data) => void handleSaveSettings(data)}
-				onDeleteCampaign={() => void handleDeleteCampaign()}
+				onDeleteCampaign={requestDeleteCampaign}
 			/>
 		{/if}
 	</Sheet.Content>
 </Sheet.Root>
+
+<ConfirmActionDialog
+	bind:open={confirmDialogOpen}
+	title={confirmDialogConfig.title}
+	description={confirmDialogConfig.description}
+	details={confirmDialogConfig.details}
+	confirmLabel={confirmDialogConfig.confirmLabel}
+	confirmingLabel={confirmDialogConfig.confirmingLabel}
+	{busy}
+	onConfirm={handleConfirmCampaignAction}
+	onCancel={() => {
+		pendingConfirm = null;
+	}}
+/>

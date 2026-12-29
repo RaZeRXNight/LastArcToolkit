@@ -1,5 +1,5 @@
-import { ATTRIBUTES, ATTRIBUTE_ABBR, ATTRIBUTE_NAMES } from './calculator.js';
-import type { AttributeKey, ComputedSkillEntry, SkillOption } from './types.js';
+import { ATTRIBUTES, ATTRIBUTE_ABBR, ATTRIBUTE_NAMES, formatSignedModifier } from './calculator.js';
+import type { AttributeKey, ComputedSkillEntry, ShieldBlockSummary, SkillOption } from './types.js';
 
 export type ExtraActionsAttributeFilter = 'all' | 'general' | AttributeKey;
 
@@ -227,11 +227,17 @@ export function buildGeneralCombatActions(params: {
 	secondWindHeal: number;
 	secondWindRemaining: number;
 	secondWindMax: number;
+	equippedShieldName?: string | null;
+	equippedShieldBlock?: ShieldBlockSummary | null;
 }): GeneralCombatAction[] {
 	const speedSquares = Math.max(0, Math.trunc(params.speed));
 	const healAmount = Math.max(0, Math.trunc(params.secondWindHeal));
 	const swRemaining = Math.max(0, Math.trunc(params.secondWindRemaining));
 	const swMax = Math.max(0, Math.trunc(params.secondWindMax));
+	const shdBlock = params.equippedShieldBlock ?? null;
+	const shieldBlockDescription = shdBlock
+		? `Block an incoming attack, ability, spell, or area effect targeting your Ref Defence using ${params.equippedShieldName ?? 'your shield'} (${shdBlock.skill_name} ${formatSignedModifier(shdBlock.block_mod)}). Beat the opposing check to negate it. Multiple blocks before your next turn take a cumulative ${shdBlock.cumulative_block_penalty} penalty${shdBlock.proficient ? '' : ' (not proficient: -5 to shield checks and -10 per prior block)'}.`
+		: 'Block an incoming attack, ability, spell, or area effect targeting your Ref Defence with an opposed weapon skill check using an equipped shield. Multiple blocks before your next turn incur a cumulative -5 penalty (-5 to shield checks and -10 cumulative if not proficient).';
 
 	return [
 		{
@@ -311,6 +317,13 @@ export function buildGeneralCombatActions(params: {
 			category: 'utility',
 			description:
 				'Ready or stow a weapon (Minor Action with Quick Draw) or retrieve and use a consumable item from your equipage.'
+		},
+		{
+			id: 'general::shield-block',
+			name: 'Shield Block',
+			actionCost: 'Reaction',
+			category: 'combat',
+			description: shieldBlockDescription
 		},
 		{
 			id: 'general::counterattack',

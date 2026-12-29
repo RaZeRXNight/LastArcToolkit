@@ -1,5 +1,10 @@
 <script lang="ts">
+	import { classifyShieldForWielder } from '#lib/characters/calculator.js';
+	import { isShieldCategory } from '#lib/characters/equipSlots.js';
 	import { EQUIPAGE_RESERVED_KEYS } from '#lib/constants.js';
+	import ShieldRulesDisplay from '#lib/shared/ShieldRulesDisplay.svelte';
+	import WeaponRangeDisplay from '#lib/shared/WeaponRangeDisplay.svelte';
+	import { resolveEquipageWeaponRange } from '#lib/shared/weaponRanges.js';
 	import type { EquipageEntry } from '../types.js';
 	import { entityLink, formatKeyLabel, statPill } from './DetailPrimitives.svelte';
 
@@ -8,6 +13,21 @@
 	}
 
 	let { item }: Props = $props();
+
+	let isShield = $derived(isShieldCategory(item.category));
+	let shieldSize = $derived(typeof item.size === 'string' ? item.size : undefined);
+	let effectiveBulk = $derived(
+		item.bulk || (isShield ? classifyShieldForWielder({ size: shieldSize }).bulk_label : undefined)
+	);
+
+	let weaponRange = $derived(
+		resolveEquipageWeaponRange({
+			name: item.name,
+			category: item.category,
+			size: shieldSize,
+			description: item.description
+		})
+	);
 
 	let extraProps = $derived.by(() => {
 		const pairs: [string, string][] = [];
@@ -26,11 +46,19 @@
 	{@render statPill('Category', item.category, 'min-w-28 flex-1')}
 	{@render statPill('Cost', item.cost ? `${item.cost} gil` : '—', 'min-w-28 flex-1')}
 	{@render statPill('Availability', item.availability, 'min-w-28 flex-1')}
-	{@render statPill('Bulk', item.bulk, 'min-w-28 flex-1')}
+	{@render statPill('Bulk', effectiveBulk, 'min-w-28 flex-1')}
 	{#each extraProps as [label, val] (label)}
 		{@render statPill(label, val, 'min-w-28 flex-1')}
 	{/each}
 </section>
+
+{#if weaponRange}
+	<WeaponRangeDisplay profile={weaponRange} variant="table" />
+{/if}
+
+{#if isShield}
+	<ShieldRulesDisplay size={shieldSize} variant="card" />
+{/if}
 
 {#if item.description}
 	<section class="flex min-w-0 flex-col gap-2">

@@ -2,7 +2,7 @@
 
 ## Web Interface
 
-- Lists user-created, joined, and public campaigns with create/edit dialogs.
+- Lists user-created, joined, and public campaigns with create/edit dialogs and confirmation dialogs for deleting campaigns, removing party characters, and detaching encounters.
 - Manages enabled source books (`CampaignSource`), party roster and active character toggles (`CampaignCharacter`), and linked encounters (`CampaignEncounter`).
 - Feeds active party size, character levels, and enabled source books directly into the Encounter Builder and Character Builder.
 
@@ -18,6 +18,7 @@
 - [`src/lastarctoolkit/web/frontend/src/lib/campaigns/detail/CampaignEncountersTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/campaigns/detail/CampaignEncountersTab.svelte)
 - [`src/lastarctoolkit/web/frontend/src/lib/campaigns/detail/CampaignSourcesTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/campaigns/detail/CampaignSourcesTab.svelte)
 - [`src/lastarctoolkit/web/frontend/src/lib/campaigns/types.ts`](../../src/lastarctoolkit/web/frontend/src/lib/campaigns/types.ts)
+- [`src/lastarctoolkit/web/frontend/src/lib/shared/ConfirmActionDialog.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/ConfirmActionDialog.svelte)
 
 ## Backend Logic
 

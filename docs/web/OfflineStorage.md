@@ -10,7 +10,8 @@ Persists characters, encounters, and vault metadata in IndexedDB with a compact 
   - [`src/lastarctoolkit/web/frontend/src/lib/storage/vaultDb.ts`](../../src/lastarctoolkit/web/frontend/src/lib/storage/vaultDb.ts) — IndexedDB adapter, `localStorage` mirror, and store migrations (`characters`, `encounters`, `meta`).
   - [`src/lastarctoolkit/web/frontend/src/lib/storage/characterVault.svelte.ts`](../../src/lastarctoolkit/web/frontend/src/lib/storage/characterVault.svelte.ts) — Reactive Svelte 5 character vault store and sync helpers.
   - [`src/lastarctoolkit/web/frontend/src/lib/storage/backup.ts`](../../src/lastarctoolkit/web/frontend/src/lib/storage/backup.ts) — JSON backup serialization and restore helpers.
-  - [`src/lastarctoolkit/web/frontend/src/lib/storage/VaultBackupSheet.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/storage/VaultBackupSheet.svelte) — UI sheet for exporting/importing vault backups.
+  - [`src/lastarctoolkit/web/frontend/src/lib/storage/VaultBackupSheet.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/storage/VaultBackupSheet.svelte) — UI sheet for exporting/importing vault backups (with confirmation before destructive Replace-mode restores).
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/ConfirmActionDialog.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/ConfirmActionDialog.svelte) — Confirmation dialog for Replace-mode vault restores.
   - [`src/lastarctoolkit/web/frontend/src/lib/storage/types.ts`](../../src/lastarctoolkit/web/frontend/src/lib/storage/types.ts) — Vault envelope and adapter TypeScript definitions.
 
 ## Client Query Cache & Offline Status

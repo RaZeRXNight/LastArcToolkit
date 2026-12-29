@@ -1,4 +1,10 @@
-import { ACCESSORY_SLOT_COUNT, WEAPON_CATEGORIES, getWeaponHandsRequired } from './calculator.js';
+import {
+	ACCESSORY_SLOT_COUNT,
+	WEAPON_CATEGORIES,
+	classifyShieldForWielder,
+	getShieldHandsRequired,
+	getWeaponHandsRequired
+} from './calculator.js';
 import type { CharacterEquipmentItem } from './types.js';
 
 export type EquipmentSlotGroup = 'armour' | 'hands' | 'accessory' | 'tome' | 'other';
@@ -62,19 +68,25 @@ export function getEquipmentSlotGroup(
 
 export function summarizeEquipmentItem(
 	item: CharacterEquipmentItem,
-	wielderSize: string | null | undefined = 'Medium'
+	wielderSize: string | null | undefined = 'Medium',
+	wielderStr: number = 10
 ): string {
 	const parts: string[] = [];
 	if (item.category) parts.push(item.category);
 	if (isWeaponCategory(item.category)) {
-		const hands = getWeaponHandsRequired(item, wielderSize);
+		const hands = getWeaponHandsRequired(item, wielderSize, wielderStr);
 		parts.push(hands === 2 ? '2H' : '1H');
 		if (item.damage) {
 			parts.push(`${item.damage}${item.damage_type ? ` ${item.damage_type}` : ''}`);
 		}
 	} else if (isShieldCategory(item.category)) {
-		parts.push('1H');
-		if (item.reflex_bonus) parts.push(`+${item.reflex_bonus} Ref`);
+		const shieldClass = classifyShieldForWielder(item, wielderSize, wielderStr);
+		parts.push(shieldClass.size_label);
+		parts.push(shieldClass.hands_required === 2 ? '2H' : '1H');
+		parts.push(shieldClass.bulk_label);
+		if (item.attack_bonus && item.attack_bonus.trim() !== '-') {
+			parts.push(`${item.attack_bonus} Atk`);
+		}
 	} else if (isArmourCategory(item.category)) {
 		if (item.reflex_bonus) parts.push(`+${item.reflex_bonus} Ref`);
 		if (item.damage_reduction) parts.push(`DR ${item.damage_reduction}`);
@@ -96,7 +108,8 @@ interface OccupiedHandEntry {
 
 function collectOccupiedHands(
 	equipment: readonly CharacterEquipmentItem[],
-	wielderSize: string | null | undefined
+	wielderSize: string | null | undefined,
+	wielderStr: number = 10
 ): OccupiedHandEntry[] {
 	const weaponEntries: OccupiedHandEntry[] = [];
 	const shieldEntries: OccupiedHandEntry[] = [];
@@ -104,23 +117,28 @@ function collectOccupiedHands(
 	equipment.forEach((item, index) => {
 		if (!item.equipped) return;
 		if (isWeaponCategory(item.category)) {
-			const hands = getWeaponHandsRequired(item, wielderSize);
+			const hands = getWeaponHandsRequired(item, wielderSize, wielderStr);
 			const slotLabel =
 				hands === 2 ? 'Two-Handed' : weaponEntries.length === 0 ? 'Primary Hand' : 'Off-Hand';
 			weaponEntries.push({ index, item, kind: 'weapon', hands, slotLabel });
 		} else if (isShieldCategory(item.category)) {
+			const hands = getShieldHandsRequired(item, wielderSize, wielderStr);
 			shieldEntries.push({
 				index,
 				item,
 				kind: 'shield',
-				hands: 1,
-				slotLabel: 'Off-Hand'
+				hands,
+				slotLabel: hands === 2 ? 'Two-Handed' : 'Off-Hand'
 			});
 		}
 	});
 
 	for (const shd of shieldEntries) {
-		shd.slotLabel = weaponEntries.length === 0 ? 'Primary Hand' : 'Off-Hand';
+		if (shd.hands === 2) {
+			shd.slotLabel = 'Two-Handed';
+		} else {
+			shd.slotLabel = weaponEntries.length === 0 ? 'Primary Hand' : 'Off-Hand';
+		}
 	}
 
 	return [...weaponEntries, ...shieldEntries];
@@ -135,7 +153,8 @@ function collectOccupiedHands(
 export function detectEquipSlotConflict(
 	equipment: readonly CharacterEquipmentItem[],
 	targetIndex: number,
-	wielderSize: string | null | undefined = 'Medium'
+	wielderSize: string | null | undefined = 'Medium',
+	wielderStr: number = 10
 ): EquipSlotConflict | null {
 	const targetItem = equipment[targetIndex];
 	if (!targetItem || targetItem.equipped) {
@@ -236,12 +255,35 @@ export function detectEquipSlotConflict(
 	}
 
 	// Hands (Weapons & Shields share 2 hands; max 1 shield at a time)
-	const occupiedHands = collectOccupiedHands(equipment, wielderSize);
+	const occupiedHands = collectOccupiedHands(equipment, wielderSize, wielderStr);
 	const handsUsed = occupiedHands.reduce((sum, entry) => sum + entry.hands, 0);
 	const freeHands = Math.max(0, 2 - handsUsed);
 
 	if (isShieldCategory(targetItem.category)) {
+		const neededHands = getShieldHandsRequired(targetItem, wielderSize, wielderStr);
 		const existingShields = occupiedHands.filter((entry) => entry.kind === 'shield');
+
+		if (neededHands === 2 && occupiedHands.length > 0) {
+			return {
+				targetIndex,
+				targetItem,
+				slotGroup: 'hands',
+				slotGroupLabel: 'Hand Slots (Heavy Shield · 2H)',
+				reason: `${targetItem.name} is a Heavy Shield requiring both hands (15 Str needed for 1-Handed). Equipping it will unequip your currently held ${occupiedHands.length === 1 ? 'item' : 'items'}.`,
+				choices: [
+					{
+						id: `hands:both:${occupiedHands.map((e) => e.index).join(',')}`,
+						replaceIndices: occupiedHands.map((e) => e.index),
+						slotLabel: occupiedHands.length === 1 ? occupiedHands[0].slotLabel : 'Both Hands',
+						items: occupiedHands.map((e) => e.item),
+						summary: occupiedHands
+							.map((e) => summarizeEquipmentItem(e.item, wielderSize, wielderStr))
+							.join(' / ')
+					}
+				]
+			};
+		}
+
 		if (existingShields.length > 0) {
 			return {
 				targetIndex,
@@ -256,14 +298,14 @@ export function detectEquipSlotConflict(
 						slotLabel: existingShields[0].slotLabel,
 						items: existingShields.map((e) => e.item),
 						summary: existingShields
-							.map((e) => summarizeEquipmentItem(e.item, wielderSize))
+							.map((e) => summarizeEquipmentItem(e.item, wielderSize, wielderStr))
 							.join(' / ')
 					}
 				]
 			};
 		}
 
-		if (freeHands >= 1) return null;
+		if (freeHands >= neededHands) return null;
 
 		const singleSlotChoices: OccupiedSlotChoice[] = occupiedHands
 			.filter((entry) => handsUsed - entry.hands <= 1)
@@ -272,7 +314,7 @@ export function detectEquipSlotConflict(
 				replaceIndices: [entry.index],
 				slotLabel: entry.slotLabel,
 				items: [entry.item],
-				summary: summarizeEquipmentItem(entry.item, wielderSize)
+				summary: summarizeEquipmentItem(entry.item, wielderSize, wielderStr)
 			}));
 
 		const choices =
@@ -285,7 +327,7 @@ export function detectEquipSlotConflict(
 							slotLabel: 'Both Hands',
 							items: occupiedHands.map((e) => e.item),
 							summary: occupiedHands
-								.map((e) => summarizeEquipmentItem(e.item, wielderSize))
+								.map((e) => summarizeEquipmentItem(e.item, wielderSize, wielderStr))
 								.join(' / ')
 						}
 					];
@@ -304,7 +346,7 @@ export function detectEquipSlotConflict(
 	}
 
 	// Target is a Weapon (1H or 2H)
-	const neededHands = getWeaponHandsRequired(targetItem, wielderSize);
+	const neededHands = getWeaponHandsRequired(targetItem, wielderSize, wielderStr);
 	if (freeHands >= neededHands) {
 		return null;
 	}
@@ -322,7 +364,9 @@ export function detectEquipSlotConflict(
 					replaceIndices: occupiedHands.map((e) => e.index),
 					slotLabel: occupiedHands.length === 1 ? occupiedHands[0].slotLabel : 'Both Hands',
 					items: occupiedHands.map((e) => e.item),
-					summary: occupiedHands.map((e) => summarizeEquipmentItem(e.item, wielderSize)).join(' / ')
+					summary: occupiedHands
+						.map((e) => summarizeEquipmentItem(e.item, wielderSize, wielderStr))
+						.join(' / ')
 				}
 			]
 		};
@@ -336,7 +380,7 @@ export function detectEquipSlotConflict(
 			replaceIndices: [entry.index],
 			slotLabel: entry.slotLabel,
 			items: [entry.item],
-			summary: summarizeEquipmentItem(entry.item, wielderSize)
+			summary: summarizeEquipmentItem(entry.item, wielderSize, wielderStr)
 		}));
 
 	const choices =
@@ -349,7 +393,7 @@ export function detectEquipSlotConflict(
 						slotLabel: 'Both Hands',
 						items: occupiedHands.map((e) => e.item),
 						summary: occupiedHands
-							.map((e) => summarizeEquipmentItem(e.item, wielderSize))
+							.map((e) => summarizeEquipmentItem(e.item, wielderSize, wielderStr))
 							.join(' / ')
 					}
 				];

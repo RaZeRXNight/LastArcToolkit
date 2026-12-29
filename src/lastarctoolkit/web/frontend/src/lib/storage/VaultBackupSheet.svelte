@@ -13,6 +13,7 @@
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { Switch } from '#lib/components/ui/switch/index.js';
+	import ConfirmActionDialog from '#lib/shared/ConfirmActionDialog.svelte';
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { cn } from '#lib/utils.js';
 	import {
@@ -67,6 +68,8 @@
 	let busy = $state(false);
 	let importMode = $state<'merge' | 'replace'>('merge');
 	let fileInputRef = $state<HTMLInputElement | null>(null);
+	let replaceConfirmOpen = $state(false);
+	let pendingReplaceImport = $state<{ filename: string; text: string } | null>(null);
 
 	let activeSourceIds = $derived(resolveEffectiveSourceIds(selectedSourceIds, books));
 	let activeSourceSet = $derived(new Set(activeSourceIds));
@@ -130,14 +133,10 @@
 		}
 	}
 
-	async function handleImportFile(event: Event) {
-		const input = event.currentTarget as HTMLInputElement;
-		const file = input.files?.[0];
-		if (!file) return;
+	async function executeImport(text: string, mode: 'merge' | 'replace') {
 		busy = true;
 		try {
-			const text = await file.text();
-			const res = await characterVault.importBackupJson(text, importMode);
+			const res = await characterVault.importBackupJson(text, mode);
 			toast.success(
 				res.kind === 'vault'
 					? `Restored vault backup: ${res.addedCount} added, ${res.updatedCount} updated.`
@@ -147,9 +146,35 @@
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to import backup file.');
 		} finally {
-			input.value = '';
 			busy = false;
 		}
+	}
+
+	async function handleImportFile(event: Event) {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		if (!file) return;
+		try {
+			const text = await file.text();
+			if (importMode === 'replace' && characterVault.localCount > 0) {
+				pendingReplaceImport = { filename: file.name, text };
+				replaceConfirmOpen = true;
+				return;
+			}
+			await executeImport(text, importMode);
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to read backup file.');
+		} finally {
+			input.value = '';
+		}
+	}
+
+	async function handleConfirmReplaceImport() {
+		const pending = pendingReplaceImport;
+		if (!pending) return;
+		await executeImport(pending.text, 'replace');
+		replaceConfirmOpen = false;
+		pendingReplaceImport = null;
 	}
 
 	async function handleBackupActiveHero() {
@@ -629,3 +654,24 @@
 		</div>
 	</Sheet.Content>
 </Sheet.Root>
+
+<ConfirmActionDialog
+	bind:open={replaceConfirmOpen}
+	title="Replace local browser vault?"
+	description={pendingReplaceImport
+		? `Importing "${pendingReplaceImport.filename}" in Replace mode will permanently erase all ${characterVault.localCount} existing local ${characterVault.localCount === 1 ? 'hero' : 'heroes'} in this browser before restoring from the file.`
+		: ''}
+	details={pendingReplaceImport
+		? [
+				`File: ${pendingReplaceImport.filename}`,
+				'This cannot be undone unless you already downloaded a backup or synced to your cloud account.'
+			]
+		: []}
+	confirmLabel="Replace Local Vault"
+	confirmingLabel="Restoring..."
+	{busy}
+	onConfirm={handleConfirmReplaceImport}
+	onCancel={() => {
+		pendingReplaceImport = null;
+	}}
+/>

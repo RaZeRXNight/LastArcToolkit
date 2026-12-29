@@ -18,7 +18,8 @@
 	import type {
 		AttributeKey,
 		ComputedCharacterSheet,
-		ComputedSkillEntry
+		ComputedSkillEntry,
+		ShieldBlockSummary
 	} from '#lib/characters/types.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
@@ -44,6 +45,7 @@
 		actionGroups: SkillActionGroup[];
 		breakPenalties: BreakGaugePenalties;
 		effectiveSpeed: number;
+		activeShieldBlock?: ShieldBlockSummary | null;
 		canEdit: boolean;
 		saving: boolean;
 		attributeFilter: ExtraActionsAttributeFilter;
@@ -56,6 +58,7 @@
 		actionGroups,
 		breakPenalties,
 		effectiveSpeed,
+		activeShieldBlock = null,
 		canEdit,
 		saving,
 		attributeFilter = $bindable<ExtraActionsAttributeFilter>('all'),
@@ -85,7 +88,9 @@
 			speed: effectiveSpeed,
 			secondWindHeal: sheet.stats.second_wind_heal,
 			secondWindRemaining,
-			secondWindMax: sheet.stats.second_wind_uses
+			secondWindMax: sheet.stats.second_wind_uses,
+			equippedShieldName: sheet.equipment.equipped_shield?.name ?? null,
+			equippedShieldBlock: activeShieldBlock ?? sheet.equipment.equipped_shield_block
 		})
 	);
 

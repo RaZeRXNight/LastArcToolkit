@@ -17,6 +17,7 @@
 		session: number;
 		conflict: EquipSlotConflict | null;
 		wielderSize?: string | null;
+		wielderStr?: number;
 		onConfirmReplace: (replaceIndices: number[]) => void;
 	}
 
@@ -25,6 +26,7 @@
 		session,
 		conflict,
 		wielderSize = 'Medium',
+		wielderStr = 10,
 		onConfirmReplace
 	}: Props = $props();
 
@@ -40,7 +42,7 @@
 	});
 
 	let targetSummary = $derived(
-		conflict ? summarizeEquipmentItem(conflict.targetItem, wielderSize) : ''
+		conflict ? summarizeEquipmentItem(conflict.targetItem, wielderSize, wielderStr) : ''
 	);
 
 	function handleConfirm() {

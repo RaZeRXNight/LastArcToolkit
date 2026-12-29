@@ -3,7 +3,12 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
+	import { classifyShieldForWielder } from '#lib/characters/calculator.js';
+	import { isShieldCategory } from '#lib/characters/equipSlots.js';
 	import { CATEGORY_MAP, EQUIPAGE_RESERVED_KEYS } from '#lib/constants.js';
+	import ShieldRulesDisplay from '#lib/shared/ShieldRulesDisplay.svelte';
+	import WeaponRangeDisplay from '#lib/shared/WeaponRangeDisplay.svelte';
+	import { resolveEquipageWeaponRange } from '#lib/shared/weaponRanges.js';
 	import { cn } from '#lib/utils.js';
 	import { resolve } from '$app/paths';
 	import {
@@ -84,7 +89,28 @@
 					emphasis: k.toLowerCase().includes('damage') ? 'primary' : 'default'
 				});
 			}
-			if (eq.bulk) rows.push({ label: 'Bulk', value: eq.bulk });
+			const isShieldItem = isShieldCategory(eq.category);
+			const eqSize = typeof eq.size === 'string' ? eq.size : undefined;
+			if (eq.bulk) {
+				rows.push({ label: 'Bulk', value: eq.bulk });
+			} else if (isShieldItem) {
+				const shieldClass = classifyShieldForWielder({ size: eqSize });
+				rows.push({ label: 'Shield Class', value: shieldClass.size_label, emphasis: 'secondary' });
+				rows.push({ label: 'Bulk (Medium)', value: shieldClass.bulk_label });
+			}
+			const rangeProfile = resolveEquipageWeaponRange({
+				name: eq.name,
+				category: eq.category,
+				size: eqSize,
+				description: eq.description
+			});
+			if (rangeProfile) {
+				rows.push({
+					label: 'Max Range',
+					value: `${rangeProfile.maxRange} sq (${rangeProfile.label})`,
+					emphasis: 'secondary'
+				});
+			}
 			if (eq.availability) {
 				rows.push({ label: 'Availability', value: eq.availability, emphasis: 'secondary' });
 			}
@@ -161,6 +187,20 @@
 	});
 
 	let equipageItem = $derived(type === 'equipage' ? (entry as EquipageEntry) : null);
+	let equipageIsShield = $derived(equipageItem ? isShieldCategory(equipageItem.category) : false);
+	let equipageShieldSize = $derived(
+		equipageItem && typeof equipageItem.size === 'string' ? equipageItem.size : undefined
+	);
+	let equipageWeaponRange = $derived(
+		equipageItem
+			? resolveEquipageWeaponRange({
+					name: equipageItem.name,
+					category: equipageItem.category,
+					size: typeof equipageItem.size === 'string' ? equipageItem.size : undefined,
+					description: equipageItem.description
+				})
+			: null
+	);
 	let classItem = $derived(type === 'classes' ? (entry as ClassEntry) : null);
 	let raceItem = $derived(type === 'races' ? (entry as RaceEntry) : null);
 	let skillItem = $derived(type === 'skills' ? (entry as SkillEntry) : null);
@@ -363,6 +403,18 @@
 		<article class="flex min-w-0 flex-col gap-6 lg:col-span-8">
 			<!-- EQUIPAGE CONTENT -->
 			{#if equipageItem}
+				{#if equipageWeaponRange}
+					<section class="rounded-md border border-border bg-card p-4">
+						<WeaponRangeDisplay profile={equipageWeaponRange} variant="table" />
+					</section>
+				{/if}
+
+				{#if equipageIsShield}
+					<section class="rounded-md border border-border bg-card p-4">
+						<ShieldRulesDisplay size={equipageShieldSize} variant="card" />
+					</section>
+				{/if}
+
 				{#if equipageItem.description}
 					<section class="flex flex-col gap-2">
 						<h2

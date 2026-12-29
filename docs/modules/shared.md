@@ -27,7 +27,7 @@ Text normalization, line cleanup, and parenthetical/bracket-aware comma splittin
 
 ## Character Rules and Effects Engine
 
-Last Arc character creation, progression (Levels 1–20), derived statistic formulas (HP, MP, defences, Break Threshold, initiative die, skills), and two-layer Technick/Talent effect evaluation (explicit rule registry + keyword pattern extractor).
+Last Arc character creation, progression (Levels 1–20), derived statistic formulas (HP, MP, defences, Break Threshold, initiative die, skills, oversized `15+ Str` weapon/shield handedness, shield sizing/bulk/blocking), and two-layer Technick/Talent effect evaluation (explicit rule registry + keyword pattern extractor).
 
 - **Source**:
   - [`src/lastarctoolkit/shared/character_logic.py`](../../src/lastarctoolkit/shared/character_logic.py)
