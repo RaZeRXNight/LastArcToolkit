@@ -5,10 +5,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from sqlalchemy import JSON, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from ..base import Base
+from ..base import Base, JSONBVariant
 from .books import Book
 
 if TYPE_CHECKING:
@@ -34,7 +34,7 @@ class Equipage(Base):
     cursed_item: Mapped[str | None] = mapped_column(Text, nullable=True)
     bulk: Mapped[str | None] = mapped_column(Text, nullable=True)
     properties: Mapped[dict[str, Any] | None] = mapped_column(
-        JSON, default=dict
+        JSONBVariant, default=dict
     )
 
     source: Mapped[Book] = relationship(back_populates="equipage")
@@ -64,3 +64,12 @@ class MagickEquipage(Base):
 
     equipage: Mapped[Equipage] = relationship(back_populates="magick_links")
     magick: Mapped[Magick] = relationship(back_populates="equipage_links")
+
+
+Index(
+    "ix_equipage_source_cat_lower_name",
+    Equipage.source_id,
+    Equipage.category,
+    func.lower(Equipage.name),
+)
+Index("ix_equipage_lower_name", func.lower(Equipage.name))

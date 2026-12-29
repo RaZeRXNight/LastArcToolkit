@@ -8,11 +8,13 @@ from uuid import UUID
 from sqlalchemy import (
     Column,
     ForeignKey,
+    Index,
     Integer,
     String,
     Table,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -79,3 +81,11 @@ class PerformanceDCEffect(Base):
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
 
     performance: Mapped[Performance] = relationship(back_populates="dc_effects")
+
+
+Index(
+    "ix_performances_source_lower_name",
+    Performance.source_id,
+    func.lower(Performance.name),
+)
+Index("ix_performances_lower_name", func.lower(Performance.name))

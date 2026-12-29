@@ -33,6 +33,21 @@ class Settings(BaseSettings):
     lastarc_db_pool_pre_ping: bool = True
     lastarc_db_pool_use_lifo: bool = False
     lastarc_db_echo_pool: bool | Literal["debug"] = False
+    lastarc_db_use_null_pool: bool = False
+    lastarc_db_disable_prepared_statements: bool = False
+    lastarc_db_statement_timeout_ms: int = 30_000
+    lastarc_db_idle_in_transaction_timeout_ms: int = 30_000
+
+    @field_validator(
+        "lastarc_db_statement_timeout_ms",
+        "lastarc_db_idle_in_transaction_timeout_ms",
+        mode="after",
+    )
+    @classmethod
+    def _validate_non_negative_timeout(cls, value: int) -> int:
+        if value < 0:
+            raise ValueError("Database timeout values must be >= 0 milliseconds.")
+        return value
 
     @field_validator("lastarc_database_url", mode="before")
     @classmethod

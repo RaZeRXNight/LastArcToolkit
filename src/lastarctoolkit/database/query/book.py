@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from lastarctoolkit.database.models.book_models import Book
@@ -44,21 +45,35 @@ def create_book(
     *,
     book_uuid: UUID | None = None,
 ) -> Book:
-    """Create or retrieve a :class:`Book` record."""
+    """Create or retrieve a :class:`Book` record (race-safe on unique ``name``)."""
 
     if book_uuid is not None:
         book = get_book_by_id(session, book_uuid)
         if book is None:
-            book = Book(uuid=book_uuid, name=name)
-            session.add(book)
-            session.flush()
+            try:
+                with session.begin_nested():
+                    book = Book(uuid=book_uuid, name=name)
+                    session.add(book)
+                    session.flush()
+            except IntegrityError:
+                book = get_book_by_id(session, book_uuid) or get_book_by_name(
+                    session, name
+                )
+                if book is None:
+                    raise
         return book
 
     book = get_book_by_name(session, name)
     if book is None:
-        book = Book(name=name)
-        session.add(book)
-        session.flush()
+        try:
+            with session.begin_nested():
+                book = Book(name=name)
+                session.add(book)
+                session.flush()
+        except IntegrityError:
+            book = get_book_by_name(session, name)
+            if book is None:
+                raise
     return book
 
 

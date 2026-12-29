@@ -8,11 +8,13 @@ from uuid import UUID
 from sqlalchemy import (
     Column,
     ForeignKey,
+    Index,
     Integer,
     String,
     Table,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -129,3 +131,21 @@ class HighArcana(Base):
     description: Mapped[str] = mapped_column(Text, default="")
 
     source: Mapped[Book] = relationship(back_populates="high_arcana")
+
+
+Index(
+    "ix_magick_schools_source_lower_name",
+    MagickSchool.source_id,
+    func.lower(MagickSchool.name),
+)
+Index(
+    "ix_magicks_source_lower_name",
+    Magick.source_id,
+    func.lower(Magick.name),
+)
+Index("ix_magicks_lower_name", func.lower(Magick.name))
+Index(
+    "ix_high_arcana_source_lower_name",
+    HighArcana.source_id,
+    func.lower(HighArcana.name),
+)

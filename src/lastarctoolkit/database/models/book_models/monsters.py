@@ -6,17 +6,18 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import (
-    JSON,
     Column,
     ForeignKey,
+    Index,
     String,
     Table,
     Text,
     UniqueConstraint,
+    func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from ..base import Base
+from ..base import Base, JSONBVariant
 from .books import Book
 
 if TYPE_CHECKING:
@@ -66,7 +67,13 @@ class Monster(Base):
     """
 
     __tablename__ = "monsters"
-    __table_args__ = (UniqueConstraint("source_id", "name"),)
+    __table_args__ = (
+        UniqueConstraint("source_id", "name"),
+        Index("ix_monsters_source_cr", "source_id", "cr"),
+        Index("ix_monsters_source_type", "source_id", "type"),
+        Index("ix_monsters_source_size", "source_id", "size"),
+        Index("ix_monsters_source_level", "source_id", "level"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     source_id: Mapped[UUID] = mapped_column(
@@ -94,16 +101,16 @@ class Monster(Base):
     fortitude: Mapped[str | None] = mapped_column("fort", String(64))
     will: Mapped[str | None] = mapped_column(String(64))
     damage_reduction: Mapped[str | None] = mapped_column("dr", String(255))
-    immunities: Mapped[list[str] | None] = mapped_column(JSON)
-    weaknesses: Mapped[list[str] | None] = mapped_column(JSON)
-    defence_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
-    attacks: Mapped[list[dict[str, str]] | None] = mapped_column(JSON)
+    immunities: Mapped[list[str] | None] = mapped_column(JSONBVariant)
+    weaknesses: Mapped[list[str] | None] = mapped_column(JSONBVariant)
+    defence_data: Mapped[dict[str, Any] | None] = mapped_column(JSONBVariant)
+    attacks: Mapped[list[dict[str, str]] | None] = mapped_column(JSONBVariant)
     space: Mapped[str | None] = mapped_column(String(64))
     reach: Mapped[str | None] = mapped_column(String(64))
-    offence_data: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+    offence_data: Mapped[dict[str, Any] | None] = mapped_column(JSONBVariant)
 
     # The parser emits attributes as arbitrary name/modifier pairs.
-    attributes: Mapped[dict[str, str] | None] = mapped_column(JSON)
+    attributes: Mapped[dict[str, str] | None] = mapped_column(JSONBVariant)
 
     source: Mapped[Book] = relationship(back_populates="monsters")
     behaviors: Mapped[list[Behavior]] = relationship(
@@ -168,6 +175,24 @@ class Behavior(Base):
     monsters: Mapped[list[Monster]] = relationship(
         secondary=monster_behaviors, back_populates="behaviors"
     )
+
+
+Index(
+    "ix_monsters_source_lower_name",
+    Monster.source_id,
+    func.lower(Monster.name),
+)
+Index("ix_monsters_lower_name", func.lower(Monster.name))
+Index(
+    "ix_abilities_source_lower_name",
+    Ability.source_id,
+    func.lower(Ability.name),
+)
+Index(
+    "ix_behaviors_source_lower_name",
+    Behavior.source_id,
+    func.lower(Behavior.name),
+)
 
 
 # Import these models when this module is imported as well.  This keeps all

@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
-    JSON,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -17,7 +16,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from ..base import Base
+from ..base import Base, JSONBVariant
 
 if TYPE_CHECKING:
     from ..book_models.classes import BaseClass
@@ -51,7 +50,9 @@ class Character(Base):
     max_hp: Mapped[int | None] = mapped_column(Integer, nullable=True)
     max_mp: Mapped[int | None] = mapped_column(Integer, nullable=True)
     init_bonus: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    data: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=dict)
+    data: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONBVariant, default=dict
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
