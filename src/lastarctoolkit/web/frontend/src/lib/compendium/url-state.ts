@@ -83,6 +83,76 @@ export function collapseAllSourcesSelection(
 	return normalized;
 }
 
+/**
+ * Prunes stale book UUIDs against loaded `books`:
+ * - `null` (All Sources) stays `null`.
+ * - `[]` (explicit `sources=none`) stays `[]`.
+ * - When `books` is empty (not loaded yet), preserves non-empty `sourceIds` normalized.
+ * - When a non-empty `sourceIds` list prunes to 0 valid books (e.g. after DB reset/re-import
+ *   generating new book UUIDs), falls back to `null` (All Sources) instead of `[]`.
+ * - When all remaining valid IDs cover every loaded book, collapses to `null` (All Sources).
+ */
+export function pruneStaleSourceIds(
+	sourceIds: readonly string[] | null,
+	books: readonly CompendiumBook[]
+): string[] | null {
+	if (sourceIds === null) return null;
+	if (sourceIds.length === 0) return [];
+	const normalized = normalizeSourceIds(sourceIds);
+	if (normalized.length === 0) return [];
+	if (books.length === 0) return normalized;
+
+	const validSet = new Set(books.map((b) => b.uuid));
+	const valid = normalized.filter((id) => validSet.has(id));
+	if (valid.length === 0) {
+		return null;
+	}
+	return collapseAllSourcesSelection(valid, books);
+}
+
+export function pruneSavedSourcesPreference(
+	preference: SavedSourcesPreference,
+	books: readonly CompendiumBook[]
+): { preference: SavedSourcesPreference; changed: boolean } {
+	if (!preference.remember || preference.sourceIds === null) {
+		return { preference, changed: false };
+	}
+	const pruned = pruneStaleSourceIds(preference.sourceIds, books);
+	if (areSourceSelectionsEqual(pruned, preference.sourceIds)) {
+		return { preference, changed: false };
+	}
+	return {
+		preference: {
+			remember: true,
+			sourceIds: pruned
+		},
+		changed: true
+	};
+}
+
+export interface ResolvedFetchSourceSelection {
+	/** Normalized selection to reflect in UI / URL (`null` = all, `[]` = none, `string[]` = subset). */
+	sourceIds: string[] | null;
+	/** True when zero sources are explicitly enabled (`sources=none`) and API queries must be skipped. */
+	skipFetch: boolean;
+	/** Value to pass as `source_id` to `fetchCompendium()` when `skipFetch` is false (`undefined` = all sources). */
+	querySourceIds: string[] | undefined;
+}
+
+export function resolveFetchSourceSelection(
+	sourceIds: readonly string[] | null,
+	books: readonly CompendiumBook[]
+): ResolvedFetchSourceSelection {
+	const pruned = pruneStaleSourceIds(sourceIds, books);
+	if (pruned === null) {
+		return { sourceIds: null, skipFetch: false, querySourceIds: undefined };
+	}
+	if (pruned.length === 0) {
+		return { sourceIds: [], skipFetch: true, querySourceIds: undefined };
+	}
+	return { sourceIds: pruned, skipFetch: false, querySourceIds: pruned };
+}
+
 export function loadSavedSourcesPreference(
 	storage: Pick<Storage, 'getItem'> | null | undefined = typeof localStorage !== 'undefined'
 		? localStorage

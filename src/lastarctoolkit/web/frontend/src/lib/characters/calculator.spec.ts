@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
 	LEVEL_XP_THRESHOLDS,
+	WEAPON_CATEGORIES,
 	applyEquipmentAcquisition,
 	calculateAttributeModifier,
 	calculateCharacterSheet,
@@ -17,6 +18,7 @@ import {
 	getShieldHandsRequired,
 	getWeaponAttackSummary,
 	getWeaponHandsRequired,
+	hydrateEquipmentFromCatalog,
 	matchesClassEntry,
 	rollAttributePairs,
 	serializeBuildDataToPayload,
@@ -25,6 +27,7 @@ import {
 	xpThresholdForLevel
 } from './calculator.js';
 import { getEquipageSourceKey, previewEntryEffects } from './effects.js';
+import { detectEquipSlotConflict } from './equipSlots.js';
 import type { CharacterBuildData, CharacterFullRecord, ClassOption, RaceOption } from './types.js';
 
 describe('Last Arc Character Calculator', () => {
@@ -1799,5 +1802,145 @@ describe('Last Arc Character Calculator', () => {
 		expect(bowHigh.hands_required).toBe(2);
 		expect(bowHigh.can_use_one_handed_with_str).toBe(false);
 		expect(bowHigh.requires_str_15_for_1h).toBe(false);
+	});
+
+	it('never leaks excess equipped armours or shields into equipped_other and respects hydrated sizes for slot conflicts', () => {
+		expect(WEAPON_CATEGORIES.has('whips')).toBe(true);
+
+		const sheet = calculateCharacterSheet({
+			level: 3,
+			attribute_method: 'manual',
+			base_attributes: { str: 14, vit: 12, agi: 12, int: 10, mnd: 10, chr: 10 },
+			equipment: [
+				{
+					id: 701,
+					name: 'Brigandine',
+					category: 'Light Armour',
+					reflex_bonus: '3',
+					damage_reduction: '6',
+					cost_value: 300,
+					bulk_value: 1,
+					quantity: 1,
+					equipped: true
+				},
+				{
+					id: 702,
+					name: 'Chainmail',
+					category: 'Heavy Armour',
+					reflex_bonus: '4',
+					damage_reduction: '8',
+					cost_value: 600,
+					bulk_value: 2,
+					quantity: 1,
+					equipped: true
+				},
+				{
+					id: 703,
+					name: 'Plate Armor',
+					category: 'Heavy Armor',
+					reflex_bonus: '5',
+					damage_reduction: '10',
+					cost_value: 1200,
+					bulk_value: 3,
+					quantity: 1,
+					equipped: true
+				},
+				{
+					id: 704,
+					name: 'Buckler',
+					category: 'Shields',
+					size: 'Small',
+					cost_value: 100,
+					bulk_value: 0.1,
+					quantity: 1,
+					equipped: true
+				},
+				{
+					id: 705,
+					name: 'Kite Shield',
+					category: 'Shields',
+					size: 'Medium',
+					cost_value: 300,
+					bulk_value: 1,
+					quantity: 1,
+					equipped: true
+				},
+				{
+					id: 706,
+					name: 'Gilded Volto',
+					category: 'Masks',
+					cost_value: 1000,
+					bulk_value: 0,
+					quantity: 1,
+					equipped: true
+				}
+			]
+		});
+
+		expect(sheet.equipment.equipped_armour?.name).toBe('Brigandine');
+		expect(sheet.equipment.equipped_shield?.name).toBe('Buckler');
+		expect(sheet.equipment.equipped_other.map((i) => i.name)).toEqual(['Gilded Volto']);
+
+		// Hydrated legacy items missing `size` still trigger 2H / Heavy Shield slot conflicts
+		const legacyEquipment = [
+			{
+				id: 801,
+				name: 'Longsword',
+				category: 'Swords',
+				cost_value: 200,
+				bulk_value: 1,
+				quantity: 1,
+				equipped: true
+			},
+			{
+				id: 802,
+				name: 'Greatsword',
+				category: 'Swords',
+				cost_value: 500,
+				bulk_value: 2,
+				quantity: 1,
+				equipped: false
+			},
+			{
+				id: 803,
+				name: 'Tower Shield',
+				category: 'Shields',
+				cost_value: 800,
+				bulk_value: 2,
+				quantity: 1,
+				equipped: false
+			}
+		];
+		const catalog = [
+			{
+				id: 801,
+				source_id: 'book-1',
+				name: 'Longsword',
+				category: 'Swords',
+				cost_value: 200,
+				size: 'Medium'
+			},
+			{
+				id: 802,
+				source_id: 'book-1',
+				name: 'Greatsword',
+				category: 'Swords',
+				cost_value: 500,
+				size: 'Large'
+			},
+			{
+				id: 803,
+				source_id: 'book-1',
+				name: 'Tower Shield',
+				category: 'Shields',
+				cost_value: 800,
+				size: 'Large'
+			}
+		];
+		const hydrated = hydrateEquipmentFromCatalog(legacyEquipment, catalog);
+		const greatswordConflict = detectEquipSlotConflict(hydrated, 1, 'Medium', 12);
+		expect(greatswordConflict?.slotGroupLabel).toBe('Hand Slots (Two-Handed)');
+		const towerShieldConflict = detectEquipSlotConflict(hydrated, 2, 'Medium', 12);
+		expect(towerShieldConflict?.slotGroupLabel).toBe('Hand Slots (Heavy Shield · 2H)');
 	});
 });

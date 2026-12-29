@@ -1205,9 +1205,11 @@
 				try {
 					const remote = await fetchCharacterById(localEnv.cloudId);
 					if (version !== loadVersion) return;
-					const remoteTime = Date.parse(remote.updated_at ?? '') || 0;
-					const cachedTime = Date.parse(localEnv.cloudUpdatedAt ?? '') || 0;
-					if (remoteTime > cachedTime + 1000) {
+					const remoteUpdatedAt = remote.updated_at ?? null;
+					const cachedUpdatedAt = localEnv.cloudUpdatedAt ?? null;
+					const remoteTime = Date.parse(remoteUpdatedAt ?? '') || 0;
+					const cachedTime = Date.parse(cachedUpdatedAt ?? '') || 0;
+					if (remoteUpdatedAt !== cachedUpdatedAt && remoteTime >= cachedTime) {
 						localEnv = await characterVault.cacheCloudCharacterLocally(remote);
 						if (version !== loadVersion) return;
 						loadedChar = localEnv.record;

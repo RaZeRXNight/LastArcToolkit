@@ -33,6 +33,7 @@
 		type ElementType
 	} from './types.js';
 	import {
+		areSourceSelectionsEqual,
 		buildCompendiumSearchParams,
 		collapseAllSourcesSelection,
 		CompendiumNavigationGuard,
@@ -40,7 +41,10 @@
 		getQueryFetchSignature,
 		loadSavedSourcesPreference,
 		parseCompendiumUrlParams,
+		pruneSavedSourcesPreference,
+		pruneStaleSourceIds,
 		resolveEffectiveSourceIds,
+		resolveFetchSourceSelection,
 		saveSourcesPreference,
 		type CompendiumQueryState,
 		type SavedSourcesPreference
@@ -269,10 +273,20 @@
 	async function loadEntries(state: CompendiumQueryState, options: { bypassCache?: boolean } = {}) {
 		cancelPendingFetch();
 
+		const resolvedSources = resolveFetchSourceSelection(state.sourceIds, books);
+		const sourcesChanged = !areSourceSelectionsEqual(resolvedSources.sourceIds, state.sourceIds);
+		const effectiveState: CompendiumQueryState = sourcesChanged
+			? { ...state, sourceIds: resolvedSources.sourceIds }
+			: state;
+
+		if (sourcesChanged && areSourceSelectionsEqual(selectedSourceIds, state.sourceIds)) {
+			selectedSourceIds = resolvedSources.sourceIds;
+		}
+
 		// Explicitly 0 sources enabled: skip API call and display empty source state
-		if (state.sourceIds !== null && state.sourceIds.length === 0) {
+		if (resolvedSources.skipFetch) {
 			entries = [];
-			nextOffset = state.offset;
+			nextOffset = effectiveState.offset;
 			hasMore = false;
 			selectedKey = null;
 			detailSheetOpen = false;
@@ -280,33 +294,30 @@
 			loading = false;
 			initialized = true;
 			scrollResetKey += 1;
-			lastFetchedSignature = getQueryFetchSignature(state);
+			lastFetchedSignature = getQueryFetchSignature(effectiveState);
 			return;
 		}
 
 		const controller = new AbortController();
 		abortController = controller;
 		const startRevision = queryRevision;
-		const signature = getQueryFetchSignature(state);
+		const signature = getQueryFetchSignature(effectiveState);
 		inFlightSignature = signature;
 
 		loading = true;
 		scrollResetKey += 1;
 
 		try {
-			const effectiveSourceIds =
-				state.sourceIds === null ? undefined : resolveEffectiveSourceIds(state.sourceIds, books);
-
 			const response = await fetchCompendium(
 				{
-					type: state.type,
-					query: state.query,
-					source_id: effectiveSourceIds,
-					filters: state.filters,
-					sort_by: state.sortBy,
-					sort_order: state.sortOrder,
+					type: effectiveState.type,
+					query: effectiveState.query,
+					source_id: resolvedSources.querySourceIds,
+					filters: effectiveState.filters,
+					sort_by: effectiveState.sortBy,
+					sort_order: effectiveState.sortOrder,
 					limit: PAGE_SIZE,
-					offset: state.offset
+					offset: effectiveState.offset
 				},
 				{ signal: controller.signal, bypassCache: options.bypassCache }
 			);
@@ -315,45 +326,53 @@
 
 			errorMessage = null;
 			entries = response.results;
-			nextOffset = state.offset + response.results.length;
+			nextOffset = effectiveState.offset + response.results.length;
 			hasMore = response.results.length >= PAGE_SIZE;
 			lastFetchedSignature = signature;
 
-			if (state.itemName || state.itemId) {
-				let match = findPreferredEntry(response.results, state.itemName, state.itemId);
-				if (!match && state.itemName && !state.query.trim()) {
+			if (effectiveState.itemName || effectiveState.itemId) {
+				let match = findPreferredEntry(
+					response.results,
+					effectiveState.itemName,
+					effectiveState.itemId
+				);
+				if (!match && effectiveState.itemName && !effectiveState.query.trim()) {
 					const fallbackResponse = await fetchCompendium(
 						{
-							type: state.type,
-							query: state.itemName,
-							source_id: effectiveSourceIds,
-							filters: state.filters,
-							sort_by: state.sortBy,
-							sort_order: state.sortOrder,
+							type: effectiveState.type,
+							query: effectiveState.itemName,
+							source_id: resolvedSources.querySourceIds,
+							filters: effectiveState.filters,
+							sort_by: effectiveState.sortBy,
+							sort_order: effectiveState.sortOrder,
 							limit: PAGE_SIZE,
 							offset: 0
 						},
 						controller.signal
 					);
 					if (controller.signal.aborted || startRevision !== queryRevision || !isMounted) return;
-					match = findPreferredEntry(fallbackResponse.results, state.itemName, state.itemId);
+					match = findPreferredEntry(
+						fallbackResponse.results,
+						effectiveState.itemName,
+						effectiveState.itemId
+					);
 					if (match) {
-						searchQuery = state.itemName;
+						searchQuery = effectiveState.itemName;
 						entries = fallbackResponse.results;
 						nextOffset = fallbackResponse.results.length;
 						hasMore = fallbackResponse.results.length >= PAGE_SIZE;
 						const nextState: CompendiumQueryState = {
-							...state,
-							query: state.itemName,
+							...effectiveState,
+							query: effectiveState.itemName,
 							offset: 0,
 							itemName: match.name,
-							itemId: match.id != null ? String(match.id) : state.itemId
+							itemId: match.id != null ? String(match.id) : effectiveState.itemId
 						};
 						lastFetchedSignature = getQueryFetchSignature(nextState);
 						navigateToState(nextState, { replace: true });
 					}
 				}
-				selectedKey = match ? getEntryKey(state.type, match) : null;
+				selectedKey = match ? getEntryKey(effectiveState.type, match) : null;
 				detailSheetOpen = Boolean(match);
 			} else {
 				selectedKey = null;
@@ -373,7 +392,8 @@
 	}
 
 	async function loadMoreEntries(options: { bypassCache?: boolean } = {}) {
-		if (noSourcesEnabled || !hasMore || loading || loadingMore || !isMounted) return;
+		const resolvedSources = resolveFetchSourceSelection(selectedSourceIds, books);
+		if (resolvedSources.skipFetch || !hasMore || loading || loadingMore || !isMounted) return;
 		clearLoadMoreTimer();
 
 		const controller = new AbortController();
@@ -385,16 +405,11 @@
 		loadingMore = true;
 
 		try {
-			const effectiveSourceIds =
-				selectedSourceIds === null
-					? undefined
-					: resolveEffectiveSourceIds(selectedSourceIds, books);
-
 			const response = await fetchCompendium(
 				{
 					type: requestType,
 					query: searchQuery,
-					source_id: effectiveSourceIds,
+					source_id: resolvedSources.querySourceIds,
 					filters,
 					sort_by: sortBy,
 					sort_order: sortOrder,
@@ -651,14 +666,28 @@
 		const isStaleSelfNav = navigationGuard.isStaleSelfNavigation(navType, currentLocation);
 
 		savedSourcesPreference = loadSavedSourcesPreference();
-		const params = new URLSearchParams(window.location.search);
-		const parsed = parseCompendiumUrlParams(params, savedSourcesPreference);
-		const nextState = parsed.state;
-		const nextSignature = getQueryFetchSignature(nextState);
 		const preloaded = initialData;
 		if (preloaded && preloaded.books.length > 0 && books.length === 0) {
 			books = preloaded.books;
 		}
+		if (books.length > 0) {
+			const savedResult = pruneSavedSourcesPreference(savedSourcesPreference, books);
+			if (savedResult.changed) {
+				savedSourcesPreference = savedResult.preference;
+				saveSourcesPreference(savedResult.preference);
+			}
+		}
+
+		const params = new URLSearchParams(window.location.search);
+		const parsed = parseCompendiumUrlParams(params, savedSourcesPreference);
+		const nextState: CompendiumQueryState =
+			books.length > 0
+				? {
+						...parsed.state,
+						sourceIds: pruneStaleSourceIds(parsed.state.sourceIds, books)
+					}
+				: parsed.state;
+		const nextSignature = getQueryFetchSignature(nextState);
 
 		if (isStaleSelfNav) {
 			// An older self-initiated goto completed after newer local keystrokes or filter edits.
@@ -766,27 +795,17 @@
 	}
 
 	function pruneStaleSavedSources(loadedBooks: CompendiumBook[]) {
-		if (savedSourcesPreference.remember && savedSourcesPreference.sourceIds !== null) {
-			const validSaved = collapseAllSourcesSelection(
-				resolveEffectiveSourceIds(savedSourcesPreference.sourceIds, loadedBooks),
-				loadedBooks
-			);
-			if (validSaved === null || validSaved.length !== savedSourcesPreference.sourceIds.length) {
-				const cleanedPref: SavedSourcesPreference = {
-					remember: true,
-					sourceIds: validSaved
-				};
-				savedSourcesPreference = cleanedPref;
-				saveSourcesPreference(cleanedPref);
-			}
+		if (loadedBooks.length === 0) return;
+
+		const savedResult = pruneSavedSourcesPreference(savedSourcesPreference, loadedBooks);
+		if (savedResult.changed) {
+			savedSourcesPreference = savedResult.preference;
+			saveSourcesPreference(savedResult.preference);
 		}
 
 		if (selectedSourceIds !== null && selectedSourceIds.length > 0) {
-			const validCurrent = collapseAllSourcesSelection(
-				resolveEffectiveSourceIds(selectedSourceIds, loadedBooks),
-				loadedBooks
-			);
-			if (validCurrent === null || validCurrent.length !== selectedSourceIds.length) {
+			const validCurrent = pruneStaleSourceIds(selectedSourceIds, loadedBooks);
+			if (!areSourceSelectionsEqual(validCurrent, selectedSourceIds)) {
 				selectedSourceIds = validCurrent;
 				navigateToState({ ...currentQueryState(), sourceIds: validCurrent }, { replace: true });
 			}

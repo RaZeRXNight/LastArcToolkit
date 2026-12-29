@@ -166,6 +166,11 @@ def reset_database(target_engine: Engine | None = None) -> Engine:
         Base.metadata.drop_all(active_engine)
         Base.metadata.create_all(active_engine)
         _initialized_engines.add(active_engine)
+    from lastarctoolkit.database.query.character import (
+        clear_character_builder_options_cache,
+    )
+
+    clear_character_builder_options_cache()
     return active_engine
 
 

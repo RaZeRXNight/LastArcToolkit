@@ -1908,10 +1908,14 @@ export function calculateCharacterSheet(
 	for (const item of inventoryItems) {
 		if (!item.equipped) continue;
 		const catLow = item.category.toLowerCase();
-		if (isArmourCategory(catLow) && !equippedArmour) {
-			equippedArmour = item;
-		} else if (isShieldCategory(catLow) && !equippedShield) {
-			equippedShield = item;
+		if (isArmourCategory(catLow)) {
+			if (!equippedArmour) {
+				equippedArmour = item;
+			}
+		} else if (isShieldCategory(catLow)) {
+			if (!equippedShield) {
+				equippedShield = item;
+			}
 		} else if (WEAPON_CATEGORIES.has(catLow)) {
 			equippedWeapons.push(item);
 		} else if (isAccessoryCategory(catLow)) {

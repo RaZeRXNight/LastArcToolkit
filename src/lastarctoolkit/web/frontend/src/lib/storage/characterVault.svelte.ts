@@ -19,6 +19,8 @@ import {
 	createVaultBackupBundle,
 	generateLocalId,
 	mergeImportedCharacters,
+	nextMonotonicIsoString,
+	normalizeIsoTimestamp,
 	nowIsoString,
 	parseBackupPayload,
 	slugifyFilename,
@@ -67,10 +69,12 @@ const defaultCloudTransport: CloudSyncTransport = {
 
 function sortEnvelopes(list: LocalCharacterEnvelope[]): LocalCharacterEnvelope[] {
 	return [...list].sort((a, b) => {
-		const aTime = Date.parse(a.localUpdatedAt) || 0;
-		const bTime = Date.parse(b.localUpdatedAt) || 0;
+		const aTime = Date.parse(a.localUpdatedAt ?? '') || 0;
+		const bTime = Date.parse(b.localUpdatedAt ?? '') || 0;
 		if (bTime !== aTime) return bTime - aTime;
-		return a.record.name.localeCompare(b.record.name);
+		const aName = typeof a.record?.name === 'string' ? a.record.name : '';
+		const bName = typeof b.record?.name === 'string' ? b.record.name : '';
+		return aName.localeCompare(bName);
 	});
 }
 
@@ -168,6 +172,13 @@ export class CharacterVaultStore {
 	private adapter: VaultStorageAdapter;
 	private cloud: CloudSyncTransport;
 	private initPromise: Promise<void> | null = null;
+	private initSeq = 0;
+	private syncPromise: Promise<{
+		pulled: number;
+		pushed: number;
+		conflicts: SyncConflict[];
+	}> | null = null;
+	private syncPushLocalOnly = false;
 	private readonly instanceId = generateLocalId();
 	private broadcastChannel: BroadcastChannel | null = null;
 	private storageListener: ((e: StorageEvent) => void) | null = null;
@@ -272,18 +283,21 @@ export class CharacterVaultStore {
 		if (this.initialized && !force) return;
 		if (this.initPromise && !force) return this.initPromise;
 
+		const seq = ++this.initSeq;
 		const run = (async () => {
 			try {
 				const [chars, loadedMeta] = await Promise.all([
 					this.adapter.listCharacters(),
 					this.adapter.getMeta()
 				]);
+				if (seq !== this.initSeq) return;
 				this.envelopes = sortEnvelopes(chars);
 				this.meta = { ...DEFAULT_VAULT_META, ...loadedMeta };
 				this.lastError = null;
 				this.initialized = true;
 				this.syncBackendState();
 			} catch (err) {
+				if (seq !== this.initSeq) return;
 				this.lastError = err instanceof Error ? err.message : 'Failed to initialize browser vault.';
 				this.syncBackendState();
 			}
@@ -311,6 +325,7 @@ export class CharacterVaultStore {
 	}
 
 	private upsertStateEnvelope(envelope: LocalCharacterEnvelope): void {
+		this.initSeq += 1;
 		const idx = this.envelopes.findIndex((e) => e.localId === envelope.localId);
 		if (idx >= 0) {
 			const next = [...this.envelopes];
@@ -329,10 +344,11 @@ export class CharacterVaultStore {
 		existingRecord?: CharacterFullRecord | null;
 	}): Promise<LocalCharacterEnvelope> {
 		await this.init();
-		const nowIso = nowIsoString();
 		const existingEnv =
 			(params.localId ? this.getByLocalId(params.localId) : null) ??
 			(params.cloudId ? this.getByCloudId(params.cloudId) : null);
+
+		const nowIso = nextMonotonicIsoString(existingEnv?.localUpdatedAt);
 
 		const localId = existingEnv?.localId ?? params.localId ?? generateLocalId();
 		const cloudId = params.cloudId !== undefined ? params.cloudId : (existingEnv?.cloudId ?? null);
@@ -462,6 +478,7 @@ export class CharacterVaultStore {
 		if (!env) {
 			throw new Error('Character not found in browser vault.');
 		}
+		const preflightLocalUpdatedAt = env.localUpdatedAt;
 
 		const rec = env.record;
 		const payload = {
@@ -503,14 +520,43 @@ export class CharacterVaultStore {
 		}
 
 		const syncedTime = savedCloud.updated_at ?? nowIsoString();
-		const updatedEnv: LocalCharacterEnvelope = {
-			...env,
-			cloudId: savedCloud.id,
-			syncStatus: 'synced',
-			localUpdatedAt: syncedTime,
-			cloudUpdatedAt: syncedTime,
-			record: { ...savedCloud, can_edit: true }
-		};
+		const liveEnv = this.getByLocalId(localId);
+		if (!liveEnv) {
+			// Character was removed locally while the cloud push was in-flight; do not resurrect it
+			this.meta = await this.adapter.setMeta({ lastCloudSyncAt: nowIsoString() });
+			return {
+				...env,
+				cloudId: savedCloud.id,
+				syncStatus: 'synced',
+				localUpdatedAt: syncedTime,
+				cloudUpdatedAt: syncedTime,
+				record: { ...savedCloud, can_edit: true }
+			};
+		}
+
+		const localEditedInFlight = liveEnv.localUpdatedAt !== preflightLocalUpdatedAt;
+		const updatedEnv: LocalCharacterEnvelope = localEditedInFlight
+			? {
+					...liveEnv,
+					cloudId: savedCloud.id,
+					cloudUpdatedAt: syncedTime,
+					syncStatus: 'local_modified',
+					record: {
+						...liveEnv.record,
+						id: savedCloud.id,
+						user_id: savedCloud.user_id ?? liveEnv.record.user_id,
+						campaigns: savedCloud.campaigns ?? liveEnv.record.campaigns,
+						can_edit: true
+					}
+				}
+			: {
+					...liveEnv,
+					cloudId: savedCloud.id,
+					syncStatus: 'synced',
+					localUpdatedAt: syncedTime,
+					cloudUpdatedAt: syncedTime,
+					record: { ...savedCloud, can_edit: true }
+				};
 
 		await this.adapter.putCharacter(updatedEnv);
 		this.syncBackendState();
@@ -521,7 +567,44 @@ export class CharacterVaultStore {
 		return updatedEnv;
 	}
 
-	async syncWithCloud(options?: { pushLocalOnly?: boolean }): Promise<{
+	syncWithCloud(options?: { pushLocalOnly?: boolean }): Promise<{
+		pulled: number;
+		pushed: number;
+		conflicts: SyncConflict[];
+	}> {
+		const wantPushLocalOnly = Boolean(options?.pushLocalOnly);
+		if (this.syncPromise) {
+			if (!wantPushLocalOnly || this.syncPushLocalOnly) {
+				return this.syncPromise;
+			}
+			const prev = this.syncPromise;
+			const followUp = prev
+				.catch(() => undefined)
+				.then(() => this.executeSyncWithCloud({ pushLocalOnly: true }));
+			this.syncPushLocalOnly = true;
+			this.syncPromise = followUp;
+			void followUp.finally(() => {
+				if (this.syncPromise === followUp) {
+					this.syncPromise = null;
+					this.syncPushLocalOnly = false;
+				}
+			});
+			return followUp;
+		}
+
+		const run = this.executeSyncWithCloud({ pushLocalOnly: wantPushLocalOnly });
+		this.syncPushLocalOnly = wantPushLocalOnly;
+		this.syncPromise = run;
+		void run.finally(() => {
+			if (this.syncPromise === run) {
+				this.syncPromise = null;
+				this.syncPushLocalOnly = false;
+			}
+		});
+		return run;
+	}
+
+	private async executeSyncWithCloud(options: { pushLocalOnly: boolean }): Promise<{
 		pulled: number;
 		pushed: number;
 		conflicts: SyncConflict[];
@@ -535,6 +618,7 @@ export class CharacterVaultStore {
 		this.lastError = null;
 		let pulled = 0;
 		let pushed = 0;
+		let mutatedStorage = false;
 		const detectedConflicts: SyncConflict[] = [];
 
 		try {
@@ -568,12 +652,16 @@ export class CharacterVaultStore {
 						};
 						await this.adapter.putCharacter(detached);
 						this.upsertStateEnvelope(detached);
+						mutatedStorage = true;
 						continue;
 					}
 
 					const remoteTime = Date.parse(remote.updated_at ?? '') || 0;
 					const lastKnownCloudTime = Date.parse(env.cloudUpdatedAt ?? '') || 0;
-					const remoteChanged = remoteTime > lastKnownCloudTime + 1000;
+					const normalizedRemoteAt = normalizeIsoTimestamp(remote.updated_at);
+					const normalizedKnownAt = normalizeIsoTimestamp(env.cloudUpdatedAt);
+					const remoteChanged =
+						normalizedRemoteAt !== normalizedKnownAt && remoteTime >= lastKnownCloudTime;
 
 					if (env.syncStatus === 'local_modified' || env.syncStatus === 'cloud_conflict') {
 						if (remoteChanged) {
@@ -583,6 +671,7 @@ export class CharacterVaultStore {
 							};
 							await this.adapter.putCharacter(conflicted);
 							this.upsertStateEnvelope(conflicted);
+							mutatedStorage = true;
 							detectedConflicts.push({
 								localId: env.localId,
 								cloudId: remote.id,
@@ -592,6 +681,7 @@ export class CharacterVaultStore {
 						} else {
 							await this.backupCharacterToCloud(env.localId);
 							pushed += 1;
+							mutatedStorage = true;
 						}
 					} else if (remoteChanged) {
 						const refreshed: LocalCharacterEnvelope = {
@@ -604,10 +694,12 @@ export class CharacterVaultStore {
 						await this.adapter.putCharacter(refreshed);
 						this.upsertStateEnvelope(refreshed);
 						pulled += 1;
+						mutatedStorage = true;
 					}
-				} else if (options?.pushLocalOnly) {
+				} else if (options.pushLocalOnly) {
 					await this.backupCharacterToCloud(env.localId);
 					pushed += 1;
+					mutatedStorage = true;
 				}
 			}
 
@@ -619,10 +711,15 @@ export class CharacterVaultStore {
 				if (existingCloudIds.includes(remote.id)) continue;
 				await this.cacheCloudCharacterLocally(remote);
 				pulled += 1;
+				mutatedStorage = true;
 			}
 
 			this.conflicts = detectedConflicts;
 			this.meta = await this.adapter.setMeta({ lastCloudSyncAt: nowIsoString() });
+			if (mutatedStorage) {
+				this.syncBackendState();
+				this.notifyCrossTabChange();
+			}
 			return { pulled, pushed, conflicts: detectedConflicts };
 		} catch (err) {
 			this.lastError = err instanceof Error ? err.message : 'Cloud backup sync failed.';
@@ -650,7 +747,9 @@ export class CharacterVaultStore {
 				record: { ...conflict.cloud, can_edit: true }
 			};
 			await this.adapter.putCharacter(updated);
+			this.syncBackendState();
 			this.upsertStateEnvelope(updated);
+			this.notifyCrossTabChange();
 		} else if (choice === 'keep_both') {
 			// Save cloud version under the existing envelope, fork local version as a brand new local-only hero
 			const nowIso = nowIsoString();
@@ -677,8 +776,10 @@ export class CharacterVaultStore {
 				record: { ...conflict.cloud, can_edit: true }
 			};
 			await this.adapter.putCharacters([cloudSynced, forked]);
+			this.syncBackendState();
 			this.upsertStateEnvelope(cloudSynced);
 			this.upsertStateEnvelope(forked);
+			this.notifyCrossTabChange();
 		}
 
 		this.conflicts = this.conflicts.filter((c) => c.localId !== localId);
@@ -698,6 +799,7 @@ export class CharacterVaultStore {
 
 		await this.adapter.deleteCharacter(localId);
 		this.syncBackendState();
+		this.initSeq += 1;
 		this.envelopes = this.envelopes.filter((e) => e.localId !== localId);
 		this.conflicts = this.conflicts.filter((c) => c.localId !== localId);
 		this.notifyCrossTabChange();
@@ -798,6 +900,7 @@ export class CharacterVaultStore {
 		}
 		await this.adapter.putCharacters(merged);
 		this.syncBackendState();
+		this.initSeq += 1;
 		this.envelopes = sortEnvelopes([...hidden, ...merged]);
 		if (removedVisibleIds.length > 0) {
 			const removedLookup: Record<string, true> = Object.create(null);

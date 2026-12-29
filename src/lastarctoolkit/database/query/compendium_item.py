@@ -48,10 +48,6 @@ _PREFIX_FALLBACK_TYPES = frozenset(
     {
         ElementType.skills,
         ElementType.technicks,
-        ElementType.magick,
-        ElementType.performances,
-        ElementType.high_arcana,
-        ElementType.magick_schools,
     }
 )
 

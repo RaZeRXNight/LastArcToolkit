@@ -2138,16 +2138,7 @@ def calculate_character_sheet(
             equipped_armour = item
         elif _is_shield_category(cat_low) and equipped_shield is None:
             equipped_shield = item
-        elif cat_low in {
-            "axes",
-            "bludgeons",
-            "knives",
-            "polearms",
-            "swords",
-            "bows",
-            "crossbows",
-            "staves",
-        }:
+        elif cat_low in WEAPON_CATEGORIES:
             equipped_weapons.append(item)
 
     # Check Armour Proficiency & Armour Check Penalty

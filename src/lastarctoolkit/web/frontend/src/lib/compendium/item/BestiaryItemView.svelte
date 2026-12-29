@@ -574,6 +574,7 @@
 									{#each spellLinks as link, idx (`${link.target}-${link.label}-${idx}`)}<CompendiumItemLink
 											type="magick"
 											target={link.target}
+											sourceId={monster.source_id}
 											class="font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
 											>{link.label}</CompendiumItemLink
 										>{#if idx < spellLinks.length - 1}<span class="text-muted-foreground"
@@ -594,6 +595,7 @@
 									{#each highArcanaLinks as link, idx (`${link.target}-${link.label}-${idx}`)}<CompendiumItemLink
 											type="high_arcana"
 											target={link.target}
+											sourceId={monster.source_id}
 											class="font-medium text-secondary underline decoration-secondary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary dark:text-accent dark:decoration-accent/40 dark:hover:text-primary"
 											>{link.label}</CompendiumItemLink
 										>{#if idx < highArcanaLinks.length - 1}<span class="text-muted-foreground"
@@ -614,6 +616,7 @@
 									{#each performanceLinks as link, idx (`${link.target}-${link.label}-${idx}`)}<CompendiumItemLink
 											type="performances"
 											target={link.target}
+											sourceId={monster.source_id}
 											class="font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
 											>{link.label}</CompendiumItemLink
 										>{#if idx < performanceLinks.length - 1}<span class="text-muted-foreground"
@@ -722,6 +725,7 @@
 									{#each skillLinks as link, idx (`${link.target}-${link.label}-${idx}`)}<CompendiumItemLink
 											type="skills"
 											target={link.target}
+											sourceId={monster.source_id}
 											class="font-medium text-secondary underline decoration-secondary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary dark:text-accent dark:decoration-accent/40 dark:hover:text-primary"
 											>{link.label}
 											<span class="font-mono text-xs tabular-nums">{link.mod}</span
@@ -744,6 +748,7 @@
 									{#each technickLinks as link, idx (`${link.target}-${link.label}-${idx}`)}<CompendiumItemLink
 											type="technicks"
 											target={link.target}
+											sourceId={monster.source_id}
 											class="font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
 											>{link.label}</CompendiumItemLink
 										>{#if idx < technickLinks.length - 1}<span class="text-muted-foreground"

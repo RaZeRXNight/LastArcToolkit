@@ -44,6 +44,7 @@ export interface SingleCharacterExport {
 	exportedAt: string;
 	localId?: string;
 	cloudId?: string | null;
+	cloudUpdatedAt?: string | null;
 	character: CharacterFullRecord;
 }
 
@@ -61,6 +62,7 @@ export interface VaultStorageAdapter {
 	getCharacter(localId: string): Promise<LocalCharacterEnvelope | null>;
 	putCharacter(envelope: LocalCharacterEnvelope): Promise<void>;
 	putCharacters(envelopes: LocalCharacterEnvelope[]): Promise<void>;
+	replaceCharacters?(envelopes: LocalCharacterEnvelope[]): Promise<void>;
 	deleteCharacter(localId: string): Promise<void>;
 	clearCharacters(): Promise<void>;
 	getMeta(): Promise<VaultMeta>;

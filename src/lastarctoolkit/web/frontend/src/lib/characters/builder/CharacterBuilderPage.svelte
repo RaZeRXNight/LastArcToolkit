@@ -23,6 +23,7 @@
 		POINT_BUY_COSTS,
 		POINT_BUY_MAX_SCORE,
 		POINT_BUY_MIN_SCORE,
+		WEAPON_CATEGORIES,
 		calculateCharacterSheet,
 		calculateXpProgress,
 		createDefaultBuildData,
@@ -53,6 +54,8 @@
 	import {
 		applyEquipWithReplacement,
 		detectEquipSlotConflict,
+		isArmourCategory,
+		isShieldCategory,
 		type EquipSlotConflict
 	} from '#lib/characters/equipSlots.js';
 	import {
@@ -575,13 +578,9 @@
 			build.equipment = updated;
 			return;
 		}
-		const catLow = item.category.toLowerCase();
+		const catLow = item.category.trim().toLowerCase();
 		const isEquippable =
-			catLow.includes('armour') ||
-			catLow.includes('shield') ||
-			['axes', 'bludgeons', 'knives', 'polearms', 'swords', 'bows', 'crossbows', 'staves'].includes(
-				catLow
-			);
+			isArmourCategory(catLow) || isShieldCategory(catLow) || WEAPON_CATEGORIES.has(catLow);
 
 		const newItem: CharacterEquipmentItem = {
 			id: item.id,
@@ -593,7 +592,7 @@
 			bulk: item.bulk,
 			bulk_value: parseBulkValue(item.bulk),
 			quantity: 1,
-			equipped: isEquippable,
+			equipped: false,
 			description: item.description,
 			damage: item.damage,
 			damage_type: item.damage_type,
@@ -605,10 +604,20 @@
 			damage_reduction: item.damage_reduction,
 			slot: item.slot,
 			effect: item.effect,
+			fields_of_study: item.fields_of_study,
 			magicks: item.magicks,
 			performances: item.performances
 		};
-		build.equipment = [...build.equipment, newItem];
+		const candidateEquipment = [...hydratedEquipment, newItem];
+		const shouldAutoEquip =
+			isEquippable &&
+			detectEquipSlotConflict(
+				candidateEquipment,
+				candidateEquipment.length - 1,
+				sheet.stats.size,
+				sheet.attributes.str
+			) === null;
+		build.equipment = [...build.equipment, { ...newItem, equipped: shouldAutoEquip }];
 	}
 
 	function updateEquipmentQuantity(index: number, delta: number) {
@@ -637,7 +646,7 @@
 		if (!target) return;
 		if (!target.equipped) {
 			const conflict = detectEquipSlotConflict(
-				build.equipment,
+				hydratedEquipment,
 				index,
 				sheet.stats.size,
 				sheet.attributes.str
@@ -1251,9 +1260,11 @@
 				try {
 					const remote = await fetchCharacterById(resolvedLocalEnv.cloudId);
 					if (version !== optionsLoadVersion) return;
-					const remoteTime = Date.parse(remote.updated_at ?? '') || 0;
-					const cachedTime = Date.parse(resolvedLocalEnv.cloudUpdatedAt ?? '') || 0;
-					if (remoteTime > cachedTime + 1000) {
+					const remoteUpdatedAt = remote.updated_at ?? null;
+					const cachedUpdatedAt = resolvedLocalEnv.cloudUpdatedAt ?? null;
+					const remoteTime = Date.parse(remoteUpdatedAt ?? '') || 0;
+					const cachedTime = Date.parse(cachedUpdatedAt ?? '') || 0;
+					if (remoteUpdatedAt !== cachedUpdatedAt && remoteTime >= cachedTime) {
 						resolvedLocalEnv = await characterVault.cacheCloudCharacterLocally(remote);
 						if (version !== optionsLoadVersion) return;
 					}
@@ -1280,9 +1291,11 @@
 			books = loadedBooks;
 
 			const recordData = (existingRecord?.data ?? {}) as Record<string, unknown>;
-			let initialSources: string[] | null = savedSourcesPreference.remember
-				? savedSourcesPreference.sourceIds
-				: null;
+			let initialSources: string[] | null = existingRecord
+				? null
+				: savedSourcesPreference.remember
+					? savedSourcesPreference.sourceIds
+					: null;
 			if (Array.isArray(recordData.enabled_source_ids)) {
 				initialSources = (recordData.enabled_source_ids as unknown[]).filter(
 					(s): s is string => typeof s === 'string'

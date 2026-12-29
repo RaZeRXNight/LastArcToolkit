@@ -89,7 +89,7 @@ export async function authFetch(
 	}
 }
 
-class AuthClient {
+export class AuthClient {
 	user = $state.raw<AuthUser | null>(null);
 	session = $state.raw<AuthSessionData | null>(null);
 	loading = $state<boolean>(false);
@@ -128,6 +128,7 @@ class AuthClient {
 		}
 		this.loading = true;
 		const request = (async () => {
+			let settledDefinitively = false;
 			try {
 				const prevUserId = this.user?.id ?? null;
 				const res = await authFetch('/v1/api/auth/get-session', {}, customFetch);
@@ -135,7 +136,9 @@ class AuthClient {
 					const contentType = res.headers.get('content-type') ?? '';
 					if (isOfflineHttpStatus(res.status, contentType.includes('application/json'))) {
 						serverStatus.markOffline(formatOfflineErrorMessage());
+						return null;
 					}
+					settledDefinitively = true;
 					this.user = null;
 					this.session = null;
 					if (prevUserId !== null) {
@@ -147,10 +150,12 @@ class AuthClient {
 					user: AuthUser | null;
 					session: AuthSessionData | null;
 				};
+				settledDefinitively = true;
 				const nextUser = data.user ?? null;
+				const nextUserId = nextUser?.id ?? null;
 				this.user = nextUser;
 				this.session = data.session ?? null;
-				if (prevUserId !== null && prevUserId !== (nextUser?.id ?? null)) {
+				if (prevUserId !== nextUserId) {
 					notifyAuthStateCleared();
 				}
 				return this.user;
@@ -158,7 +163,9 @@ class AuthClient {
 				return null;
 			} finally {
 				this.loading = false;
-				this.initialized = true;
+				if (settledDefinitively) {
+					this.initialized = true;
+				}
 			}
 		})();
 		this.sessionPromise = request;
@@ -191,8 +198,9 @@ class AuthClient {
 			const prevUserId = this.user?.id ?? null;
 			this.user = authData.user;
 			this.session = authData.session;
+			this.initialized = true;
 			this.sheetOpen = false;
-			if (prevUserId !== null && prevUserId !== authData.user.id) {
+			if (prevUserId !== authData.user.id) {
 				notifyAuthStateCleared();
 			}
 			return authData.user;
@@ -223,8 +231,9 @@ class AuthClient {
 			const prevUserId = this.user?.id ?? null;
 			this.user = authData.user;
 			this.session = authData.session;
+			this.initialized = true;
 			this.sheetOpen = false;
-			if (prevUserId !== null && prevUserId !== authData.user.id) {
+			if (prevUserId !== authData.user.id) {
 				notifyAuthStateCleared();
 			}
 			return authData.user;
@@ -242,6 +251,7 @@ class AuthClient {
 				if (res.status === 401) {
 					this.user = null;
 					this.session = null;
+					this.initialized = true;
 					notifyAuthStateCleared();
 					return;
 				}
@@ -252,6 +262,7 @@ class AuthClient {
 			}
 			this.user = null;
 			this.session = null;
+			this.initialized = true;
 			notifyAuthStateCleared();
 		} catch (err) {
 			if (!this.error) {

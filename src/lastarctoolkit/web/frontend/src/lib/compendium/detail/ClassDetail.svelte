@@ -41,7 +41,7 @@
 		</h3>
 		<div class="flex flex-wrap gap-x-3 gap-y-1">
 			{#each cls.class_skills.skills as skillName (skillName)}
-				{@render entityLink('skills', skillName)}
+				{@render entityLink('skills', skillName, undefined, cls.source_id)}
 			{/each}
 		</div>
 	</section>
@@ -56,7 +56,7 @@
 				</h3>
 				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each cls.starting_technicks as tech (tech)}
-						{@render entityLink('technicks', tech)}
+						{@render entityLink('technicks', tech, undefined, cls.source_id)}
 					{/each}
 				</div>
 			</div>
@@ -68,7 +68,7 @@
 				</h3>
 				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each cls.bonus_technicks as tech (tech)}
-						{@render entityLink('technicks', tech)}
+						{@render entityLink('technicks', tech, undefined, cls.source_id)}
 					{/each}
 				</div>
 			</div>

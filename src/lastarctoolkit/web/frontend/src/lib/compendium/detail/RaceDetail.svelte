@@ -56,7 +56,7 @@
 		</h3>
 		<div class="flex flex-wrap gap-x-3 gap-y-1">
 			{#each race.technicks as techName (techName)}
-				{@render entityLink('technicks', techName)}
+				{@render entityLink('technicks', techName, undefined, race.source_id)}
 			{/each}
 		</div>
 	</section>

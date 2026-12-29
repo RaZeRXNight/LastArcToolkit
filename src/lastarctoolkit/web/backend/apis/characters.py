@@ -26,7 +26,6 @@ from lastarctoolkit.database.query.character import (
     user_can_view_character,
 )
 from lastarctoolkit.database.query.class_ import (
-    class_to_dict,
     get_class_by_id,
     get_class_by_name,
 )
@@ -322,7 +321,7 @@ def calculate_character_endpoint(
             elif entry.get("class_name"):
                 mc_obj = get_class_by_name(session, str(entry["class_name"]))
                 if mc_obj is not None:
-                    class_dicts.append(class_to_dict(mc_obj))
+                    class_dicts.append(class_to_rule_dict(mc_obj))
     deferred_opts = get_character_builder_options(session, sections=["deferred"])
 
     try:

@@ -15,9 +15,12 @@ import {
 } from './characterVault.svelte.js';
 import type { LocalCharacterEnvelope, VaultStorageAdapter } from './types.js';
 import {
+	createIndexedDbAdapter,
 	createLocalStorageAdapter,
 	createMemoryVaultAdapter,
 	createResilientVaultAdapter,
+	LS_CHARACTERS_KEY,
+	LS_META_KEY,
 	stripComputedForMirror
 } from './vaultDb.js';
 
@@ -625,5 +628,782 @@ describe('Offline-First Character Vault & Backups', () => {
 		expect(vault.lastError).toBeNull();
 
 		vault.detachBrowserSync();
+	});
+
+	it('serializes concurrent syncWithCloud() calls so local-only characters are never duplicated', async () => {
+		const adapter = createMemoryVaultAdapter();
+		const mockCloud = createMockCloudTransport();
+		let createCount = 0;
+		let releaseCreate!: () => void;
+		const createGate = new Promise<void>((resolve) => {
+			releaseCreate = resolve;
+		});
+
+		const baseCreate = mockCloud.transport.createCloudCharacter;
+		mockCloud.transport.createCloudCharacter = async (payload) => {
+			createCount += 1;
+			await createGate;
+			return baseCreate(payload);
+		};
+
+		const vault = new CharacterVaultStore(adapter, mockCloud.transport);
+		await vault.saveQuickLocalCharacter({
+			name: 'Cid',
+			level: 5,
+			max_hp: 44,
+			max_mp: 12,
+			init_bonus: 'd6'
+		});
+
+		const p1 = vault.syncWithCloud({ pushLocalOnly: true });
+		const p2 = vault.syncWithCloud({ pushLocalOnly: true });
+
+		// Allow the single cloud create to finish
+		releaseCreate();
+		const [r1, r2] = await Promise.all([p1, p2]);
+
+		expect(createCount).toBe(1);
+		expect(r1.pushed).toBe(1);
+		expect(r2.pushed).toBe(1);
+		expect(vault.envelopes).toHaveLength(1);
+		expect(mockCloud.records.size).toBe(1);
+		vault.detachBrowserSync();
+	});
+
+	it('preserves newer in-flight local edits when backupCharacterToCloud() resolves with stale pre-flight response', async () => {
+		const adapter = createMemoryVaultAdapter();
+		const mockCloud = createMockCloudTransport();
+		let releaseCreate!: () => void;
+		const createGate = new Promise<void>((resolve) => {
+			releaseCreate = resolve;
+		});
+
+		const baseCreate = mockCloud.transport.createCloudCharacter;
+		mockCloud.transport.createCloudCharacter = async (payload) => {
+			await createGate;
+			return baseCreate(payload);
+		};
+
+		const vault = new CharacterVaultStore(adapter, mockCloud.transport);
+		const build = createDefaultBuildData();
+		build.name = 'Name Before Push';
+		const initial = await vault.saveBuildLocally({
+			build,
+			sheet: calculateCharacterSheet(build)
+		});
+
+		const pushPromise = vault.backupCharacterToCloud(initial.localId);
+
+		// User edits character while the cloud push is still in-flight
+		build.name = 'Name Edited In-Flight';
+		await vault.saveBuildLocally({
+			localId: initial.localId,
+			build,
+			sheet: calculateCharacterSheet(build)
+		});
+
+		releaseCreate();
+		const afterPush = await pushPromise;
+
+		expect(afterPush.record.name).toBe('Name Edited In-Flight');
+		expect(afterPush.cloudId).toBeTruthy();
+		expect(afterPush.cloudUpdatedAt).toBeTruthy();
+		expect(afterPush.syncStatus).toBe('local_modified');
+		expect(vault.getByLocalId(initial.localId)?.record.name).toBe('Name Edited In-Flight');
+		expect((await adapter.getCharacter(initial.localId))?.record.name).toBe(
+			'Name Edited In-Flight'
+		);
+		vault.detachBrowserSync();
+	});
+
+	it('detects 1-second SQLite remote timestamp bumps without false positives on normalized equal timestamps', async () => {
+		const baseTime = '2026-12-20T10:00:00.000Z';
+		const oneSecLater = '2026-12-20T10:00:01.000Z';
+		const remoteRec: CharacterFullRecord = {
+			id: 'cloud-ts-1',
+			user_id: 'user-1',
+			name: 'Mustadio',
+			level: 3,
+			race_id: null,
+			race_name: null,
+			class_id: null,
+			class_name: null,
+			max_hp: 28,
+			max_mp: 6,
+			init_bonus: 'd6',
+			data: {},
+			campaigns: [],
+			can_edit: true,
+			created_at: baseTime,
+			updated_at: baseTime
+		};
+
+		const adapter = createMemoryVaultAdapter();
+		const mockCloud = createMockCloudTransport([remoteRec]);
+		const vault = new CharacterVaultStore(adapter, mockCloud.transport);
+
+		await vault.syncWithCloud({ pushLocalOnly: false });
+		expect(vault.getByCloudId('cloud-ts-1')?.record.name).toBe('Mustadio');
+
+		// Same instant represented with +00:00 offset -> must NOT trigger a pull
+		mockCloud.records.set('cloud-ts-1', {
+			...remoteRec,
+			updated_at: '2026-12-20T10:00:00+00:00'
+		});
+		const sameInstantSync = await vault.syncWithCloud({ pushLocalOnly: false });
+		expect(sameInstantSync.pulled).toBe(0);
+
+		// Remote edit exactly 1000ms later (SQLite 1-second resolution) -> MUST pull
+		mockCloud.records.set('cloud-ts-1', {
+			...remoteRec,
+			name: 'Mustadio (1s Edit)',
+			updated_at: oneSecLater
+		});
+		const nextSync = await vault.syncWithCloud({ pushLocalOnly: false });
+		expect(nextSync.pulled).toBe(1);
+		expect(vault.getByCloudId('cloud-ts-1')?.record.name).toBe('Mustadio (1s Edit)');
+		vault.detachBrowserSync();
+	});
+
+	it('guards init(force) with a monotonic sequence so a slow older init never overwrites fresher state', async () => {
+		const staleEnv: LocalCharacterEnvelope = {
+			localId: 'hero-1',
+			cloudId: null,
+			schemaVersion: 1,
+			syncStatus: 'local_only',
+			localUpdatedAt: '2026-12-20T00:00:00.000Z',
+			cloudUpdatedAt: null,
+			record: {
+				id: 'hero-1',
+				user_id: 'local',
+				name: 'Stale Snapshot',
+				level: 1,
+				race_id: null,
+				race_name: null,
+				class_id: null,
+				class_name: null,
+				max_hp: 20,
+				max_mp: 6,
+				init_bonus: 'd8',
+				data: {},
+				campaigns: [],
+				can_edit: true,
+				created_at: '2026-12-20T00:00:00.000Z',
+				updated_at: '2026-12-20T00:00:00.000Z'
+			}
+		};
+		const freshEnv: LocalCharacterEnvelope = {
+			...staleEnv,
+			localUpdatedAt: '2026-12-21T00:00:00.000Z',
+			record: { ...staleEnv.record, name: 'Fresh Snapshot' }
+		};
+
+		let callNum = 0;
+		let resolveSlowRead!: (rows: LocalCharacterEnvelope[]) => void;
+		const base = createMemoryVaultAdapter([freshEnv]);
+		const racingAdapter: VaultStorageAdapter = {
+			...base,
+			listCharacters() {
+				callNum += 1;
+				if (callNum === 1) {
+					return new Promise<LocalCharacterEnvelope[]>((resolve) => {
+						resolveSlowRead = resolve;
+					});
+				}
+				return Promise.resolve([freshEnv]);
+			}
+		};
+
+		const mockCloud = createMockCloudTransport();
+		mockCloud.setAuthenticated(false);
+		const vault = new CharacterVaultStore(racingAdapter, mockCloud.transport);
+
+		const slowInit = vault.init(true);
+		const fastInit = vault.init(true);
+		await fastInit;
+		expect(vault.envelopes[0].record.name).toBe('Fresh Snapshot');
+
+		// Slow older init resolves late and MUST be ignored
+		resolveSlowRead([staleEnv]);
+		await slowInit;
+		expect(vault.envelopes[0].record.name).toBe('Fresh Snapshot');
+		vault.detachBrowserSync();
+	});
+
+	it('broadcasts cross-tab change notifications after syncWithCloud() and resolveConflict()', async () => {
+		const postedMessages: unknown[] = [];
+		class MockBroadcastChannel {
+			onmessage: ((ev: MessageEvent) => void) | null = null;
+			postMessage(msg: unknown) {
+				postedMessages.push(msg);
+			}
+			close() {
+				// no-op
+			}
+		}
+
+		vi.stubGlobal('window', {
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn()
+		});
+		vi.stubGlobal('BroadcastChannel', MockBroadcastChannel);
+
+		try {
+			const remoteRec: CharacterFullRecord = {
+				id: 'cloud-bc-1',
+				user_id: 'user-1',
+				name: 'Orlandeau',
+				level: 7,
+				race_id: null,
+				race_name: null,
+				class_id: null,
+				class_name: null,
+				max_hp: 60,
+				max_mp: 14,
+				init_bonus: 'd6',
+				data: {},
+				campaigns: [],
+				can_edit: true,
+				created_at: '2026-12-20T00:00:00.000Z',
+				updated_at: '2026-12-20T00:00:00.000Z'
+			};
+			const adapter = createMemoryVaultAdapter();
+			const mockCloud = createMockCloudTransport([remoteRec]);
+			const vault = new CharacterVaultStore(adapter, mockCloud.transport);
+			vault.attachBrowserSync();
+
+			await vault.syncWithCloud({ pushLocalOnly: false });
+			const countAfterPull = postedMessages.length;
+			expect(countAfterPull).toBeGreaterThan(0);
+
+			// Create conflict and resolve via use_cloud -> must broadcast
+			const env = vault.getByCloudId('cloud-bc-1')!;
+			const build = createDefaultBuildData();
+			build.name = 'Orlandeau (Local)';
+			await vault.saveBuildLocally({
+				localId: env.localId,
+				cloudId: env.cloudId,
+				build,
+				sheet: calculateCharacterSheet(build)
+			});
+			mockCloud.records.set('cloud-bc-1', {
+				...remoteRec,
+				name: 'Orlandeau (Remote)',
+				updated_at: '2026-12-20T00:05:00.000Z'
+			});
+
+			const beforeConflictSync = postedMessages.length;
+			await vault.syncWithCloud({ pushLocalOnly: false });
+			expect(postedMessages.length).toBeGreaterThan(beforeConflictSync);
+
+			const beforeResolve = postedMessages.length;
+			await vault.resolveConflict(env.localId, 'use_cloud');
+			expect(postedMessages.length).toBeGreaterThan(beforeResolve);
+			expect(vault.getByLocalId(env.localId)?.record.name).toBe('Orlandeau (Remote)');
+
+			vault.detachBrowserSync();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('uses atomic replaceCharacters() for mirror sync so QuotaExceededError never wipes localStorage', async () => {
+		const backingMap = new Map<string, string>();
+		let failNextCharactersWrite = false;
+		const setItemCalls: string[] = [];
+
+		const quotaStorage: Storage = {
+			get length() {
+				return backingMap.size;
+			},
+			clear() {
+				backingMap.clear();
+			},
+			getItem(key: string) {
+				return backingMap.has(key) ? (backingMap.get(key) ?? null) : null;
+			},
+			key(index: number) {
+				return [...backingMap.keys()][index] ?? null;
+			},
+			removeItem(key: string) {
+				backingMap.delete(key);
+			},
+			setItem(key: string, value: string) {
+				if (key === LS_CHARACTERS_KEY) {
+					setItemCalls.push(value);
+					if (failNextCharactersWrite) {
+						throw new DOMException('Quota exceeded', 'QuotaExceededError');
+					}
+				}
+				backingMap.set(key, String(value));
+			}
+		};
+
+		const existingEnv: LocalCharacterEnvelope = {
+			localId: 'mirror-hero-1',
+			cloudId: null,
+			schemaVersion: 1,
+			syncStatus: 'local_only',
+			localUpdatedAt: '2026-12-20T00:00:00.000Z',
+			cloudUpdatedAt: null,
+			record: {
+				id: 'mirror-hero-1',
+				user_id: 'local',
+				name: 'Existing Mirror Hero',
+				level: 2,
+				race_id: null,
+				race_name: null,
+				class_id: null,
+				class_name: null,
+				max_hp: 24,
+				max_mp: 8,
+				init_bonus: 'd8',
+				data: {},
+				campaigns: [],
+				can_edit: true,
+				created_at: '2026-12-20T00:00:00.000Z',
+				updated_at: '2026-12-20T00:00:00.000Z'
+			}
+		};
+		const newerPrimaryEnv: LocalCharacterEnvelope = {
+			...existingEnv,
+			localUpdatedAt: '2026-12-21T00:00:00.000Z',
+			record: { ...existingEnv.record, name: 'Newer Primary Hero' }
+		};
+
+		const primary = createMemoryVaultAdapter([newerPrimaryEnv]);
+		const mirror = createLocalStorageAdapter(quotaStorage, { compact: true });
+		await mirror.putCharacter(existingEnv);
+		setItemCalls.length = 0;
+
+		const resilient = createResilientVaultAdapter({
+			primary,
+			mirror,
+			memory: createMemoryVaultAdapter()
+		});
+
+		failNextCharactersWrite = true;
+		const listed = await resilient.listCharacters();
+		expect(listed).toHaveLength(1);
+		expect(listed[0].record.name).toBe('Newer Primary Hero');
+
+		// Single atomic setItem attempt (never an empty '[]' clearCharacters wipe)
+		expect(setItemCalls).toHaveLength(1);
+		expect(setItemCalls[0]).not.toBe('[]');
+		// Mirror still retains the prior valid entry intact instead of being wiped
+		const rawMirror = backingMap.get(LS_CHARACTERS_KEY);
+		expect(rawMirror).toContain('Existing Mirror Hero');
+	});
+
+	it('tolerates malformed localStorage entries without throwing in readAll(), sortEnvelopes(), or mergePrimaryAndMirror()', async () => {
+		const storage = createMockStorage();
+		storage.setItem(
+			LS_CHARACTERS_KEY,
+			JSON.stringify([
+				{},
+				null,
+				42,
+				[],
+				{ localId: 'missing-record' },
+				{ localId: 'array-record', record: [] },
+				{
+					localId: 'valid-1',
+					cloudId: null,
+					schemaVersion: 1,
+					syncStatus: 'local_only',
+					localUpdatedAt: '2026-12-20T00:00:00.000Z',
+					cloudUpdatedAt: null,
+					record: {
+						id: 'valid-1',
+						user_id: 'local',
+						name: 'Valid Survivor',
+						level: 1,
+						race_id: null,
+						race_name: null,
+						class_id: null,
+						class_name: null,
+						max_hp: 20,
+						max_mp: 6,
+						init_bonus: 'd8',
+						data: {},
+						campaigns: [],
+						can_edit: true,
+						created_at: '2026-12-20T00:00:00.000Z',
+						updated_at: '2026-12-20T00:00:00.000Z'
+					}
+				}
+			])
+		);
+		storage.setItem(LS_META_KEY, JSON.stringify(['not-an-object']));
+
+		const mirror = createLocalStorageAdapter(storage, { compact: true });
+		const rows = await mirror.listCharacters();
+		expect(rows).toHaveLength(1);
+		expect(rows[0].localId).toBe('valid-1');
+		expect((await mirror.getMeta()).autoCloudBackup).toBe(true);
+
+		// Also verify resilient adapter merges safely even if a primary adapter returns malformed rows
+		const corruptPrimary = {
+			...createMemoryVaultAdapter(),
+			listCharacters: async () => [
+				{} as LocalCharacterEnvelope,
+				null as unknown as LocalCharacterEnvelope
+			]
+		};
+		const resilient = createResilientVaultAdapter({
+			primary: corruptPrimary,
+			mirror,
+			memory: createMemoryVaultAdapter()
+		});
+		const merged = await resilient.listCharacters();
+		expect(merged).toHaveLength(1);
+		expect(merged[0].record.name).toBe('Valid Survivor');
+	});
+
+	it('preserves pending memory fallback records when both primary and mirror fail writes and primary recovers empty', async () => {
+		const primaryBacking = createMemoryVaultAdapter();
+		let failPrimaryWrites = true;
+		const flakyPrimary: VaultStorageAdapter = {
+			...primaryBacking,
+			async listCharacters() {
+				return primaryBacking.listCharacters();
+			},
+			async putCharacter(env) {
+				if (failPrimaryWrites) throw new Error('IDB write offline');
+				return primaryBacking.putCharacter(env);
+			},
+			async putCharacters(envs) {
+				if (failPrimaryWrites) throw new Error('IDB batch write offline');
+				return primaryBacking.putCharacters(envs);
+			}
+		};
+
+		let failMirrorWrites = true;
+		const mirrorBacking = createMemoryVaultAdapter();
+		const flakyMirror: VaultStorageAdapter = {
+			...mirrorBacking,
+			async putCharacter(env) {
+				if (failMirrorWrites) throw new Error('QuotaExceededError');
+				return mirrorBacking.putCharacter(env);
+			},
+			async putCharacters(envs) {
+				if (failMirrorWrites) throw new Error('QuotaExceededError');
+				return mirrorBacking.putCharacters(envs);
+			},
+			async replaceCharacters(envs) {
+				if (failMirrorWrites) throw new Error('QuotaExceededError');
+				return mirrorBacking.replaceCharacters!(envs);
+			}
+		};
+
+		const resilient = createResilientVaultAdapter({
+			primary: flakyPrimary,
+			mirror: flakyMirror,
+			memory: createMemoryVaultAdapter()
+		});
+
+		const env: LocalCharacterEnvelope = {
+			localId: 'mem-saved-1',
+			cloudId: null,
+			schemaVersion: 1,
+			syncStatus: 'local_only',
+			localUpdatedAt: '2026-12-22T00:00:00.000Z',
+			cloudUpdatedAt: null,
+			record: {
+				id: 'mem-saved-1',
+				user_id: 'local',
+				name: 'Memory Rescued Hero',
+				level: 3,
+				race_id: null,
+				race_name: null,
+				class_id: null,
+				class_name: null,
+				max_hp: 30,
+				max_mp: 10,
+				init_bonus: 'd8',
+				data: {},
+				campaigns: [],
+				can_edit: true,
+				created_at: '2026-12-22T00:00:00.000Z',
+				updated_at: '2026-12-22T00:00:00.000Z'
+			}
+		};
+
+		// Both primary and mirror writes fail -> falls back to memory
+		await resilient.putCharacter(env);
+		expect(resilient.getBackend?.()).toBe('memory');
+
+		// Primary recovers for reads (still empty!) and writes are still failing:
+		// listCharacters() must NOT silently drop the memory record
+		const whileWritesFail = await resilient.listCharacters();
+		expect(whileWritesFail).toHaveLength(1);
+		expect(whileWritesFail[0].record.name).toBe('Memory Rescued Hero');
+
+		// Now primary writes recover too -> listCharacters() backfills primary cleanly
+		failPrimaryWrites = false;
+		failMirrorWrites = false;
+		const recovered = await resilient.listCharacters();
+		expect(recovered).toHaveLength(1);
+		expect(recovered[0].record.name).toBe('Memory Rescued Hero');
+		expect(await primaryBacking.listCharacters()).toHaveLength(1);
+	});
+
+	it('runs IndexedDB setMeta() in a single readwrite transaction and retries only connection-closing errors', async () => {
+		const metaStoreData = new Map<string, unknown>([
+			[
+				'vault_meta',
+				{
+					key: 'vault_meta',
+					value: {
+						lastFileBackupAt: '2026-12-19T00:00:00.000Z',
+						lastCloudSyncAt: null,
+						autoCloudBackup: true
+					}
+				}
+			]
+		]);
+
+		let openCount = 0;
+		let closeCount = 0;
+		let txCount = 0;
+		let nextTxError: Error | null = null;
+
+		const createMockDb = (): IDBDatabase => {
+			const db = {
+				objectStoreNames: { contains: () => true },
+				onversionchange: null,
+				onclose: null,
+				close: vi.fn(() => {
+					closeCount += 1;
+				}),
+				transaction: vi.fn((storeName: string, _mode: IDBTransactionMode) => {
+					txCount += 1;
+					if (nextTxError) {
+						const err = nextTxError;
+						nextTxError = null;
+						throw err;
+					}
+					const tx: {
+						objectStore: (name: string) => unknown;
+						oncomplete: (() => void) | null;
+						onerror: (() => void) | null;
+						onabort: (() => void) | null;
+						error: Error | null;
+					} = {
+						oncomplete: null,
+						onerror: null,
+						onabort: null,
+						error: null,
+						objectStore: () => ({
+							get(key: string) {
+								const req: {
+									result?: unknown;
+									onsuccess: (() => void) | null;
+									onerror: (() => void) | null;
+									error: Error | null;
+								} = {
+									onsuccess: null,
+									onerror: null,
+									error: null
+								};
+								queueMicrotask(() => {
+									req.result = storeName === 'meta' ? metaStoreData.get(key) : undefined;
+									req.onsuccess?.();
+									// If no put follows (readonly get), complete tx
+									if (_mode === 'readonly') {
+										tx.oncomplete?.();
+									}
+								});
+								return req;
+							},
+							put(val: { key: string; value: unknown }) {
+								const req: {
+									result?: unknown;
+									onsuccess: (() => void) | null;
+									onerror: (() => void) | null;
+									error: Error | null;
+								} = {
+									onsuccess: null,
+									onerror: null,
+									error: null
+								};
+								queueMicrotask(() => {
+									if (storeName === 'meta') {
+										metaStoreData.set(val.key, val);
+									}
+									req.onsuccess?.();
+									tx.oncomplete?.();
+								});
+								return req;
+							},
+							getAll() {
+								const req: {
+									result?: unknown;
+									onsuccess: (() => void) | null;
+									onerror: (() => void) | null;
+									error: Error | null;
+								} = {
+									onsuccess: null,
+									onerror: null,
+									error: null
+								};
+								queueMicrotask(() => {
+									req.result = [];
+									req.onsuccess?.();
+									tx.oncomplete?.();
+								});
+								return req;
+							}
+						})
+					};
+					return tx;
+				})
+			};
+			return db as unknown as IDBDatabase;
+		};
+
+		vi.stubGlobal('indexedDB', {
+			open: vi.fn(() => {
+				openCount += 1;
+				const req: {
+					result?: IDBDatabase;
+					onupgradeneeded: (() => void) | null;
+					onblocked: (() => void) | null;
+					onsuccess: (() => void) | null;
+					onerror: (() => void) | null;
+					error: Error | null;
+				} = {
+					onupgradeneeded: null,
+					onblocked: null,
+					onsuccess: null,
+					onerror: null,
+					error: null
+				};
+				queueMicrotask(() => {
+					req.result = createMockDb();
+					req.onsuccess?.();
+				});
+				return req;
+			})
+		});
+
+		try {
+			const idb = createIndexedDbAdapter();
+
+			// 1. Atomic single-transaction setMeta preserves existing fields in 1 transaction
+			txCount = 0;
+			const updatedMeta = await idb.setMeta({ lastCloudSyncAt: '2026-12-22T00:00:00.000Z' });
+			expect(txCount).toBe(1);
+			expect(updatedMeta.lastFileBackupAt).toBe('2026-12-19T00:00:00.000Z');
+			expect(updatedMeta.lastCloudSyncAt).toBe('2026-12-22T00:00:00.000Z');
+
+			// 2. Connection-closing error closes stale handle and retries once with a fresh open
+			const opensBeforeRetry = openCount;
+			const closesBeforeRetry = closeCount;
+			nextTxError = new DOMException('The database connection is closing.', 'InvalidStateError');
+			expect(await idb.listCharacters()).toEqual([]);
+			expect(closeCount).toBe(closesBeforeRetry + 1);
+			expect(openCount).toBe(opensBeforeRetry + 1);
+
+			// 3. Non-connection error (QuotaExceededError) does NOT retry or close the connection
+			const opensBeforeQuota = openCount;
+			const closesBeforeQuota = closeCount;
+			nextTxError = new DOMException('Quota exceeded', 'QuotaExceededError');
+			await expect(idb.listCharacters()).rejects.toMatchObject({ name: 'QuotaExceededError' });
+			expect(closeCount).toBe(closesBeforeQuota);
+			expect(openCount).toBe(opensBeforeQuota);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	it('validates backup imports: strips computed, deduplicates replace localId, preserves cloudUpdatedAt, and rejects array payloads', async () => {
+		// 1. Strips malformed computed: {} so client calculator recomputes safely
+		const malformedComputed = JSON.stringify({
+			format: 'lastarc-character',
+			schemaVersion: 1,
+			exportedAt: '2026-12-20T00:00:00.000Z',
+			localId: 'imp-1',
+			cloudId: 'cloud-imp-1',
+			cloudUpdatedAt: '2026-12-20T12:00:00.000Z',
+			character: {
+				id: 'cloud-imp-1',
+				user_id: 'user-1',
+				name: 'Alma',
+				level: 3,
+				data: {},
+				computed: {}
+			}
+		});
+		const parsedChar = parseBackupPayload(malformedComputed);
+		expect(parsedChar.characters[0].record.computed).toBeUndefined();
+		expect(parsedChar.characters[0].cloudUpdatedAt).toBe('2026-12-20T12:00:00.000Z');
+
+		// 2. Single-character export includes cloudUpdatedAt and avoids false cloud conflict on re-import
+		const cloudTime = '2026-12-20T12:00:00.000Z';
+		const remoteRec: CharacterFullRecord = {
+			id: 'cloud-exp-1',
+			user_id: 'user-1',
+			name: 'Beowulf',
+			level: 5,
+			race_id: null,
+			race_name: null,
+			class_id: null,
+			class_name: null,
+			max_hp: 42,
+			max_mp: 14,
+			init_bonus: 'd8',
+			data: {},
+			campaigns: [],
+			can_edit: true,
+			created_at: cloudTime,
+			updated_at: cloudTime
+		};
+		const mockCloud = createMockCloudTransport([remoteRec]);
+		const vault = new CharacterVaultStore(createMemoryVaultAdapter(), mockCloud.transport);
+		await vault.syncWithCloud({ pushLocalOnly: false });
+		const exported = createSingleCharacterExport(vault.getByCloudId('cloud-exp-1')!);
+		expect(exported.cloudUpdatedAt).toBe(cloudTime);
+
+		// Re-import into a fresh vault and sync against unchanged cloud -> zero false conflicts
+		const vault2 = new CharacterVaultStore(createMemoryVaultAdapter(), mockCloud.transport);
+		await vault2.importBackupJson(JSON.stringify(exported), 'merge');
+		const syncRes = await vault2.syncWithCloud({ pushLocalOnly: false });
+		expect(syncRes.conflicts).toHaveLength(0);
+		vault.detachBrowserSync();
+		vault2.detachBrowserSync();
+
+		// 3. Replace mode deduplicates duplicate localId keeping the latest localUpdatedAt
+		const olderDup: LocalCharacterEnvelope = {
+			...parsedChar.characters[0],
+			localId: 'dup-1',
+			localUpdatedAt: '2026-12-20T00:00:00.000Z',
+			record: { ...parsedChar.characters[0].record, name: 'Older Dup' }
+		};
+		const newerDup: LocalCharacterEnvelope = {
+			...parsedChar.characters[0],
+			localId: 'dup-1',
+			localUpdatedAt: '2026-12-21T00:00:00.000Z',
+			record: { ...parsedChar.characters[0].record, name: 'Newer Dup' }
+		};
+		const replaced = mergeImportedCharacters([], [olderDup, newerDup], 'replace');
+		expect(replaced.merged).toHaveLength(1);
+		expect(replaced.addedCount).toBe(1);
+		expect(replaced.merged[0].record.name).toBe('Newer Dup');
+
+		// 4. Rejects array items inside characters and array sourcesPreference
+		const arrayPayload = JSON.stringify({
+			format: 'lastarc-vault-backup',
+			schemaVersion: 1,
+			exportedAt: '2026-12-20T00:00:00.000Z',
+			characters: [[]],
+			sourcesPreference: []
+		});
+		const parsedArrays = parseBackupPayload(arrayPayload);
+		expect(parsedArrays.characters).toHaveLength(0);
+		expect(parsedArrays.sourcesPreference).toBeUndefined();
+
+		// Fallback raw payload with array data must be rejected
+		expect(() => parseBackupPayload(JSON.stringify({ data: [] }))).toThrow(/does not contain/i);
 	});
 });

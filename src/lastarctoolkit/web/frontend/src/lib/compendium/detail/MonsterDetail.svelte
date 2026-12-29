@@ -169,7 +169,7 @@
 				</span>
 				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each off.spells as spellName (spellName)}
-						{@render entityLink('magick', spellName)}
+						{@render entityLink('magick', spellName, undefined, monster.source_id)}
 					{/each}
 				</div>
 			</div>
@@ -179,7 +179,7 @@
 				<span class="text-xs font-medium text-muted-foreground">High Arcana</span>
 				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each off.high_arcana as arcanaName (arcanaName)}
-						{@render entityLink('high_arcana', arcanaName)}
+						{@render entityLink('high_arcana', arcanaName, undefined, monster.source_id)}
 					{/each}
 				</div>
 			</div>
@@ -191,7 +191,7 @@
 				</span>
 				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each off.performances as perfName (perfName)}
-						{@render entityLink('performances', perfName)}
+						{@render entityLink('performances', perfName, undefined, monster.source_id)}
 					{/each}
 				</div>
 			</div>
@@ -223,7 +223,7 @@
 				<span class="text-xs font-medium text-muted-foreground">Skills</span>
 				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each Object.entries(stats.skills) as [skillName, mod] (skillName)}
-						{@render entityLink('skills', skillName, mod)}
+						{@render entityLink('skills', skillName, mod, monster.source_id)}
 					{/each}
 				</div>
 			</div>
@@ -234,7 +234,7 @@
 				<span class="text-xs font-medium text-muted-foreground">Technicks</span>
 				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each stats.technicks as techName (techName)}
-						{@render entityLink('technicks', techName)}
+						{@render entityLink('technicks', techName, undefined, monster.source_id)}
 					{/each}
 				</div>
 			</div>

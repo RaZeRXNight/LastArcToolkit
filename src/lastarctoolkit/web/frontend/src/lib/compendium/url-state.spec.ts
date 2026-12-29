@@ -8,6 +8,9 @@ import {
 	getQueryFetchSignature,
 	loadSavedSourcesPreference,
 	parseCompendiumUrlParams,
+	pruneSavedSourcesPreference,
+	pruneStaleSourceIds,
+	resolveFetchSourceSelection,
 	saveSourcesPreference
 } from './url-state.js';
 
@@ -208,5 +211,138 @@ describe('compendium URL state and source persistence', () => {
 		const token = guard.beginSelfNavigation('/compendium?type=magick', revLink);
 		guard.cancelSelfNavigation(token);
 		expect(guard.isStaleSelfNavigation('link', '/compendium?type=skills')).toBe(false);
+	});
+
+	it('falls back to All Sources (null) when non-empty sourceIds prune to 0 valid books while preserving explicit sources=none ([])', () => {
+		const books = [
+			{ uuid: 'new-book-1', name: 'Core Rulebook' },
+			{ uuid: 'new-book-2', name: 'Bestiary' }
+		];
+
+		// DB reset / re-import: all previously selected UUIDs are stale -> fall back to All Sources (null), never []
+		expect(pruneStaleSourceIds(['old-book-1'], books)).toBeNull();
+		expect(pruneStaleSourceIds(['old-book-1', 'old-book-2'], books)).toBeNull();
+
+		// Explicit sources=none ([]) MUST stay []
+		expect(pruneStaleSourceIds([], books)).toEqual([]);
+		expect(pruneStaleSourceIds([], [])).toEqual([]);
+
+		// All Sources (null) stays null
+		expect(pruneStaleSourceIds(null, books)).toBeNull();
+		expect(pruneStaleSourceIds(null, [])).toBeNull();
+
+		// Mixed stale + valid IDs keep only valid subset (or collapse to null if all books are covered)
+		expect(pruneStaleSourceIds(['old-book-1', 'new-book-1'], books)).toEqual(['new-book-1']);
+		expect(pruneStaleSourceIds(['old-book-1', 'new-book-1', 'new-book-2'], books)).toBeNull();
+		expect(
+			pruneStaleSourceIds(['new-book-1'], [{ uuid: 'new-book-1', name: 'Only Book' }])
+		).toBeNull();
+
+		// When books have not loaded yet, preserve non-empty IDs normalized without discarding them
+		expect(pruneStaleSourceIds(['old-book-1', ' old-book-1 '], [])).toEqual(['old-book-1']);
+	});
+
+	it('prunes stale saved browser preferences without locking users into No Sources', () => {
+		const books = [
+			{ uuid: 'new-1', name: 'Core' },
+			{ uuid: 'new-2', name: 'Supplement' }
+		];
+
+		// Stale saved subset resets to null (All Sources) instead of []
+		const staleReset = pruneSavedSourcesPreference(
+			{ remember: true, sourceIds: ['old-1', 'old-2'] },
+			books
+		);
+		expect(staleReset).toEqual({
+			preference: { remember: true, sourceIds: null },
+			changed: true
+		});
+
+		// Explicit saved "none" ([]) is preserved unchanged
+		const explicitNone = pruneSavedSourcesPreference({ remember: true, sourceIds: [] }, books);
+		expect(explicitNone).toEqual({
+			preference: { remember: true, sourceIds: [] },
+			changed: false
+		});
+
+		// Partially stale saved subset drops only stale UUIDs
+		const partial = pruneSavedSourcesPreference(
+			{ remember: true, sourceIds: ['old-1', 'new-2'] },
+			books
+		);
+		expect(partial).toEqual({
+			preference: { remember: true, sourceIds: ['new-2'] },
+			changed: true
+		});
+
+		// Unchanged valid subset reports changed: false
+		const unchanged = pruneSavedSourcesPreference({ remember: true, sourceIds: ['new-1'] }, books);
+		expect(unchanged).toEqual({
+			preference: { remember: true, sourceIds: ['new-1'] },
+			changed: false
+		});
+
+		// Disabled remember preference is untouched
+		const notRemembered = pruneSavedSourcesPreference({ remember: false, sourceIds: null }, books);
+		expect(notRemembered).toEqual({
+			preference: { remember: false, sourceIds: null },
+			changed: false
+		});
+
+		// Empty books list does not discard saved IDs
+		const unloaded = pruneSavedSourcesPreference({ remember: true, sourceIds: ['old-1'] }, []);
+		expect(unloaded).toEqual({
+			preference: { remember: true, sourceIds: ['old-1'] },
+			changed: false
+		});
+	});
+
+	it('resolves fetch source selections so stale UUIDs never pass source_id: [] to fetchCompendium', () => {
+		const books = [
+			{ uuid: 'book-a', name: 'Book A' },
+			{ uuid: 'book-b', name: 'Book B' }
+		];
+
+		// Stale URL source_id falls back consistently to All Sources (sourceIds: null, querySourceIds: undefined, skipFetch: false)
+		expect(resolveFetchSourceSelection(['stale-uuid'], books)).toEqual({
+			sourceIds: null,
+			skipFetch: false,
+			querySourceIds: undefined
+		});
+
+		// Explicit sources=none skips fetching entirely
+		expect(resolveFetchSourceSelection([], books)).toEqual({
+			sourceIds: [],
+			skipFetch: true,
+			querySourceIds: undefined
+		});
+
+		// Valid subset passes only the valid non-empty array
+		expect(resolveFetchSourceSelection(['stale-uuid', 'book-a'], books)).toEqual({
+			sourceIds: ['book-a'],
+			skipFetch: false,
+			querySourceIds: ['book-a']
+		});
+
+		// Full selection collapses to All Sources
+		expect(resolveFetchSourceSelection(['book-a', 'book-b'], books)).toEqual({
+			sourceIds: null,
+			skipFetch: false,
+			querySourceIds: undefined
+		});
+
+		// Before books load, explicit non-empty source_id is forwarded as-is (never [])
+		expect(resolveFetchSourceSelection(['stale-uuid'], [])).toEqual({
+			sourceIds: ['stale-uuid'],
+			skipFetch: false,
+			querySourceIds: ['stale-uuid']
+		});
+
+		// Null (All Sources) fetches unrestricted
+		expect(resolveFetchSourceSelection(null, books)).toEqual({
+			sourceIds: null,
+			skipFetch: false,
+			querySourceIds: undefined
+		});
 	});
 });

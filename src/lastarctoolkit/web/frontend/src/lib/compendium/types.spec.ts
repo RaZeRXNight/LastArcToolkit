@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
 	buildCompendiumItemPath,
+	buildCompendiumItemSourceQuery,
 	CATEGORY_MAP,
 	clearCompendiumCache,
 	COMPENDIUM_CATEGORIES,
@@ -8,12 +9,15 @@ import {
 	fetchCompendium,
 	fetchCompendiumBooks,
 	fetchCompendiumItemDetail,
+	filterCompatibleSpells,
 	formatCommaSpacing,
 	formatMonsterAttack,
 	getEntryKey,
 	isElementType,
+	isNameBasedCompendiumTarget,
 	normalizeCompendiumReferenceName,
 	parseReflexDefence,
+	resolveEffectiveSpellSchoolFilter,
 	slugifyEntryName
 } from './types.js';
 
@@ -217,6 +221,104 @@ describe('compendium helpers and query builder', () => {
 		expect(buildCompendiumItemPath('skills', 'Lore (taken individually)')).toBe(
 			'/compendium/skills/lore'
 		);
+	});
+
+	it('appends ?source_id= only on name-based targets and URL-encodes reserved slug characters', () => {
+		// String (name-based) targets include encoded ?source_id=
+		expect(isNameBasedCompendiumTarget('Fire')).toBe(true);
+		expect(buildCompendiumItemPath('magick', 'Fire', 'book-uuid/1?a=b')).toBe(
+			'/compendium/magick/fire?source_id=book-uuid%2F1%3Fa%3Db'
+		);
+		expect(buildCompendiumItemPath('magick', 'Fire', '   ')).toBe('/compendium/magick/fire');
+		expect(buildCompendiumItemPath('magick', 'Fire', null)).toBe('/compendium/magick/fire');
+
+		// Object targets without numeric ID or numeric-prefixed slug are name-based
+		expect(isNameBasedCompendiumTarget({ name: 'Fire', slug: 'fire' })).toBe(true);
+		expect(buildCompendiumItemPath('magick', { name: 'Fire', slug: 'fire' }, 'book-1')).toBe(
+			'/compendium/magick/fire?source_id=book-1'
+		);
+
+		// Custom slugs containing reserved URL characters (?, #) are encoded cleanly
+		expect(
+			buildCompendiumItemPath('magick', { name: 'Custom', slug: 'fire?foo=1#bar' }, 'book-1')
+		).toBe('/compendium/magick/fire%3Ffoo%3D1%23bar?source_id=book-1');
+		expect(buildCompendiumItemPath('magick', { name: 'Custom', slug: 'fire?foo=1#bar' })).toBe(
+			'/compendium/magick/fire%3Ffoo%3D1%23bar'
+		);
+
+		// ID-based object targets omit ?source_id=
+		expect(isNameBasedCompendiumTarget({ id: 12, name: 'Fire' })).toBe(false);
+		expect(buildCompendiumItemSourceQuery({ id: 12, name: 'Fire' }, 'book-1')).toBe('');
+		expect(buildCompendiumItemPath('magick', { id: 12, name: 'Fire' }, 'book-1')).toBe(
+			'/compendium/magick/12-fire'
+		);
+		expect(isNameBasedCompendiumTarget({ name: 'Fire', slug: '12-fire' })).toBe(false);
+		expect(buildCompendiumItemPath('magick', { name: 'Fire', slug: '12-fire' }, 'book-1')).toBe(
+			'/compendium/magick/12-fire'
+		);
+	});
+
+	it('treats stale spellSchoolFilter absent from availableSpellSchools as "all" when filtering compatible spells', () => {
+		const spells = [
+			{
+				id: 1,
+				name: 'Cure',
+				slug: '1-cure',
+				school: 'White Magick',
+				mp_cost: 4,
+				time: 'Standard',
+				target: '1 ally',
+				compatible: true,
+				reason: 'Valid target',
+				effect_summary: 'Restores HP'
+			},
+			{
+				id: 2,
+				name: 'Raise',
+				slug: '2-raise',
+				school: 'White Magick',
+				mp_cost: 12,
+				time: 'Standard',
+				target: '1 fallen ally',
+				compatible: true,
+				reason: 'Valid target',
+				effect_summary: 'Revives ally'
+			}
+		];
+		const availableSchools = ['White Magick'];
+
+		// Stale filter from previous High Arcana item ("Black Magick") falls back to "all"
+		expect(resolveEffectiveSpellSchoolFilter('Black Magick', availableSchools)).toBe('all');
+		expect(filterCompatibleSpells(spells, '', 'Black Magick', availableSchools)).toHaveLength(2);
+
+		// Valid school filter still filters normally
+		expect(resolveEffectiveSpellSchoolFilter('White Magick', availableSchools)).toBe(
+			'White Magick'
+		);
+		expect(
+			filterCompatibleSpells(spells, 'cure', 'White Magick', availableSchools).map((s) => s.name)
+		).toEqual(['Cure']);
+
+		// Multi-school filtering still works as expected
+		const multiSpells = [
+			...spells,
+			{
+				id: 3,
+				name: 'Fire',
+				slug: '3-fire',
+				school: 'Black Magick',
+				mp_cost: 4,
+				time: 'Standard',
+				target: '1 enemy',
+				compatible: true,
+				reason: 'Valid target',
+				effect_summary: 'Deals fire damage'
+			}
+		];
+		const multiSchools = ['Black Magick', 'White Magick'];
+		expect(
+			filterCompatibleSpells(multiSpells, '', 'Black Magick', multiSchools).map((s) => s.name)
+		).toEqual(['Fire']);
 	});
 
 	it('normalizes and expands parameterized technick, skill, and entity references', () => {
