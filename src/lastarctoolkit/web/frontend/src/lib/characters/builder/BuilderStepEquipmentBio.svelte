@@ -58,6 +58,7 @@
 		filteredEquipage: EquipageOption[];
 		filteredSpells: MagickOption[];
 		filteredPerformances: PerformanceOption[];
+		bookNameById?: Record<string, string>;
 		equipSectionTab: 'shop' | 'spells' | 'performances';
 		equipSearch: string;
 		equipCategory: string;
@@ -91,6 +92,7 @@
 		filteredEquipage,
 		filteredSpells,
 		filteredPerformances,
+		bookNameById = {},
 		equipSectionTab = $bindable<'shop' | 'spells' | 'performances'>('shop'),
 		equipSearch = $bindable(''),
 		equipCategory = $bindable('all'),
@@ -117,6 +119,7 @@
 	let equipageViewport = $state<HTMLElement | null>(null);
 	let loadMoreTimer: ReturnType<typeof setTimeout> | null = null;
 
+	let showSourceBadge = $derived(Object.keys(bookNameById).length > 1);
 	let visibleEquipage = $derived(filteredEquipage.slice(0, visibleEquipageLimit));
 	let hasSpellsTab = $derived(sheet.spellbook.arcane_study_count > 0 || build.spells.length > 0);
 	let hasPerformancesTab = $derived(
@@ -217,7 +220,7 @@
 </script>
 
 {#if step === 9}
-	<Card.Root class="rounded-2xl border-border/80 lg:h-full lg:min-h-0">
+	<Card.Root class="builder-step-card-fill rounded-2xl border-border/80">
 		<Card.Header class="shrink-0 pb-2">
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<Card.Title class="font-serif text-lg font-bold">
@@ -452,7 +455,7 @@
 							bind:viewportRef={equipageViewport}
 							type="auto"
 							orientation="vertical"
-							class="h-[max(20rem,55dvh)] overflow-hidden pe-2 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
+							class="builder-step-scroll-list"
 						>
 							<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
 								{#each visibleEquipage as item (item.id)}
@@ -529,6 +532,14 @@
 												<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
 													{item.category}
 												</Badge>
+												{#if showSourceBadge && bookNameById[item.source_id]}
+													<Badge
+														variant="outline"
+														class="h-4 px-1.5 text-[10px] text-muted-foreground"
+													>
+														{bookNameById[item.source_id]}
+													</Badge>
+												{/if}
 												{#if item.size}
 													<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
 														{item.size}
@@ -651,11 +662,7 @@
 								/>
 							</InputGroup.Root>
 						</div>
-						<ScrollArea.Root
-							type="auto"
-							orientation="vertical"
-							class="h-[max(20rem,55dvh)] overflow-hidden pe-2 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
-						>
+						<ScrollArea.Root type="auto" orientation="vertical" class="builder-step-scroll-list">
 							<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
 								{#each filteredSpells as spell (spell.id)}
 									{@const isLearned = build.spells.includes(spell.name)}
@@ -677,6 +684,14 @@
 												{#if spell.school}
 													<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
 														{spell.school}
+													</Badge>
+												{/if}
+												{#if showSourceBadge && bookNameById[spell.source_id]}
+													<Badge
+														variant="outline"
+														class="h-4 px-1.5 text-[10px] text-muted-foreground"
+													>
+														{bookNameById[spell.source_id]}
 													</Badge>
 												{/if}
 												{#if spell.mp_cost != null}
@@ -734,11 +749,7 @@
 								/>
 							</InputGroup.Root>
 						</div>
-						<ScrollArea.Root
-							type="auto"
-							orientation="vertical"
-							class="h-[max(20rem,55dvh)] overflow-hidden pe-2 lg:h-auto lg:min-h-0 lg:flex-1 lg:pe-3"
-						>
+						<ScrollArea.Root type="auto" orientation="vertical" class="builder-step-scroll-list">
 							<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
 								{#each filteredPerformances as perf (perf.id)}
 									{@const isLearned = build.performances.includes(perf.name)}
@@ -749,13 +760,23 @@
 										)}
 									>
 										<div class="flex min-w-0 flex-col">
-											<button
-												type="button"
-												onclick={() => onInspectPerformance(perf)}
-												class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
-											>
-												{perf.name}
-											</button>
+											<div class="flex flex-wrap items-center gap-1.5">
+												<button
+													type="button"
+													onclick={() => onInspectPerformance(perf)}
+													class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+												>
+													{perf.name}
+												</button>
+												{#if showSourceBadge && bookNameById[perf.source_id]}
+													<Badge
+														variant="outline"
+														class="h-4 px-1.5 text-[10px] text-muted-foreground"
+													>
+														{bookNameById[perf.source_id]}
+													</Badge>
+												{/if}
+											</div>
 											<span class="line-clamp-1 text-[11px] text-muted-foreground">
 												{perf.description ?? ''}
 											</span>
@@ -778,7 +799,7 @@
 		</Card.Content>
 	</Card.Root>
 {:else}
-	<Card.Root>
+	<Card.Root class="rounded-2xl border-border/80">
 		<Card.Header>
 			<Card.Title class="font-serif text-xl font-bold">Step 10: Finishing Touches</Card.Title>
 			<Card.Description>

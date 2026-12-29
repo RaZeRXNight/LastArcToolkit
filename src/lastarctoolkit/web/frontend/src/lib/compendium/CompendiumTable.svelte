@@ -41,6 +41,7 @@
 		loading?: boolean;
 		offline?: boolean;
 		compact?: boolean;
+		layout?: 'bounded' | 'fill';
 		preserveScroll?: boolean;
 		scrollResetKey?: string | number;
 		viewportRef?: HTMLElement | null;
@@ -61,6 +62,7 @@
 		loading = false,
 		offline = false,
 		compact = false,
+		layout = 'bounded',
 		preserveScroll = false,
 		scrollResetKey,
 		viewportRef = $bindable<HTMLElement | null>(null),
@@ -138,16 +140,15 @@
 
 <Card.Root
 	class={cn(
-		'relative flex w-full min-w-0 flex-col gap-0 overflow-hidden py-0 lg:h-[calc(100dvh-21rem)] lg:max-h-160 lg:min-h-88',
+		'endless-scroll-shell gap-0 py-0',
+		layout === 'fill' ? 'endless-scroll-shell--fill' : 'endless-scroll-shell--bounded',
 		className
 	)}
 >
 	<!-- Single unified responsive table with sticky header so columns always resize and align cleanly -->
-	<div bind:this={viewportRef} class="relative min-h-0 w-full min-w-0 flex-1 overflow-auto">
+	<div bind:this={viewportRef} class="endless-scroll-viewport endless-scroll-viewport--xy">
 		<table data-slot="table" class="w-full caption-bottom border-collapse text-sm">
-			<Table.Header
-				class="sticky top-0 z-10 border-b border-border bg-muted/95 backdrop-blur-xs [&_tr]:border-b-0"
-			>
+			<Table.Header class="endless-scroll-sticky-head">
 				<Table.Row class="hover:bg-transparent">
 					{@render sortHeader('name', 'Name', 'min-w-36')}
 
@@ -443,13 +444,8 @@
 
 	{#if loading}
 		<!-- Darkening backdrop over the table body + centered rounded box -->
-		<div
-			{@attach trackLoadingDots}
-			class="absolute inset-0 z-20 flex items-center justify-center bg-background/75 backdrop-blur-[2px]"
-		>
-			<div
-				class="flex flex-col items-center justify-center gap-3.5 rounded-2xl border border-border bg-card px-8 py-6 shadow-lg"
-			>
+		<div {@attach trackLoadingDots} class="loading-overlay">
+			<div class="loading-overlay-card">
 				<Spinner class="size-10 text-primary" />
 				<p class="text-sm font-semibold text-foreground">
 					Loading<span class="inline-block w-4 text-start">{loadingDots}</span>

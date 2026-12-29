@@ -84,10 +84,7 @@
 </script>
 
 <!-- Desktop 4-Col Ledger (viewport-fitted with internal scroll when needed) -->
-<aside
-	aria-label="Character Ledger & Vitals"
-	class="hidden min-h-0 min-w-0 flex-col lg:col-span-4 lg:flex lg:h-full lg:overflow-hidden"
->
+<aside aria-label="Character Ledger & Vitals" class="sheet-sidebar">
 	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 overflow-hidden pe-2">
 		<div class="flex min-w-0 flex-col gap-3.5 pb-1">
 			<!-- CARD 1: IDENTITY CARD -->
@@ -134,7 +131,7 @@
 								<button
 									type="button"
 									onclick={onOpenXpSheet}
-									class="inline-flex items-center gap-1 rounded-full border border-amber-500/60 bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
+									class="level-up-pill text-[10px]"
 									title={`Enough XP to reach Level ${sheet.progression.eligible_level}`}
 								>
 									<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} class="size-3 shrink-0" />

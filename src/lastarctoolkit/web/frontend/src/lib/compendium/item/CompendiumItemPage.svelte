@@ -5,6 +5,7 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { CATEGORY_MAP } from '#lib/constants.js';
+	import { cn } from '#lib/utils.js';
 	import { refreshAll } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
@@ -101,15 +102,12 @@
 	<title>{pageTitle}</title>
 </svelte:head>
 
-<div
-	class={isViewportFitHighArcana
-		? 'flex flex-1 flex-col justify-between lg:h-[calc(100dvh-var(--nav-height))] lg:max-h-[calc(100dvh-var(--nav-height))] lg:flex-none lg:overflow-hidden'
-		: 'flex flex-1 flex-col justify-between'}
->
+<div class={cn('page-shell', isViewportFitHighArcana && 'viewport-shell')}>
 	<main
-		class={isViewportFitHighArcana
-			? 'mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-4 sm:px-6 lg:min-h-0 lg:overflow-hidden lg:py-5'
-			: 'mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-5 sm:px-6 sm:py-8'}
+		class={cn(
+			'page-container',
+			isViewportFitHighArcana ? 'viewport-shell-main' : 'flex flex-1 flex-col py-5 sm:py-8'
+		)}
 	>
 		{#if effectiveNotFound}
 			<Card.Root class="py-12">
@@ -231,10 +229,8 @@
 		{/if}
 	</main>
 
-	<footer class="shrink-0 border-t border-border print:hidden">
-		<div
-			class="mx-auto flex w-full max-w-7xl flex-col items-center justify-between gap-2 px-4 py-4 text-center sm:flex-row sm:px-6 sm:text-left"
-		>
+	<footer class="page-footer">
+		<div class="page-container page-footer-inner">
 			<span class="text-xs text-muted-foreground">
 				Last Arc Compendium{detail?.source?.name ? ` · ${detail.source.name}` : ''}
 			</span>

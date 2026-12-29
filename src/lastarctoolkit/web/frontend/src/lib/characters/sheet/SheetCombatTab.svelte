@@ -1172,10 +1172,7 @@
 <!-- SECTION 2: ATTRIBUTE-GROUPED SKILLS (Viewport-fitted scrollable panel, fits in view without scrolling page) -->
 <section
 	aria-label="Attributes and Skills"
-	class={cn(
-		'flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-border/80 bg-card/40 max-lg:max-h-[calc(100dvh-var(--nav-height)-13.5rem)] max-lg:min-h-64 lg:flex-[1_1_54%]',
-		mobileTab === 'combat' && 'hidden lg:flex'
-	)}
+	class={cn('sheet-combat-skills-panel', mobileTab === 'combat' && 'hidden lg:flex')}
 >
 	<div
 		class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-card/90 px-3.5 py-2"

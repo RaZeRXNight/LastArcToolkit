@@ -1363,13 +1363,13 @@
 </svelte:head>
 
 {#if !authState.initialized || loading}
-	<main class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-4 py-6 sm:px-6">
+	<main class="page-container page-main gap-4">
 		<Card.Root class="flex items-center justify-center py-20">
 			<Spinner class="size-8 text-primary" />
 		</Card.Root>
 	</main>
 {:else if requiresAuthForCloudOnly}
-	<main class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-4 py-6 sm:px-6">
+	<main class="page-container page-main gap-4">
 		<Card.Root class="py-12">
 			<Empty.Root>
 				<Empty.Header>
@@ -1392,7 +1392,7 @@
 		</Card.Root>
 	</main>
 {:else if !character || !sheet || !build}
-	<main class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-4 py-6 sm:px-6">
+	<main class="page-container page-main gap-4">
 		<Card.Root class="py-12">
 			<Empty.Root>
 				<Empty.Header>
@@ -1411,9 +1411,7 @@
 		</Card.Root>
 	</main>
 {:else}
-	<div
-		class="flex min-w-0 flex-1 flex-col lg:h-[calc(100dvh-var(--nav-height))] lg:max-h-[calc(100dvh-var(--nav-height))] lg:min-h-0 lg:flex-none lg:overflow-hidden"
-	>
+	<div class="viewport-shell">
 		<!-- Desktop Sheet Utility Bar -->
 		<div class="shrink-0">
 			<SheetUtilityBar
@@ -1494,9 +1492,7 @@
 		/>
 
 		<!-- 12-Column Split-Rail Living Character Sheet -->
-		<main
-			class="mx-auto flex w-full max-w-7xl min-w-0 flex-1 flex-col gap-3 px-4 py-4 pb-24 sm:px-6 lg:min-h-0 lg:overflow-hidden lg:py-4 lg:pb-4"
-		>
+		<main class="page-container sheet-main">
 			{#if catalogsOffline}
 				<Alert.Root class="shrink-0">
 					<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
@@ -1508,9 +1504,7 @@
 				</Alert.Root>
 			{/if}
 
-			<div
-				class="grid grid-cols-1 items-start gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-12 lg:grid-rows-[minmax(0,1fr)] lg:items-stretch lg:overflow-hidden"
-			>
+			<div class="split-workspace split-workspace--viewport gap-5">
 				<!-- Left 4-Col Desktop Sticky Ledger -->
 				<SheetSidebar
 					{character}
@@ -1572,7 +1566,7 @@
 				<!-- Right 8-Col Play Stage -->
 				<section
 					aria-label="Character Sheet Workspace"
-					class="flex min-w-0 flex-col gap-3 lg:col-span-8 lg:h-full lg:min-h-0 lg:overflow-hidden"
+					class="split-stage-viewport flex min-w-0 flex-col gap-3 lg:col-span-8"
 				>
 					<!-- Desktop Horizontal Section Tabs -->
 					<div

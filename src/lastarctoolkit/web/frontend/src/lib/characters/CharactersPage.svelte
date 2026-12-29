@@ -388,7 +388,7 @@
 	<title>Characters — Last Arc Toolkit</title>
 </svelte:head>
 
-<main class="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
+<main class="page-container page-main">
 	<!-- Page Header & Toolbar -->
 	<Card.Root class="p-4 sm:p-5">
 		<div class="flex flex-col gap-4">
@@ -723,7 +723,7 @@
 									{#if sheet.progression.can_level_up}
 										<a
 											href={resolve(`/characters/builder?${getBuilderQuery(item, true)}`)}
-											class="inline-flex items-center gap-1 rounded-full border border-amber-500/60 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
+											class="level-up-pill"
 											title={`Enough XP to reach Level ${sheet.progression.eligible_level}`}
 										>
 											<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} class="size-3" />

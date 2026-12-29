@@ -602,7 +602,7 @@
 	<title>Campaigns — Last Arc Toolkit</title>
 </svelte:head>
 
-<main class="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-6 sm:px-6">
+<main class="page-container page-main">
 	<CampaignToolbar
 		campaignCount={filteredCampaigns.length}
 		{searchQuery}
@@ -757,7 +757,7 @@
 			</Empty.Root>
 		</Card.Root>
 	{:else}
-		<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-[22rem_minmax(0,1fr)]">
+		<div class="campaigns-split">
 			<section aria-label="Campaign Directory" class="flex min-w-0 flex-col gap-4">
 				<CampaignList
 					campaigns={filteredCampaigns}
@@ -839,7 +839,7 @@
 				{isCampaignCreator}
 				{busy}
 				bind:detailTab
-				class="h-[calc(100dvh-3rem)] max-h-none"
+				layout="sheet"
 				onOpenBuilder={() => {
 					mobileSheetOpen = false;
 					void goto(

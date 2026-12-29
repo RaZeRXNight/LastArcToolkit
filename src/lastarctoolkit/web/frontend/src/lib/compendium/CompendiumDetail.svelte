@@ -38,6 +38,7 @@
 		showOpenPageLink?: boolean;
 		openPageInNewTab?: boolean;
 		padForSheetClose?: boolean;
+		layout?: 'bounded' | 'sheet' | 'fill';
 		class?: string;
 		onClose?: () => void;
 	}
@@ -49,6 +50,7 @@
 		showOpenPageLink = true,
 		openPageInNewTab = false,
 		padForSheetClose = false,
+		layout = 'bounded',
 		class: className,
 		onClose
 	}: Props = $props();
@@ -57,7 +59,15 @@
 </script>
 
 <article
-	class={cn('flex h-[calc(100dvh-23rem)] max-h-152 min-h-80 min-w-0 flex-col gap-4', className)}
+	class={cn(
+		'compendium-detail-panel',
+		layout === 'sheet'
+			? 'compendium-detail-panel--sheet'
+			: layout === 'fill'
+				? 'compendium-detail-panel--fill'
+				: 'compendium-detail-panel--bounded',
+		className
+	)}
 >
 	<!-- Top Banner / Title (Pinned) -->
 	<header
@@ -89,7 +99,7 @@
 						<a
 							href={resolve(`/compendium?type=magick&school=${encodeURIComponent(spell.school)}`)}
 							title={`Filter by Magick School: ${spell.school}`}
-							class="text-xs font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
+							class="dossier-inline-link text-xs"
 						>
 							{spell.school}
 						</a>

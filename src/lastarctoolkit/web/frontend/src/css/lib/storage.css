@@ -1,0 +1,22 @@
+@layer components {
+	/* Styles for src/lib/storage/ (VaultBackupSheet) */
+	.vault-sheet-body {
+		display: flex;
+		min-height: 0;
+		flex: 1 1 0%;
+		flex-direction: column;
+		gap: 1rem;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: 1rem 1.25rem;
+	}
+
+	.vault-sources-list {
+		display: flex;
+		max-height: 13rem;
+		flex-direction: column;
+		gap: 0.25rem;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+}

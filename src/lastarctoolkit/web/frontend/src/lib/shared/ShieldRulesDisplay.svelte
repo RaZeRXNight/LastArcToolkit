@@ -49,9 +49,7 @@
 					strokeWidth={2}
 					class="size-3.5 shrink-0 text-secondary dark:text-accent"
 				/>
-				<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-					Shield Rules
-				</h3>
+				<h3 class="section-eyebrow section-eyebrow--muted">Shield Rules</h3>
 				<Badge variant="outline" class="px-1.5 py-0 font-mono text-[10px]">
 					{classification.size_label}
 				</Badge>
@@ -62,13 +60,13 @@
 		</div>
 
 		<div class="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
-			<div class="flex flex-col gap-0.5 rounded-lg border border-border bg-muted/40 px-2.5 py-2">
+			<div class="rules-tile">
 				<span class="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
 					Weapon Skill
 				</span>
 				<span class="font-mono text-xs font-semibold text-foreground">{skillRuleText}</span>
 			</div>
-			<div class="flex flex-col gap-0.5 rounded-lg border border-border bg-muted/40 px-2.5 py-2">
+			<div class="rules-tile">
 				<span class="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
 					Block Reaction
 				</span>
@@ -76,7 +74,7 @@
 					Opposed roll vs Ref ({SHIELD_PROFICIENT_CUMULATIVE_PENALTY}/prior block)
 				</span>
 			</div>
-			<div class="flex flex-col gap-0.5 rounded-lg border border-border bg-muted/40 px-2.5 py-2">
+			<div class="rules-tile">
 				<span class="text-[10px] font-semibold tracking-wider text-muted-foreground uppercase">
 					Not Proficient
 				</span>
@@ -96,10 +94,7 @@
 {:else}
 	<div
 		aria-label="Shield Size Classification"
-		class={cn(
-			'flex flex-wrap items-center gap-1 rounded-lg border border-border/70 bg-muted/30 px-2 py-1 font-mono text-[10px] text-muted-foreground',
-			className
-		)}
+		class={cn('rules-compact-strip font-mono text-[10px] text-muted-foreground', className)}
 	>
 		<HugeiconsIcon
 			icon={Shield01Icon}

@@ -81,70 +81,68 @@
 	);
 </script>
 
-<!-- Sticky Mobile Builder Top Bar -->
-<div
-	class="sticky top-(--nav-height) z-20 -mx-4 flex items-center justify-between gap-2 border-b border-border/80 bg-background/95 px-4 py-2.5 backdrop-blur supports-[backdrop-filter]:bg-background/85 lg:hidden"
->
-	<div class="flex min-w-0 items-center gap-2">
-		<Button
-			variant="outline"
-			size="icon"
-			href={resolve('/characters')}
-			aria-label="Back to Characters Vault"
-			class="size-10 shrink-0 rounded-full"
-		>
-			<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} class="size-4" />
-		</Button>
+<!-- Sticky Mobile Builder Top Bar (< 768px / md) -->
+<div class="builder-mobile-header">
+	<div class="flex items-center justify-between gap-2 py-2.5">
+		<div class="flex min-w-0 items-center gap-2">
+			<Button
+				variant="outline"
+				size="icon"
+				href={resolve('/characters')}
+				aria-label="Back to Characters Vault"
+				class="size-10 shrink-0 rounded-full"
+			>
+				<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} class="size-4" />
+			</Button>
 
-		<button
-			type="button"
-			onclick={() => (stepDrawerOpen = true)}
-			aria-label="Choose builder step"
-			class="flex min-h-10 min-w-0 items-center gap-1.5 rounded-full border border-primary/50 bg-card px-3.5 py-1.5 text-xs font-bold text-foreground transition-colors hover:bg-muted/60"
-		>
-			<span class="truncate font-mono">{currentStep}/10 · {activeStepDef.label}</span>
-			<HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} class="size-3.5 shrink-0" />
-		</button>
-	</div>
+			<button
+				type="button"
+				onclick={() => (stepDrawerOpen = true)}
+				aria-label="Choose builder step"
+				class="flex min-h-10 min-w-0 items-center gap-1.5 rounded-full border border-primary/50 bg-card px-3.5 py-1.5 text-xs font-bold text-foreground transition-colors hover:bg-muted/60"
+			>
+				<span class="truncate font-mono">{currentStep}/10 · {activeStepDef.label}</span>
+				<HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} class="size-3.5 shrink-0" />
+			</button>
+		</div>
 
-	<div class="flex shrink-0 items-center gap-2">
-		<button
-			type="button"
-			onclick={onOpenSourcesBackup}
-			aria-label={`Storage status: ${syncLabel}. Open vault backup`}
-			class="flex min-h-10 items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted/60 sm:px-3"
-		>
-			<span class={cn('size-2 shrink-0 rounded-full', syncDotClass)}></span>
-			<span class="hidden min-[400px]:inline">{syncLabel}</span>
-		</button>
+		<div class="flex shrink-0 items-center gap-2">
+			<button
+				type="button"
+				onclick={onOpenSourcesBackup}
+				aria-label={`Storage status: ${syncLabel}. Open vault backup`}
+				class="flex min-h-10 items-center gap-1.5 rounded-full border border-border/80 bg-card px-2.5 text-xs font-semibold text-foreground transition-colors hover:bg-muted/60 sm:px-3"
+			>
+				<span class={cn('size-2 shrink-0 rounded-full', syncDotClass)}></span>
+				<span class="hidden min-[400px]:inline">{syncLabel}</span>
+			</button>
 
-		<button
-			type="button"
-			onclick={onOpenSourcesBackup}
-			aria-label={`Source books (${activeSourcesCount} of ${totalSourcesCount} enabled)`}
-			class="relative flex size-10 items-center justify-center rounded-full border border-border/80 bg-card text-foreground transition-colors hover:bg-muted/60"
-		>
-			<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-4" />
-			{#if totalSourcesCount > 0}
-				<span
-					class={cn(
-						'absolute -top-1 -right-1 flex min-w-5 items-center justify-center rounded-full px-1 font-mono text-[10px] font-bold',
-						activeSourcesCount === 0
-							? 'bg-destructive text-destructive-foreground'
-							: 'bg-primary text-primary-foreground'
-					)}
-				>
-					{activeSourcesCount}
-				</span>
-			{/if}
-		</button>
+			<button
+				type="button"
+				onclick={onOpenSourcesBackup}
+				aria-label={`Source books (${activeSourcesCount} of ${totalSourcesCount} enabled)`}
+				class="relative flex size-10 items-center justify-center rounded-full border border-border/80 bg-card text-foreground transition-colors hover:bg-muted/60"
+			>
+				<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-4" />
+				{#if totalSourcesCount > 0}
+					<span
+						class={cn(
+							'absolute -top-1 -right-1 flex min-w-5 items-center justify-center rounded-full px-1 font-mono text-[10px] font-bold',
+							activeSourcesCount === 0
+								? 'bg-destructive text-destructive-foreground'
+								: 'bg-primary text-primary-foreground'
+						)}
+					>
+						{activeSourcesCount}
+					</span>
+				{/if}
+			</button>
+		</div>
 	</div>
 </div>
 
-<!-- Fixed Mobile Bottom Action & Expandable Live Summary Bar -->
-<div
-	class="fixed inset-x-0 bottom-0 z-30 border-t border-border/80 bg-background/95 px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-lg backdrop-blur supports-[backdrop-filter]:bg-background/90 lg:hidden"
->
+<!-- Fixed Mobile Bottom Action & Expandable Live Summary Bar (< 768px / md) -->
+<div class="builder-mobile-bottom-bar">
 	<div class="mx-auto flex max-w-xl flex-col gap-2">
 		<button
 			type="button"

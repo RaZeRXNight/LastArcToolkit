@@ -26,6 +26,7 @@
 		entries: CompendiumEntry[];
 		selectedKey: string | null;
 		loading?: boolean;
+		layout?: 'bounded' | 'fill';
 		preserveScroll?: boolean;
 		scrollResetKey?: string | number;
 		viewportRef?: HTMLElement | null;
@@ -40,6 +41,7 @@
 		entries,
 		selectedKey,
 		loading = false,
+		layout = 'bounded',
 		preserveScroll = false,
 		scrollResetKey,
 		viewportRef = $bindable<HTMLElement | null>(null),
@@ -105,7 +107,8 @@
 
 <div
 	class={cn(
-		'relative flex w-full min-w-0 flex-col overflow-hidden rounded-2xl lg:h-[calc(100dvh-21rem)] lg:max-h-160 lg:min-h-88',
+		'endless-scroll-shell rounded-2xl',
+		layout === 'fill' ? 'endless-scroll-shell--fill' : 'endless-scroll-shell--bounded',
 		className
 	)}
 >
@@ -285,13 +288,8 @@
 
 	{#if loading}
 		<!-- Darkening backdrop over the card grid + centered rounded box -->
-		<div
-			{@attach trackLoadingDots}
-			class="absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-background/75 backdrop-blur-[2px]"
-		>
-			<div
-				class="flex flex-col items-center justify-center gap-3.5 rounded-2xl border border-border bg-card px-8 py-6 shadow-lg"
-			>
+		<div {@attach trackLoadingDots} class="loading-overlay rounded-2xl">
+			<div class="loading-overlay-card">
 				<Spinner class="size-10 text-primary" />
 				<p class="text-sm font-semibold text-foreground">
 					Loading<span class="inline-block w-4 text-start">{loadingDots}</span>

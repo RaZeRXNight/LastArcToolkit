@@ -29,7 +29,7 @@
 
 {#if skill.description}
 	<section class="flex min-w-0 flex-col gap-2">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Overview</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Overview</h3>
 		<p
 			class="text-sm leading-relaxed text-wrap wrap-break-word whitespace-pre-line text-foreground/90"
 		>
@@ -40,9 +40,7 @@
 
 {#if skill.actions && skill.actions.length > 0}
 	<section class="flex min-w-0 flex-col gap-3">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-			Skill Actions
-		</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Skill Actions</h3>
 		<div class="flex min-w-0 flex-col gap-2.5">
 			{#each skill.actions as action (action.name)}
 				<Card.Root class="min-w-0 py-3">
@@ -75,9 +73,7 @@
 
 {#if skill.classes && skill.classes.length > 0}
 	<section class="flex flex-col gap-1.5">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-			Class Skill For
-		</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Class Skill For</h3>
 		<div class="flex flex-wrap gap-x-3 gap-y-1">
 			{#each skill.classes as className (className)}
 				{@render entityLink('classes', className, undefined, skill.source_id)}

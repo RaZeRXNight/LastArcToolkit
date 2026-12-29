@@ -22,9 +22,7 @@
 
 {#if spell.description}
 	<section class="flex min-w-0 flex-col gap-2">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-			Effect Overview
-		</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Effect Overview</h3>
 		<p
 			class="text-sm leading-relaxed text-wrap wrap-break-word whitespace-pre-line text-foreground/90"
 		>

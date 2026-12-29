@@ -115,7 +115,7 @@
 	}
 </script>
 
-<Card.Root class="flex flex-col gap-0 py-3 lg:h-[calc(100dvh-11.5rem)] lg:max-h-184 lg:min-h-104">
+<Card.Root class="encounter-tracker-panel flex flex-col gap-0 py-3">
 	<!-- Header: Top Tracker Control Bar -->
 	<Card.Header class="flex shrink-0 flex-col gap-2.5 border-b border-border px-3.5 pt-0 pb-3">
 		<div class="flex flex-wrap items-center justify-between gap-2">

@@ -41,9 +41,7 @@
 					strokeWidth={2}
 					class="size-3.5 shrink-0 text-secondary dark:text-accent"
 				/>
-				<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-					Weapon Ranges
-				</h3>
+				<h3 class="section-eyebrow section-eyebrow--muted">Weapon Ranges</h3>
 				<Badge variant="outline" class="px-1.5 py-0 font-mono text-[10px]">
 					{profile.label}
 				</Badge>
@@ -55,10 +53,7 @@
 
 		<div class="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
 			{#each profile.bands as band (band.id)}
-				<div
-					title={bandTitle(band)}
-					class="flex min-w-0 flex-col justify-between gap-1 rounded-lg border border-border bg-muted/40 px-2.5 py-2"
-				>
+				<div title={bandTitle(band)} class="rules-tile justify-between gap-1">
 					<div class="flex items-center justify-between gap-1">
 						<span
 							class="truncate text-[10px] font-semibold tracking-wider text-muted-foreground uppercase"
@@ -89,13 +84,7 @@
 		</div>
 	</section>
 {:else}
-	<div
-		aria-label={rangeHeading}
-		class={cn(
-			'flex flex-wrap items-center gap-1 rounded-lg border border-border/70 bg-muted/30 px-2 py-1 text-[11px]',
-			className
-		)}
-	>
+	<div aria-label={rangeHeading} class={cn('rules-compact-strip text-[11px]', className)}>
 		<span
 			class="inline-flex shrink-0 items-center gap-1 pe-0.5 font-semibold text-muted-foreground"
 			title={`${rangeHeading} in squares`}

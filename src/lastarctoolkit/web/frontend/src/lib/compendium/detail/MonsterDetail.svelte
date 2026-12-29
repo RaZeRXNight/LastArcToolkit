@@ -26,9 +26,7 @@
 
 <!-- Header / Vitals -->
 <section class="flex min-w-0 flex-col gap-3">
-	<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-		Vitals &amp; Senses
-	</h3>
+	<h3 class="section-eyebrow section-eyebrow--muted">Vitals &amp; Senses</h3>
 	<div class="flex flex-wrap items-stretch justify-evenly gap-2">
 		{@render statPill('Hit Points (HP)', h.hp, 'min-w-28 flex-1')}
 		{@render statPill('Magic Points (MP)', h.mp, 'min-w-28 flex-1')}
@@ -56,7 +54,7 @@
 <!-- Languages -->
 {#if h.languages}
 	<section class="flex min-w-0 flex-col gap-2">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Languages</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Languages</h3>
 		<div class="overflow-hidden rounded-lg border border-border bg-muted/40 px-3 py-2">
 			<p class="text-sm font-medium text-wrap wrap-break-word text-foreground">
 				{formatCommaSpacing(h.languages)}
@@ -68,7 +66,7 @@
 <!-- Defences -->
 {#if Object.keys(def).length > 0}
 	<section class="flex min-w-0 flex-col gap-3">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Defence</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Defence</h3>
 		<div class="flex flex-wrap items-stretch justify-evenly gap-2">
 			{@render statPill('Reflex', def.ref, 'min-w-28 flex-1')}
 			{@render statPill('Fortitude', def.fort, 'min-w-28 flex-1')}
@@ -111,7 +109,7 @@
 <!-- Offence -->
 {#if (off.attacks && off.attacks.length > 0) || off.space || off.reach || (off.spells && off.spells.length > 0) || (off.high_arcana && off.high_arcana.length > 0) || (off.performances && off.performances.length > 0)}
 	<section class="flex min-w-0 flex-col gap-3">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Offence</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Offence</h3>
 		{#if off.space || off.reach}
 			<div class="flex flex-wrap items-stretch justify-evenly gap-2">
 				{@render statPill('Space', off.space, 'min-w-28 flex-1')}
@@ -202,7 +200,7 @@
 <!-- Statistics & Attributes -->
 {#if Object.keys(stats).length > 0}
 	<section class="flex min-w-0 flex-col gap-3">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">Statistics</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Statistics</h3>
 		{#if stats.attributes && Object.keys(stats.attributes).length > 0}
 			<div class="flex flex-wrap items-stretch justify-evenly gap-2">
 				{#each Object.entries(stats.attributes) as [attrKey, attrVal] (attrKey)}
@@ -253,9 +251,7 @@
 <!-- Special Abilities -->
 {#if monster.abilities && monster.abilities.length > 0}
 	<section class="flex min-w-0 flex-col gap-3">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-			Special Abilities
-		</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Special Abilities</h3>
 		<div class="flex min-w-0 flex-col gap-2.5">
 			{#each monster.abilities as ability (ability.name)}
 				<Card.Root class="min-w-0 py-3">

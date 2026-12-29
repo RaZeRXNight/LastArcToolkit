@@ -1,0 +1,39 @@
+@layer components {
+	/* Styles for src/lib/encounters/ (EncounterBuilderPage, EncounterTracker, EncounterDetails, EncounterBestiaryBrowser) */
+
+	/* Split 60/40 combat tracker workspace */
+	.encounter-tracker-grid {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		align-items: start;
+		gap: 1rem;
+	}
+
+	@media (width >= 64rem) {
+		.encounter-tracker-grid {
+			grid-template-columns: minmax(0, 4fr) minmax(0, 2fr);
+		}
+	}
+
+	/* Desktop viewport-balanced panel height shared by EncounterTracker & EncounterDetails */
+	@media (width >= 64rem) {
+		.encounter-tracker-panel {
+			height: var(--tracker-panel-height);
+			min-height: var(--tracker-panel-min-height);
+			max-height: var(--tracker-panel-max-height);
+		}
+	}
+
+	/* Bounded bestiary browser viewport inside EncounterBestiaryBrowser */
+	.encounter-bestiary-table {
+		display: flex;
+		height: var(--detail-bounded-height);
+		min-height: 15rem;
+		max-height: 31rem;
+		flex-direction: column;
+		gap: 0;
+		overflow: hidden;
+		border-radius: var(--radius-lg);
+		border: 1px solid var(--border);
+	}
+}

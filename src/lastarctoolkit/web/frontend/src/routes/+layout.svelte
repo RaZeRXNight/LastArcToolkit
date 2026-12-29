@@ -12,7 +12,7 @@
 	import { CloudOffIcon, HardDriveIcon, RefreshIcon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import type { LayoutProps } from './$types';
-	import './layout.css';
+	import '../css/index.css';
 
 	let { children }: LayoutProps = $props();
 
@@ -30,20 +30,12 @@
 	<link rel="icon" href={favicon} />
 </svelte:head>
 
-<div
-	class="flex min-h-dvh w-full min-w-0 scroll-pt-20 flex-col overflow-x-clip bg-background text-foreground"
->
+<div class="app-shell">
 	<NavMenu />
 
 	{#if showOfflineBanner}
-		<div
-			role="status"
-			aria-live="polite"
-			class="border-b border-amber-500/35 bg-amber-500/10 text-amber-900 dark:text-amber-200"
-		>
-			<div
-				class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs sm:px-6"
-			>
+		<div role="status" aria-live="polite" class="offline-banner">
+			<div class="page-container flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
 				<div class="flex items-center gap-2">
 					<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} class="size-4 shrink-0" />
 					<span>

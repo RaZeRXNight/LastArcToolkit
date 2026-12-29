@@ -26,7 +26,7 @@ Client-rendered SvelteKit application shell (`ssr = false`), global navigation h
   - [`src/lastarctoolkit/web/frontend/src/hooks.client.ts`](../../src/lastarctoolkit/web/frontend/src/hooks.client.ts)
   - [`src/lastarctoolkit/web/frontend/src/routes/+layout.svelte`](../../src/lastarctoolkit/web/frontend/src/routes/+layout.svelte)
   - [`src/lastarctoolkit/web/frontend/src/routes/+layout.ts`](../../src/lastarctoolkit/web/frontend/src/routes/+layout.ts)
-  - [`src/lastarctoolkit/web/frontend/src/routes/layout.css`](../../src/lastarctoolkit/web/frontend/src/routes/layout.css)
+  - [`src/lastarctoolkit/web/frontend/src/css/index.css`](../../src/lastarctoolkit/web/frontend/src/css/index.css) (`tokens.css`, `base.css`, `layout/*`, `components/*`, `lib/*`)
   - [`src/lastarctoolkit/web/frontend/src/routes/+page.svelte`](../../src/lastarctoolkit/web/frontend/src/routes/+page.svelte)
   - [`src/lastarctoolkit/web/frontend/src/routes/+error.svelte`](../../src/lastarctoolkit/web/frontend/src/routes/+error.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/components/NavMenu.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/components/NavMenu.svelte)
@@ -145,6 +145,7 @@ Hero directory (`/characters`), guided 10-step character builder (`/characters/b
 - **Frontend Builder**:
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/builder/CharacterBuilderPage.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/builder/CharacterBuilderPage.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/builder/BuilderMobileControls.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/builder/BuilderMobileControls.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/characters/builder/BuilderTabletHeader.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/builder/BuilderTabletHeader.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/builder/BuilderStepRail.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/builder/BuilderStepRail.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/builder/BuilderSummarySidebar.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/builder/BuilderSummarySidebar.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/builder/BuilderStepGenerateAssign.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/builder/BuilderStepGenerateAssign.svelte)

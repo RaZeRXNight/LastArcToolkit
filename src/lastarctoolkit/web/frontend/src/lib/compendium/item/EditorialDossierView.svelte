@@ -423,14 +423,9 @@
 	class={cn('flex flex-col gap-5 sm:gap-6', isHighArcanaLayout && 'lg:min-h-0 lg:flex-1 lg:gap-4')}
 >
 	<!-- Top Breadcrumb Bar -->
-	<div
-		class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border pb-3"
-	>
+	<div class="dossier-topbar">
 		<div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-			<a
-				href={backCategoryHref}
-				class="inline-flex items-center gap-1 text-xs font-semibold text-secondary transition-colors hover:text-primary sm:text-sm dark:text-accent dark:hover:text-primary"
-			>
+			<a href={backCategoryHref} class="dossier-back-link">
 				<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} class="size-4" />
 				<span>Back to {equipageItem?.category || categoryMeta.label}</span>
 			</a>
@@ -463,20 +458,12 @@
 	</div>
 
 	<!-- Asymmetric 2-Column Editorial Grimoire Dossier -->
-	<div
-		class={cn(
-			'grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-8',
-			isHighArcanaLayout &&
-				'lg:min-h-0 lg:flex-1 lg:grid-rows-[minmax(0,1fr)] lg:items-stretch lg:gap-6'
-		)}
-	>
+	<div class={cn('split-workspace', isHighArcanaLayout && 'split-workspace--viewport lg:gap-6')}>
 		<!-- Sticky Left Specification Ledger (~35% desktop, compact top card on mobile) -->
 		<aside
 			class={cn(
-				'flex flex-col gap-4 rounded-md border border-border bg-card p-4 sm:p-5 lg:col-span-4',
-				isHighArcanaLayout
-					? 'lg:static lg:max-h-full lg:self-start lg:overflow-y-auto'
-					: 'lg:sticky lg:top-20'
+				'dossier-ledger lg:col-span-4',
+				isHighArcanaLayout ? 'split-rail-viewport' : 'split-rail-sticky'
 			)}
 		>
 			<header class="flex flex-col gap-2 border-b border-border pb-4">
@@ -591,7 +578,7 @@
 		<article
 			class={cn(
 				'flex min-w-0 flex-col gap-6 lg:col-span-8',
-				isHighArcanaLayout && 'lg:h-full lg:min-h-0 lg:gap-4 lg:overflow-hidden'
+				isHighArcanaLayout && 'split-stage-viewport lg:gap-4'
 			)}
 		>
 			<!-- EQUIPAGE CONTENT -->
@@ -610,11 +597,7 @@
 
 				{#if equipageItem.description}
 					<section class="flex flex-col gap-2">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Lore &amp; Mechanics
-						</h2>
+						<h2 class="section-eyebrow">Lore &amp; Mechanics</h2>
 						<p
 							class="max-w-prose text-sm leading-relaxed text-pretty whitespace-pre-line text-foreground sm:text-base"
 						>
@@ -646,11 +629,7 @@
 
 				{#if equipageItem.crafting}
 					<section class="flex flex-col gap-2 border-t border-border pt-5">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Crafting &amp; Reagents
-						</h2>
+						<h2 class="section-eyebrow">Crafting &amp; Reagents</h2>
 						<div class="rounded-md border border-border bg-card p-4">
 							<p class="font-mono text-sm text-foreground">{equipageItem.crafting}</p>
 						</div>
@@ -659,9 +638,7 @@
 
 				{#if equipageMagickLinks.length > 0}
 					<section class="flex flex-col gap-2.5 border-t border-border pt-5">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
+						<h2 class="section-eyebrow">
 							{equipageIsMagickScroll ? 'Attached Magick Spell' : 'Associated Magick'}
 						</h2>
 						<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -709,9 +686,7 @@
 
 				{#if equipagePerformanceLinks.length > 0}
 					<section class="flex flex-col gap-2.5 border-t border-border pt-5">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
+						<h2 class="section-eyebrow">
 							{equipageIsOrchestralScore ? 'Attached Performance' : 'Associated Performance'}
 						</h2>
 						<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -756,11 +731,7 @@
 			{:else if classItem}
 				{#if classItem.description}
 					<section class="flex flex-col gap-2">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Overview
-						</h2>
+						<h2 class="section-eyebrow">Overview</h2>
 						<p
 							class="max-w-prose text-sm leading-relaxed text-pretty whitespace-pre-line text-foreground sm:text-base"
 						>
@@ -771,11 +742,7 @@
 
 				{#if classSkillLinks.length > 0}
 					<section class="flex flex-col gap-2 border-t border-border pt-5">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Class Skills
-						</h2>
+						<h2 class="section-eyebrow">Class Skills</h2>
 						<div class="flex flex-wrap gap-1.5">
 							{#each classSkillLinks as link, idx (`${link.target}-${link.label}-${idx}`)}
 								<CompendiumItemLink
@@ -795,11 +762,7 @@
 					<section class="grid grid-cols-1 gap-4 border-t border-border pt-5 sm:grid-cols-2">
 						{#if classStartingTechnickLinks.length > 0}
 							<div class="flex flex-col gap-2">
-								<h2
-									class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-								>
-									Starting Technicks
-								</h2>
+								<h2 class="section-eyebrow">Starting Technicks</h2>
 								<div class="flex flex-wrap gap-1.5">
 									{#each classStartingTechnickLinks as link, idx (`${link.target}-${link.label}-${idx}`)}
 										<CompendiumItemLink
@@ -816,11 +779,7 @@
 						{/if}
 						{#if classBonusTechnickLinks.length > 0}
 							<div class="flex flex-col gap-2">
-								<h2
-									class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-								>
-									Bonus Technicks
-								</h2>
+								<h2 class="section-eyebrow">Bonus Technicks</h2>
 								<div class="flex flex-wrap gap-1.5">
 									{#each classBonusTechnickLinks as link, idx (`${link.target}-${link.label}-${idx}`)}
 										<CompendiumItemLink
@@ -840,11 +799,7 @@
 
 				{#if classItem.progression && classItem.progression.length > 0}
 					<section class="flex flex-col gap-2.5 border-t border-border pt-5">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							20-Level Progression
-						</h2>
+						<h2 class="section-eyebrow">20-Level Progression</h2>
 						<div class="overflow-x-auto rounded-md border border-border bg-card">
 							<Table.Root>
 								<Table.Header>
@@ -872,11 +827,7 @@
 
 				{#if classItem.talent_trees && classItem.talent_trees.length > 0}
 					<section class="flex flex-col gap-4 border-t border-border pt-5">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Talent Trees
-						</h2>
+						<h2 class="section-eyebrow">Talent Trees</h2>
 						{#each classItem.talent_trees as tree (tree.name)}
 							<Card.Root class="py-4">
 								<Card.Header class="px-4 py-0">
@@ -915,11 +866,7 @@
 			{:else if raceItem}
 				{#if raceItem.traits && raceItem.traits.length > 0}
 					<section class="flex flex-col gap-3">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Racial Traits
-						</h2>
+						<h2 class="section-eyebrow">Racial Traits</h2>
 						<div class="flex flex-col gap-3">
 							{#each raceItem.traits as trait (trait.name)}
 								<div class="flex flex-col gap-1 rounded-md border border-border bg-card p-4">
@@ -937,11 +884,7 @@
 
 				{#if raceTechnickLinks.length > 0}
 					<section class="flex flex-col gap-2 border-t border-border pt-5">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Racial Technicks
-						</h2>
+						<h2 class="section-eyebrow">Racial Technicks</h2>
 						<div class="flex flex-wrap gap-2">
 							{#each raceTechnickLinks as link, idx (`${link.target}-${link.label}-${idx}`)}
 								<CompendiumItemLink
@@ -961,11 +904,7 @@
 			{:else if skillItem}
 				{#if skillItem.description}
 					<section class="flex flex-col gap-2">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Overview
-						</h2>
+						<h2 class="section-eyebrow">Overview</h2>
 						<p
 							class="max-w-prose text-sm leading-relaxed text-pretty whitespace-pre-line text-foreground sm:text-base"
 						>
@@ -976,11 +915,7 @@
 
 				{#if skillItem.actions && skillItem.actions.length > 0}
 					<section class="flex flex-col gap-3 border-t border-border pt-5">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Skill Actions
-						</h2>
+						<h2 class="section-eyebrow">Skill Actions</h2>
 						<div class="flex flex-col gap-2.5">
 							{#each skillItem.actions as action (action.name)}
 								<div class="flex flex-col gap-1 rounded-md border border-border bg-card p-4">
@@ -1003,22 +938,14 @@
 
 				{#if skillItem.additional}
 					<section class="flex flex-col gap-1.5 rounded-md border border-border bg-muted/40 p-4">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Additional Rules
-						</h2>
+						<h2 class="section-eyebrow">Additional Rules</h2>
 						<p class="text-sm leading-relaxed text-foreground/90">{skillItem.additional}</p>
 					</section>
 				{/if}
 
 				{#if skillClassLinks.length > 0}
 					<section class="flex flex-col gap-2 border-t border-border pt-5">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Class Skill For
-						</h2>
+						<h2 class="section-eyebrow">Class Skill For</h2>
 						<div class="flex flex-wrap gap-2">
 							{#each skillClassLinks as link, idx (`${link.target}-${link.label}-${idx}`)}
 								<CompendiumItemLink
@@ -1038,11 +965,7 @@
 			{:else if technickItem}
 				{#if technickItem.description}
 					<section class="flex flex-col gap-2">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Benefit
-						</h2>
+						<h2 class="section-eyebrow">Benefit</h2>
 						<p
 							class="max-w-prose text-sm leading-relaxed text-pretty whitespace-pre-line text-foreground sm:text-base"
 						>
@@ -1053,11 +976,7 @@
 
 				{#if technickItem.special}
 					<section class="flex flex-col gap-1.5 rounded-md border border-border bg-muted/40 p-4">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Special Rules
-						</h2>
+						<h2 class="section-eyebrow">Special Rules</h2>
 						<p class="text-sm leading-relaxed text-foreground/90">{technickItem.special}</p>
 					</section>
 				{/if}
@@ -1066,11 +985,7 @@
 			{:else if performanceItem}
 				{#if performanceItem.description}
 					<section class="flex flex-col gap-2">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Performance Effect
-						</h2>
+						<h2 class="section-eyebrow">Performance Effect</h2>
 						<p
 							class="max-w-prose text-sm leading-relaxed text-pretty whitespace-pre-line text-foreground sm:text-base"
 						>
@@ -1081,11 +996,7 @@
 
 				{#if performanceItem.dc_effects && performanceItem.dc_effects.length > 0}
 					<section class="flex flex-col gap-2.5">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Perform DC Tiers
-						</h2>
+						<h2 class="section-eyebrow">Perform DC Tiers</h2>
 						<div
 							class="divide-y divide-border overflow-hidden rounded-md border border-border bg-card"
 						>
@@ -1111,11 +1022,7 @@
 
 				{#if performanceItem.special}
 					<section class="flex flex-col gap-1.5 rounded-md border border-border bg-muted/40 p-4">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Special Rules
-						</h2>
+						<h2 class="section-eyebrow">Special Rules</h2>
 						<p class="text-sm leading-relaxed text-foreground/90">{performanceItem.special}</p>
 					</section>
 				{/if}
@@ -1124,11 +1031,7 @@
 			{:else if highArcanaItem}
 				{#if highArcanaItem.description}
 					<section class="flex shrink-0 flex-col gap-1.5">
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
-							Metamagick Effect
-						</h2>
+						<h2 class="section-eyebrow">Metamagick Effect</h2>
 						<p
 							class="max-w-prose text-sm leading-relaxed text-pretty whitespace-pre-line text-foreground sm:text-base"
 						>
@@ -1138,7 +1041,7 @@
 				{/if}
 
 				<!-- Compatible Spells Explorer (Dedicated Endless Scrollable Section) -->
-				<section class="flex min-h-0 flex-1 flex-col gap-3 border-t border-border pt-4">
+				<section class="endless-scroll-section border-t border-border pt-4">
 					<div class="flex shrink-0 flex-wrap items-center justify-between gap-2">
 						<div class="flex items-center gap-2">
 							<HugeiconsIcon
@@ -1146,9 +1049,7 @@
 								strokeWidth={2}
 								class="size-4 text-secondary dark:text-accent"
 							/>
-							<h2
-								class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-							>
+							<h2 class="section-eyebrow">
 								Compatible Spells ({filteredCompatibleSpells.length} of {compatibleSpells.length})
 							</h2>
 						</div>
@@ -1161,18 +1062,18 @@
 
 					{#if compatibleSpells.length > 0}
 						<div class="flex shrink-0 flex-col gap-2.5 sm:flex-row sm:items-center">
-							<label class="relative flex flex-1 items-center">
+							<label class="search-field">
 								<HugeiconsIcon
 									icon={Search01Icon}
 									strokeWidth={2}
-									class="pointer-events-none absolute left-3 size-3.5 text-muted-foreground"
+									class="search-field-icon size-3.5"
 								/>
 								<input
 									type="search"
 									bind:value={spellSearchQuery}
 									placeholder="Filter compatible spells..."
 									aria-label="Filter compatible spells"
-									class="h-9 w-full rounded-md border border-border bg-card pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus:ring-2 focus:ring-ring/40 focus:outline-none"
+									class="search-field-input"
 								/>
 							</label>
 
@@ -1182,10 +1083,8 @@
 										type="button"
 										onclick={() => (spellSchoolFilter = 'all')}
 										class={cn(
-											'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
-											effectiveSpellSchoolFilter === 'all'
-												? 'border-primary bg-primary text-primary-foreground'
-												: 'border-border bg-card text-muted-foreground hover:text-foreground'
+											'filter-pill px-2.5',
+											effectiveSpellSchoolFilter === 'all' && 'filter-pill--active'
 										)}
 									>
 										All
@@ -1195,10 +1094,8 @@
 											type="button"
 											onclick={() => (spellSchoolFilter = sch)}
 											class={cn(
-												'rounded-full border px-2.5 py-1 text-xs font-medium transition-colors',
-												effectiveSpellSchoolFilter === sch
-													? 'border-primary bg-primary text-primary-foreground'
-													: 'border-border bg-card text-muted-foreground hover:text-foreground'
+												'filter-pill px-2.5',
+												effectiveSpellSchoolFilter === sch && 'filter-pill--active'
 											)}
 										>
 											{sch.replace(/\s+Magick$/i, '')}
@@ -1213,7 +1110,7 @@
 							onscroll={handleSpellListScroll}
 							role="region"
 							aria-label="Compatible spells list"
-							class="max-h-[55dvh] min-h-56 overflow-y-auto overscroll-contain rounded-md border border-border/80 bg-muted/20 p-3 lg:max-h-none lg:min-h-0 lg:flex-1"
+							class="endless-scroll-region"
 						>
 							<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
 								{#each visibleCompatibleSpells as sp (sp.slug)}
@@ -1221,7 +1118,7 @@
 										type="magick"
 										target={sp}
 										sourceId={entry.source_id}
-										class="group flex min-w-0 flex-col justify-between gap-1.5 rounded-md border border-border bg-card p-3.5 transition-colors hover:border-primary"
+										class="group dossier-item-card"
 									>
 										<div class="flex items-start justify-between gap-2">
 											<span
@@ -1259,10 +1156,7 @@
 							</div>
 
 							{#if filteredCompatibleSpells.length > 0}
-								<div
-									bind:this={spellSentinelEl}
-									class="mt-3 flex items-center justify-center pt-1 pb-0.5"
-								>
+								<div bind:this={spellSentinelEl} class="endless-scroll-sentinel">
 									{#if hasMoreCompatibleSpells}
 										<Button variant="outline" size="xs" onclick={loadMoreCompatibleSpells}>
 											Load more ({filteredCompatibleSpells.length - visibleCompatibleSpells.length} remaining)
@@ -1294,9 +1188,7 @@
 						isHighArcanaLayout ? 'gap-2 pt-3' : 'gap-3 pt-5'
 					)}
 				>
-					<h2
-						class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-					>
+					<h2 class="section-eyebrow">
 						Related {equipageItem?.category || categoryMeta.label}
 					</h2>
 					{#if isHighArcanaLayout}
@@ -1339,17 +1231,10 @@
 			{#if previous || next}
 				<nav
 					aria-label="Adjacent entries"
-					class={cn(
-						'flex shrink-0 flex-col gap-2 border-t border-border sm:flex-row sm:items-center sm:justify-between',
-						isHighArcanaLayout ? 'pt-3' : 'pt-4'
-					)}
+					class={cn('dossier-adjacent-nav', isHighArcanaLayout && 'pt-3')}
 				>
 					{#if previous}
-						<CompendiumItemLink
-							{type}
-							target={previous}
-							class="inline-flex min-h-10 items-center gap-1.5 py-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary sm:min-h-0 sm:py-0"
-						>
+						<CompendiumItemLink {type} target={previous} class="dossier-adjacent-link">
 							<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} class="size-4 shrink-0" />
 							<span class="truncate">Previous: {previous.name}</span>
 						</CompendiumItemLink>
@@ -1357,11 +1242,7 @@
 						<span></span>
 					{/if}
 					{#if next}
-						<CompendiumItemLink
-							{type}
-							target={next}
-							class="inline-flex min-h-10 items-center justify-end gap-1.5 py-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary sm:min-h-0 sm:py-0"
-						>
+						<CompendiumItemLink {type} target={next} class="dossier-adjacent-link justify-end">
 							<span class="truncate">Next: {next.name}</span>
 							<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} class="size-4 shrink-0" />
 						</CompendiumItemLink>

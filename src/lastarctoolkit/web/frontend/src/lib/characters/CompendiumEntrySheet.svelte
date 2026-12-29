@@ -233,10 +233,10 @@
 				{type}
 				{entry}
 				{sourceName}
+				layout="sheet"
 				showOpenPageLink
 				{openPageInNewTab}
 				padForSheetClose
-				class="h-[calc(100dvh-2.5rem)] max-h-none sm:h-[calc(100dvh-3rem)]"
 			/>
 		{/if}
 	</Sheet.Content>

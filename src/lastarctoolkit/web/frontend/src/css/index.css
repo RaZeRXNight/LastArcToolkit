@@ -1,0 +1,33 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn-svelte/tailwind.css';
+
+@plugin '@tailwindcss/forms';
+@plugin '@tailwindcss/typography';
+
+@custom-variant dark (&:is(.dark *));
+
+/* Design tokens & base defaults */
+@import './tokens.css';
+@import './base.css';
+
+/* Global layout primitives */
+@import './layout/page-shell.css';
+@import './layout/split-workspace.css';
+
+/* Cross-cutting component systems */
+@import './components/endless-scroll.css';
+@import './components/overlays.css';
+@import './components/search-input.css';
+@import './components/status-pills.css';
+
+/* 1-to-1 stylesheets for UI directories under src/lib/ */
+@import './lib/shared.css';
+@import './lib/components.css';
+@import './lib/auth.css';
+@import './lib/storage.css';
+@import './lib/landing.css';
+@import './lib/compendium.css';
+@import './lib/characters.css';
+@import './lib/campaigns.css';
+@import './lib/encounters.css';

@@ -64,9 +64,16 @@
 		ComputedCharacterSheet,
 		RaceOption
 	} from '#lib/characters/types.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
+	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { cn } from '#lib/utils.js';
-	import { CheckmarkCircle02Icon } from '@hugeicons/core-free-icons';
+	import {
+		ArrowLeft01Icon,
+		ArrowRight01Icon,
+		CheckmarkCircle02Icon,
+		Tick02Icon
+	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 
 	interface Props {
@@ -77,6 +84,11 @@
 		selectedClass: ClassOption | null;
 		onSelectStep: (step: number) => void;
 		embedded?: boolean;
+		canGoPrevious?: boolean;
+		nextStepLabel?: string | null;
+		saving?: boolean;
+		onPrevious?: () => void;
+		onNextOrFinish?: () => void;
 	}
 
 	let {
@@ -86,7 +98,12 @@
 		selectedRace,
 		selectedClass,
 		onSelectStep,
-		embedded = false
+		embedded = false,
+		canGoPrevious = false,
+		nextStepLabel = null,
+		saving = false,
+		onPrevious,
+		onNextOrFinish
 	}: Props = $props();
 
 	let stepMeta = $derived.by<Record<number, StepBadgeMeta>>(() => {
@@ -231,10 +248,7 @@
 {#if embedded}
 	{@render stepList()}
 {:else}
-	<aside
-		aria-label="Creation Steps Navigation"
-		class="hidden lg:flex lg:h-full lg:min-h-0 lg:flex-col"
-	>
+	<aside aria-label="Creation Steps Navigation" class="builder-step-rail-aside">
 		<Card.Root
 			class="flex max-h-full flex-col gap-0 overflow-hidden rounded-2xl border-border/80 p-3"
 		>
@@ -243,9 +257,49 @@
 			>
 				Creation Steps
 			</div>
-			<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
+			<div class="scroll-pane pr-0.5">
 				{@render stepList()}
 			</div>
+
+			{#if onPrevious || onNextOrFinish}
+				<div class="builder-tablet-step-nav">
+					{#if onPrevious}
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							class="h-auto min-h-9 w-full justify-center gap-1.5 py-1.5 text-center text-xs leading-snug font-semibold whitespace-normal"
+							disabled={!canGoPrevious || saving}
+							onclick={onPrevious}
+						>
+							<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} data-icon="inline-start" />
+							<span>Previous</span>
+						</Button>
+					{/if}
+
+					{#if onNextOrFinish}
+						<Button
+							type="button"
+							variant="default"
+							size="sm"
+							class="h-auto min-h-9 w-full justify-center gap-1.5 py-1.5 text-center text-xs leading-snug font-semibold whitespace-normal"
+							disabled={saving}
+							onclick={onNextOrFinish}
+						>
+							{#if saving}
+								<Spinner data-icon="inline-start" />
+								<span>Saving...</span>
+							{:else if nextStepLabel}
+								<span>Next: {nextStepLabel}</span>
+								<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} data-icon="inline-end" />
+							{:else}
+								<HugeiconsIcon icon={Tick02Icon} strokeWidth={2} data-icon="inline-start" />
+								<span>Finish &amp; Open</span>
+							{/if}
+						</Button>
+					{/if}
+				</div>
+			{/if}
 		</Card.Root>
 	</aside>
 {/if}

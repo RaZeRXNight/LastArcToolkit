@@ -46,9 +46,7 @@
 </script>
 
 <div class="hidden border-b border-border bg-card/50 lg:block">
-	<div
-		class="mx-auto flex w-full max-w-7xl flex-wrap items-center justify-between gap-3 px-6 py-2.5"
-	>
+	<div class="page-container flex flex-wrap items-center justify-between gap-3 py-2.5">
 		<!-- Left: Navigation & Status Pills -->
 		<div class="flex min-w-0 flex-wrap items-center gap-2.5">
 			<a
@@ -61,12 +59,9 @@
 
 			<span
 				class={cn(
-					'inline-flex max-w-full items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium',
-					isOffline
-						? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
-						: isCloudSynced
-							? 'border-teal-500/40 bg-teal-500/10 text-teal-800 dark:text-teal-300'
-							: 'border-border bg-muted/50 text-muted-foreground'
+					'status-pill',
+					isOffline && 'status-pill--offline',
+					!isOffline && isCloudSynced && 'status-pill--synced'
 				)}
 			>
 				<HugeiconsIcon

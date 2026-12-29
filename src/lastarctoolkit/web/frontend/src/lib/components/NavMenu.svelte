@@ -135,12 +135,8 @@
 <svelte:document onpointerdown={handleDocumentPointerDown} />
 <svelte:window onkeydown={handleWindowKeyDown} />
 
-<header
-	class="sticky top-0 z-30 h-(--nav-height) border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80"
->
-	<div
-		class="relative mx-auto flex h-full w-full max-w-7xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-6 lg:gap-4"
-	>
+<header class="sticky-header-bar">
+	<div class="page-container nav-header-inner">
 		<div class="flex min-w-0 items-center gap-2.5 md:gap-3 lg:gap-6">
 			<div bind:this={mobileMenuRef} class="md:hidden">
 				<Button
@@ -157,11 +153,7 @@
 				</Button>
 
 				{#if mobileMenuOpen}
-					<nav
-						id="mobile-nav-dropdown"
-						aria-label="Mobile navigation"
-						class="absolute inset-x-3 top-full z-50 mt-1.5 flex max-h-[calc(100dvh-4.5rem)] flex-col gap-1 overflow-y-auto rounded-2xl bg-popover p-2 text-popover-foreground shadow-2xl ring-1 ring-foreground/5 sm:right-auto sm:left-4 sm:w-88"
-					>
+					<nav id="mobile-nav-dropdown" aria-label="Mobile navigation" class="nav-mobile-dropdown">
 						<button
 							type="button"
 							onclick={() => {

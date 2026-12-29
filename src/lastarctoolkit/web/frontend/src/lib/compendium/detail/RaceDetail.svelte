@@ -12,9 +12,7 @@
 
 {#if race.metadata && Object.keys(race.metadata).length > 0}
 	<section class="flex min-w-0 flex-col gap-3">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-			Racial Characteristics
-		</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Racial Characteristics</h3>
 		<div class="flex flex-wrap items-stretch justify-evenly gap-2">
 			{#each Object.entries(race.metadata) as [metaKey, metaVal] (metaKey)}
 				{@render statPill(formatKeyLabel(metaKey), metaVal, 'min-w-36 flex-1')}
@@ -25,9 +23,7 @@
 
 {#if race.traits && race.traits.length > 0}
 	<section class="flex min-w-0 flex-col gap-3">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-			Racial Traits
-		</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Racial Traits</h3>
 		<div class="flex min-w-0 flex-col gap-2.5">
 			{#each race.traits as trait (trait.name)}
 				<Card.Root class="min-w-0 py-3">
@@ -51,9 +47,7 @@
 
 {#if race.technicks && race.technicks.length > 0}
 	<section class="flex flex-col gap-1.5">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-			Racial Technicks
-		</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Racial Technicks</h3>
 		<div class="flex flex-wrap gap-x-3 gap-y-1">
 			{#each race.technicks as techName (techName)}
 				{@render entityLink('technicks', techName, undefined, race.source_id)}

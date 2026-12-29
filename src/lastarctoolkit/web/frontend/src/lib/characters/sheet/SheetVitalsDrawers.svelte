@@ -63,7 +63,7 @@
 
 <!-- HP MANAGEMENT SHEET -->
 <Sheet.Root bind:open={hpSheetOpen}>
-	<Sheet.Content side="right" class="flex w-full flex-col gap-5 overflow-y-auto p-6 sm:max-w-md">
+	<Sheet.Content side="right" class="sheet-vitals-drawer">
 		<Sheet.Header>
 			<Sheet.Title class="font-serif text-xl font-bold">Hit Points &amp; Second Wind</Sheet.Title>
 			<Sheet.Description>
@@ -207,7 +207,7 @@
 
 <!-- MANA MANAGEMENT SHEET -->
 <Sheet.Root bind:open={mpSheetOpen}>
-	<Sheet.Content side="right" class="flex w-full flex-col gap-5 overflow-y-auto p-6 sm:max-w-md">
+	<Sheet.Content side="right" class="sheet-vitals-drawer">
 		<Sheet.Header>
 			<Sheet.Title class="font-serif text-xl font-bold">Mana Points (MP)</Sheet.Title>
 			<Sheet.Description>
@@ -315,7 +315,7 @@
 
 <!-- BREAK GAUGE SHEET -->
 <Sheet.Root bind:open={breakSheetOpen}>
-	<Sheet.Content side="right" class="flex w-full flex-col gap-5 overflow-y-auto p-6 sm:max-w-md">
+	<Sheet.Content side="right" class="sheet-vitals-drawer">
 		<Sheet.Header>
 			<Sheet.Title class="font-serif text-xl font-bold">Break Gauge Track</Sheet.Title>
 			<Sheet.Description>
@@ -381,7 +381,7 @@
 
 <!-- EXPERIENCE & LEVELING SHEET -->
 <Sheet.Root bind:open={xpSheetOpen}>
-	<Sheet.Content side="right" class="flex w-full flex-col gap-5 overflow-y-auto p-6 sm:max-w-md">
+	<Sheet.Content side="right" class="sheet-vitals-drawer">
 		<Sheet.Header>
 			<Sheet.Title class="font-serif text-xl font-bold">Experience &amp; Leveling</Sheet.Title>
 			<Sheet.Description>

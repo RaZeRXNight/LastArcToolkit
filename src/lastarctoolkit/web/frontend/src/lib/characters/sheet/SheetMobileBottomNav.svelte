@@ -43,7 +43,7 @@
 
 <nav
 	aria-label="Character sheet navigation"
-	class="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 px-2 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur supports-[backdrop-filter]:bg-card/90 lg:hidden"
+	class="mobile-bottom-bar bg-card/95 px-2 pt-1.5 supports-[backdrop-filter]:bg-card/90"
 >
 	<div class="mx-auto grid w-full max-w-lg grid-cols-5 gap-1">
 		{#each tabs as tab (tab.id)}

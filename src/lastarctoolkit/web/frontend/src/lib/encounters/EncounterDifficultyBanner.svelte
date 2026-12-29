@@ -216,9 +216,7 @@
 			>
 				<div class="flex flex-wrap items-center justify-between gap-2">
 					<div class="flex flex-wrap items-center gap-2">
-						<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-							Encounter Rating:
-						</span>
+						<span class="section-eyebrow section-eyebrow--muted"> Encounter Rating: </span>
 						<Badge variant={diffMeta.badgeVariant} class="text-xs font-bold uppercase">
 							{diffMeta.label}
 						</Badge>

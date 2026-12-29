@@ -108,15 +108,10 @@
 	/>
 </svelte:head>
 
-<div class="flex flex-1 flex-col justify-between">
-	<main
-		class="mx-auto flex w-full max-w-7xl flex-1 flex-col justify-center gap-10 px-4 py-10 sm:gap-12 sm:px-6 sm:py-16"
-	>
+<div class="page-shell">
+	<main class="page-container landing-main">
 		<!-- Centered Minimal Masthead & Immediate Compendium Search -->
-		<section
-			aria-labelledby="command-index-heading"
-			class="mx-auto flex w-full max-w-3xl flex-col items-center gap-4 text-center sm:gap-5"
-		>
+		<section aria-labelledby="command-index-heading" class="landing-masthead">
 			<p class="font-mono text-xs tracking-wider text-secondary uppercase dark:text-accent">
 				Last Arc Analogue Tactics · Tabletop Companion
 			</p>
@@ -140,11 +135,11 @@
 				aria-label="Search the Last Arc Compendium"
 				class="flex w-full flex-col items-stretch gap-2.5 pt-1 sm:flex-row sm:items-center"
 			>
-				<label class="relative flex flex-1 items-center">
+				<label class="search-field flex-1">
 					<HugeiconsIcon
 						icon={Search01Icon}
 						strokeWidth={2}
-						class="pointer-events-none absolute left-3.5 size-4 text-muted-foreground"
+						class="search-field-icon left-3.5 size-4"
 					/>
 					<input
 						bind:this={searchInputRef}
@@ -153,7 +148,7 @@
 						bind:value={searchQuery}
 						placeholder={activePlaceholder}
 						aria-label="Search the Last Arc Compendium"
-						class="h-11 w-full rounded-md border border-border bg-card pr-4 pl-10 text-sm text-foreground transition-colors placeholder:text-muted-foreground/70 focus:border-primary focus:ring-2 focus:ring-ring/40 focus:outline-none"
+						class="search-field-input search-field-input--lg"
 					/>
 				</label>
 
@@ -174,12 +169,7 @@
 						type="button"
 						aria-pressed={isSelected}
 						onclick={() => selectCategoryPill(cat.type)}
-						class={cn(
-							'rounded-full border px-3 py-1 text-xs font-medium transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
-							isSelected
-								? 'border-primary bg-primary text-primary-foreground'
-								: 'border-border bg-card text-muted-foreground hover:border-secondary hover:text-foreground dark:hover:border-accent dark:hover:text-accent'
-						)}
+						class={cn('filter-pill', isSelected && 'filter-pill--active')}
 					>
 						{cat.label}
 					</button>
@@ -188,10 +178,7 @@
 		</section>
 
 		<!-- Quiet 4-Column Typographic Module Index -->
-		<section
-			aria-label="Core Modules"
-			class="grid grid-cols-1 items-stretch border-t border-border pt-8 md:grid-cols-2 lg:grid-cols-4"
-		>
+		<section aria-label="Core Modules" class="landing-modules-grid">
 			{#each coreModules as mod, idx (mod.id)}
 				{@const ModIcon = mod.icon}
 				<a
@@ -243,10 +230,8 @@
 	</main>
 
 	<!-- Minimal Footer -->
-	<footer class="border-t border-border">
-		<div
-			class="mx-auto flex w-full max-w-7xl flex-col items-center justify-between gap-2 px-4 py-4 text-center sm:flex-row sm:px-6 sm:text-left"
-		>
+	<footer class="page-footer">
+		<div class="page-container page-footer-inner">
 			<span class="text-xs text-muted-foreground">
 				Last Arc Nexus · Analogue Tactics Companion
 			</span>

@@ -906,9 +906,7 @@
 
 {#snippet endlessScrollFooter()}
 	{#if entries.length > 0 && !noSourcesEnabled}
-		<div
-			class="flex flex-wrap items-center justify-center gap-2 border-t border-border/60 px-3 py-3 text-xs text-muted-foreground"
-		>
+		<div class="endless-scroll-footer">
 			{#if loadingMore}
 				<Spinner class="size-4 text-primary" />
 				<span>Loading more {activeCategory.label.toLowerCase()}...</span>
@@ -943,9 +941,7 @@
 	{/if}
 {/snippet}
 
-<main
-	class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-3 py-4 sm:gap-5 sm:px-6 sm:py-5 lg:h-[calc(100dvh-var(--nav-height))] lg:flex-row lg:items-stretch lg:gap-6 lg:overflow-hidden"
->
+<main class="page-container compendium-browser-main px-3 sm:px-6">
 	<!-- Desktop Split Left Rail (fits viewport without scrolling main window) -->
 	<CompendiumCategoryRail
 		{activeType}
@@ -1126,10 +1122,10 @@
 					{sortBy}
 					{sortOrder}
 					{loading}
+					layout="fill"
 					preserveScroll
 					{scrollResetKey}
 					offline={isOfflineErrorState}
-					class="lg:h-full lg:max-h-none lg:min-h-0 lg:flex-1"
 					footer={endlessScrollFooter}
 					onToggleSortColumn={toggleSortColumn}
 					onSelectEntry={handleSelectEntry}
@@ -1142,9 +1138,9 @@
 					{entries}
 					{selectedKey}
 					{loading}
+					layout="fill"
 					preserveScroll
 					{scrollResetKey}
-					class="lg:h-full lg:max-h-none lg:min-h-0 lg:flex-1"
 					footer={endlessScrollFooter}
 					onSelectEntry={handleSelectEntry}
 				/>
@@ -1209,9 +1205,9 @@
 				type={activeType}
 				entry={selectedEntry}
 				sourceName={selectedSourceName}
+				layout="sheet"
 				showOpenPageLink
 				padForSheetClose
-				class="h-[calc(100dvh-2.5rem)] max-h-none sm:h-[calc(100dvh-3rem)]"
 			/>
 		{/if}
 	</Sheet.Content>

@@ -21,9 +21,7 @@
 {/if}
 
 <section class="flex min-w-0 flex-col gap-3">
-	<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-		Class Statistics
-	</h3>
+	<h3 class="section-eyebrow section-eyebrow--muted">Class Statistics</h3>
 	<div class="flex flex-wrap items-stretch justify-evenly gap-2">
 		{@render statPill('Hit Points', cls.hit_points, 'min-w-40 flex-1')}
 		{@render statPill('Mana Points', cls.mana_points, 'min-w-40 flex-1')}
@@ -36,9 +34,7 @@
 
 {#if cls.class_skills?.skills && cls.class_skills.skills.length > 0}
 	<section class="flex flex-col gap-1.5">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-			Class Skills
-		</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Class Skills</h3>
 		<div class="flex flex-wrap gap-x-3 gap-y-1">
 			{#each cls.class_skills.skills as skillName (skillName)}
 				{@render entityLink('skills', skillName, undefined, cls.source_id)}
@@ -51,9 +47,7 @@
 	<section class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 		{#if cls.starting_technicks && cls.starting_technicks.length > 0}
 			<div class="flex flex-col gap-1.5">
-				<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-					Starting Technicks
-				</h3>
+				<h3 class="section-eyebrow section-eyebrow--muted">Starting Technicks</h3>
 				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each cls.starting_technicks as tech (tech)}
 						{@render entityLink('technicks', tech, undefined, cls.source_id)}
@@ -63,9 +57,7 @@
 		{/if}
 		{#if cls.bonus_technicks && cls.bonus_technicks.length > 0}
 			<div class="flex flex-col gap-1.5">
-				<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-					Bonus Technicks
-				</h3>
+				<h3 class="section-eyebrow section-eyebrow--muted">Bonus Technicks</h3>
 				<div class="flex flex-wrap gap-x-3 gap-y-1">
 					{#each cls.bonus_technicks as tech (tech)}
 						{@render entityLink('technicks', tech, undefined, cls.source_id)}
@@ -78,9 +70,7 @@
 
 {#if cls.progression && cls.progression.length > 0}
 	<section class="flex flex-col gap-3">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-			Level Progression
-		</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Level Progression</h3>
 		<div class="overflow-x-auto rounded-lg border border-border">
 			<Table.Root>
 				<Table.Header>
@@ -106,9 +96,7 @@
 
 {#if cls.talent_trees && cls.talent_trees.length > 0}
 	<section class="flex min-w-0 flex-col gap-4">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-			Talent Trees
-		</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Talent Trees</h3>
 		{#each cls.talent_trees as tree (tree.name)}
 			<Card.Root class="min-w-0 py-4">
 				<Card.Header class="px-4 py-0">

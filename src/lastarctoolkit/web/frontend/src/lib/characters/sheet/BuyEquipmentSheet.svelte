@@ -442,9 +442,7 @@
 
 {#snippet endlessScrollFooter()}
 	{#if entries.length > 0}
-		<div
-			class="flex items-center justify-center gap-2 border-t border-border/60 px-3 py-2.5 text-xs text-muted-foreground"
-		>
+		<div class="endless-scroll-footer py-2.5">
 			{#if loadingMore}
 				<Spinner class="size-4 text-primary" />
 				<span>Loading more equipage...</span>
@@ -584,7 +582,7 @@
 				sourceName={selectedEntrySourceName}
 				showOpenPageLink
 				openPageInNewTab
-				class="h-auto max-h-none min-h-0 flex-1"
+				layout="fill"
 			/>
 		{:else}
 			<div class="flex min-h-0 flex-1 flex-col gap-3">
@@ -686,7 +684,7 @@
 						compact
 						preserveScroll
 						{scrollResetKey}
-						class="h-auto max-h-none min-h-0 flex-1"
+						layout="fill"
 						rowAction={buyAction}
 						footer={endlessScrollFooter}
 						onToggleSortColumn={toggleSortColumn}
@@ -701,7 +699,7 @@
 						{loading}
 						preserveScroll
 						{scrollResetKey}
-						class="h-auto max-h-none min-h-0 flex-1"
+						layout="fill"
 						cardAction={buyAction}
 						footer={endlessScrollFooter}
 						onSelectEntry={handleSelectEntry}

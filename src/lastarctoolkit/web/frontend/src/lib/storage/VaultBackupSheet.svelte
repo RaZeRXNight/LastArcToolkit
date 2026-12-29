@@ -264,7 +264,7 @@
 			</Sheet.Description>
 		</Sheet.Header>
 
-		<div class="flex flex-1 flex-col gap-4 overflow-y-auto px-5 py-4">
+		<div class="vault-sheet-body">
 			{#if showSources && onSourcesChange}
 				<section class="flex flex-col gap-3 rounded-2xl border border-border/80 bg-card/60 p-3.5">
 					<div class="flex items-center justify-between gap-2">
@@ -306,7 +306,7 @@
 						</p>
 					{/if}
 
-					<div class="flex max-h-52 flex-col gap-1 overflow-y-auto">
+					<div class="vault-sources-list">
 						{#if books.length === 0}
 							<p class="py-3 text-center text-xs text-muted-foreground">No source books loaded.</p>
 						{:else}

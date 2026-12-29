@@ -69,7 +69,7 @@
 
 <aside
 	aria-label="Compendium categories and facet filters"
-	class={cn('flex min-h-0 flex-col gap-4 overflow-hidden', className)}
+	class={cn('compendium-rail', className)}
 >
 	<!-- Domain-Grouped Vertical Category Selection Card (independently scrollable on short viewports) -->
 	<Card.Root
@@ -78,7 +78,7 @@
 			hasAnyFacetControls ? 'max-h-[52%]' : 'max-h-full'
 		)}
 	>
-		<Card.Content class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-3.5 py-0">
+		<Card.Content class="scroll-pane flex flex-col gap-3 px-3.5 py-0">
 			{#each CATEGORIES_BY_DOMAIN as group (group.domain.id)}
 				<div class="flex flex-col gap-1">
 					<span
@@ -154,7 +154,7 @@
 
 				<section
 					aria-label={`${activeCategory.label} facets`}
-					class="flex min-h-0 flex-1 flex-col divide-y divide-border overflow-y-auto border-t border-b border-border pr-0.5"
+					class="scroll-pane flex flex-col divide-y divide-border border-t border-b border-border pr-0.5"
 				>
 					<!-- Sources Facet -->
 					{#if showSourcesFacet && onSourcesChange}

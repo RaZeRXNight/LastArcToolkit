@@ -3,6 +3,7 @@
 	import { authState } from '#lib/auth/client.svelte.js';
 	import { fetchCampaigns, type CampaignRecord } from '#lib/campaigns/types.js';
 	import BuilderMobileControls from '#lib/characters/builder/BuilderMobileControls.svelte';
+	import BuilderTabletHeader from '#lib/characters/builder/BuilderTabletHeader.svelte';
 	import BuilderStepEquipmentBio from '#lib/characters/builder/BuilderStepEquipmentBio.svelte';
 	import BuilderStepGenerateAssign from '#lib/characters/builder/BuilderStepGenerateAssign.svelte';
 	import BuilderStepRaceClass from '#lib/characters/builder/BuilderStepRaceClass.svelte';
@@ -1434,10 +1435,8 @@
 	</title>
 </svelte:head>
 
-<main
-	class="mx-auto flex w-full max-w-[1400px] flex-col gap-4 px-4 pt-0 pb-36 sm:px-6 lg:h-[calc(100dvh-var(--nav-height))] lg:overflow-hidden lg:py-4"
->
-	<!-- Mobile Sticky Top Bar & Pinned Bottom Summary/Action Bar -->
+<main class="page-container page-container--wide builder-main">
+	<!-- Mobile Sticky Top Bar & Pinned Bottom Summary/Action Bar (< 768px) -->
 	<BuilderMobileControls
 		{currentStep}
 		{build}
@@ -1449,6 +1448,25 @@
 		{syncStatus}
 		{saving}
 		onSelectStep={selectStep}
+		onOpenSourcesBackup={() => {
+			vaultBackupShowSources = true;
+			vaultBackupOpen = true;
+		}}
+		onFinishAndOpenSheet={() => void handleFinishAndOpenSheet()}
+	/>
+
+	<!-- Tablet Command Bar & Slide-Over Summary Sheet (768px–1023px) -->
+	<BuilderTabletHeader
+		{build}
+		{sheet}
+		{selectedRace}
+		{selectedClass}
+		activeSourcesCount={activeSourceIdsList.length}
+		totalSourcesCount={books.length}
+		{syncStatus}
+		{saving}
+		{loading}
+		onApplyLevelUp={applyLevelUp}
 		onOpenSourcesBackup={() => {
 			vaultBackupShowSources = true;
 			vaultBackupOpen = true;
@@ -1477,10 +1495,8 @@
 		</Alert.Root>
 	{/if}
 
-	<!-- Desktop Builder Command Bar -->
-	<div
-		class="hidden shrink-0 items-center justify-between gap-3 rounded-2xl border border-border/80 bg-card/70 px-4 py-2.5 lg:flex"
-	>
+	<!-- Desktop Builder Command Bar (>= 1024px) -->
+	<div class="builder-desktop-header">
 		<div class="flex min-w-0 items-center gap-2.5">
 			<Button variant="ghost" size="sm" href={resolve('/characters')} class="gap-1.5 px-2.5">
 				<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} data-icon="inline-start" />
@@ -1498,11 +1514,7 @@
 			<Badge variant="default" class="shrink-0 font-mono">Lv {sheet.level}</Badge>
 
 			{#if sheet.progression.can_level_up}
-				<button
-					type="button"
-					onclick={applyLevelUp}
-					class="inline-flex items-center gap-1 rounded-full border border-amber-500/60 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
-				>
+				<button type="button" onclick={applyLevelUp} class="level-up-pill px-2.5 py-1">
 					<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} class="size-3" />
 					<span>Level Up → Lv {sheet.progression.eligible_level}</span>
 				</button>
@@ -1587,8 +1599,8 @@
 		</div>
 	</div>
 
-	<!-- Mobile Inline Hero Name Input -->
-	<div class="flex items-center gap-2 pt-1 lg:hidden">
+	<!-- Mobile Inline Hero Name Input (< 768px) -->
+	<div class="builder-mobile-name-row">
 		<Input
 			type="text"
 			placeholder="Hero Name..."
@@ -1617,26 +1629,28 @@
 			<Spinner class="size-8 text-primary" />
 		</Card.Root>
 	{:else}
-		<!-- 3-Column Desktop Workbench / Single-Column Mobile Flow -->
-		<div
-			class="grid grid-cols-1 items-start gap-5 lg:min-h-0 lg:flex-1 lg:grid-cols-[14.5rem_minmax(0,1fr)_19.5rem] lg:grid-rows-[minmax(0,1fr)] lg:items-stretch lg:overflow-hidden"
-		>
-			<!-- LEFT COLUMN (Desktop): 10-Step Creation Rail -->
+		<!-- 1-Col Mobile / 2-Col Tablet / 3-Col Desktop Workbench -->
+		<div class="builder-workbench">
+			<!-- LEFT COLUMN (Tablet & Desktop): 10-Step Creation Rail -->
 			<BuilderStepRail
 				{currentStep}
 				{build}
 				{sheet}
 				{selectedRace}
 				{selectedClass}
+				canGoPrevious={currentStep > 1}
+				nextStepLabel={currentStep < 10 ? BUILDER_STEPS[currentStep].label : null}
+				{saving}
 				onSelectStep={selectStep}
+				onPrevious={() => selectStep(currentStep - 1)}
+				onNextOrFinish={() => {
+					if (currentStep < 10) selectStep(currentStep + 1);
+					else void handleFinishAndOpenSheet();
+				}}
 			/>
 
 			<!-- CENTER COLUMN: Active Step Workspace -->
-			<section
-				bind:this={mainWorkspaceEl}
-				aria-label="Active Builder Step"
-				class="block min-w-0 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:overscroll-contain lg:pr-1 lg:pb-1"
-			>
+			<section bind:this={mainWorkspaceEl} aria-label="Active Builder Step" class="builder-stage">
 				{#if currentStep === 1 || currentStep === 4}
 					<BuilderStepGenerateAssign
 						step={currentStep}
@@ -1708,6 +1722,7 @@
 						totalTechnicksCount={options.technicks.length}
 						{filteredCharacterTechnicks}
 						{filteredClassBonusTechnicks}
+						{bookNameById}
 						bind:technickTab
 						bind:technickSearch
 						bind:technickOnlyMet
@@ -1730,6 +1745,7 @@
 						{filteredEquipage}
 						{filteredSpells}
 						{filteredPerformances}
+						{bookNameById}
 						bind:equipSectionTab
 						bind:equipSearch
 						bind:equipCategory

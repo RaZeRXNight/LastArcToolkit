@@ -75,28 +75,26 @@
 			<h2 class="font-serif text-lg font-bold text-foreground">{schoolLabel} Spells</h2>
 		</div>
 
-		<label class="relative flex items-center">
+		<label class="search-field">
 			<HugeiconsIcon
 				icon={Search01Icon}
 				strokeWidth={2}
-				class="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
+				class="search-field-icon left-2.5 size-3.5"
 			/>
 			<input
 				type="search"
 				bind:value={siblingFilter}
 				placeholder={`Filter ${schoolLabel}...`}
 				aria-label={`Filter ${schoolLabel} spells`}
-				class="h-9 w-full rounded-md border border-border bg-card pr-3 pl-8 text-xs text-foreground placeholder:text-muted-foreground/70 focus:border-primary focus:ring-2 focus:ring-ring/40 focus:outline-none"
+				class="search-field-input"
 			/>
 		</label>
 
 		<nav
 			aria-label={`${schoolLabel} sibling spells`}
 			class={cn(
-				'flex flex-col divide-y divide-border border-t border-b border-border',
-				isMobileDrawer
-					? 'max-h-[calc(100dvh-12rem)] overflow-y-auto'
-					: 'max-h-[32rem] overflow-y-auto'
+				'magick-sibling-list divide-y divide-border',
+				isMobileDrawer && 'magick-sibling-list--drawer'
 			)}
 		>
 			{#each filteredSiblings as sib (sib.id)}
@@ -154,10 +152,10 @@
 	{/if}
 </div>
 
-<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-12 lg:gap-8">
+<div class="split-workspace">
 	<!-- Desktop Left Sibling Index Rail -->
 	<aside
-		class="hidden lg:sticky lg:top-20 lg:col-span-3 lg:flex lg:flex-col lg:border-r lg:border-border lg:pr-6"
+		class="split-rail-sticky hidden lg:col-span-3 lg:flex lg:flex-col lg:border-r lg:border-border lg:pr-6"
 	>
 		{@render siblingIndexContent(false)}
 	</aside>
@@ -224,34 +222,26 @@
 		<!-- 4-Column Casting Metadata Strip (2x2 on Mobile) -->
 		<section
 			aria-label="Casting Metadata"
-			class="grid grid-cols-2 gap-4 rounded-md border border-border bg-card p-4 md:grid-cols-4"
+			class="dossier-card grid grid-cols-2 gap-4 p-4 md:grid-cols-4"
 		>
 			<div class="flex flex-col gap-0.5">
-				<span class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-					School
-				</span>
+				<span class="field-eyebrow">School</span>
 				<span class="text-sm font-semibold text-secondary dark:text-accent">
 					{spell.school || '—'}
 				</span>
 			</div>
 			<div class="flex flex-col gap-0.5">
-				<span class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-					MP Cost
-				</span>
+				<span class="field-eyebrow">MP Cost</span>
 				<span class="font-mono text-sm font-bold text-primary tabular-nums">
 					{spell.mp_cost ?? 0} MP
 				</span>
 			</div>
 			<div class="flex flex-col gap-0.5">
-				<span class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-					Casting Time
-				</span>
+				<span class="field-eyebrow">Casting Time</span>
 				<span class="text-sm font-semibold text-foreground">{spell.time || '—'}</span>
 			</div>
 			<div class="flex flex-col gap-0.5">
-				<span class="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-					Target
-				</span>
+				<span class="field-eyebrow">Target</span>
 				<span class="text-xs leading-snug text-pretty text-foreground sm:text-sm">
 					{spell.target || '—'}
 				</span>
@@ -261,9 +251,7 @@
 		<!-- Effect Overview & Spellcraft Check -->
 		{#if spell.description || spell.check}
 			<section class="flex flex-col gap-2">
-				<h2 class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent">
-					Effect Overview
-				</h2>
+				<h2 class="section-eyebrow">Effect Overview</h2>
 				{#if spell.description}
 					<p
 						class="max-w-prose text-sm leading-relaxed text-pretty whitespace-pre-line text-foreground sm:text-base"
@@ -282,9 +270,7 @@
 		<!-- Structured Spellcraft DC Tiers Hairline Table -->
 		{#if spell.dc_effects && spell.dc_effects.length > 0}
 			<section class="flex flex-col gap-2.5">
-				<h2 class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent">
-					Spellcraft DC Tiers
-				</h2>
+				<h2 class="section-eyebrow">Spellcraft DC Tiers</h2>
 				<div class="divide-y divide-border overflow-hidden rounded-md border border-border bg-card">
 					{#each spell.dc_effects as tier, idx (`${tier.dc}-${idx}`)}
 						<div
@@ -314,9 +300,7 @@
 		<!-- Special Rules Callout -->
 		{#if spell.special}
 			<section class="flex flex-col gap-1.5 rounded-md border border-border bg-muted/40 p-4">
-				<h2 class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent">
-					Special Rules
-				</h2>
+				<h2 class="section-eyebrow">Special Rules</h2>
 				<p class="text-sm leading-relaxed text-pretty text-foreground/90">{spell.special}</p>
 			</section>
 		{/if}
@@ -331,9 +315,7 @@
 							strokeWidth={2}
 							class="size-4 text-secondary dark:text-accent"
 						/>
-						<h2
-							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-						>
+						<h2 class="section-eyebrow">
 							Compatible High Arcana ({compatibleList.length})
 						</h2>
 					</div>
@@ -357,7 +339,7 @@
 								type="high_arcana"
 								target={arcana}
 								sourceId={spell.source_id}
-								class="group flex flex-col justify-between gap-1.5 rounded-md border border-border bg-card p-3.5 transition-colors hover:border-primary"
+								class="group dossier-item-card"
 							>
 								<div class="flex items-center justify-between gap-2">
 									<span
@@ -409,16 +391,9 @@
 
 		<!-- Previous / Next Entry Footer Links -->
 		{#if previous || next}
-			<nav
-				aria-label="Adjacent spells"
-				class="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between"
-			>
+			<nav aria-label="Adjacent spells" class="dossier-adjacent-nav">
 				{#if previous}
-					<CompendiumItemLink
-						type="magick"
-						target={previous}
-						class="inline-flex min-h-10 items-center gap-1.5 py-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary sm:min-h-0 sm:py-0"
-					>
+					<CompendiumItemLink type="magick" target={previous} class="dossier-adjacent-link">
 						<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} class="size-4 shrink-0" />
 						<span class="truncate">Previous: {previous.name}</span>
 					</CompendiumItemLink>
@@ -426,11 +401,7 @@
 					<span></span>
 				{/if}
 				{#if next}
-					<CompendiumItemLink
-						type="magick"
-						target={next}
-						class="inline-flex min-h-10 items-center justify-end gap-1.5 py-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary sm:min-h-0 sm:py-0"
-					>
+					<CompendiumItemLink type="magick" target={next} class="dossier-adjacent-link justify-end">
 						<span class="truncate">Next: {next.name}</span>
 						<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} class="size-4 shrink-0" />
 					</CompendiumItemLink>

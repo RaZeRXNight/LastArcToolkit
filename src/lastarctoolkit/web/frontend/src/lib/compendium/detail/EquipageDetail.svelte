@@ -114,9 +114,7 @@
 
 {#if item.description}
 	<section class="flex min-w-0 flex-col gap-2">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-			Description
-		</h3>
+		<h3 class="section-eyebrow section-eyebrow--muted">Description</h3>
 		<p
 			class="text-sm leading-relaxed text-wrap wrap-break-word whitespace-pre-line text-foreground/90"
 		>
@@ -138,7 +136,7 @@
 
 {#if associatedMagickLinks.length > 0}
 	<section class="flex flex-col gap-2">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+		<h3 class="section-eyebrow section-eyebrow--muted">
 			{isMagickScroll ? 'Attached Magick Spell' : 'Associated Magick'}
 		</h3>
 		<div class="flex flex-wrap gap-2">
@@ -172,7 +170,7 @@
 
 {#if associatedPerformanceLinks.length > 0}
 	<section class="flex flex-col gap-2">
-		<h3 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+		<h3 class="section-eyebrow section-eyebrow--muted">
 			{isOrchestralScore ? 'Attached Performance' : 'Associated Performance'}
 		</h3>
 		<div class="flex flex-wrap gap-2">

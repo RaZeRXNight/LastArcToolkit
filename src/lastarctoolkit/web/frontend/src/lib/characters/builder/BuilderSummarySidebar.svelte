@@ -224,14 +224,11 @@
 {#if embedded}
 	{@render summaryBody()}
 {:else}
-	<aside
-		aria-label="Live Character Summary"
-		class="hidden lg:flex lg:h-full lg:min-h-0 lg:flex-col"
-	>
+	<aside aria-label="Live Character Summary" class="builder-summary-aside">
 		<Card.Root
 			class="flex max-h-full flex-col gap-0 overflow-hidden rounded-2xl border-border/80 p-4"
 		>
-			<div class="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-0.5">
+			<div class="scroll-pane pr-0.5">
 				{@render summaryBody()}
 			</div>
 

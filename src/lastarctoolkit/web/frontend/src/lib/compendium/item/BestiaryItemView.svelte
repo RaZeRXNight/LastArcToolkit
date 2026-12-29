@@ -135,14 +135,9 @@
 
 <div class="flex flex-col gap-5 sm:gap-6">
 	<!-- Top Utility & Breadcrumb Bar -->
-	<div
-		class="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3 print:hidden"
-	>
+	<div class="dossier-topbar gap-3 print:hidden">
 		<div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-			<a
-				href={resolve('/compendium?type=monsters')}
-				class="inline-flex items-center gap-1 text-xs font-semibold text-secondary transition-colors hover:text-primary sm:text-sm dark:text-accent dark:hover:text-primary"
-			>
+			<a href={resolve('/compendium?type=monsters')} class="dossier-back-link">
 				<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} class="size-4" />
 				<span>Back to Bestiary</span>
 			</a>
@@ -179,50 +174,23 @@
 		aria-label="Stat block sections"
 		class="flex gap-1.5 overflow-x-auto pb-0.5 lg:hidden print:hidden"
 	>
-		<a
-			href="#bestiary-vitals"
-			class="shrink-0 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground hover:border-primary hover:text-foreground"
-		>
-			Vitals &amp; Defences
-		</a>
+		<a href="#bestiary-vitals" class="filter-pill shrink-0"> Vitals &amp; Defences </a>
 		{#if attributeEntries.length > 0}
-			<a
-				href="#bestiary-attributes"
-				class="shrink-0 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground hover:border-primary hover:text-foreground"
-			>
-				Attributes
-			</a>
+			<a href="#bestiary-attributes" class="filter-pill shrink-0"> Attributes </a>
 		{/if}
 		{#if h.languages}
-			<a
-				href="#bestiary-languages"
-				class="shrink-0 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground hover:border-primary hover:text-foreground"
-			>
-				Languages
-			</a>
+			<a href="#bestiary-languages" class="filter-pill shrink-0"> Languages </a>
 		{/if}
-		<a
-			href="#bestiary-offence"
-			class="shrink-0 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground hover:border-primary hover:text-foreground"
-		>
-			Offence &amp; Affinities
-		</a>
-		<a
-			href="#bestiary-abilities"
-			class="shrink-0 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground hover:border-primary hover:text-foreground"
-		>
-			Abilities &amp; Skills
-		</a>
+		<a href="#bestiary-offence" class="filter-pill shrink-0"> Offence &amp; Affinities </a>
+		<a href="#bestiary-abilities" class="filter-pill shrink-0"> Abilities &amp; Skills </a>
 	</nav>
 
 	<!-- 12-Column Sticky Stat Rail + Wide Combat Stage -->
-	<div class="grid grid-cols-1 items-start gap-5 lg:grid-cols-12 lg:gap-6">
+	<div class="split-workspace gap-5 lg:gap-6">
 		<!-- Pinned Left Stat & Telemetry Rail (4 cols) -->
-		<aside class="flex flex-col gap-4 lg:sticky lg:top-20 lg:col-span-4">
+		<aside class="split-rail-sticky flex flex-col gap-4 lg:col-span-4">
 			<!-- Identity Card -->
-			<section
-				class="flex flex-col gap-2.5 rounded-md border border-t-2 border-border border-t-primary bg-card p-4 sm:p-5"
-			>
+			<section class="dossier-card flex flex-col gap-2.5 border-t-2 border-t-primary p-4 sm:p-5">
 				<div class="flex flex-wrap items-center gap-1.5">
 					{#if h.cr}
 						<Badge variant="default" class="font-mono">CR {h.cr}</Badge>
@@ -484,12 +452,7 @@
 					aria-labelledby="bestiary-languages-heading"
 					class="flex flex-col gap-2 rounded-md border border-border bg-card p-4"
 				>
-					<h2
-						id="bestiary-languages-heading"
-						class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-					>
-						Languages
-					</h2>
+					<h2 id="bestiary-languages-heading" class="section-eyebrow">Languages</h2>
 					<p class="text-sm leading-relaxed text-wrap wrap-break-word text-foreground">
 						{formatCommaSpacing(h.languages)}
 					</p>
@@ -507,11 +470,7 @@
 				<header
 					class="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3"
 				>
-					<h2
-						class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-					>
-						Offence, Spellcasting &amp; Affinities
-					</h2>
+					<h2 class="section-eyebrow">Offence, Spellcasting &amp; Affinities</h2>
 					{#if off.space || off.reach}
 						<span class="font-mono text-xs text-muted-foreground tabular-nums">
 							{[off.space ? `Space ${off.space}` : null, off.reach ? `Reach ${off.reach}` : null]
@@ -575,8 +534,7 @@
 											type="magick"
 											target={link.target}
 											sourceId={monster.source_id}
-											class="font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
-											>{link.label}</CompendiumItemLink
+											class="dossier-inline-link">{link.label}</CompendiumItemLink
 										>{#if idx < spellLinks.length - 1}<span class="text-muted-foreground"
 												>{COMMA_SEP}</span
 											>{/if}{/each}
@@ -596,7 +554,7 @@
 											type="high_arcana"
 											target={link.target}
 											sourceId={monster.source_id}
-											class="font-medium text-secondary underline decoration-secondary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary dark:text-accent dark:decoration-accent/40 dark:hover:text-primary"
+											class="dossier-inline-link dossier-inline-link--secondary"
 											>{link.label}</CompendiumItemLink
 										>{#if idx < highArcanaLinks.length - 1}<span class="text-muted-foreground"
 												>{COMMA_SEP}</span
@@ -617,8 +575,7 @@
 											type="performances"
 											target={link.target}
 											sourceId={monster.source_id}
-											class="font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
-											>{link.label}</CompendiumItemLink
+											class="dossier-inline-link">{link.label}</CompendiumItemLink
 										>{#if idx < performanceLinks.length - 1}<span class="text-muted-foreground"
 												>{COMMA_SEP}</span
 											>{/if}{/each}
@@ -685,11 +642,7 @@
 				class="flex flex-col gap-4 rounded-md border border-border bg-card p-4 sm:p-5"
 			>
 				<header class="border-b border-border pb-3">
-					<h2
-						class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
-					>
-						Special Abilities, Skills &amp; Technicks
-					</h2>
+					<h2 class="section-eyebrow">Special Abilities, Skills &amp; Technicks</h2>
 				</header>
 
 				{#if monster.abilities && monster.abilities.length > 0}
@@ -726,7 +679,7 @@
 											type="skills"
 											target={link.target}
 											sourceId={monster.source_id}
-											class="font-medium text-secondary underline decoration-secondary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary dark:text-accent dark:decoration-accent/40 dark:hover:text-primary"
+											class="dossier-inline-link dossier-inline-link--secondary"
 											>{link.label}
 											<span class="font-mono text-xs tabular-nums">{link.mod}</span
 											></CompendiumItemLink
@@ -749,8 +702,7 @@
 											type="technicks"
 											target={link.target}
 											sourceId={monster.source_id}
-											class="font-medium text-primary underline decoration-primary/40 underline-offset-4 transition-colors hover:decoration-primary"
-											>{link.label}</CompendiumItemLink
+											class="dossier-inline-link">{link.label}</CompendiumItemLink
 										>{#if idx < technickLinks.length - 1}<span class="text-muted-foreground"
 												>{COMMA_SEP}</span
 											>{/if}{/each}
@@ -792,9 +744,7 @@
 			<!-- Related Bestiary Entries -->
 			{#if related.length > 0}
 				<section class="flex flex-col gap-3 print:hidden">
-					<h2 class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-						Related Bestiary Entries
-					</h2>
+					<h2 class="section-eyebrow section-eyebrow--muted">Related Bestiary Entries</h2>
 					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
 						{#each related.slice(0, 3) as rel (rel.id)}
 							<CompendiumItemLink type="monsters" target={rel} class="group block h-full">
@@ -818,16 +768,9 @@
 
 			<!-- Previous / Next Footer Navigation -->
 			{#if previous || next}
-				<nav
-					aria-label="Adjacent entries"
-					class="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between print:hidden"
-				>
+				<nav aria-label="Adjacent entries" class="dossier-adjacent-nav print:hidden">
 					{#if previous}
-						<CompendiumItemLink
-							type="monsters"
-							target={previous}
-							class="inline-flex min-h-10 items-center gap-1.5 py-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary sm:min-h-0 sm:py-0"
-						>
+						<CompendiumItemLink type="monsters" target={previous} class="dossier-adjacent-link">
 							<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} class="size-4 shrink-0" />
 							<span class="truncate">Previous: {previous.name}</span>
 						</CompendiumItemLink>
@@ -838,7 +781,7 @@
 						<CompendiumItemLink
 							type="monsters"
 							target={next}
-							class="inline-flex min-h-10 items-center justify-end gap-1.5 py-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary sm:min-h-0 sm:py-0"
+							class="dossier-adjacent-link justify-end"
 						>
 							<span class="truncate">Next: {next.name}</span>
 							<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} class="size-4 shrink-0" />

@@ -200,7 +200,7 @@
 {/snippet}
 
 {#if step === 2}
-	<Card.Root class="rounded-2xl border-border/80 lg:h-full lg:min-h-0">
+	<Card.Root class="builder-step-card-fill rounded-2xl border-border/80">
 		<Card.Header class="shrink-0 pb-3">
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<div class="flex flex-col gap-0.5">
@@ -247,11 +247,7 @@
 					<strong>Sources</strong> above to browse races.
 				</div>
 			{:else}
-				<ScrollArea.Root
-					type="auto"
-					orientation="vertical"
-					class="min-h-0 flex-1 lg:overflow-hidden lg:pe-3"
-				>
+				<ScrollArea.Root type="auto" orientation="vertical" class="builder-step-scroll-pane">
 					<div class="grid grid-cols-1 gap-2.5 p-0.5 md:grid-cols-2">
 						{#each races as race (race.id)}
 							{@const rRules = parseRaceRules(race)}
@@ -354,7 +350,7 @@
 		</Card.Content>
 	</Card.Root>
 {:else}
-	<Card.Root class="rounded-2xl border-border/80 lg:h-full lg:min-h-0">
+	<Card.Root class="builder-step-card-fill rounded-2xl border-border/80">
 		<Card.Header class="shrink-0 pb-3">
 			<div class="flex flex-wrap items-center justify-between gap-2">
 				<div class="flex flex-col gap-0.5">
@@ -378,11 +374,7 @@
 		</Card.Header>
 
 		<Card.Content class="flex min-h-0 flex-1 flex-col">
-			<ScrollArea.Root
-				type="auto"
-				orientation="vertical"
-				class="min-h-0 flex-1 lg:overflow-hidden lg:pe-3"
-			>
+			<ScrollArea.Root type="auto" orientation="vertical" class="builder-step-scroll-pane">
 				<div class="flex flex-col gap-4 p-0.5">
 					{#if missingClassNames.length > 0}
 						<div

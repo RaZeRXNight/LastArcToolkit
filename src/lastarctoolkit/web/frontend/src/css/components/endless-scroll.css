@@ -1,0 +1,122 @@
+@layer components {
+	/*
+	 * Endless Scroll System
+	 * Single source of truth for bounded, viewport-filled, and embedded endless-scroll
+	 * collections across Compendium tables/card grids, Buy Equipment sheets,
+	 * High Arcana compatible spells, and Bestiary browsers.
+	 */
+	.endless-scroll-shell {
+		position: relative;
+		display: flex;
+		width: 100%;
+		min-width: 0;
+		flex-direction: column;
+		overflow: hidden;
+	}
+
+	/* Standalone bounded height (used when outside a viewport-locked parent) */
+	@media (width >= 64rem) {
+		.endless-scroll-shell--bounded {
+			height: var(--endless-bounded-height);
+			min-height: var(--endless-bounded-min-height);
+			max-height: var(--endless-bounded-max-height);
+		}
+	}
+
+	/* Flex-filled height (used inside .viewport-shell or full-height slide-over sheets) */
+	.endless-scroll-shell--fill {
+		height: auto;
+		min-height: 0;
+		max-height: none;
+		flex: 1 1 0%;
+	}
+
+	@media (width >= 64rem) {
+		.endless-scroll-shell--fill {
+			height: 100%;
+		}
+	}
+
+	/* Section wrapper containing a header, filter bar, and endless scroll region */
+	.endless-scroll-section {
+		display: flex;
+		min-height: 0;
+		min-width: 0;
+		flex: 1 1 0%;
+		flex-direction: column;
+		gap: 0.75rem;
+	}
+
+	/* Scrollable viewport for tables / card lists inside .endless-scroll-shell */
+	.endless-scroll-viewport {
+		position: relative;
+		width: 100%;
+		min-width: 0;
+		min-height: 0;
+		flex: 1 1 0%;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+
+	.endless-scroll-viewport--xy {
+		overflow: auto;
+	}
+
+	/* Embedded bordered scroll container (e.g. High Arcana Compatible Spells) */
+	.endless-scroll-region {
+		min-height: var(--endless-embedded-min-height);
+		max-height: var(--endless-embedded-max-height);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		border-radius: var(--radius-md);
+		border: 1px solid color-mix(in oklab, var(--border) 80%, transparent);
+		background-color: color-mix(in oklab, var(--muted) 20%, transparent);
+		padding: 0.75rem;
+	}
+
+	@media (width >= 64rem) {
+		.endless-scroll-region {
+			min-height: 0;
+			max-height: none;
+			flex: 1 1 0%;
+		}
+	}
+
+	/* Sticky table header pinned to the top of an endless-scroll viewport */
+	.endless-scroll-sticky-head {
+		position: sticky;
+		top: 0;
+		z-index: 10;
+		border-bottom: 1px solid var(--border);
+		background-color: color-mix(in oklab, var(--muted) 95%, transparent);
+		backdrop-filter: blur(4px);
+	}
+
+	.endless-scroll-sticky-head tr {
+		border-bottom-width: 0;
+	}
+
+	/* Bottom progress bar & manual "Load more" fallback */
+	.endless-scroll-footer {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+		padding: 0.75rem;
+		font-size: 0.75rem;
+		line-height: 1rem;
+		color: var(--muted-foreground);
+	}
+
+	/* IntersectionObserver sentinel footer inside embedded endless-scroll regions */
+	.endless-scroll-sentinel {
+		margin-top: 0.75rem;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding-top: 0.25rem;
+		padding-bottom: 0.125rem;
+	}
+}

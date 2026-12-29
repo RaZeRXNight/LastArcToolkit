@@ -49,7 +49,7 @@
 </script>
 
 {#if step === 5}
-	<Card.Root>
+	<Card.Root class="rounded-2xl border-border/80">
 		<Card.Header>
 			<Card.Title class="font-serif text-xl font-bold">
 				Step 5: Calculate Character Statistics
@@ -64,9 +64,11 @@
 		<Card.Content class="flex flex-col gap-6">
 			<div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
 				<div class="flex flex-col gap-2 rounded-2xl border border-border bg-card p-4">
-					<div class="flex items-center justify-between">
+					<div class="flex items-center justify-between gap-2">
 						<span class="text-xs font-bold text-muted-foreground uppercase">Hit Points (HP)</span>
-						<span class="font-mono text-2xl font-bold text-foreground">{sheet.stats.max_hp}</span>
+						<span class="shrink-0 font-mono text-2xl font-bold text-foreground"
+							>{sheet.stats.max_hp}</span
+						>
 					</div>
 					<p class="font-mono text-xs text-muted-foreground">
 						Lv 1 ({classRules.base_hp} + {formatSignedModifier(sheet.attribute_modifiers.vit)} Vit = {sheet
@@ -89,9 +91,11 @@
 				</div>
 
 				<div class="flex flex-col gap-2 rounded-2xl border border-border bg-card p-4">
-					<div class="flex items-center justify-between">
+					<div class="flex items-center justify-between gap-2">
 						<span class="text-xs font-bold text-muted-foreground uppercase">Mana Points (MP)</span>
-						<span class="font-mono text-2xl font-bold text-foreground">{sheet.stats.max_mp}</span>
+						<span class="shrink-0 font-mono text-2xl font-bold text-foreground"
+							>{sheet.stats.max_mp}</span
+						>
 					</div>
 					<p class="font-mono text-xs text-muted-foreground">
 						Lv 1 ({classRules.base_mp} + {formatSignedModifier(sheet.attribute_modifiers.mnd)} Mnd = {sheet
@@ -111,9 +115,9 @@
 				</div>
 
 				<div class="flex flex-col gap-2 rounded-2xl border border-border bg-card p-4">
-					<div class="flex items-center justify-between">
+					<div class="flex items-center justify-between gap-2">
 						<span class="text-xs font-bold text-muted-foreground uppercase">Break Threshold</span>
-						<span class="font-mono text-2xl font-bold text-foreground">
+						<span class="shrink-0 font-mono text-2xl font-bold text-foreground">
 							{sheet.stats.break_threshold}
 						</span>
 					</div>
@@ -133,9 +137,9 @@
 				{#each [{ key: 'ref' as const, label: 'Reflex Defence', attr: 'Agi', attrMod: sheet.stats.defences.breakdown.agi_mod, total: sheet.stats.defences.ref }, { key: 'fort' as const, label: 'Fortitude Defence', attr: 'Vit', attrMod: sheet.stats.defences.breakdown.vit_mod, total: sheet.stats.defences.fort }, { key: 'will' as const, label: 'Will Defence', attr: 'Mnd', attrMod: sheet.stats.defences.breakdown.mnd_mod, total: sheet.stats.defences.will }] as defCard (defCard.key)}
 					{@const bd = sheet.stats.defences.breakdown}
 					<div class="flex flex-col gap-2 rounded-2xl border border-border bg-muted/25 p-4">
-						<div class="flex items-center justify-between">
+						<div class="flex items-center justify-between gap-2">
 							<span class="text-sm font-bold text-foreground">{defCard.label}</span>
-							<Badge variant="default" class="font-mono text-base">{defCard.total}</Badge>
+							<Badge variant="default" class="shrink-0 font-mono text-base">{defCard.total}</Badge>
 						</div>
 						<div class="flex flex-col gap-1 font-mono text-xs text-muted-foreground">
 							<div class="flex justify-between">
@@ -178,30 +182,36 @@
 			</div>
 
 			<div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
-				<div class="flex items-center justify-between rounded-xl border border-border p-3.5">
-					<div class="flex flex-col">
+				<div class="flex items-center justify-between gap-2 rounded-xl border border-border p-3.5">
+					<div class="flex min-w-0 flex-col">
 						<span class="text-xs font-bold text-muted-foreground uppercase">Movement Speed</span>
 						<span class="text-xs text-muted-foreground">
 							{sheet.stats.size} Size ({selectedRace?.name ?? 'Race'})
 						</span>
 					</div>
-					<Badge variant="secondary" class="font-mono text-sm">{sheet.stats.speed} squares</Badge>
+					<Badge variant="secondary" class="shrink-0 font-mono text-sm">
+						{sheet.stats.speed} squares
+					</Badge>
 				</div>
 
-				<div class="flex items-center justify-between rounded-xl border border-border p-3.5">
-					<div class="flex flex-col">
+				<div class="flex items-center justify-between gap-2 rounded-xl border border-border p-3.5">
+					<div class="flex min-w-0 flex-col">
 						<span class="text-xs font-bold text-muted-foreground uppercase">Initiative Die</span>
 						<span class="text-xs text-muted-foreground">Lowest roll acts first</span>
 					</div>
-					<Badge variant="secondary" class="font-mono text-sm">1{sheet.stats.init_die}</Badge>
+					<Badge variant="secondary" class="shrink-0 font-mono text-sm">
+						1{sheet.stats.init_die}
+					</Badge>
 				</div>
 
-				<div class="flex items-center justify-between rounded-xl border border-border p-3.5">
-					<div class="flex flex-col">
+				<div class="flex items-center justify-between gap-2 rounded-xl border border-border p-3.5">
+					<div class="flex min-w-0 flex-col">
 						<span class="text-xs font-bold text-muted-foreground uppercase">Hero Points / Day</span>
 						<span class="text-xs text-muted-foreground">1 at Lv 1, +1 at Lv 6, 11, 16</span>
 					</div>
-					<Badge variant="secondary" class="font-mono text-sm">{sheet.stats.hero_points_max}</Badge>
+					<Badge variant="secondary" class="shrink-0 font-mono text-sm">
+						{sheet.stats.hero_points_max}
+					</Badge>
 				</div>
 			</div>
 
@@ -270,7 +280,7 @@
 	</Card.Root>
 {:else}
 	<Card.Root
-		class="gap-3 rounded-2xl border-border/80 py-3.5 sm:gap-4 sm:py-5 lg:h-full lg:min-h-0"
+		class="builder-step-card-fill gap-3 rounded-2xl border-border/80 py-3.5 sm:gap-4 sm:py-5"
 	>
 		<Card.Header class="shrink-0 pb-0">
 			<div class="flex flex-wrap items-center justify-between gap-2">
@@ -325,11 +335,7 @@
 				</Toggle>
 			</div>
 
-			<ScrollArea.Root
-				type="auto"
-				orientation="vertical"
-				class="min-h-0 flex-1 lg:overflow-hidden lg:pe-3"
-			>
+			<ScrollArea.Root type="auto" orientation="vertical" class="builder-step-scroll-pane">
 				<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
 					{#each filteredSkills as sk (sk.name)}
 						<div

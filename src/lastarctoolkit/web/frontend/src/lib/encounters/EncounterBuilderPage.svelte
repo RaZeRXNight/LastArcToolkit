@@ -1561,7 +1561,7 @@
 	<title>{encounterName} — Last Arc Encounter Builder & Tracker</title>
 </svelte:head>
 
-<main class="mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-5 px-4 py-6 sm:px-6">
+<main class="page-container page-main gap-5">
 	<!-- Page Header + Mode Switcher -->
 	<div class="flex flex-wrap items-center justify-between gap-3">
 		<div class="flex flex-col gap-0.5">
@@ -1875,7 +1875,7 @@
 
 <!-- Mobile Slide-Over Roster Sheet (< xl) -->
 <Sheet.Root bind:open={mobileRosterOpen}>
-	<Sheet.Content side="right" class="w-full overflow-y-auto p-6 sm:max-w-xl">
+	<Sheet.Content side="right" class="sheet-body-scroll p-6 sm:max-w-xl">
 		<Sheet.Header class="sr-only">
 			<Sheet.Title>{encounterName} Roster</Sheet.Title>
 			<Sheet.Description>Manage encounter monsters, title, and notes.</Sheet.Description>

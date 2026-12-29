@@ -542,13 +542,8 @@
 				</ScrollArea.Root>
 
 				{#if loading}
-					<div
-						{@attach trackLoadingDots}
-						class="absolute inset-0 z-10 flex items-center justify-center rounded-lg bg-background/75 backdrop-blur-[2px]"
-					>
-						<div
-							class="flex flex-col items-center justify-center gap-3.5 rounded-2xl border border-border bg-card px-8 py-6 shadow-lg"
-						>
+					<div {@attach trackLoadingDots} class="loading-overlay rounded-lg">
+						<div class="loading-overlay-card">
 							<Spinner class="size-10 text-primary" />
 							<p class="text-sm font-semibold text-foreground">
 								Loading<span class="inline-block w-4 text-start">{loadingDots}</span>
@@ -558,9 +553,7 @@
 				{/if}
 			</div>
 		{:else}
-			<div
-				class="flex h-[calc(100dvh-23rem)] max-h-124 min-h-60 flex-col gap-0 overflow-hidden rounded-lg border border-border"
-			>
+			<div class="encounter-bestiary-table">
 				<!-- Fixed Table Header (outside ScrollArea) -->
 				<div class="shrink-0 border-b border-border bg-muted/40">
 					<Table.Root class="table-fixed">
@@ -656,13 +649,8 @@
 					</ScrollArea.Root>
 
 					{#if loading}
-						<div
-							{@attach trackLoadingDots}
-							class="absolute inset-0 z-10 flex items-center justify-center bg-background/75 backdrop-blur-[2px]"
-						>
-							<div
-								class="flex flex-col items-center justify-center gap-3.5 rounded-2xl border border-border bg-card px-8 py-6 shadow-lg"
-							>
+						<div {@attach trackLoadingDots} class="loading-overlay">
+							<div class="loading-overlay-card">
 								<Spinner class="size-10 text-primary" />
 								<p class="text-sm font-semibold text-foreground">
 									Loading<span class="inline-block w-4 text-start">{loadingDots}</span>

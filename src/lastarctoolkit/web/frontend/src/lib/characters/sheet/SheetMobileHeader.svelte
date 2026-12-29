@@ -99,10 +99,8 @@
 </script>
 
 <!-- Compact Sticky Mobile Header + Pinned Quick-Vitals Strip (< lg) -->
-<div
-	class="sticky top-(--nav-height) z-20 border-b border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/85 lg:hidden"
->
-	<div class="mx-auto flex w-full max-w-7xl flex-col gap-2 px-4 py-2.5 sm:px-6">
+<div class="sticky-subbar">
+	<div class="page-container flex flex-col gap-2 py-2.5">
 		<!-- Row 1: Back, Identity & Options -->
 		<div class="flex items-center justify-between gap-2">
 			<div class="flex min-w-0 flex-1 items-center gap-2.5">
@@ -145,7 +143,7 @@
 						type="button"
 						onclick={onOpenXpSheet}
 						aria-label={`Level up ready for Level ${sheet.progression.eligible_level}`}
-						class="inline-flex min-h-10 items-center gap-1 rounded-full border border-amber-500/60 bg-amber-500/15 px-2.5 text-xs font-bold text-amber-700 transition-colors hover:bg-amber-500/25 dark:text-amber-300"
+						class="level-up-pill min-h-10 px-2.5 text-xs"
 					>
 						<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} class="size-3.5 shrink-0" />
 						<span class="xs:inline hidden">Lv Up</span>
@@ -253,7 +251,7 @@
 
 <!-- Mobile Sheet Options & Summary Drawer -->
 <Sheet.Root bind:open={optionsDrawerOpen}>
-	<Sheet.Content side="right" class="flex w-full flex-col gap-4 overflow-y-auto p-5 sm:max-w-sm">
+	<Sheet.Content side="right" class="sheet-body-scroll gap-4 p-5 sm:max-w-sm">
 		<Sheet.Header>
 			<Sheet.Title class="font-serif text-xl font-bold">{character.name}</Sheet.Title>
 			<Sheet.Description class="font-mono text-xs tabular-nums">

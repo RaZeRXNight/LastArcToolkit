@@ -1,0 +1,50 @@
+@layer components {
+	/* Consistent icon-prefixed search field */
+	.search-field {
+		position: relative;
+		display: flex;
+		flex: 1 1 0%;
+		align-items: center;
+	}
+
+	.search-field-icon {
+		pointer-events: none;
+		position: absolute;
+		left: 0.75rem;
+		color: var(--muted-foreground);
+	}
+
+	.search-field-input {
+		height: 2.25rem;
+		width: 100%;
+		border-radius: var(--radius-md);
+		border: 1px solid var(--border);
+		background-color: var(--card);
+		padding-right: 0.75rem;
+		padding-left: 2rem;
+		font-size: 0.75rem;
+		line-height: 1rem;
+		color: var(--foreground);
+		transition:
+			border-color 150ms ease-out,
+			box-shadow 150ms ease-out;
+	}
+
+	.search-field-input::placeholder {
+		color: color-mix(in oklab, var(--muted-foreground) 70%, transparent);
+	}
+
+	.search-field-input:focus {
+		border-color: var(--primary);
+		outline: none;
+		box-shadow: 0 0 0 2px color-mix(in oklab, var(--ring) 40%, transparent);
+	}
+
+	.search-field-input--lg {
+		height: 2.75rem;
+		padding-right: 1rem;
+		padding-left: 2.5rem;
+		font-size: 0.875rem;
+		line-height: 1.25rem;
+	}
+}
