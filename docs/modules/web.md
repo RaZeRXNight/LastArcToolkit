@@ -74,6 +74,7 @@ Multi-book rulebook reference browser (`/compendium`), standalone item dossier p
   - [`src/lastarctoolkit/web/frontend/src/routes/compendium/[type]/[item]/+page.ts`](../../src/lastarctoolkit/web/frontend/src/routes/compendium/%5Btype%5D/%5Bitem%5D/+page.ts)
 - **Frontend Browser & State**:
   - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumPage.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumPage.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumCategoryRail.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumCategoryRail.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumToolbar.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumToolbar.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumSourcesPopover.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumSourcesPopover.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumTable.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumTable.svelte)

@@ -244,6 +244,7 @@ export interface EquipageOption {
 	cursed_item?: string | null;
 	bulk?: string | null;
 	magicks?: string[];
+	performances?: string[];
 	damage?: string;
 	damage_type?: string;
 	attack_bonus?: string;
@@ -292,6 +293,8 @@ export interface CharacterEquipmentItem {
 	slot?: string;
 	effect?: string;
 	fields_of_study?: string;
+	magicks?: string[];
+	performances?: string[];
 }
 
 export interface CharacterBioData {

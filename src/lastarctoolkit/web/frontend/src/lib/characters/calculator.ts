@@ -16,6 +16,7 @@ import type {
 	ComputedClassTalentBudget,
 	ComputedSkillEntry,
 	DefenceKey,
+	EquipageOption,
 	RaceOption,
 	RaceRules,
 	RolledAttributePair,
@@ -2896,6 +2897,45 @@ export function extractBuildDataFromRecord(
 		custom_max_mp: record.max_mp,
 		custom_init_bonus: record.init_bonus
 	};
+}
+
+export function hydrateEquipmentFromCatalog(
+	equipment: readonly CharacterEquipmentItem[],
+	catalog: readonly EquipageOption[]
+): CharacterEquipmentItem[] {
+	if (catalog.length === 0 || equipment.length === 0) {
+		return [...equipment];
+	}
+	return equipment.map((item) => {
+		const needsHydration =
+			!item.size ||
+			item.attack_bonus === undefined ||
+			(item.damage === undefined && item.reflex_bonus === undefined && item.effect === undefined);
+		if (!needsHydration) return item;
+		const lowName = item.name.trim().toLowerCase();
+		const lowCat = (item.category ?? '').trim().toLowerCase();
+		const matched =
+			(item.id != null ? catalog.find((e) => e.id === item.id) : undefined) ??
+			catalog.find(
+				(e) => e.name.toLowerCase() === lowName && e.category.toLowerCase() === lowCat
+			) ??
+			catalog.find((e) => e.name.toLowerCase() === lowName);
+		if (!matched) return item;
+		return {
+			...item,
+			id: item.id ?? matched.id,
+			size: item.size || matched.size,
+			attack_bonus: item.attack_bonus ?? matched.attack_bonus,
+			damage: item.damage || matched.damage,
+			damage_type: item.damage_type || matched.damage_type,
+			reflex_bonus: item.reflex_bonus ?? matched.reflex_bonus,
+			damage_reduction: item.damage_reduction ?? matched.damage_reduction,
+			max_agility_bonus: item.max_agility_bonus ?? matched.max_agility_bonus,
+			armour_check_penalty: item.armour_check_penalty ?? matched.armour_check_penalty,
+			effect: item.effect ?? matched.effect,
+			description: item.description || matched.description
+		};
+	});
 }
 
 export function serializeBuildDataToPayload(

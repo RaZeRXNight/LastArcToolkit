@@ -138,7 +138,7 @@
 
 <Card.Root
 	class={cn(
-		'relative flex w-full min-w-0 flex-col gap-0 overflow-hidden py-0 max-lg:max-h-[70dvh] max-lg:min-h-64 lg:h-[calc(100dvh-21rem)] lg:max-h-160 lg:min-h-88',
+		'relative flex w-full min-w-0 flex-col gap-0 overflow-hidden py-0 lg:h-[calc(100dvh-21rem)] lg:max-h-160 lg:min-h-88',
 		className
 	)}
 >

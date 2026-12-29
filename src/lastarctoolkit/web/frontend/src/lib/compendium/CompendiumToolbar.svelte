@@ -58,8 +58,12 @@
 		sortOrder: 'asc' | 'desc';
 		viewMode: 'table' | 'cards';
 		showCategoryTabs?: boolean;
+		categoryTabsClass?: string;
+		facetsInRail?: boolean;
+		mobileFacetCount?: number;
 		showHeader?: boolean;
 		onSelectCategory?: (type: ElementType) => void;
+		onOpenMobileRail?: () => void;
 		onSearchInput: (value: string) => void;
 		onSearchSubmit?: () => void;
 		onSourcesChange?: (nextSourceIds: string[] | null) => void;
@@ -89,8 +93,12 @@
 		sortOrder,
 		viewMode = $bindable('table'),
 		showCategoryTabs = true,
+		categoryTabsClass,
+		facetsInRail = false,
+		mobileFacetCount = 0,
 		showHeader = true,
 		onSelectCategory,
+		onOpenMobileRail,
 		onSearchInput,
 		onSearchSubmit,
 		onSourcesChange,
@@ -197,7 +205,7 @@
 <div class="flex w-full min-w-0 flex-col gap-3">
 	{#if showCategoryTabs}
 		<!-- Mobile-First Scrollable Categories Bar with Clear Edge Fades, Arrows & Scroll Progress Indicator -->
-		<div class="flex w-full min-w-0 flex-col gap-1.5">
+		<div class={cn('flex w-full min-w-0 flex-col gap-1.5', categoryTabsClass)}>
 			<div class="relative w-full min-w-0 rounded-2xl bg-muted ring-1 ring-border/50">
 				{#if canScrollLeft}
 					<div
@@ -294,7 +302,7 @@
 			)}
 		>
 			<div
-				class="flex min-w-0 flex-col gap-3.5 lg:flex-row lg:items-start lg:justify-between lg:gap-6"
+				class="flex min-w-0 flex-col gap-3.5 xl:flex-row xl:items-start xl:justify-between xl:gap-6"
 			>
 				{#if showHeader}
 					<div class="flex min-w-0 flex-1 flex-col gap-1">
@@ -305,7 +313,9 @@
 								{entryCount === 1 ? activeCategory.singular : activeCategory.label}
 							</Badge>
 						</div>
-						<p class="text-xs leading-relaxed text-muted-foreground sm:text-sm">
+						<p
+							class="line-clamp-2 text-xs leading-relaxed text-muted-foreground sm:line-clamp-none sm:text-sm"
+						>
 							{activeCategory.blurb}
 						</p>
 					</div>
@@ -315,7 +325,8 @@
 				<div
 					class={cn(
 						'flex w-full min-w-0 shrink-0 flex-col gap-2.5',
-						showHeader && 'lg:w-[32rem] xl:w-[36rem]'
+						showHeader &&
+							(facetsInRail ? 'xl:w-[26rem] 2xl:w-[30rem]' : 'xl:w-[32rem] 2xl:w-[36rem]')
 					)}
 				>
 					<InputGroup.Root class="w-full">
@@ -353,45 +364,69 @@
 					<div
 						class={cn(
 							'flex min-w-0 flex-wrap items-center gap-2',
-							showHeader ? 'justify-between sm:justify-start lg:justify-end' : 'justify-between'
+							showHeader ? 'justify-between sm:justify-start xl:justify-end' : 'justify-between'
 						)}
 					>
-						<!-- Left cluster: Sources + Category Filters -->
-						<div class="flex min-w-0 flex-wrap items-center gap-2">
-							{#if onSourcesChange && (books.length > 0 || selectedSourceIds !== null)}
-								<CompendiumSourcesPopover
-									{books}
-									{selectedSourceIds}
-									savedPreference={savedSourcesPreference}
-									{onSourcesChange}
-									onToggleRemember={onToggleRememberSources}
-									onSaveCurrentAsDefault={onSaveSourcesAsDefault}
-									onRestoreSavedDefault={onRestoreSavedSources}
-									class="max-w-44 sm:max-w-52"
+						<!-- Left cluster: Mobile Categories & Filters Drawer Trigger (or inline Sources + Filters when not using rail) -->
+						{#if facetsInRail && onOpenMobileRail}
+							<Button
+								type="button"
+								variant={mobileFacetCount > 0 ? 'secondary' : 'outline'}
+								size="sm"
+								onclick={onOpenMobileRail}
+								class="min-h-9 lg:hidden"
+							>
+								<HugeiconsIcon
+									icon={FilterHorizontalIcon}
+									strokeWidth={2}
+									data-icon="inline-start"
 								/>
-							{/if}
-
-							{#if activeCategory.filters.length > 0}
-								<Button
-									variant={filtersOpen || activeFilterList.length > 0 ? 'secondary' : 'outline'}
-									size="sm"
-									onclick={() => (filtersOpen = !filtersOpen)}
-									aria-expanded={filtersOpen}
-								>
-									<HugeiconsIcon
-										icon={FilterHorizontalIcon}
-										strokeWidth={2}
-										data-icon="inline-start"
+								<span>Browse &amp; Filters</span>
+								{#if mobileFacetCount > 0}
+									<Badge variant="default" class="ms-0.5 px-1.5 py-0 text-[10px]">
+										{mobileFacetCount}
+									</Badge>
+								{/if}
+							</Button>
+						{:else}
+							<div
+								class={cn('flex min-w-0 flex-wrap items-center gap-2', facetsInRail && 'lg:hidden')}
+							>
+								{#if onSourcesChange && (books.length > 0 || selectedSourceIds !== null)}
+									<CompendiumSourcesPopover
+										{books}
+										{selectedSourceIds}
+										savedPreference={savedSourcesPreference}
+										{onSourcesChange}
+										onToggleRemember={onToggleRememberSources}
+										onSaveCurrentAsDefault={onSaveSourcesAsDefault}
+										onRestoreSavedDefault={onRestoreSavedSources}
+										class="max-w-44 sm:max-w-52"
 									/>
-									<span>Filters</span>
-									{#if activeFilterList.length > 0}
-										<Badge variant="default" class="ms-0.5 px-1.5 py-0 text-[10px]">
-											{activeFilterList.length}
-										</Badge>
-									{/if}
-								</Button>
-							{/if}
-						</div>
+								{/if}
+
+								{#if activeCategory.filters.length > 0}
+									<Button
+										variant={filtersOpen || activeFilterList.length > 0 ? 'secondary' : 'outline'}
+										size="sm"
+										onclick={() => (filtersOpen = !filtersOpen)}
+										aria-expanded={filtersOpen}
+									>
+										<HugeiconsIcon
+											icon={FilterHorizontalIcon}
+											strokeWidth={2}
+											data-icon="inline-start"
+										/>
+										<span>Filters</span>
+										{#if activeFilterList.length > 0}
+											<Badge variant="default" class="ms-0.5 px-1.5 py-0 text-[10px]">
+												{activeFilterList.length}
+											</Badge>
+										{/if}
+									</Button>
+								{/if}
+							</div>
+						{/if}
 
 						<!-- Right cluster: Sort Select + Order Button + View Mode Toggle -->
 						<div class="flex min-w-0 flex-wrap items-center gap-2">
@@ -459,9 +494,9 @@
 				</div>
 			</div>
 
-			<!-- Expandable Category-Specific Filters -->
-			{#if activeCategory.filters.length > 0 && filtersOpen}
-				<div class="border-t border-border pt-3.5">
+			<!-- Expandable Category-Specific Filters (only when not delegated to the Split Rail Sheet) -->
+			{#if activeCategory.filters.length > 0 && filtersOpen && !(facetsInRail && onOpenMobileRail)}
+				<div class={cn('border-t border-border pt-3.5', facetsInRail && 'lg:hidden')}>
 					<Field.FieldGroup
 						class={cn(
 							'grid grid-cols-1 gap-3.5 sm:grid-cols-2',
@@ -538,13 +573,13 @@
 				<div class="flex flex-wrap items-center gap-1.5 pt-0.5 sm:gap-2">
 					<span class="text-xs font-medium text-muted-foreground">Active:</span>
 					{#if searchQuery.trim()}
-						<Badge variant="secondary" class="max-w-full gap-1">
+						<Badge variant="secondary" class="max-w-full gap-1 py-1">
 							<span class="truncate">Search: "{searchQuery.trim()}"</span>
 							<button
 								type="button"
 								onclick={onClearSearch}
 								aria-label="Remove search filter"
-								class="ms-0.5 shrink-0 hover:text-foreground"
+								class="-me-1 inline-flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-foreground/10 hover:text-foreground"
 							>
 								<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} class="size-3" />
 							</button>
@@ -552,20 +587,20 @@
 					{/if}
 					{#if isSourceFiltered && onSourcesChange}
 						{#if activeSourceIds.length === 0}
-							<Badge variant="destructive" class="gap-1">
+							<Badge variant="destructive" class="gap-1 py-1">
 								<span>Sources: None</span>
 								<button
 									type="button"
 									onclick={() => onSourcesChange(null)}
 									aria-label="Enable all sources"
-									class="ms-0.5 shrink-0 hover:opacity-80"
+									class="-me-1 inline-flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-foreground/10 hover:opacity-80"
 								>
 									<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} class="size-3" />
 								</button>
 							</Badge>
 						{:else if activeSourceBooks.length > 0 && activeSourceBooks.length <= 2}
 							{#each activeSourceBooks as book (book.uuid)}
-								<Badge variant="secondary" class="max-w-full gap-1">
+								<Badge variant="secondary" class="max-w-full gap-1 py-1">
 									<span class="truncate">Source: {book.name}</span>
 									<button
 										type="button"
@@ -578,14 +613,14 @@
 											);
 										}}
 										aria-label={`Remove source filter ${book.name}`}
-										class="ms-0.5 shrink-0 hover:text-foreground"
+										class="-me-1 inline-flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-foreground/10 hover:text-foreground"
 									>
 										<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} class="size-3" />
 									</button>
 								</Badge>
 							{/each}
 						{:else}
-							<Badge variant="secondary" class="gap-1">
+							<Badge variant="secondary" class="gap-1 py-1">
 								<span
 									>Sources: {activeSourceIds.length} of {books.length ||
 										activeSourceIds.length}</span
@@ -594,7 +629,7 @@
 									type="button"
 									onclick={() => onSourcesChange(null)}
 									aria-label="Reset sources filter to all"
-									class="ms-0.5 shrink-0 hover:text-foreground"
+									class="-me-1 inline-flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-foreground/10 hover:text-foreground"
 								>
 									<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} class="size-3" />
 								</button>
@@ -602,13 +637,13 @@
 						{/if}
 					{/if}
 					{#each activeFilterList as chip (chip.key)}
-						<Badge variant="secondary" class="max-w-full gap-1">
+						<Badge variant="secondary" class="max-w-full gap-1 py-1">
 							<span class="truncate">{chip.label}: {chip.displayValue}</span>
 							<button
 								type="button"
 								onclick={() => onUpdateFilter(chip.key, '', true)}
 								aria-label={`Remove ${chip.label} filter`}
-								class="ms-0.5 shrink-0 hover:text-foreground"
+								class="-me-1 inline-flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-foreground/10 hover:text-foreground"
 							>
 								<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} class="size-3" />
 							</button>

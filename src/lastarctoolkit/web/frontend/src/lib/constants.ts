@@ -31,7 +31,8 @@ export const EQUIPAGE_RESERVED_KEYS = new Set([
 	'crafting',
 	'cursed_item',
 	'bulk',
-	'magicks'
+	'magicks',
+	'performances'
 ]);
 
 // --- Auth & Storage ---

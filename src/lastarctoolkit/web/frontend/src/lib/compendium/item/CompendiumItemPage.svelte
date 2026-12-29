@@ -212,6 +212,7 @@
 					next={detail.next}
 					related={detail.related}
 					compatibleSpells={detail.compatible_spells ?? []}
+					linkedEntry={detail.linked_entry ?? null}
 					{copied}
 					onCopyLink={handleCopyLink}
 				/>

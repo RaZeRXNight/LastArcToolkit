@@ -136,6 +136,16 @@ export interface CompatibleSpellItem {
 	note?: string;
 }
 
+export interface CompendiumLinkedEntry {
+	type: 'magick' | 'performances';
+	id?: number;
+	name: string;
+	slug: string;
+	school?: string;
+	mp_cost?: number;
+	check?: string;
+}
+
 export interface CompendiumItemDetailResponse<T = CompendiumEntry> {
 	type: ElementType;
 	item: T;
@@ -146,6 +156,7 @@ export interface CompendiumItemDetailResponse<T = CompendiumEntry> {
 	siblings?: MagickSiblingEntry[];
 	compatible_high_arcana?: HighArcanaCompatibilityItem[];
 	compatible_spells?: CompatibleSpellItem[];
+	linked_entry?: CompendiumLinkedEntry | null;
 }
 
 export interface CompendiumBook {
@@ -221,6 +232,7 @@ export interface EquipageEntry extends CompendiumEntryMeta {
 	cursed_item?: string | null;
 	bulk?: string | null;
 	magicks?: string[];
+	performances?: string[];
 	[key: string]: unknown;
 }
 

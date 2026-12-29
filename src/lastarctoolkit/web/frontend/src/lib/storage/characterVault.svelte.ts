@@ -82,8 +82,37 @@ function buildLocalRecordFromPayload(params: {
 	nowIso: string;
 	userId: string | null;
 }): CharacterFullRecord {
-	const payload = serializeBuildDataToPayload(params.build, params.sheet);
 	const existing = params.existingRecord;
+	if (params.build.is_quick_create) {
+		const preservedData: Record<string, unknown> = {
+			...(existing?.data ?? {}),
+			equipment: params.sheet.equipment.items,
+			bio: params.sheet.bio,
+			play_state: params.sheet.play_state
+		};
+		return {
+			id: params.cloudId ?? params.localId,
+			user_id: existing?.user_id ?? params.userId ?? 'local',
+			name: params.build.name.trim() || existing?.name || 'Unnamed Adventurer',
+			level: params.build.level || existing?.level || params.sheet.level,
+			race_id: existing?.race_id ?? params.build.race_id ?? null,
+			race_name: existing?.race_name ?? params.build.race_name ?? null,
+			class_id: existing?.class_id ?? params.build.class_id ?? null,
+			class_name: existing?.class_name ?? params.build.class_name ?? null,
+			max_hp: existing?.max_hp ?? params.build.custom_max_hp ?? params.sheet.stats.max_hp,
+			max_mp: existing?.max_mp ?? params.build.custom_max_mp ?? params.sheet.stats.max_mp,
+			init_bonus:
+				existing?.init_bonus ?? params.build.custom_init_bonus ?? params.sheet.stats.init_die,
+			data: preservedData,
+			computed: params.sheet,
+			campaigns: existing?.campaigns ?? [],
+			can_edit: true,
+			created_at: existing?.created_at ?? params.nowIso,
+			updated_at: params.nowIso
+		};
+	}
+
+	const payload = serializeBuildDataToPayload(params.build, params.sheet);
 	return {
 		id: params.cloudId ?? params.localId,
 		user_id: existing?.user_id ?? params.userId ?? 'local',
@@ -108,6 +137,17 @@ function buildLocalRecordFromPayload(params: {
 		created_at: existing?.created_at ?? params.nowIso,
 		updated_at: params.nowIso
 	};
+}
+
+export function isEnvelopeVisibleForUser(
+	env: LocalCharacterEnvelope,
+	activeUserId: string | null
+): boolean {
+	if (!activeUserId) return true;
+	if (!env.cloudId) return true;
+	const ownerId = env.record.user_id;
+	if (!ownerId || ownerId === 'local') return true;
+	return ownerId === activeUserId;
 }
 
 export class CharacterVaultStore {
@@ -484,6 +524,15 @@ export class CharacterVaultStore {
 			// 1. Reconcile existing local envelopes with cloud copies
 			for (const env of [...this.envelopes]) {
 				if (env.cloudId) {
+					// Never detach, overwrite, or cross-sync cloud-linked heroes owned by another account
+					if (
+						userId &&
+						env.record.user_id &&
+						env.record.user_id !== 'local' &&
+						env.record.user_id !== userId
+					) {
+						continue;
+					}
 					const remote = cloudById[env.cloudId];
 					if (!remote) {
 						// Cloud copy was deleted; keep local copy safely as local_only

@@ -31,6 +31,7 @@
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { Textarea } from '#lib/components/ui/textarea/index.js';
 	import { Toggle } from '#lib/components/ui/toggle/index.js';
+	import { hasLearnedEntry, resolveScrollOrScoreTarget } from '#lib/shared/scrollLinks.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		AlertCircleIcon,
@@ -66,6 +67,10 @@
 		onInspectMagick: (spell: MagickOption) => void;
 		onInspectPerformance: (perf: PerformanceOption) => void;
 		onAddEquipmentItem: (item: EquipageOption) => void;
+		onUseScrollOrScore: (
+			item: CharacterEquipmentItem | EquipageOption,
+			inventoryIndex: number | null
+		) => void;
 		onUpdateEquipmentQuantity: (index: number, delta: number) => void;
 		onToggleEquipmentEquipped: (index: number) => void;
 		onToggleSpell: (name: string) => void;
@@ -95,6 +100,7 @@
 		onInspectMagick,
 		onInspectPerformance,
 		onAddEquipmentItem,
+		onUseScrollOrScore,
 		onUpdateEquipmentQuantity,
 		onToggleEquipmentEquipped,
 		onToggleSpell,
@@ -258,6 +264,13 @@
 				{:else}
 					<div class="grid max-h-28 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2">
 						{#each sheet.equipment.items as item, idx (`inv-${item.category}-${item.name}`)}
+							{@const learnTarget = resolveScrollOrScoreTarget(item)}
+							{@const isAlreadyLearned = learnTarget
+								? hasLearnedEntry(
+										learnTarget.kind === 'magick' ? build.spells : build.performances,
+										learnTarget.name
+									)
+								: false}
 							<div
 								class="flex flex-col gap-2 rounded-lg border border-border bg-background px-2.5 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-1.5 sm:py-1.5"
 							>
@@ -289,6 +302,20 @@
 								</div>
 
 								<div class="flex shrink-0 items-center justify-end gap-1">
+									{#if learnTarget}
+										<Button
+											type="button"
+											variant={isAlreadyLearned ? 'secondary' : 'default'}
+											size="xs"
+											disabled={isAlreadyLearned}
+											onclick={() => onUseScrollOrScore(item, idx)}
+											title={isAlreadyLearned
+												? `${learnTarget.name} is already learned`
+												: `Use ${item.name} to learn ${learnTarget.name}`}
+										>
+											{isAlreadyLearned ? 'Learned' : 'Use'}
+										</Button>
+									{/if}
 									<Button
 										type="button"
 										variant={item.equipped ? 'default' : 'outline'}
@@ -442,11 +469,18 @@
 										level: sheet.level,
 										knownSkillNames: sheet.skills.list.map((s) => s.name)
 									})}
+									{@const learnTarget = resolveScrollOrScoreTarget(item)}
+									{@const isAlreadyLearned = learnTarget
+										? hasLearnedEntry(
+												learnTarget.kind === 'magick' ? build.spells : build.performances,
+												learnTarget.name
+											)
+										: false}
 									<div
 										class="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-2.5"
 									>
 										<div class="flex flex-col gap-1">
-											<div class="flex items-center justify-between gap-1.5">
+											<div class="flex flex-wrap items-center justify-between gap-1.5">
 												<button
 													type="button"
 													onclick={() => onInspectEquipage(item)}
@@ -454,19 +488,42 @@
 												>
 													{item.name}
 												</button>
-												<Button
-													type="button"
-													variant="outline"
-													size="xs"
-													onclick={() => onAddEquipmentItem(item)}
-												>
-													<HugeiconsIcon
-														icon={PlusSignIcon}
-														strokeWidth={2}
-														data-icon="inline-start"
-													/>
-													<span class="font-mono">Buy ({item.cost_value} gp)</span>
-												</Button>
+												<div class="flex shrink-0 items-center gap-1">
+													{#if learnTarget}
+														<Button
+															type="button"
+															variant={isAlreadyLearned ? 'secondary' : 'default'}
+															size="xs"
+															disabled={isAlreadyLearned}
+															onclick={() => onUseScrollOrScore(item, null)}
+															title={isAlreadyLearned
+																? `${learnTarget.name} is already learned`
+																: `Use ${item.name} to learn ${learnTarget.name}`}
+														>
+															<HugeiconsIcon
+																icon={learnTarget.kind === 'performances'
+																	? MusicNote01Icon
+																	: MagicWand01Icon}
+																strokeWidth={2}
+																data-icon="inline-start"
+															/>
+															<span>{isAlreadyLearned ? 'Learned' : 'Use'}</span>
+														</Button>
+													{/if}
+													<Button
+														type="button"
+														variant="outline"
+														size="xs"
+														onclick={() => onAddEquipmentItem(item)}
+													>
+														<HugeiconsIcon
+															icon={PlusSignIcon}
+															strokeWidth={2}
+															data-icon="inline-start"
+														/>
+														<span class="font-mono">Buy ({item.cost_value} gp)</span>
+													</Button>
+												</div>
 											</div>
 											<div class="flex flex-wrap gap-1 text-[10px]">
 												<Badge variant="outline" class="h-4 px-1.5 text-[10px]">

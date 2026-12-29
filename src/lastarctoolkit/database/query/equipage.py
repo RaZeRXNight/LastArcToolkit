@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+import re
 from typing import Any
 from uuid import UUID
 
@@ -35,8 +36,81 @@ _COMMON_EQUIPAGE_KEYS = frozenset(
         "properties",
         "magicks",
         "magick_links",
+        "performances",
     }
 )
+
+_LEARN_EFFECT_PATTERN = re.compile(r"^\s*learn\s+([^.\n]+?)\.?\s*$", re.IGNORECASE)
+_SCROLL_PREFIX_PATTERN = re.compile(r"^(?:magick\s+|spell\s+)?scroll\s+of\s+", re.IGNORECASE)
+_SCROLL_SUFFIX_PATTERN = re.compile(r"\s+(?:magick\s+|spell\s+)?scroll$", re.IGNORECASE)
+_SCORE_PREFIX_PATTERN = re.compile(r"^(?:orchestral\s+)?score\s+of\s+", re.IGNORECASE)
+_SCORE_SUFFIX_PATTERN = re.compile(r"\s+(?:orchestral\s+)?score$", re.IGNORECASE)
+
+
+def is_magick_scroll_category(category: str | None) -> bool:
+    """Return ``True`` when *category* represents a Magick / Spell Scroll table."""
+
+    normalized = (category or "").strip().casefold()
+    if not normalized:
+        return False
+    return (
+        normalized.endswith("magick scrolls")
+        or normalized.endswith("magick scroll")
+        or normalized in {"spell scrolls", "spell scroll"}
+    )
+
+
+def is_orchestral_score_category(category: str | None) -> bool:
+    """Return ``True`` when *category* represents the Orchestral Scores table."""
+
+    normalized = (category or "").strip().casefold()
+    return normalized in {"orchestral scores", "orchestral score"}
+
+
+def extract_scroll_or_score_target(
+    name: str,
+    category: str | None,
+    *,
+    effect: str | None = None,
+    description: str | None = None,
+    magicks: Sequence[str] | None = None,
+    performances: Sequence[str] | None = None,
+) -> tuple[str, str] | None:
+    """Resolve ``('magick' | 'performances', target_name)`` for scroll/score equipage."""
+
+    if is_magick_scroll_category(category):
+        if magicks:
+            for m_name in magicks:
+                cleaned = str(m_name).strip()
+                if cleaned:
+                    return ("magick", cleaned)
+        for text in (effect, description):
+            if text:
+                match = _LEARN_EFFECT_PATTERN.match(text)
+                if match and match.group(1).strip():
+                    return ("magick", match.group(1).strip())
+        cleaned_name = _SCROLL_SUFFIX_PATTERN.sub(
+            "", _SCROLL_PREFIX_PATTERN.sub("", (name or "").strip())
+        ).strip()
+        return ("magick", cleaned_name) if cleaned_name else None
+
+    if is_orchestral_score_category(category):
+        if performances:
+            for p_name in performances:
+                cleaned = str(p_name).strip()
+                if cleaned:
+                    return ("performances", cleaned)
+        for text in (effect, description):
+            if text:
+                match = _LEARN_EFFECT_PATTERN.match(text)
+                if match and match.group(1).strip():
+                    return ("performances", match.group(1).strip())
+        cleaned_name = _SCORE_SUFFIX_PATTERN.sub(
+            "", _SCORE_PREFIX_PATTERN.sub("", (name or "").strip())
+        ).strip()
+        return ("performances", cleaned_name) if cleaned_name else None
+
+    return None
 
 
 def _resolve_magick(
@@ -290,6 +364,19 @@ def equipage_to_dict(item: Equipage) -> dict[str, Any]:
         result["magicks"] = [
             link.magick.name for link in item.magick_links if link.magick
         ]
+    target = extract_scroll_or_score_target(
+        item.name,
+        item.category,
+        effect=result.get("effect") if isinstance(result.get("effect"), str) else None,
+        description=item.description,
+        magicks=result.get("magicks"),
+    )
+    if target is not None:
+        target_type, target_name = target
+        if target_type == "magick" and not result.get("magicks"):
+            result["magicks"] = [target_name]
+        elif target_type == "performances" and not result.get("performances"):
+            result["performances"] = [target_name]
     return result
 
 
@@ -297,7 +384,10 @@ __all__ = [
     "create_equipage",
     "create_equipage_item",
     "equipage_to_dict",
+    "extract_scroll_or_score_target",
     "get_equipage",
     "get_equipage_by_id",
     "get_equipage_by_name",
+    "is_magick_scroll_category",
+    "is_orchestral_score_category",
 ]

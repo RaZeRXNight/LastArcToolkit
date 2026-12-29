@@ -17,7 +17,7 @@
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import ConfirmActionDialog from '#lib/shared/ConfirmActionDialog.svelte';
-	import { characterVault } from '#lib/storage/characterVault.svelte.js';
+	import { characterVault, isEnvelopeVisibleForUser } from '#lib/storage/characterVault.svelte.js';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
@@ -321,8 +321,9 @@
 					init_bonus: cc.character!.init_bonus
 				})) ?? [];
 
-		const localVaultCharacters: PartyCharacterCombatInput[] = characterVault.envelopes.map(
-			(env) => ({
+		const localVaultCharacters: PartyCharacterCombatInput[] = characterVault.envelopes
+			.filter((env) => isEnvelopeVisibleForUser(env, authState.user?.id ?? null))
+			.map((env) => ({
 				id: env.cloudId ?? env.localId,
 				name: env.record.name,
 				level: env.record.level,
@@ -330,8 +331,7 @@
 				max_mp: env.record.max_mp ?? env.record.computed?.stats.max_mp ?? null,
 				init_bonus: env.record.init_bonus ?? env.record.computed?.stats.init_die ?? null,
 				agi: env.record.computed?.attributes.agi ?? null
-			})
-		);
+			}));
 
 		const ownCharacters: PartyCharacterCombatInput[] = activeCampaign
 			? []
