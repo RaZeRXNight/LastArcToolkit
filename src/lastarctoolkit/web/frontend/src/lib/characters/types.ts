@@ -25,11 +25,61 @@ export type CharacterOptionSection =
 
 export interface WeaponClassification {
 	is_light: boolean;
+	is_heavy: boolean;
 	must_use_light_skill: boolean;
 	can_be_thrown: boolean;
+	can_use_one_handed_with_str: boolean;
+	requires_str_15_for_1h: boolean;
+	hands_required: 1 | 2;
 	size_diff: number;
 	allowed_skills: string[];
 	light_bulk: number | null;
+}
+
+export type ShieldSizeClass = 'light' | 'standard' | 'heavy';
+
+export interface ShieldClassification {
+	size_class: ShieldSizeClass;
+	size_label: string;
+	size_diff: number;
+	is_light: boolean;
+	is_standard: boolean;
+	is_heavy: boolean;
+	must_use_light_skill: boolean;
+	can_use_one_handed_with_str: boolean;
+	requires_str_15_for_1h: boolean;
+	allowed_skills: string[];
+	bulk: number;
+	bulk_label: string;
+	hands_required: 1 | 2;
+}
+
+export interface ShieldSkillOption {
+	skill_name: string;
+	block_mod: number;
+	trained: boolean;
+}
+
+export interface ShieldBlockSummary {
+	size_class: ShieldSizeClass;
+	size_label: string;
+	bulk: number;
+	bulk_label: string;
+	hands_required: 1 | 2;
+	proficient: boolean;
+	proficiency_penalty: number;
+	cumulative_block_penalty: number;
+	shield_attack_bonus: number;
+	effect_attack_bonus?: number;
+	applied_shield_effects?: string[];
+	skill_name: string;
+	block_mod: number;
+	allowed_skills: string[];
+	skill_options: ShieldSkillOption[];
+	must_use_light_skill: boolean;
+	can_use_one_handed_with_str: boolean;
+	requires_str_15_for_1h: boolean;
+	consecutive_block_mods: [number, number, number];
 }
 
 export interface WeaponSkillOption {
@@ -43,8 +93,12 @@ export interface WeaponAttackSummary {
 	attack_mod: number;
 	damage_mod: number;
 	is_light: boolean;
+	is_heavy: boolean;
 	must_use_light_skill: boolean;
 	can_be_thrown: boolean;
+	can_use_one_handed_with_str: boolean;
+	requires_str_15_for_1h: boolean;
+	hands_required: 1 | 2;
 	finesse_applied: boolean;
 	allowed_skills: string[];
 	skill_options: WeaponSkillOption[];
@@ -509,6 +563,8 @@ export interface ComputedCharacterSheet {
 		items: CharacterEquipmentItem[];
 		equipped_armour: CharacterEquipmentItem | null;
 		equipped_shield: CharacterEquipmentItem | null;
+		equipped_shield_block: ShieldBlockSummary | null;
+		shield_proficient: boolean;
 		equipped_weapons: CharacterEquipmentItem[];
 		equipped_accessories: CharacterEquipmentItem[];
 		equipped_tomes: CharacterEquipmentItem[];

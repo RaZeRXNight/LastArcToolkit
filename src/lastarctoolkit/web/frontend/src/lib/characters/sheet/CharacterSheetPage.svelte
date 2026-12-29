@@ -9,6 +9,7 @@
 		calculateXpProgress,
 		extractBuildDataFromRecord,
 		getBreakGaugePenalties,
+		getShieldBlockSummary,
 		getWeaponAttackSummary,
 		parseBulkValue,
 		parseCostValue,
@@ -82,6 +83,8 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import ConfirmActionDialog from '#lib/shared/ConfirmActionDialog.svelte';
+	import type { EquipageTabFilter } from '#lib/shared/equipageFilters.js';
 	import { cn } from '#lib/utils.js';
 	import { resolve } from '$app/paths';
 	import { CloudOffIcon, Login01Icon, UserIcon } from '@hugeicons/core-free-icons';
@@ -116,12 +119,74 @@
 
 	let skillsTrainedOnlyFilter = $state(false);
 	let activeSection = $state<SheetSection>('combat');
+
+	type PendingSheetConfirm =
+		| { kind: 'remove_equipment'; index: number; item: CharacterEquipmentItem }
+		| { kind: 'deduct_last_equipment'; item: CharacterEquipmentItem };
+
+	let confirmDialogOpen = $state(false);
+	let pendingConfirm = $state.raw<PendingSheetConfirm | null>(null);
+
+	let confirmDialogConfig = $derived.by(() => {
+		if (!pendingConfirm) {
+			return {
+				title: '',
+				description: '',
+				details: [] as string[],
+				confirmLabel: 'Confirm'
+			};
+		}
+		if (pendingConfirm.kind === 'remove_equipment') {
+			const { item } = pendingConfirm;
+			const details = [
+				`Category: ${item.category}${item.quantity > 1 ? ` · Quantity: ${item.quantity}` : ''}`
+			];
+			if (item.equipped) {
+				details.push(
+					'Currently equipped — removing it will also unequip it and recalculate your combat stats.'
+				);
+			}
+			details.push('Your current gold total will remain unchanged.');
+			return {
+				title: `Remove "${item.name}"?`,
+				description: `Permanently remove ${item.quantity > 1 ? `${item.quantity} × ` : ''}${item.name} from this character's Equipage?`,
+				details,
+				confirmLabel: 'Remove Item'
+			};
+		}
+		const { item } = pendingConfirm;
+		return {
+			title: `Use last "${item.name}"?`,
+			description: `Using your last ${item.name} will remove it completely from your Equipage.`,
+			details: [
+				`Category: ${item.category}`,
+				item.equipped
+					? 'Currently equipped — its active effects will no longer apply once removed.'
+					: 'You can purchase or add another copy later from the Equipage tab.'
+			],
+			confirmLabel: 'Use & Remove'
+		};
+	});
 	let extraActionsAttributeFilter = $state<ExtraActionsAttributeFilter>('all');
+	let equipageFilter = $state<EquipageTabFilter>('all');
+	let buySheetInitialCategory = $state<string | null>(null);
 	let weaponSkillOverrides = $state<Record<string, string>>({});
+	let shieldSkillOverrides = $state<Record<string, string>>({});
+	let shieldBlocksThisTurn = $state(0);
 
 	function openExtraActions(attribute: ExtraActionsAttributeFilter = 'all') {
 		extraActionsAttributeFilter = attribute;
 		activeSection = 'actions';
+	}
+
+	function openEquipageTab(filter: EquipageTabFilter = 'all') {
+		equipageFilter = filter;
+		activeSection = 'equipment';
+	}
+
+	function openBuyEquipmentSheet(initialCategory: string | null = null) {
+		buySheetInitialCategory = initialCategory;
+		buyEquipmentSheetOpen = true;
 	}
 
 	let hpSheetOpen = $state(false);
@@ -184,15 +249,42 @@
 			: null
 	);
 
+	let hydratedEquipment = $derived.by(() => {
+		if (!build) return [];
+		if (options.equipage.length === 0) return build.equipment;
+		return build.equipment.map((item) => {
+			if (item.size && item.attack_bonus !== undefined) return item;
+			const lowName = item.name.trim().toLowerCase();
+			const lowCat = (item.category ?? '').trim().toLowerCase();
+			const matched =
+				(item.id != null ? options.equipage.find((e) => e.id === item.id) : undefined) ??
+				options.equipage.find(
+					(e) => e.name.toLowerCase() === lowName && e.category.toLowerCase() === lowCat
+				) ??
+				options.equipage.find((e) => e.name.toLowerCase() === lowName);
+			if (!matched) return item;
+			return {
+				...item,
+				size: item.size || matched.size,
+				attack_bonus: item.attack_bonus ?? matched.attack_bonus,
+				damage: item.damage || matched.damage,
+				damage_type: item.damage_type || matched.damage_type
+			};
+		});
+	});
+
 	let sheet = $derived(
 		build
-			? calculateCharacterSheet(build, {
-					race: selectedRace,
-					cls: selectedClass,
-					classesCatalog: options.classes,
-					skillsCatalog: options.skills,
-					technicksCatalog: options.technicks
-				})
+			? calculateCharacterSheet(
+					{ ...build, equipment: hydratedEquipment },
+					{
+						race: selectedRace,
+						cls: selectedClass,
+						classesCatalog: options.classes,
+						skillsCatalog: options.skills,
+						technicksCatalog: options.technicks
+					}
+				)
 			: null
 	);
 
@@ -456,8 +548,12 @@
 				attack_mod: 0,
 				damage_mod: 0,
 				is_light: false,
+				is_heavy: false,
 				must_use_light_skill: false,
 				can_be_thrown: false,
+				can_use_one_handed_with_str: false,
+				requires_str_15_for_1h: false,
+				hands_required: 1 as const,
 				finesse_applied: false,
 				allowed_skills: ['1-Handed'],
 				skill_options: [{ skill_name: '1-Handed', attack_mod: 0, trained: false }]
@@ -466,6 +562,36 @@
 		const key = `${weapon.category}:${weapon.name}`;
 		return getWeaponAttackSummary(weapon, sheet, weaponSkillOverrides[key]);
 	}
+
+	function resolveShieldBlock(shield: CharacterEquipmentItem) {
+		if (!sheet) {
+			return {
+				size_class: 'standard' as const,
+				size_label: 'Standard Shield',
+				bulk: 1,
+				bulk_label: '1 Bulk',
+				hands_required: 1 as const,
+				proficient: false,
+				proficiency_penalty: -5,
+				cumulative_block_penalty: -10,
+				shield_attack_bonus: 0,
+				skill_name: '1-Handed',
+				block_mod: -5,
+				allowed_skills: ['1-Handed'],
+				skill_options: [{ skill_name: '1-Handed', block_mod: -5, trained: false }],
+				must_use_light_skill: false,
+				can_use_one_handed_with_str: false,
+				requires_str_15_for_1h: false,
+				consecutive_block_mods: [-5, -15, -25] as [number, number, number]
+			};
+		}
+		const key = `${shield.category}:${shield.name}`;
+		return getShieldBlockSummary(shield, sheet, shieldSkillOverrides[key]);
+	}
+
+	let activeShieldBlock = $derived(
+		sheet?.equipment.equipped_shield ? resolveShieldBlock(sheet.equipment.equipped_shield) : null
+	);
 
 	let persistInFlight = false;
 	let persistQueued = false;
@@ -655,6 +781,7 @@
 			second_wind_used: 0,
 			active_effect_ids: []
 		};
+		shieldBlocksThisTurn = 0;
 		toast.success('Completed a Full Rest: HP, MP, Break Gauge, and Hero Points restored.');
 		void persistSheetState();
 	}
@@ -684,7 +811,12 @@
 		const target = build.equipment[index];
 		if (!target) return;
 		if (!target.equipped) {
-			const conflict = detectEquipSlotConflict(build.equipment, index, sheet?.stats.size);
+			const conflict = detectEquipSlotConflict(
+				hydratedEquipment,
+				index,
+				sheet?.stats.size,
+				sheet?.attributes.str
+			);
 			if (conflict) {
 				pendingEquipConflict = conflict;
 				equipReplaceSession += 1;
@@ -732,6 +864,14 @@
 		void persistSheetState();
 	}
 
+	function requestRemoveEquipmentItem(index: number) {
+		if (!build || !sheet || !canEdit) return;
+		const target = build.equipment[index];
+		if (!target) return;
+		pendingConfirm = { kind: 'remove_equipment', index, item: target };
+		confirmDialogOpen = true;
+	}
+
 	function removeEquipmentItem(index: number) {
 		if (!build || !sheet || !canEdit) return;
 		const target = build.equipment[index];
@@ -769,6 +909,19 @@
 		void persistSheetState();
 	}
 
+	function requestDeductEquipmentItem(item: CharacterEquipmentItem) {
+		if (!build || !sheet || !canEdit) return;
+		const idx = findEquippedItemIndex(item);
+		if (idx < 0) return;
+		const target = build.equipment[idx];
+		if (target.quantity > 1) {
+			deductEquipmentItem(target);
+			return;
+		}
+		pendingConfirm = { kind: 'deduct_last_equipment', item: target };
+		confirmDialogOpen = true;
+	}
+
 	function deductEquipmentItem(item: CharacterEquipmentItem) {
 		if (!build || !sheet || !canEdit) return;
 		const idx = findEquippedItemIndex(item);
@@ -786,6 +939,18 @@
 			toast.success(`Used last ${target.name} (removed from Equipage).`);
 		}
 		void persistSheetState();
+	}
+
+	function handleConfirmSheetAction() {
+		const action = pendingConfirm;
+		confirmDialogOpen = false;
+		pendingConfirm = null;
+		if (!action) return;
+		if (action.kind === 'remove_equipment') {
+			removeEquipmentItem(action.index);
+		} else if (action.kind === 'deduct_last_equipment') {
+			deductEquipmentItem(action.item);
+		}
 	}
 
 	function readEquipageStringProp(entry: EquipageEntry, key: string): string | undefined {
@@ -814,10 +979,10 @@
 			quantity: 1,
 			equipped: false,
 			description: entry.description,
-			damage: readEquipageStringProp(entry, 'damage'),
-			damage_type: readEquipageStringProp(entry, 'damage_type'),
-			attack_bonus: readEquipageStringProp(entry, 'attack_bonus'),
-			size: readEquipageStringProp(entry, 'size'),
+			damage: readEquipageStringProp(entry, 'damage') ?? matchedOption?.damage,
+			damage_type: readEquipageStringProp(entry, 'damage_type') ?? matchedOption?.damage_type,
+			attack_bonus: readEquipageStringProp(entry, 'attack_bonus') ?? matchedOption?.attack_bonus,
+			size: readEquipageStringProp(entry, 'size') ?? matchedOption?.size,
 			reflex_bonus: readEquipageStringProp(entry, 'reflex_bonus'),
 			max_agility_bonus: readEquipageStringProp(entry, 'max_agility_bonus'),
 			armour_check_penalty: readEquipageStringProp(entry, 'armour_check_penalty'),
@@ -878,6 +1043,10 @@
 		requiresAuthForCloudOnly = false;
 		campaignSourceIds = null;
 		extraActionsAttributeFilter = 'all';
+		equipageFilter = 'all';
+		buySheetInitialCategory = null;
+		shieldSkillOverrides = {};
+		shieldBlocksThisTurn = 0;
 		options = {
 			races: [],
 			classes: [],
@@ -1156,7 +1325,7 @@
 			onOpenMpSheet={() => (mpSheetOpen = true)}
 			onOpenBreakSheet={() => (breakSheetOpen = true)}
 			onOpenXpSheet={() => (xpSheetOpen = true)}
-			onOpenEquipageTab={() => (activeSection = 'equipment')}
+			onOpenEquipageTab={() => openEquipageTab('all')}
 		/>
 
 		<!-- 12-Column Split-Rail Living Character Sheet -->
@@ -1232,7 +1401,7 @@
 					onOpenMpSheet={() => (mpSheetOpen = true)}
 					onOpenBreakSheet={() => (breakSheetOpen = true)}
 					onOpenXpSheet={() => (xpSheetOpen = true)}
-					onOpenEquipageTab={() => (activeSection = 'equipment')}
+					onOpenEquipageTab={() => openEquipageTab('all')}
 				/>
 
 				<!-- Right 8-Col Play Stage -->
@@ -1363,8 +1532,19 @@
 								{visibleSkills}
 								{skillsTrainedOnlyFilter}
 								{resolveWeaponAttack}
+								{resolveShieldBlock}
+								{shieldBlocksThisTurn}
 								onSelectWeaponSkill={(wpnKey, skillName) => {
 									weaponSkillOverrides = { ...weaponSkillOverrides, [wpnKey]: skillName };
+								}}
+								onSelectShieldSkill={(shdKey, skillName) => {
+									shieldSkillOverrides = { ...shieldSkillOverrides, [shdKey]: skillName };
+								}}
+								onUseShieldBlock={() => {
+									shieldBlocksThisTurn += 1;
+								}}
+								onResetShieldBlocks={() => {
+									shieldBlocksThisTurn = 0;
 								}}
 								onToggleSituationalEffect={toggleSituationalEffect}
 								onToggleSkillsFilter={(v) => (skillsTrainedOnlyFilter = v)}
@@ -1372,13 +1552,13 @@
 								onCycleHeroPoints={cycleHeroPoints}
 								onTriggerFullRest={triggerFullRest}
 								onOpenBreakSheet={() => (breakSheetOpen = true)}
-								onOpenEquipageTab={() => (activeSection = 'equipment')}
+								onOpenEquipageTab={openEquipageTab}
 								onOpenSkillsTab={() => (activeSection = 'skills')}
 								onOpenExtraActions={openExtraActions}
 								onInspectEquipage={inspectEquipage}
 								onInspectSkill={inspectSkill}
 								onUnequipItem={unequipEquipmentItem}
-								onDeductItem={deductEquipmentItem}
+								onDeductItem={requestDeductEquipmentItem}
 							/>
 						{:else if activeSection === 'actions'}
 							<SheetExtraActionsTab
@@ -1386,6 +1566,7 @@
 								actionGroups={availableSkillActionGroups}
 								{breakPenalties}
 								{effectiveSpeed}
+								{activeShieldBlock}
 								{canEdit}
 								{saving}
 								bind:attributeFilter={extraActionsAttributeFilter}
@@ -1403,13 +1584,14 @@
 								{noSourcesEnabled}
 								allowedEquipage={options.equipage}
 								equipageCatalogLoaded={deferredLoaded && !catalogsOffline}
+								bind:activeFilter={equipageFilter}
 								onAdjustGold={adjustGold}
 								onSetGold={setGold}
-								onOpenBuySheet={() => (buyEquipmentSheetOpen = true)}
+								onOpenBuySheet={openBuyEquipmentSheet}
 								onInspectEquipage={inspectEquipage}
 								onAdjustQuantity={adjustEquipmentQuantity}
 								onToggleEquip={toggleEquipItem}
-								onRemoveItem={removeEquipmentItem}
+								onRemoveItem={requestRemoveEquipmentItem}
 								onToggleSituationalEffect={toggleSituationalEffect}
 							/>
 						{:else if activeSection === 'talents_technicks'}
@@ -1465,6 +1647,7 @@
 					bind:open={buyEquipmentSheetOpen}
 					currentGold={sheet.play_state.gold_current}
 					ownedEquipment={sheet.equipment.items}
+					initialCategory={buySheetInitialCategory}
 					enabledSourceIds={effectiveSourceIds}
 					{sourceScopeLabel}
 					{enabledSourceNames}
@@ -1478,7 +1661,20 @@
 					session={equipReplaceSession}
 					conflict={pendingEquipConflict}
 					wielderSize={sheet.stats.size}
+					wielderStr={sheet.attributes.str}
 					onConfirmReplace={handleConfirmEquipReplace}
+				/>
+
+				<ConfirmActionDialog
+					bind:open={confirmDialogOpen}
+					title={confirmDialogConfig.title}
+					description={confirmDialogConfig.description}
+					details={confirmDialogConfig.details}
+					confirmLabel={confirmDialogConfig.confirmLabel}
+					onConfirm={handleConfirmSheetAction}
+					onCancel={() => {
+						pendingConfirm = null;
+					}}
 				/>
 			{/if}
 

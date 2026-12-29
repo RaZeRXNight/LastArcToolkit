@@ -127,4 +127,44 @@ describe('Equipment slot conflict detection and replacement', () => {
 
 		expect(detectEquipSlotConflict(equipment, 2)).toBeNull();
 	});
+
+	it('treats Heavy Shields as 2-handed below 15 Str and 1-handed at 15+ Str', () => {
+		const equipment = [
+			makeItem({ name: 'Longsword', category: 'Swords', size: 'Medium', equipped: true }),
+			makeItem({ name: 'War-Door', category: 'Shields', size: 'Large', equipped: false })
+		];
+
+		// STR 14: Heavy Shield needs both hands -> conflicts with Longsword
+		const lowStrConflict = detectEquipSlotConflict(equipment, 1, 'Medium', 14);
+		expect(lowStrConflict).not.toBeNull();
+		expect(lowStrConflict?.choices[0].replaceIndices).toEqual([0]);
+
+		// STR 15: Heavy Shield can be wielded 1-handed -> fits cleanly in off-hand
+		expect(detectEquipSlotConflict(equipment, 1, 'Medium', 15)).toBeNull();
+	});
+
+	it('treats Larger weapons & crossbows as 1-handed at 15+ Str while keeping Bows 2-handed', () => {
+		const swordAndLargeBlade = [
+			makeItem({ name: 'Heater Shield', category: 'Shields', size: 'Medium', equipped: true }),
+			makeItem({ name: 'Greatsword', category: 'Swords', size: 'Large', equipped: false })
+		];
+		// STR 14: Large Greatsword needs both hands -> conflicts with equipped shield
+		expect(detectEquipSlotConflict(swordAndLargeBlade, 1, 'Medium', 14)).not.toBeNull();
+		// STR 15: Large Greatsword can be wielded 1-handed -> fits alongside shield
+		expect(detectEquipSlotConflict(swordAndLargeBlade, 1, 'Medium', 15)).toBeNull();
+
+		const shieldAndLargeXbow = [
+			makeItem({ name: 'Heater Shield', category: 'Shields', size: 'Medium', equipped: true }),
+			makeItem({ name: 'Arbalest', category: 'Crossbows', size: 'Large', equipped: false })
+		];
+		expect(detectEquipSlotConflict(shieldAndLargeXbow, 1, 'Medium', 14)).not.toBeNull();
+		expect(detectEquipSlotConflict(shieldAndLargeXbow, 1, 'Medium', 15)).toBeNull();
+
+		// Bows remain strictly 2-handed even at STR 18
+		const shieldAndBow = [
+			makeItem({ name: 'Heater Shield', category: 'Shields', size: 'Medium', equipped: true }),
+			makeItem({ name: 'Shortbow', category: 'Bows', size: 'Small', equipped: false })
+		];
+		expect(detectEquipSlotConflict(shieldAndBow, 1, 'Medium', 18)).not.toBeNull();
+	});
 });

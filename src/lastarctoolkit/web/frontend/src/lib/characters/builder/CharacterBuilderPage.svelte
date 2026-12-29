@@ -83,6 +83,7 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import ConfirmActionDialog from '#lib/shared/ConfirmActionDialog.svelte';
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import type { CharacterSyncStatus } from '#lib/storage/types.js';
 	import VaultBackupSheet from '#lib/storage/VaultBackupSheet.svelte';
@@ -373,6 +374,70 @@
 		setManualAttributeScore(attr, current + delta);
 	}
 
+	type PendingBuilderConfirm =
+		| { kind: 'remove_equipment'; index: number; item: CharacterEquipmentItem }
+		| { kind: 'remove_class'; index: number; className: string; level: number }
+		| { kind: 'reset_manual_attributes' };
+
+	let confirmDialogOpen = $state(false);
+	let pendingConfirm = $state.raw<PendingBuilderConfirm | null>(null);
+
+	let confirmDialogConfig = $derived.by(() => {
+		if (!pendingConfirm) {
+			return {
+				title: '',
+				description: '',
+				details: [] as string[],
+				confirmLabel: 'Confirm',
+				iconKind: 'delete' as 'delete' | 'reset'
+			};
+		}
+		if (pendingConfirm.kind === 'remove_equipment') {
+			const { item } = pendingConfirm;
+			const details = [`Category: ${item.category}`];
+			if (item.cost_value > 0) {
+				details.push(`Refunds ${item.cost_value * item.quantity} gp to your starting gold budget.`);
+			}
+			if (item.equipped) {
+				details.push('Currently equipped — removing it will also clear its equipped slot.');
+			}
+			return {
+				title: `Remove "${item.name}"?`,
+				description: `Remove ${item.name} from your purchased equipment?`,
+				details,
+				confirmLabel: 'Remove Item',
+				iconKind: 'delete' as const
+			};
+		}
+		if (pendingConfirm.kind === 'remove_class') {
+			const { className, level } = pendingConfirm;
+			return {
+				title: `Remove ${className} (Lv ${level})?`,
+				description: `Remove ${className} from this character's class progression?`,
+				details: [
+					`Remaining class levels will be adjusted and any class-specific talents or bonus technicks tied to ${className} will be cleared.`
+				],
+				confirmLabel: 'Remove Class',
+				iconKind: 'delete' as const
+			};
+		}
+		return {
+			title: 'Reset manual attributes to 10?',
+			description:
+				'This will reset all six custom base attribute scores (STR, VIT, AGI, INT, MND, CHR) back to 10.',
+			details: [],
+			confirmLabel: 'Reset to 10',
+			iconKind: 'reset' as const
+		};
+	});
+
+	function requestResetManualAttributes() {
+		const isAlreadyDefault = Object.values(build.base_attributes).every((val) => val === 10);
+		if (isAlreadyDefault) return;
+		pendingConfirm = { kind: 'reset_manual_attributes' };
+		confirmDialogOpen = true;
+	}
+
 	function resetManualAttributes() {
 		build.base_attributes = { str: 10, vit: 10, agi: 10, int: 10, mnd: 10, chr: 10 };
 	}
@@ -525,7 +590,8 @@
 		if (!target) return;
 		const nextQty = target.quantity + delta;
 		if (nextQty <= 0) {
-			build.equipment = build.equipment.filter((_, idx) => idx !== index);
+			pendingConfirm = { kind: 'remove_equipment', index, item: target };
+			confirmDialogOpen = true;
 		} else {
 			const updated = [...build.equipment];
 			updated[index] = { ...target, quantity: nextQty };
@@ -533,11 +599,23 @@
 		}
 	}
 
+	function confirmRemoveEquipment(index: number) {
+		const target = build.equipment[index];
+		if (!target) return;
+		build.equipment = build.equipment.filter((_, idx) => idx !== index);
+		toast.success(`Removed ${target.name} from equipment.`);
+	}
+
 	function toggleEquipmentEquipped(index: number) {
 		const target = build.equipment[index];
 		if (!target) return;
 		if (!target.equipped) {
-			const conflict = detectEquipSlotConflict(build.equipment, index, sheet.stats.size);
+			const conflict = detectEquipSlotConflict(
+				build.equipment,
+				index,
+				sheet.stats.size,
+				sheet.attributes.str
+			);
 			if (conflict) {
 				pendingEquipConflict = conflict;
 				equipReplaceSession += 1;
@@ -644,9 +722,36 @@
 		if (next) applyClassAllocation(next);
 	}
 
+	function requestRemoveClass(index: number) {
+		if (build.classes.length <= 1) return;
+		const entry = build.classes[index];
+		if (!entry) return;
+		pendingConfirm = {
+			kind: 'remove_class',
+			index,
+			className: entry.class_name?.trim() || 'Class',
+			level: entry.level
+		};
+		confirmDialogOpen = true;
+	}
+
 	function removeClass(index: number) {
 		const next = applyRemoveClass(build, index);
 		if (next) applyClassAllocation(next, true);
+	}
+
+	function handleConfirmBuilderAction() {
+		const action = pendingConfirm;
+		confirmDialogOpen = false;
+		pendingConfirm = null;
+		if (!action) return;
+		if (action.kind === 'remove_equipment') {
+			confirmRemoveEquipment(action.index);
+		} else if (action.kind === 'remove_class') {
+			removeClass(action.index);
+		} else if (action.kind === 'reset_manual_attributes') {
+			resetManualAttributes();
+		}
 	}
 
 	function setMulticlassStartingTechnick(index: number, technickName: string) {
@@ -1389,7 +1494,7 @@
 						onRoll2d6Pairs={handleRoll2d6Pairs}
 						onSetManualAttributeScore={setManualAttributeScore}
 						onAdjustManualAttributeScore={adjustManualAttributeScore}
-						onResetManualAttributes={resetManualAttributes}
+						onResetManualAttributes={requestResetManualAttributes}
 						onSwapAttributeScores={swapAttributeScores}
 						onAdjustPointBuyScore={adjustPointBuyScore}
 						onToggleMilestoneAttribute={toggleMilestoneAttribute}
@@ -1411,7 +1516,7 @@
 						onSelectStartingClass={selectStartingClass}
 						onAddMulticlass={addMulticlass}
 						onAdjustClassLevel={adjustClassLevel}
-						onRemoveClass={removeClass}
+						onRemoveClass={requestRemoveClass}
 						onSetMulticlassStartingTechnick={setMulticlassStartingTechnick}
 					/>
 				{:else if currentStep === 5 || currentStep === 6}
@@ -1509,7 +1614,21 @@
 		session={equipReplaceSession}
 		conflict={pendingEquipConflict}
 		wielderSize={sheet.stats.size}
+		wielderStr={sheet.attributes.str}
 		onConfirmReplace={handleConfirmEquipReplace}
+	/>
+
+	<ConfirmActionDialog
+		bind:open={confirmDialogOpen}
+		title={confirmDialogConfig.title}
+		description={confirmDialogConfig.description}
+		details={confirmDialogConfig.details}
+		confirmLabel={confirmDialogConfig.confirmLabel}
+		iconKind={confirmDialogConfig.iconKind}
+		onConfirm={handleConfirmBuilderAction}
+		onCancel={() => {
+			pendingConfirm = null;
+		}}
 	/>
 
 	<VaultBackupSheet

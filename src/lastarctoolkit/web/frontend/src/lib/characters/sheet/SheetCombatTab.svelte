@@ -15,11 +15,15 @@
 		CharacterEquipmentItem,
 		ComputedCharacterSheet,
 		ComputedSkillEntry,
+		ShieldBlockSummary,
 		WeaponAttackSummary
 	} from '#lib/characters/types.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
+	import type { EquipageTabFilter } from '#lib/shared/equipageFilters.js';
+	import WeaponRangeDisplay from '#lib/shared/WeaponRangeDisplay.svelte';
+	import { resolveEquipageWeaponRange } from '#lib/shared/weaponRanges.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		ArrowRight01Icon,
@@ -48,14 +52,19 @@
 		visibleSkills: ComputedSkillEntry[];
 		skillsTrainedOnlyFilter: boolean;
 		resolveWeaponAttack: (weapon: CharacterEquipmentItem) => WeaponAttackSummary;
+		resolveShieldBlock: (shield: CharacterEquipmentItem) => ShieldBlockSummary;
+		shieldBlocksThisTurn: number;
 		onSelectWeaponSkill: (wpnKey: string, skillName: string) => void;
+		onSelectShieldSkill: (shdKey: string, skillName: string) => void;
+		onUseShieldBlock: () => void;
+		onResetShieldBlocks: () => void;
 		onToggleSituationalEffect: (effectId: string) => void;
 		onToggleSkillsFilter: (pressed: boolean) => void;
 		onTriggerSecondWind: () => void;
 		onCycleHeroPoints: () => void;
 		onTriggerFullRest: () => void;
 		onOpenBreakSheet: () => void;
-		onOpenEquipageTab: () => void;
+		onOpenEquipageTab: (filter?: EquipageTabFilter) => void;
 		onOpenSkillsTab: () => void;
 		onOpenExtraActions: (attribute?: ExtraActionsAttributeFilter) => void;
 		onInspectEquipage: (item: CharacterEquipmentItem) => void;
@@ -76,7 +85,12 @@
 		visibleSkills,
 		skillsTrainedOnlyFilter,
 		resolveWeaponAttack,
+		resolveShieldBlock,
+		shieldBlocksThisTurn,
 		onSelectWeaponSkill,
+		onSelectShieldSkill,
+		onUseShieldBlock,
+		onResetShieldBlocks,
 		onToggleSituationalEffect,
 		onToggleSkillsFilter,
 		onTriggerSecondWind,
@@ -100,9 +114,23 @@
 		sheet.skills.list.find((sk) => sk.name.toLowerCase() === 'unarmed') ?? null
 	);
 
+	let rangedSkillMod = $derived(
+		sheet.skills.list.find((sk) => sk.name.toLowerCase() === 'ranged')?.modifier ?? null
+	);
+
 	let shieldHandLabel = $derived(
 		sheet.equipment.equipped_weapons.length === 0 ? 'Primary Hand' : 'Off-Hand'
 	);
+
+	let emptyHandSlots = $derived.by(() => {
+		const free = Math.max(0, Math.min(2, sheet.equipment.free_hands));
+		if (free === 0) return [] as { id: string; label: string }[];
+		if (free === 1) return [{ id: 'off-hand', label: 'Off-Hand · Empty' }];
+		return [
+			{ id: 'primary-hand', label: 'Primary Hand · Empty' },
+			{ id: 'off-hand', label: 'Off-Hand · Empty' }
+		];
+	});
 
 	let accessorySlots = $derived.by(() => {
 		const equipped = sheet.equipment.equipped_accessories;
@@ -326,7 +354,7 @@
 				type="button"
 				variant="ghost"
 				size="xs"
-				onclick={onOpenEquipageTab}
+				onclick={() => onOpenEquipageTab('all')}
 				class="h-6 px-2 text-[11px] text-muted-foreground hover:text-foreground"
 			>
 				<HugeiconsIcon icon={ShoppingBag01Icon} strokeWidth={2} data-icon="inline-start" />
@@ -357,9 +385,23 @@
 				{#each sheet.equipment.equipped_weapons as wpn, idx (`wpn-${wpn.category}-${wpn.name}`)}
 					{@const wpnKey = `${wpn.category}:${wpn.name}`}
 					{@const atk = resolveWeaponAttack(wpn)}
-					{@const hands = getWeaponHandsRequired(wpn, sheet.stats.size)}
+					{@const hands = getWeaponHandsRequired(wpn, sheet.stats.size, sheet.attributes.str)}
 					{@const handLabel = getWeaponHandLabel(idx, hands)}
 					{@const effectiveAtkMod = atk.attack_mod + breakPenalties.roll_penalty}
+					{@const weaponRange = resolveEquipageWeaponRange(
+						{
+							name: wpn.name,
+							category: wpn.category,
+							size: wpn.size,
+							description: wpn.description,
+							can_be_thrown: atk.can_be_thrown
+						},
+						{ wielderSize: sheet.stats.size }
+					)}
+					{@const rangeBaseAtk =
+						weaponRange?.isThrown && rangedSkillMod != null
+							? rangedSkillMod + breakPenalties.roll_penalty
+							: effectiveAtkMod}
 					<div
 						class="flex min-w-0 flex-col gap-2 rounded-xl border border-border/80 bg-card p-3 transition-colors hover:border-primary/50"
 					>
@@ -403,6 +445,7 @@
 								{[
 									atk.skill_name,
 									hands === 2 ? '2H' : '1H',
+									atk.can_use_one_handed_with_str ? 'STR 15+' : null,
 									atk.finesse_applied ? 'Finesse' : null,
 									atk.is_light ? 'Light' : null,
 									atk.can_be_thrown ? 'Thrown' : null
@@ -411,6 +454,14 @@
 									.join(' · ')}
 							</span>
 						</div>
+
+						{#if weaponRange}
+							<WeaponRangeDisplay
+								profile={weaponRange}
+								variant="compact"
+								baseAttackMod={rangeBaseAtk}
+							/>
+						{/if}
 
 						{#if (atk.applied_weapon_effects?.length ?? 0) > 0 || atk.skill_options.length > 1 || canEdit}
 							<div
@@ -453,6 +504,15 @@
 
 				{#if sheet.equipment.equipped_shield}
 					{@const shd = sheet.equipment.equipped_shield}
+					{@const shdKey = `${shd.category}:${shd.name}`}
+					{@const shdBlock = resolveShieldBlock(shd)}
+					{@const effectiveShdHandLabel =
+						shdBlock.hands_required === 2 ? 'Two-Handed' : shieldHandLabel}
+					{@const priorBlockPenalty = shieldBlocksThisTurn * shdBlock.cumulative_block_penalty}
+					{@const nextBlockMod =
+						shdBlock.block_mod + breakPenalties.roll_penalty + priorBlockPenalty}
+					{@const hasBlockPenalty =
+						breakPenalties.roll_penalty < 0 || !shdBlock.proficient || shieldBlocksThisTurn > 0}
 					<div
 						class="flex min-w-0 flex-col gap-2 rounded-xl border border-border/80 bg-card p-3 transition-colors hover:border-primary/50"
 					>
@@ -471,32 +531,153 @@
 									<span class="min-w-0 break-words">{shd.name}</span>
 								</button>
 								<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">
-									{shieldHandLabel}
+									{effectiveShdHandLabel}
 								</Badge>
 							</div>
-							{#if shd.reflex_bonus}
-								<span
-									class="shrink-0 rounded-md bg-secondary px-2.5 py-0.5 font-mono text-sm font-bold whitespace-nowrap text-secondary-foreground tabular-nums"
-								>
-									+{shd.reflex_bonus} Ref
-								</span>
-							{:else}
-								<Badge variant="secondary" class="shrink-0 rounded-full text-[10px]">Shield</Badge>
-							{/if}
+							<span
+								class={cn(
+									'shrink-0 rounded-md px-2.5 py-0.5 font-mono text-sm font-bold whitespace-nowrap tabular-nums',
+									hasBlockPenalty
+										? 'bg-destructive text-destructive-foreground'
+										: 'bg-secondary text-secondary-foreground'
+								)}
+								title={`Reaction Block via ${shdBlock.skill_name} (Base ${formatSignedModifier(shdBlock.block_mod)}${shdBlock.shield_attack_bonus ? `, includes ${formatSignedModifier(shdBlock.shield_attack_bonus)} shield` : ''}${!shdBlock.proficient ? ', includes -5 non-proficient' : ''}${breakPenalties.roll_penalty < 0 ? `, ${breakPenalties.roll_penalty} Break Gauge` : ''}${priorBlockPenalty < 0 ? `, ${priorBlockPenalty} from ${shieldBlocksThisTurn} prior block${shieldBlocksThisTurn === 1 ? '' : 's'}` : ''})`}
+							>
+								{formatSignedModifier(nextBlockMod)} Block
+							</span>
 						</div>
 
 						<div
-							class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground tabular-nums"
+							class="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-xs tabular-nums"
 						>
-							<span>{shd.category} · 1H Shield</span>
-							{@render equippedItemControls(shd)}
+							<span class="min-w-0 font-semibold text-secondary dark:text-accent">
+								{[
+									shdBlock.size_label,
+									shdBlock.bulk_label,
+									shdBlock.shield_attack_bonus !== 0
+										? `${formatSignedModifier(shdBlock.shield_attack_bonus)} Shield`
+										: null
+								]
+									.filter(Boolean)
+									.join(' · ')}
+							</span>
+							<span class="shrink-0 text-muted-foreground">
+								{[
+									shdBlock.skill_name,
+									shdBlock.hands_required === 2 ? '2H' : '1H',
+									shdBlock.can_use_one_handed_with_str ? 'STR 15+' : null
+								]
+									.filter(Boolean)
+									.join(' · ')}
+							</span>
+						</div>
+
+						<!-- Active Block Reaction Tracker (vs Ref Defence) -->
+						<div
+							class="flex flex-wrap items-center justify-between gap-1.5 rounded-lg border border-border/70 bg-muted/30 px-2 py-1.5 text-[11px]"
+						>
+							<div class="flex flex-wrap items-center gap-1 font-mono text-[10px] tabular-nums">
+								<span
+									class="font-sans text-[11px] font-semibold text-muted-foreground"
+									title="Reaction: Opposed roll vs attacks, abilities, spells, or area effects targeting Ref Defence"
+								>
+									Reaction vs Ref:
+								</span>
+								{#each shdBlock.consecutive_block_mods as stepMod, stepIdx (stepIdx)}
+									{@const adjustedStep = stepMod + breakPenalties.roll_penalty}
+									{@const isNextStep = shieldBlocksThisTurn === stepIdx}
+									<span
+										class={cn(
+											'inline-flex items-center gap-0.5 rounded border px-1.5 py-0.5 leading-none',
+											isNextStep
+												? 'border-primary/60 bg-primary/15 font-bold text-foreground'
+												: 'border-border/70 bg-background/70 text-muted-foreground'
+										)}
+									>
+										<span>{stepIdx === 0 ? '1st' : stepIdx === 1 ? '2nd' : '3rd'}</span>
+										<strong>{formatSignedModifier(adjustedStep)}</strong>
+									</span>
+								{/each}
+								{#if !shdBlock.proficient}
+									<Badge
+										variant="outline"
+										title="Not proficient with shields: -5 to shield skill checks and -10 cumulative penalty per prior block"
+										class="h-4 border-amber-500/50 bg-amber-500/10 px-1.5 text-[10px] text-amber-800 dark:text-amber-300"
+									>
+										Not Proficient (-5 · -10/blk)
+									</Badge>
+								{/if}
+							</div>
+
+							<div class="flex shrink-0 items-center gap-1">
+								<Button
+									type="button"
+									variant="outline"
+									size="xs"
+									onclick={onUseShieldBlock}
+									title={`Record a Block reaction (${shdBlock.cumulative_block_penalty} cumulative penalty to subsequent blocks until your next turn)`}
+									class="h-5 px-1.5 font-mono text-[10px]"
+								>
+									+ Block{shieldBlocksThisTurn > 0 ? ` (${shieldBlocksThisTurn})` : ''}
+								</Button>
+								{#if shieldBlocksThisTurn > 0}
+									<Button
+										type="button"
+										variant="ghost"
+										size="xs"
+										onclick={onResetShieldBlocks}
+										title="Reset block count at the start of your next turn"
+										class="h-5 px-1.5 text-[10px] text-muted-foreground hover:text-foreground"
+									>
+										Reset
+									</Button>
+								{/if}
+							</div>
 						</div>
 
 						{@render itemEffectPills(shd)}
+
+						{#if (shdBlock.applied_shield_effects?.length ?? 0) > 0 || shdBlock.skill_options.length > 1 || canEdit}
+							<div
+								class="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2"
+							>
+								<div class="flex flex-wrap items-center gap-1">
+									{#each shdBlock.applied_shield_effects ?? [] as effLabel (effLabel)}
+										<Badge variant="secondary" class="rounded-full px-2 py-0 font-mono text-[10px]">
+											{effLabel}
+										</Badge>
+									{/each}
+
+									{#if shdBlock.skill_options.length > 1}
+										{#each shdBlock.skill_options as opt (opt.skill_name)}
+											{@const effectiveOptMod =
+												opt.block_mod + breakPenalties.roll_penalty + priorBlockPenalty}
+											<button
+												type="button"
+												onclick={() => onSelectShieldSkill(shdKey, opt.skill_name)}
+												class={cn(
+													'rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums transition-colors',
+													shdBlock.skill_name === opt.skill_name
+														? breakPenalties.roll_penalty < 0
+															? 'border-destructive bg-destructive text-destructive-foreground'
+															: 'border-primary bg-primary text-primary-foreground'
+														: 'border-border bg-background text-muted-foreground hover:text-foreground'
+												)}
+											>
+												{opt.skill_name}
+												{formatSignedModifier(effectiveOptMod)}
+											</button>
+										{/each}
+									{/if}
+								</div>
+
+								{@render equippedItemControls(shd)}
+							</div>
+						{/if}
 					</div>
 				{/if}
 
-				{#if sheet.equipment.free_hands > 0}
+				{#each emptyHandSlots as emptyHand (emptyHand.id)}
 					{@const unarmed = sheet.equipment.unarmed_strike}
 					{@const effectiveUnarmedAtk = unarmed.attack_mod + breakPenalties.roll_penalty}
 					{@const brawlerLabel = formatBrawlerLabel(unarmed.brawler_tier)}
@@ -531,7 +712,7 @@
 									</span>
 								{/if}
 								<Badge variant="outline" class="shrink-0 rounded-full text-[10px]">
-									{sheet.equipment.free_hands >= 2 ? 'Empty Hands' : 'Off-Hand · Empty'}
+									{emptyHand.label}
 								</Badge>
 							</div>
 
@@ -580,7 +761,7 @@
 							</div>
 						{/if}
 					</div>
-				{/if}
+				{/each}
 			</div>
 
 			<!-- Equipment Slots: Armour & Tomes -->
@@ -624,7 +805,8 @@
 				{:else}
 					<button
 						type="button"
-						onclick={onOpenEquipageTab}
+						onclick={() => onOpenEquipageTab('armour')}
+						title="Browse armour in Equipage tab"
 						class="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-muted/35"
 					>
 						<span
@@ -686,7 +868,8 @@
 				{:else}
 					<button
 						type="button"
-						onclick={onOpenEquipageTab}
+						onclick={() => onOpenEquipageTab('tome')}
+						title="Browse tomes in Equipage tab"
 						class="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-muted/35"
 					>
 						<span
@@ -746,7 +929,8 @@
 					{:else}
 						<button
 							type="button"
-							onclick={onOpenEquipageTab}
+							onclick={() => onOpenEquipageTab('accessory')}
+							title="Browse accessories in Equipage tab"
 							class="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2 text-left transition-colors hover:border-primary/40 hover:bg-muted/35"
 						>
 							<span

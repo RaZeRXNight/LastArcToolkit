@@ -1,9 +1,11 @@
 <script lang="ts">
 	import {
+		classifyShieldForWielder,
 		classifyWeaponForWielder,
 		ETHOS_SUGGESTIONS,
 		KNOWN_WORLD_LANGUAGES
 	} from '#lib/characters/calculator.js';
+	import { isShieldCategory } from '#lib/characters/equipSlots.js';
 	import { previewEntryEffects } from '#lib/characters/effects.js';
 	import type {
 		CharacterBuildData,
@@ -427,7 +429,11 @@
 						>
 							<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
 								{#each visibleEquipage as item (item.id)}
+									{@const isShield = isShieldCategory(item.category)}
 									{@const wpnClass = classifyWeaponForWielder(item, sheet.stats.size)}
+									{@const shdClass = isShield
+										? classifyShieldForWielder(item, sheet.stats.size, sheet.attributes.str)
+										: null}
 									{@const eqEffects = previewEntryEffects({
 										sourceType: 'equipage',
 										name: item.name,
@@ -479,6 +485,29 @@
 													>
 														Light · 1/10 Bulk
 													</Badge>
+												{/if}
+												{#if shdClass}
+													<Badge
+														variant="secondary"
+														class="h-4 px-1.5 text-[10px]"
+														title={`${shdClass.size_label}: uses ${shdClass.allowed_skills.join(' or ')} (${shdClass.hands_required}H)`}
+													>
+														{shdClass.size_label} · {shdClass.bulk_label}
+													</Badge>
+													{#if item.attack_bonus && item.attack_bonus.trim() !== '-'}
+														<Badge variant="secondary" class="h-4 px-1.5 font-mono text-[10px]">
+															{item.attack_bonus} Block
+														</Badge>
+													{/if}
+													{#if !sheet.equipment.shield_proficient}
+														<Badge
+															variant="outline"
+															class="h-4 border-amber-500/50 bg-amber-500/10 px-1.5 text-[10px] text-amber-800 dark:text-amber-300"
+															title="Not proficient with shields (-5 to shield checks, -10 cumulative block penalty)"
+														>
+															Not Proficient
+														</Badge>
+													{/if}
 												{/if}
 												{#if item.availability}
 													<Badge variant="outline" class="h-4 px-1.5 text-[10px]">

@@ -191,5 +191,44 @@ describe('Attribute sectioning and General Actions cheat sheet', () => {
 		expect(sw?.description).toContain('1/2');
 		expect(disengage).toBeDefined();
 		expect(move?.description).toContain('6 squares');
+
+		const shieldBlock = general.find((a) => a.id === 'general::shield-block');
+		expect(shieldBlock?.actionCost).toBe('Reaction');
+		expect(shieldBlock?.description).toContain('Ref Defence');
+	});
+
+	it('interpolates equipped shield block modifier and proficiency into Shield Block general action', () => {
+		const sheet = calculateCharacterSheet({
+			level: 4,
+			attribute_method: 'manual',
+			base_attributes: { str: 14, vit: 10, agi: 10, int: 10, mnd: 10, chr: 10 },
+			trained_skills: ['1-Handed'],
+			character_technicks: ['Shield Proficiency'],
+			equipment: [
+				{
+					name: 'Bone Shield',
+					category: 'Shields',
+					attack_bonus: '+2',
+					size: 'Medium',
+					cost_value: 9100,
+					bulk_value: 1,
+					quantity: 1,
+					equipped: true
+				}
+			]
+		});
+
+		const general = buildGeneralCombatActions({
+			speed: 6,
+			secondWindHeal: 10,
+			secondWindRemaining: 1,
+			secondWindMax: 1,
+			equippedShieldName: sheet.equipment.equipped_shield?.name,
+			equippedShieldBlock: sheet.equipment.equipped_shield_block
+		});
+		const sb = general.find((a) => a.id === 'general::shield-block');
+		expect(sb?.description).toContain('Bone Shield');
+		expect(sb?.description).toContain('1-Handed +11');
+		expect(sb?.description).toContain('-5 penalty');
 	});
 });

@@ -36,6 +36,7 @@
 		open: boolean;
 		currentGold: number;
 		ownedEquipment: CharacterEquipmentItem[];
+		initialCategory?: string | null;
 		enabledSourceIds?: string[] | null;
 		sourceScopeLabel?: string | null;
 		enabledSourceNames?: string[];
@@ -48,6 +49,7 @@
 		open = $bindable(false),
 		currentGold,
 		ownedEquipment,
+		initialCategory = null,
 		enabledSourceIds = null,
 		sourceScopeLabel = null,
 		enabledSourceNames = [],
@@ -91,6 +93,7 @@
 	let loadMoreTimer: ReturnType<typeof setTimeout> | null = null;
 	let queryRevision = 0;
 	let loadedSourceScopeKey: string | null = null;
+	let wasOpen = false;
 
 	let noSourcesEnabled = $derived(enabledSourceIds !== null && enabledSourceIds.length === 0);
 
@@ -300,9 +303,28 @@
 
 	$effect(() => {
 		const currentScope = sourceScopeKey;
-		if (!open) return;
+		const requestedCategory = initialCategory?.trim() || null;
+		if (!open) {
+			wasOpen = false;
+			return;
+		}
 		untrack(() => {
-			if (!initialized || loadedSourceScopeKey !== currentScope) {
+			const justOpened = !wasOpen;
+			wasOpen = true;
+			let filterChanged = false;
+			if (justOpened) {
+				const currentCat = filters.category?.trim() || null;
+				if (requestedCategory && currentCat !== requestedCategory) {
+					filters = { ...filters, category: requestedCategory };
+					filterChanged = true;
+				} else if (!requestedCategory && currentCat) {
+					const nextFilters = { ...filters };
+					delete nextFilters.category;
+					filters = nextFilters;
+					filterChanged = true;
+				}
+			}
+			if (!initialized || loadedSourceScopeKey !== currentScope || filterChanged) {
 				resetAndLoad();
 			}
 		});

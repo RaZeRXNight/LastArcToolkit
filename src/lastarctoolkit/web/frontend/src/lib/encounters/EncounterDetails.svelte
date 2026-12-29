@@ -8,10 +8,12 @@
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import * as Popover from '#lib/components/ui/popover/index.js';
 	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { Separator } from '#lib/components/ui/separator/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
+	import WeaponRangeReferenceTable from '#lib/shared/WeaponRangeReferenceTable.svelte';
 	import {
 		ArrowLeft01Icon,
 		ArrowRight01Icon,
@@ -20,7 +22,8 @@
 		FloppyDiskIcon,
 		PlusSignIcon,
 		RefreshIcon,
-		SkullIcon
+		SkullIcon,
+		Target02Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import type { BuilderMonsterEntry, CombatantInstance, EncounterStateData } from './types.js';
@@ -193,6 +196,25 @@
 				{/if}
 				<span>Save State</span>
 			</Button>
+
+			<Popover.Root>
+				<Popover.Trigger>
+					{#snippet child({ props })}
+						<Button
+							{...props}
+							variant="outline"
+							size="xs"
+							title="View Last Arc weapon range penalties"
+						>
+							<HugeiconsIcon icon={Target02Icon} strokeWidth={2} data-icon="inline-start" />
+							<span>Ranges</span>
+						</Button>
+					{/snippet}
+				</Popover.Trigger>
+				<Popover.Content align="end" class="w-80 p-3 sm:w-96">
+					<WeaponRangeReferenceTable />
+				</Popover.Content>
+			</Popover.Root>
 		</div>
 
 		<!-- Expandable Add Custom Combatant / Reinforcement Form -->

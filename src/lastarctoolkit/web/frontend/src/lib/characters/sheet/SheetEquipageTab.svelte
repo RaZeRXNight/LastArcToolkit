@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isShieldCategory } from '#lib/characters/equipSlots.js';
 	import type {
 		CharacterEffect,
 		CharacterEquipmentItem,
@@ -11,14 +12,31 @@
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Empty from '#lib/components/ui/empty/index.js';
 	import { Input } from '#lib/components/ui/input/index.js';
+	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
+	import * as Select from '#lib/components/ui/select/index.js';
+	import {
+		EQUIPAGE_SLOT_FILTERS,
+		countEquipmentBySlotFilter,
+		filterCharacterEquipment,
+		getEquipageFilterLabel,
+		resolveBuySheetCategoryForFilter,
+		type EquipageEquippedFilter,
+		type EquipageTabFilter
+	} from '#lib/shared/equipageFilters.js';
+	import ShieldRulesDisplay from '#lib/shared/ShieldRulesDisplay.svelte';
+	import WeaponRangeDisplay from '#lib/shared/WeaponRangeDisplay.svelte';
+	import { resolveEquipageWeaponRange } from '#lib/shared/weaponRanges.js';
 	import { cn } from '#lib/utils.js';
 	import {
 		AlertCircleIcon,
 		BookOpen01Icon,
+		Cancel01Icon,
 		Delete02Icon,
 		MinusSignIcon,
 		PlusSignIcon,
+		RefreshIcon,
+		Search01Icon,
 		ShoppingBag01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
@@ -33,9 +51,10 @@
 		noSourcesEnabled: boolean;
 		allowedEquipage: EquipageOption[];
 		equipageCatalogLoaded: boolean;
+		activeFilter?: EquipageTabFilter;
 		onAdjustGold: (delta: number) => void;
 		onSetGold: (value: number) => void;
-		onOpenBuySheet: () => void;
+		onOpenBuySheet: (initialCategory?: string | null) => void;
 		onInspectEquipage: (item: CharacterEquipmentItem) => void;
 		onAdjustQuantity: (index: number, delta: number) => void;
 		onToggleEquip: (index: number) => void;
@@ -53,6 +72,7 @@
 		noSourcesEnabled,
 		allowedEquipage,
 		equipageCatalogLoaded,
+		activeFilter = $bindable<EquipageTabFilter>('all'),
 		onAdjustGold,
 		onSetGold,
 		onOpenBuySheet,
@@ -63,6 +83,9 @@
 		onToggleSituationalEffect
 	}: Props = $props();
 
+	let searchQuery = $state('');
+	let equippedFilter = $state<EquipageEquippedFilter>('all');
+
 	let allowedEquipageLookup = $derived.by(() => {
 		const ids: Record<number, true> = {};
 		const nameCatKeys: Record<string, true> = {};
@@ -72,6 +95,48 @@
 		}
 		return { ids, nameCatKeys };
 	});
+
+	let slotCounts = $derived(countEquipmentBySlotFilter(sheet.equipment.items));
+
+	let ownedCategories = $derived.by(() => {
+		const seen: Record<string, true> = {};
+		const list: string[] = [];
+		for (const item of sheet.equipment.items) {
+			const cat = (item.category ?? '').trim();
+			if (!cat) continue;
+			const key = cat.toLowerCase();
+			if (seen[key]) continue;
+			seen[key] = true;
+			list.push(cat);
+		}
+		return list.sort((a, b) => a.localeCompare(b));
+	});
+
+	let filteredItems = $derived(
+		filterCharacterEquipment(sheet.equipment.items, {
+			filter: activeFilter,
+			searchQuery,
+			equippedFilter
+		})
+	);
+
+	let hasActiveFilters = $derived(
+		activeFilter !== 'all' || searchQuery.trim().length > 0 || equippedFilter !== 'all'
+	);
+
+	let activeFilterLabel = $derived(getEquipageFilterLabel(activeFilter));
+
+	let buySheetCategory = $derived(resolveBuySheetCategoryForFilter(activeFilter));
+
+	let selectedCategoryValue = $derived(
+		activeFilter.startsWith('category:') ? activeFilter.slice('category:'.length) : '__all__'
+	);
+
+	function resetFilters() {
+		activeFilter = 'all';
+		searchQuery = '';
+		equippedFilter = 'all';
+	}
 
 	function isItemOutsideCharacterSources(item: CharacterEquipmentItem): boolean {
 		if (!sourceRestricted || !equipageCatalogLoaded) return false;
@@ -86,86 +151,233 @@
 	class="flex min-w-0 flex-col gap-0 overflow-hidden rounded-xl border-border/80 py-0 lg:h-full lg:min-h-0"
 >
 	<Card.Header class="shrink-0 border-b border-border/70 bg-card/90 px-4 py-3.5 sm:px-5">
-		<div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-			<div class="min-w-0">
-				<div class="flex flex-wrap items-center gap-2">
-					<Card.Title class="font-serif text-xl font-bold">
-						Equipage ({sheet.equipment.items.length})
-					</Card.Title>
-					{#if sourceScopeLabel}
-						<Badge
-							variant={noSourcesEnabled ? 'destructive' : 'outline'}
-							title={enabledSourceNames.length > 0
-								? `Equipment catalog scoped to: ${enabledSourceNames.join(', ')}`
-								: 'No source books enabled for this character'}
-							class="max-w-52 gap-1 font-mono text-[10px]"
-						>
-							<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-3 shrink-0" />
-							<span class="truncate">{sourceScopeLabel}</span>
-						</Badge>
-					{/if}
+		<div class="flex flex-col gap-3">
+			<div class="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+				<div class="min-w-0">
+					<div class="flex flex-wrap items-center gap-2">
+						<Card.Title class="font-serif text-xl font-bold">
+							Equipage ({hasActiveFilters
+								? `${filteredItems.length} / ${sheet.equipment.items.length}`
+								: sheet.equipment.items.length})
+						</Card.Title>
+						{#if sourceScopeLabel}
+							<Badge
+								variant={noSourcesEnabled ? 'destructive' : 'outline'}
+								title={enabledSourceNames.length > 0
+									? `Equipment catalog scoped to: ${enabledSourceNames.join(', ')}`
+									: 'No source books enabled for this character'}
+								class="max-w-52 gap-1 font-mono text-[10px]"
+							>
+								<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-3 shrink-0" />
+								<span class="truncate">{sourceScopeLabel}</span>
+							</Badge>
+						{/if}
+					</div>
+					<Card.Description class="font-mono text-xs tabular-nums">
+						Bulk:
+						<strong class="text-foreground">
+							{sheet.equipment.bulk_total} / {sheet.equipment.bulk_limit}
+						</strong>
+						· ACP <strong class="text-foreground">-{sheet.equipment.effective_acp}</strong>
+					</Card.Description>
 				</div>
-				<Card.Description class="font-mono text-xs tabular-nums">
-					Bulk:
-					<strong class="text-foreground">
-						{sheet.equipment.bulk_total} / {sheet.equipment.bulk_limit}
-					</strong>
-					· ACP <strong class="text-foreground">-{sheet.equipment.effective_acp}</strong>
-				</Card.Description>
-			</div>
 
-			<!-- Gil & Buy Equipment Controls -->
-			<div class="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
-				<div
-					class="flex min-w-0 items-center gap-1.5 rounded-xl border border-border bg-muted/30 px-2.5 py-1.5 text-xs"
-				>
-					<span class="shrink-0 font-semibold text-muted-foreground">Gil:</span>
+				<!-- Gil & Buy Equipment Controls -->
+				<div class="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
+					<div
+						class="flex min-w-0 items-center gap-1.5 rounded-xl border border-border bg-muted/30 px-2.5 py-1.5 text-xs"
+					>
+						<span class="shrink-0 font-semibold text-muted-foreground">Gil:</span>
+						{#if canEdit}
+							<Button
+								type="button"
+								variant="outline"
+								size="icon-xs"
+								onclick={() => onAdjustGold(-10)}
+								aria-label="Subtract 10 gil"
+							>
+								<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
+							</Button>
+							<Input
+								type="number"
+								min="0"
+								value={sheet.play_state.gold_current}
+								onchange={(e) => {
+									const val = Number.parseInt((e.currentTarget as HTMLInputElement).value, 10);
+									if (!Number.isNaN(val)) {
+										onSetGold(Math.max(0, val));
+									}
+								}}
+								class="h-7 w-20 font-mono text-xs font-bold tabular-nums"
+								aria-label="Current gil"
+							/>
+							<Button
+								type="button"
+								variant="outline"
+								size="icon-xs"
+								onclick={() => onAdjustGold(10)}
+								aria-label="Add 10 gil"
+							>
+								<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
+							</Button>
+							<span class="shrink-0 font-mono text-xs text-muted-foreground">gil</span>
+						{:else}
+							<strong class="font-mono text-sm text-foreground tabular-nums">
+								{sheet.play_state.gold_current.toLocaleString()} gil
+							</strong>
+						{/if}
+					</div>
+
 					{#if canEdit}
 						<Button
 							type="button"
-							variant="outline"
-							size="icon-xs"
-							onclick={() => onAdjustGold(-10)}
-							aria-label="Subtract 10 gil"
+							variant="default"
+							size="sm"
+							onclick={() => onOpenBuySheet(buySheetCategory)}
 						>
-							<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
+							<HugeiconsIcon icon={ShoppingBag01Icon} strokeWidth={2} data-icon="inline-start" />
+							<span>{buySheetCategory ? `Buy ${buySheetCategory}` : 'Buy Equipment'}</span>
 						</Button>
-						<Input
-							type="number"
-							min="0"
-							value={sheet.play_state.gold_current}
-							onchange={(e) => {
-								const val = Number.parseInt((e.currentTarget as HTMLInputElement).value, 10);
-								if (!Number.isNaN(val)) {
-									onSetGold(Math.max(0, val));
-								}
-							}}
-							class="h-7 w-20 font-mono text-xs font-bold tabular-nums"
-							aria-label="Current gil"
-						/>
-						<Button
-							type="button"
-							variant="outline"
-							size="icon-xs"
-							onclick={() => onAdjustGold(10)}
-							aria-label="Add 10 gil"
-						>
-							<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
-						</Button>
-						<span class="shrink-0 font-mono text-xs text-muted-foreground">gil</span>
-					{:else}
-						<strong class="font-mono text-sm text-foreground tabular-nums">
-							{sheet.play_state.gold_current.toLocaleString()} gil
-						</strong>
 					{/if}
 				</div>
+			</div>
 
-				{#if canEdit}
-					<Button type="button" variant="default" size="sm" onclick={onOpenBuySheet}>
-						<HugeiconsIcon icon={ShoppingBag01Icon} strokeWidth={2} data-icon="inline-start" />
-						<span>Buy Equipment</span>
-					</Button>
-				{/if}
+			<!-- Slot / Type Quick Filter Pills & Equipped Status Toggle -->
+			<div class="flex flex-col gap-2">
+				<div class="flex flex-wrap items-center justify-between gap-2">
+					<div
+						role="group"
+						aria-label="Filter equipment by type"
+						class="flex flex-wrap items-center gap-1"
+					>
+						{#each EQUIPAGE_SLOT_FILTERS as filterDef (filterDef.id)}
+							{@const isSelected = activeFilter === filterDef.id}
+							{@const count = slotCounts[filterDef.id]}
+							<button
+								type="button"
+								aria-pressed={isSelected}
+								onclick={() => (activeFilter = filterDef.id)}
+								class={cn(
+									'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold transition-all duration-150',
+									isSelected
+										? 'border-primary bg-primary text-primary-foreground shadow-2xs'
+										: 'border-border/80 bg-background/70 text-muted-foreground hover:border-primary/50 hover:bg-muted/50 hover:text-foreground'
+								)}
+							>
+								<span>{filterDef.shortLabel}</span>
+								<span
+									class={cn('text-[10px] tabular-nums', isSelected ? 'opacity-90' : 'opacity-70')}
+								>
+									{count}
+								</span>
+							</button>
+						{/each}
+					</div>
+
+					<div
+						role="group"
+						aria-label="Filter equipment by equipped status"
+						class="flex items-center gap-0.5 rounded-full border border-border bg-muted/35 p-0.5"
+					>
+						{#each [{ id: 'all' as const, label: 'All' }, { id: 'equipped' as const, label: 'Equipped' }, { id: 'unequipped' as const, label: 'Stowed' }] as statusOpt (statusOpt.id)}
+							<button
+								type="button"
+								aria-pressed={equippedFilter === statusOpt.id}
+								onclick={() => (equippedFilter = statusOpt.id)}
+								class={cn(
+									'rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition-all duration-150',
+									equippedFilter === statusOpt.id
+										? 'bg-secondary text-secondary-foreground shadow-2xs'
+										: 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
+								)}
+							>
+								{statusOpt.label}
+							</button>
+						{/each}
+					</div>
+				</div>
+
+				<!-- Search Input + Optional Exact Category Select -->
+				<div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+					<InputGroup.Root class="min-w-0 flex-1">
+						<InputGroup.Addon align="inline-start">
+							<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+						</InputGroup.Addon>
+						<InputGroup.Input
+							type="search"
+							placeholder={activeFilter === 'all'
+								? 'Search equipment by name, category, effect, or description...'
+								: `Search within ${activeFilterLabel.toLowerCase()}...`}
+							bind:value={searchQuery}
+							aria-label="Search character equipment"
+						/>
+						{#if searchQuery}
+							<InputGroup.Addon align="inline-end">
+								<InputGroup.Button
+									type="button"
+									variant="ghost"
+									size="icon-xs"
+									onclick={() => (searchQuery = '')}
+									aria-label="Clear equipment search"
+								>
+									<HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+								</InputGroup.Button>
+							</InputGroup.Addon>
+						{/if}
+					</InputGroup.Root>
+
+					{#if ownedCategories.length > 1}
+						<div class="w-full sm:w-44 sm:shrink-0">
+							<Select.Root
+								type="single"
+								value={selectedCategoryValue}
+								onValueChange={(val) => {
+									if (!val || val === '__all__') {
+										activeFilter = 'all';
+									} else {
+										activeFilter = `category:${val}`;
+									}
+								}}
+							>
+								<Select.Trigger
+									size="sm"
+									class="w-full text-xs"
+									aria-label="Filter by exact category"
+								>
+									<span
+										class={cn(
+											'truncate',
+											selectedCategoryValue === '__all__' && 'text-muted-foreground'
+										)}
+									>
+										{selectedCategoryValue === '__all__' ? 'Category: Any' : selectedCategoryValue}
+									</span>
+								</Select.Trigger>
+								<Select.Content class="max-h-64">
+									<Select.Group>
+										<Select.Item value="__all__" label="All Categories">All Categories</Select.Item>
+										{#each ownedCategories as cat (cat)}
+											<Select.Item value={cat} label={cat}>{cat}</Select.Item>
+										{/each}
+									</Select.Group>
+								</Select.Content>
+							</Select.Root>
+						</div>
+					{/if}
+
+					{#if hasActiveFilters}
+						<Button
+							type="button"
+							variant="ghost"
+							size="xs"
+							onclick={resetFilters}
+							class="shrink-0 self-end sm:self-center"
+						>
+							<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+							<span>Reset</span>
+						</Button>
+					{/if}
+				</div>
 			</div>
 		</div>
 	</Card.Header>
@@ -194,25 +406,78 @@
 						</Empty.Header>
 						{#if canEdit}
 							<Empty.Content>
-								<Button type="button" variant="default" size="sm" onclick={onOpenBuySheet}>
+								<Button
+									type="button"
+									variant="default"
+									size="sm"
+									onclick={() => onOpenBuySheet(buySheetCategory)}
+								>
 									<HugeiconsIcon
 										icon={ShoppingBag01Icon}
 										strokeWidth={2}
 										data-icon="inline-start"
 									/>
-									<span>Buy Equipment</span>
+									<span>{buySheetCategory ? `Buy ${buySheetCategory}` : 'Buy Equipment'}</span>
 								</Button>
 							</Empty.Content>
 						{/if}
 					</Empty.Root>
+				{:else if filteredItems.length === 0}
+					<Empty.Root class="py-10">
+						<Empty.Header>
+							<Empty.Media variant="icon">
+								<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+							</Empty.Media>
+							<Empty.Title>No matching {activeFilterLabel.toLowerCase()}</Empty.Title>
+							<Empty.Description>
+								No equipment in your inventory matched the active filter{searchQuery.trim()
+									? ` and search "${searchQuery.trim()}"`
+									: ''}.
+							</Empty.Description>
+						</Empty.Header>
+						<Empty.Content>
+							<div class="flex flex-wrap items-center justify-center gap-2">
+								<Button type="button" variant="outline" size="sm" onclick={resetFilters}>
+									<HugeiconsIcon icon={RefreshIcon} strokeWidth={2} data-icon="inline-start" />
+									<span>Reset Filters</span>
+								</Button>
+								{#if canEdit}
+									<Button
+										type="button"
+										variant="default"
+										size="sm"
+										onclick={() => onOpenBuySheet(buySheetCategory)}
+									>
+										<HugeiconsIcon
+											icon={ShoppingBag01Icon}
+											strokeWidth={2}
+											data-icon="inline-start"
+										/>
+										<span>{buySheetCategory ? `Buy ${buySheetCategory}` : 'Buy Equipment'}</span>
+									</Button>
+								{/if}
+							</div>
+						</Empty.Content>
+					</Empty.Root>
 				{:else}
-					{#each sheet.equipment.items as item, idx (`sheet-eq-${item.category}-${item.name}`)}
+					{#each filteredItems as entry (`sheet-eq-${entry.index}-${entry.item.category}-${entry.item.name}`)}
+						{@const item = entry.item}
 						{@const itemEffects = effectsBySource[`equipage:${item.name.toLowerCase()}`] ?? []}
 						{@const outsideSources = isItemOutsideCharacterSources(item)}
+						{@const isShield = isShieldCategory(item.category)}
+						{@const weaponRange = resolveEquipageWeaponRange(
+							{
+								name: item.name,
+								category: item.category,
+								size: item.size,
+								description: item.description
+							},
+							{ wielderSize: sheet.stats.size }
+						)}
 						<div
 							class="flex flex-col justify-between gap-2.5 rounded-xl border border-border/80 bg-muted/20 p-3.5 sm:flex-row sm:items-center"
 						>
-							<div class="flex min-w-0 flex-1 flex-col gap-1">
+							<div class="flex min-w-0 flex-1 flex-col gap-1.5">
 								<div class="flex flex-wrap items-center gap-1.5">
 									<button
 										type="button"
@@ -226,6 +491,15 @@
 									{#if item.equipped}
 										<Badge variant="default" class="shrink-0 text-[10px]">Equipped</Badge>
 									{/if}
+									{#if isShield && !sheet.equipment.shield_proficient}
+										<Badge
+											variant="outline"
+											title="Not proficient with shields: -5 to shield checks and -10 cumulative block penalty"
+											class="shrink-0 border-amber-500/50 bg-amber-500/10 text-[10px] text-amber-800 dark:text-amber-300"
+										>
+											Not Proficient
+										</Badge>
+									{/if}
 									{#if outsideSources}
 										<Badge
 											variant="outline"
@@ -236,6 +510,19 @@
 										</Badge>
 									{/if}
 								</div>
+
+								{#if weaponRange}
+									<WeaponRangeDisplay profile={weaponRange} variant="compact" />
+								{/if}
+
+								{#if isShield}
+									<ShieldRulesDisplay
+										size={item.size}
+										wielderSize={sheet.stats.size}
+										wielderStr={sheet.attributes.str}
+										variant="compact"
+									/>
+								{/if}
 
 								{#if itemEffects.length > 0}
 									<div class="flex flex-wrap items-center gap-1 pt-0.5">
@@ -284,7 +571,7 @@
 											variant="ghost"
 											size="icon-xs"
 											disabled={item.quantity <= 1}
-											onclick={() => onAdjustQuantity(idx, -1)}
+											onclick={() => onAdjustQuantity(entry.index, -1)}
 											aria-label={`Decrease quantity of ${item.name}`}
 										>
 											<HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} />
@@ -298,7 +585,7 @@
 											type="button"
 											variant="ghost"
 											size="icon-xs"
-											onclick={() => onAdjustQuantity(idx, 1)}
+											onclick={() => onAdjustQuantity(entry.index, 1)}
 											aria-label={`Increase quantity of ${item.name}`}
 										>
 											<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
@@ -309,7 +596,7 @@
 										type="button"
 										variant={item.equipped ? 'secondary' : 'outline'}
 										size="xs"
-										onclick={() => onToggleEquip(idx)}
+										onclick={() => onToggleEquip(entry.index)}
 									>
 										{item.equipped ? 'Unequip' : 'Equip'}
 									</Button>
@@ -319,7 +606,7 @@
 										variant="ghost"
 										size="icon-xs"
 										class="text-muted-foreground hover:text-destructive"
-										onclick={() => onRemoveItem(idx)}
+										onclick={() => onRemoveItem(entry.index)}
 										aria-label={`Remove ${item.name}`}
 									>
 										<HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />

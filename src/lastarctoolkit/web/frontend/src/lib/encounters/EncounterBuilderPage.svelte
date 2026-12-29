@@ -16,6 +16,7 @@
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
+	import ConfirmActionDialog from '#lib/shared/ConfirmActionDialog.svelte';
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { afterNavigate, goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
@@ -97,6 +98,98 @@
 			buildPartyCharacters({ playerCount: 4, playerLevels: [1, 1, 1, 1], partyLevel: 1 })
 		),
 		log: []
+	});
+
+	type PendingEncounterConfirm =
+		| { kind: 'delete_encounter'; id: string; name: string; foeCount: number }
+		| {
+				kind: 'remove_roster_monster';
+				monsterId: number;
+				name: string;
+				count: number;
+				customName: string | null;
+		  }
+		| {
+				kind: 'remove_combatant';
+				instanceId: string;
+				name: string;
+				type: CombatantInstance['type'];
+		  }
+		| {
+				kind: 'reset_tracker_roster';
+				rollInit: boolean;
+				combatantCount: number;
+				roundNumber: number;
+		  };
+
+	let confirmDialogOpen = $state(false);
+	let pendingConfirm = $state.raw<PendingEncounterConfirm | null>(null);
+
+	let confirmDialogConfig = $derived.by(() => {
+		if (!pendingConfirm) {
+			return {
+				title: '',
+				description: '',
+				details: [] as string[],
+				confirmLabel: 'Confirm',
+				confirmingLabel: 'Working...',
+				iconKind: 'delete' as 'delete' | 'reset'
+			};
+		}
+		if (pendingConfirm.kind === 'delete_encounter') {
+			return {
+				title: `Delete "${pendingConfirm.name}"?`,
+				description: `Permanently delete the saved encounter "${pendingConfirm.name}" and its saved combat state? This action cannot be undone.`,
+				details:
+					pendingConfirm.foeCount > 0
+						? [
+								`Currently includes ${pendingConfirm.foeCount} ${pendingConfirm.foeCount === 1 ? 'adversary' : 'adversaries'} in the roster.`
+							]
+						: [],
+				confirmLabel: 'Delete Encounter',
+				confirmingLabel: 'Deleting...',
+				iconKind: 'delete' as const
+			};
+		}
+		if (pendingConfirm.kind === 'remove_roster_monster') {
+			const details: string[] = [];
+			if (pendingConfirm.customName) {
+				details.push(`Custom label: "${pendingConfirm.customName}"`);
+			}
+			details.push('Matching adversaries will also be synced in the combat tracker.');
+			return {
+				title: `Remove "${pendingConfirm.name}"?`,
+				description: `Remove ${pendingConfirm.count > 1 ? `${pendingConfirm.count} × ` : ''}${pendingConfirm.name} from this encounter roster?`,
+				details,
+				confirmLabel: 'Remove Monster',
+				confirmingLabel: 'Removing...',
+				iconKind: 'delete' as const
+			};
+		}
+		if (pendingConfirm.kind === 'remove_combatant') {
+			return {
+				title: `Remove "${pendingConfirm.name}"?`,
+				description: `Remove ${pendingConfirm.name} from the active combat tracker?`,
+				details: [
+					'Their tracked HP, MP, initiative, and active conditions in this encounter will be cleared.'
+				],
+				confirmLabel: 'Remove Combatant',
+				confirmingLabel: 'Removing...',
+				iconKind: 'delete' as const
+			};
+		}
+		return {
+			title: 'Reset combat tracker from roster?',
+			description:
+				'Rebuild all combatants from the current encounter roster and roll fresh initiatives?',
+			details: [
+				`Current tracker has ${pendingConfirm.combatantCount} ${pendingConfirm.combatantCount === 1 ? 'combatant' : 'combatants'} on Round ${pendingConfirm.roundNumber}.`,
+				'Tracked HP/MP changes, conditions, defeated states, and custom combatants will be overwritten.'
+			],
+			confirmLabel: 'Reset Tracker',
+			confirmingLabel: 'Resetting...',
+			iconKind: 'reset' as const
+		};
 	});
 
 	let selectedSourceId = $state('');
@@ -612,11 +705,26 @@
 	function handleUpdateMonsterCount(monsterId: number, nextCount: number) {
 		const normalizedCount = Math.min(MAX_MONSTER_COUNT, Math.trunc(nextCount));
 		if (normalizedCount <= 0) {
-			roster = roster.filter((r) => r.monster_id !== monsterId);
-		} else {
 			const item = roster.find((r) => r.monster_id === monsterId);
-			if (item) item.count = normalizedCount;
+			if (!item) return;
+			pendingConfirm = {
+				kind: 'remove_roster_monster',
+				monsterId,
+				name: item.monster?.name ?? `Monster #${item.monster_id}`,
+				count: item.count,
+				customName: item.custom_name?.trim() || null
+			};
+			confirmDialogOpen = true;
+			return;
 		}
+		const item = roster.find((r) => r.monster_id === monsterId);
+		if (item) item.count = normalizedCount;
+		syncTrackerCombatants({ preserveExisting: true });
+		void refreshDifficulty();
+	}
+
+	function confirmRemoveRosterMonster(monsterId: number) {
+		roster = roster.filter((r) => r.monster_id !== monsterId);
 		syncTrackerCombatants({ preserveExisting: true });
 		void refreshDifficulty();
 	}
@@ -835,11 +943,21 @@
 		syncUrl();
 	}
 
-	async function handleDeleteEncounter() {
+	function requestDeleteEncounter() {
 		if (!encounterId) return;
+		const totalFoes = roster.reduce((acc, item) => acc + item.count, 0);
+		pendingConfirm = {
+			kind: 'delete_encounter',
+			id: encounterId,
+			name: encounterName.trim() || 'Saved Encounter',
+			foeCount: totalFoes
+		};
+		confirmDialogOpen = true;
+	}
+
+	async function handleDeleteEncounter(targetId: string) {
 		invalidatePendingEncounterLoads();
 		encounterSelectionRevision += 1;
-		const targetId = encounterId;
 		const expectedUserId = getActiveUserId();
 		const signal = workspaceController?.signal;
 		try {
@@ -1039,6 +1157,18 @@
 		};
 	}
 
+	function requestRemoveCombatant(instanceId: string) {
+		const target = stateData.combatants.find((c) => c.instance_id === instanceId);
+		if (!target) return;
+		pendingConfirm = {
+			kind: 'remove_combatant',
+			instanceId,
+			name: target.name,
+			type: target.type
+		};
+		confirmDialogOpen = true;
+	}
+
 	function handleRemoveCombatant(instanceId: string) {
 		const activeId = stateData.combatants[stateData.active_turn_index]?.instance_id;
 		const next = stateData.combatants.filter((c) => c.instance_id !== instanceId);
@@ -1054,6 +1184,90 @@
 			combatants: next,
 			active_turn_index: clampedTurn
 		};
+	}
+
+	function requestRebuildFromRoster(rollInit: boolean) {
+		if (stateData.combatants.length === 0) {
+			executeRebuildFromRoster(rollInit);
+			return;
+		}
+		pendingConfirm = {
+			kind: 'reset_tracker_roster',
+			rollInit,
+			combatantCount: stateData.combatants.length,
+			roundNumber: stateData.round_number
+		};
+		confirmDialogOpen = true;
+	}
+
+	function executeRebuildFromRoster(rollInit: boolean) {
+		populateLocalTracker(rollInit);
+		if (encounterId) {
+			const targetEncounterId = encounterId;
+			const expectedUserId = getActiveUserId();
+			const startSelectionRev = encounterSelectionRevision;
+			const startRev = stateRevision;
+			const signal = workspaceController?.signal;
+			void startEncounterStateApi(
+				targetEncounterId,
+				{
+					include_campaign_characters: true,
+					roll_initiative: rollInit,
+					revision: startRev
+				},
+				signal
+			)
+				.then((res) => {
+					if (
+						signal?.aborted ||
+						!isSameAccount(expectedUserId) ||
+						encounterSelectionRevision !== startSelectionRev ||
+						encounterId !== targetEncounterId ||
+						stateRevision !== startRev
+					) {
+						return;
+					}
+					stateRevision = Math.max(stateRevision, res.revision ?? 0) + 1;
+					stateData = {
+						...res,
+						combatants: syncCombatantsWithPartyAndRoster(
+							res.combatants,
+							roster,
+							getPartyCharacters(),
+							{ rollInitiative: rollInit, preserveExisting: false }
+						)
+					};
+				})
+				.catch((err) => {
+					if (err instanceof DOMException && err.name === 'AbortError') return;
+					if (
+						signal?.aborted ||
+						!isSameAccount(expectedUserId) ||
+						encounterSelectionRevision !== startSelectionRev ||
+						encounterId !== targetEncounterId ||
+						stateRevision !== startRev
+					) {
+						return;
+					}
+					toast.error(err instanceof Error ? err.message : 'Failed to reset encounter state.');
+				});
+		}
+	}
+
+	async function handleConfirmEncounterAction() {
+		const action = pendingConfirm;
+		if (!action) return;
+		if (action.kind === 'delete_encounter') {
+			await handleDeleteEncounter(action.id);
+		} else if (action.kind === 'remove_roster_monster') {
+			confirmRemoveRosterMonster(action.monsterId);
+		} else if (action.kind === 'remove_combatant') {
+			handleRemoveCombatant(action.instanceId);
+		} else if (action.kind === 'reset_tracker_roster') {
+			executeRebuildFromRoster(action.rollInit);
+		}
+		confirmDialogOpen = false;
+		pendingConfirm = null;
 	}
 
 	function handleAddCustomCombatant(custom: {
@@ -1488,7 +1702,7 @@
 							onUpdateMonsterCustomName={handleUpdateMonsterCustomName}
 							onSaveEncounter={() => void handleSaveEncounter()}
 							onNewEncounter={handleNewEncounter}
-							onDeleteEncounter={() => void handleDeleteEncounter()}
+							onDeleteEncounter={requestDeleteEncounter}
 							onLoadEncounter={(id) => void handleLoadEncounter(id)}
 							onLaunchTracker={() => void handleLaunchTracker()}
 							onInspectMonster={handleInspectMonster}
@@ -1600,63 +1814,9 @@
 							active_turn_index: 0
 						};
 					}}
-					onRebuildFromRoster={(rollInit) => {
-						populateLocalTracker(rollInit);
-						if (encounterId) {
-							const targetEncounterId = encounterId;
-							const expectedUserId = getActiveUserId();
-							const startSelectionRev = encounterSelectionRevision;
-							const startRev = stateRevision;
-							const signal = workspaceController?.signal;
-							void startEncounterStateApi(
-								targetEncounterId,
-								{
-									include_campaign_characters: true,
-									roll_initiative: rollInit,
-									revision: startRev
-								},
-								signal
-							)
-								.then((res) => {
-									if (
-										signal?.aborted ||
-										!isSameAccount(expectedUserId) ||
-										encounterSelectionRevision !== startSelectionRev ||
-										encounterId !== targetEncounterId ||
-										stateRevision !== startRev
-									) {
-										return;
-									}
-									stateRevision = Math.max(stateRevision, res.revision ?? 0) + 1;
-									stateData = {
-										...res,
-										combatants: syncCombatantsWithPartyAndRoster(
-											res.combatants,
-											roster,
-											getPartyCharacters(),
-											{ rollInitiative: rollInit, preserveExisting: false }
-										)
-									};
-								})
-								.catch((err) => {
-									if (err instanceof DOMException && err.name === 'AbortError') return;
-									if (
-										signal?.aborted ||
-										!isSameAccount(expectedUserId) ||
-										encounterSelectionRevision !== startSelectionRev ||
-										encounterId !== targetEncounterId ||
-										stateRevision !== startRev
-									) {
-										return;
-									}
-									toast.error(
-										err instanceof Error ? err.message : 'Failed to reset encounter state.'
-									);
-								});
-						}
-					}}
+					onRebuildFromRoster={requestRebuildFromRoster}
 					onUpdateCombatant={handleUpdateCombatant}
-					onRemoveCombatant={handleRemoveCombatant}
+					onRemoveCombatant={requestRemoveCombatant}
 					onAddCustomCombatant={handleAddCustomCombatant}
 					onSortByInitiative={() => {
 						stateRevision += 1;
@@ -1699,7 +1859,7 @@
 			onUpdateMonsterCustomName={handleUpdateMonsterCustomName}
 			onSaveEncounter={() => void handleSaveEncounter()}
 			onNewEncounter={handleNewEncounter}
-			onDeleteEncounter={() => void handleDeleteEncounter()}
+			onDeleteEncounter={requestDeleteEncounter}
 			onLoadEncounter={(id) => void handleLoadEncounter(id)}
 			onLaunchTracker={() => {
 				mobileRosterOpen = false;
@@ -1718,4 +1878,18 @@
 	type="monsters"
 	entry={inspectMonsterEntry}
 	sourceName={inspectMonsterSourceName}
+/>
+
+<ConfirmActionDialog
+	bind:open={confirmDialogOpen}
+	title={confirmDialogConfig.title}
+	description={confirmDialogConfig.description}
+	details={confirmDialogConfig.details}
+	confirmLabel={confirmDialogConfig.confirmLabel}
+	confirmingLabel={confirmDialogConfig.confirmingLabel}
+	iconKind={confirmDialogConfig.iconKind}
+	onConfirm={handleConfirmEncounterAction}
+	onCancel={() => {
+		pendingConfirm = null;
+	}}
 />
