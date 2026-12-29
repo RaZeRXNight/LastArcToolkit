@@ -166,7 +166,7 @@
 							type="button"
 							onclick={() => {
 								mobileCompendiumOpen = !mobileCompendiumOpen;
-								if (!mobileCompendiumOpen) mobileDomainId = '';
+								mobileDomainId = mobileCompendiumOpen ? (activeDomain ?? '') : '';
 							}}
 							aria-expanded={mobileCompendiumOpen}
 							class={cn(

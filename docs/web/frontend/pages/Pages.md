@@ -15,7 +15,7 @@ Route and component index for the Svelte 5 frontend. For backend/shared/database
 
 ## Compendium
 
-- **Compendium Browser (`/compendium`)**: Interactive reference browser with domain/category switching, source-book toggles, search, field filters, sorting, pagination, URL state history, table/card views, and detail drawer.
+- **Compendium Browser (`/compendium`)**: Interactive reference browser with a desktop viewport-fit Left Category & Facets Split Rail and matching mobile left slide-over `Sheet` drawer (`Browse & Filters`), search, sorting, endless scrolling, URL state history, table/card views, and a right-hand slide-over detail `Sheet`.
 - **Compendium Item Page (`/compendium/[type]/[item]`)**: Standalone dossier page for individual bestiary, magick, and rulebook entries.
 - **Feature Doc**: [Compendium](../../Compendium.md)
 
@@ -26,6 +26,7 @@ Route and component index for the Svelte 5 frontend. For backend/shared/database
 - [`src/lastarctoolkit/web/frontend/src/routes/compendium/[type]/[item]/+page.svelte`](../../../../src/lastarctoolkit/web/frontend/src/routes/compendium/%5Btype%5D/%5Bitem%5D/+page.svelte)
 - [`src/lastarctoolkit/web/frontend/src/routes/compendium/[type]/[item]/+page.ts`](../../../../src/lastarctoolkit/web/frontend/src/routes/compendium/%5Btype%5D/%5Bitem%5D/+page.ts)
 - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumPage.svelte`](../../../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumPage.svelte)
+- [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumCategoryRail.svelte`](../../../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumCategoryRail.svelte)
 - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumToolbar.svelte`](../../../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumToolbar.svelte)
 - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumSourcesPopover.svelte`](../../../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumSourcesPopover.svelte)
 - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumTable.svelte`](../../../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumTable.svelte)

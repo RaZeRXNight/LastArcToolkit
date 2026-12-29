@@ -28,6 +28,7 @@
 		createDefaultBuildData,
 		evaluatePrerequisites,
 		extractBuildDataFromRecord,
+		hydrateEquipmentFromCatalog,
 		matchesClassEntry,
 		parseBulkValue,
 		parseClassRules,
@@ -44,6 +45,11 @@
 		resolveTechnickCompendiumEntry
 	} from '#lib/characters/CompendiumEntrySheet.svelte';
 	import EquipSlotReplaceDialog from '#lib/characters/EquipSlotReplaceDialog.svelte';
+	import LearnSpellDialog, {
+		buildLearnSpellRequest,
+		type LearnSpellRequest,
+		type LearnSpellSourceItem
+	} from '#lib/characters/LearnSpellDialog.svelte';
 	import {
 		applyEquipWithReplacement,
 		detectEquipSlotConflict,
@@ -84,6 +90,12 @@
 	import { Input } from '#lib/components/ui/input/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import ConfirmActionDialog from '#lib/shared/ConfirmActionDialog.svelte';
+	import {
+		applyLearnRepertoireEntry,
+		hasLearnedEntry,
+		resolveScrollOrScoreTarget,
+		type LearnableRepertoireKind
+	} from '#lib/shared/scrollLinks.js';
 	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import type { CharacterSyncStatus } from '#lib/storage/types.js';
 	import VaultBackupSheet from '#lib/storage/VaultBackupSheet.svelte';
@@ -180,6 +192,9 @@
 	let equipReplaceDialogOpen = $state(false);
 	let equipReplaceSession = $state(0);
 	let pendingEquipConflict = $state.raw<EquipSlotConflict | null>(null);
+	let learnDialogOpen = $state(false);
+	let learnDialogSession = $state(0);
+	let pendingLearnRequest = $state.raw<LearnSpellRequest | null>(null);
 
 	let bookNameById = $derived(
 		Object.fromEntries(books.map((b) => [b.uuid, b.name])) as Record<string, string>
@@ -211,14 +226,19 @@
 	let raceRules = $derived(parseRaceRules(selectedRace));
 	let classRules = $derived(parseClassRules(selectedClass));
 
+	let hydratedEquipment = $derived(hydrateEquipmentFromCatalog(build.equipment, options.equipage));
+
 	let sheet = $derived(
-		calculateCharacterSheet(build, {
-			race: selectedRace,
-			cls: selectedClass,
-			classesCatalog: options.classes,
-			skillsCatalog: options.skills,
-			technicksCatalog: options.technicks
-		})
+		calculateCharacterSheet(
+			{ ...build, equipment: hydratedEquipment },
+			{
+				race: selectedRace,
+				cls: selectedClass,
+				classesCatalog: options.classes,
+				skillsCatalog: options.skills,
+				technicksCatalog: options.technicks
+			}
+		)
 	);
 
 	let equipCategories = $derived.by(() => {
@@ -580,7 +600,9 @@
 			armour_check_penalty: item.armour_check_penalty,
 			damage_reduction: item.damage_reduction,
 			slot: item.slot,
-			effect: item.effect
+			effect: item.effect,
+			magicks: item.magicks,
+			performances: item.performances
 		};
 		build.equipment = [...build.equipment, newItem];
 	}
@@ -648,16 +670,113 @@
 		);
 	}
 
+	function openLearnDialog(
+		kind: LearnableRepertoireKind,
+		targetName: string,
+		fallbackSchool?: string,
+		sourceItem: LearnSpellSourceItem | null = null
+	) {
+		const knownList = kind === 'magick' ? build.spells : build.performances;
+		if (hasLearnedEntry(knownList, targetName)) {
+			toast.info(
+				`${targetName} is already in your ${kind === 'magick' ? 'Magick Spellbook' : 'Bardic Performances'}.`
+			);
+			return;
+		}
+		pendingLearnRequest = buildLearnSpellRequest({
+			kind,
+			name: targetName,
+			fallbackSchool,
+			sheet,
+			magickCatalog: options.magick,
+			performancesCatalog: options.performances,
+			sourceItem
+		});
+		learnDialogSession += 1;
+		learnDialogOpen = true;
+	}
+
+	function findOwnedEquipmentIndex(item: { id?: number; name: string; category: string }): number {
+		const lowName = item.name.trim().toLowerCase();
+		const lowCat = (item.category ?? '').trim().toLowerCase();
+		if (item.id != null) {
+			const byId = build.equipment.findIndex((e) => e.id === item.id);
+			if (byId >= 0) return byId;
+		}
+		return build.equipment.findIndex(
+			(e) =>
+				e.name.trim().toLowerCase() === lowName &&
+				(e.category ?? '').trim().toLowerCase() === lowCat
+		);
+	}
+
+	function requestUseScrollOrScore(
+		item: CharacterEquipmentItem | EquipageOption,
+		inventoryIndex: number | null
+	) {
+		const target = resolveScrollOrScoreTarget(item);
+		if (!target) return;
+		const resolvedIdx = inventoryIndex !== null ? inventoryIndex : findOwnedEquipmentIndex(item);
+		const consumeIdx = resolvedIdx >= 0 ? resolvedIdx : null;
+		const remainingAfterUse =
+			consumeIdx !== null ? Math.max(0, build.equipment[consumeIdx].quantity - 1) : undefined;
+		openLearnDialog(target.kind, target.name, target.school, {
+			name: item.name,
+			category: item.category,
+			consumeEquipmentIndex: consumeIdx,
+			remainingAfterUse
+		});
+	}
+
+	function handleConfirmLearn(overrideName: string | null) {
+		const req = pendingLearnRequest;
+		if (!req) return;
+		const result = applyLearnRepertoireEntry({
+			entries: req.kind === 'magick' ? build.spells : build.performances,
+			newName: req.name,
+			overrideName,
+			equipment: build.equipment,
+			consumeEquipmentIndex: req.sourceItem?.consumeEquipmentIndex ?? null
+		});
+		if (req.kind === 'magick') {
+			build.spells = result.entries;
+		} else {
+			build.performances = result.entries;
+		}
+		if (result.consumedItemName !== null) {
+			build.equipment = result.equipment;
+		}
+		learnDialogOpen = false;
+		pendingLearnRequest = null;
+
+		const actionMsg = result.replacedName
+			? `Learned ${req.name} (overrode ${result.replacedName}).`
+			: `Learned ${req.name}.`;
+		const consumeMsg =
+			result.consumedItemName !== null
+				? result.remainingAfterUse && result.remainingAfterUse > 0
+					? ` Used 1 × ${result.consumedItemName} (${result.remainingAfterUse} left).`
+					: ` Consumed ${result.consumedItemName}.`
+				: '';
+		toast.success(`${actionMsg}${consumeMsg}`);
+	}
+
 	function toggleSpell(spellName: string) {
-		build.spells = build.spells.includes(spellName)
-			? build.spells.filter((s) => s !== spellName)
-			: [...build.spells, spellName];
+		if (hasLearnedEntry(build.spells, spellName)) {
+			const low = spellName.trim().toLowerCase();
+			build.spells = build.spells.filter((s) => s.trim().toLowerCase() !== low);
+			return;
+		}
+		openLearnDialog('magick', spellName);
 	}
 
 	function togglePerformance(perfName: string) {
-		build.performances = build.performances.includes(perfName)
-			? build.performances.filter((p) => p !== perfName)
-			: [...build.performances, perfName];
+		if (hasLearnedEntry(build.performances, perfName)) {
+			const low = perfName.trim().toLowerCase();
+			build.performances = build.performances.filter((p) => p.trim().toLowerCase() !== low);
+			return;
+		}
+		openLearnDialog('performances', perfName);
 	}
 
 	function toggleBonusLanguage(lang: string) {
@@ -1111,6 +1230,27 @@
 			let resolvedLocalEnv =
 				(params.localId ? characterVault.getByLocalId(params.localId) : null) ??
 				(params.cloudId ? characterVault.getByAnyId(params.cloudId) : null);
+
+			if (
+				resolvedLocalEnv &&
+				resolvedLocalEnv.cloudId &&
+				resolvedLocalEnv.syncStatus === 'synced' &&
+				authState.isAuthenticated &&
+				!serverStatus.offline
+			) {
+				try {
+					const remote = await fetchCharacterById(resolvedLocalEnv.cloudId);
+					if (version !== optionsLoadVersion) return;
+					const remoteTime = Date.parse(remote.updated_at ?? '') || 0;
+					const cachedTime = Date.parse(resolvedLocalEnv.cloudUpdatedAt ?? '') || 0;
+					if (remoteTime > cachedTime + 1000) {
+						resolvedLocalEnv = await characterVault.cacheCloudCharacterLocally(remote);
+						if (version !== optionsLoadVersion) return;
+					}
+				} catch {
+					// Stay offline-resilient: keep the locally cached copy if cloud fetch fails
+				}
+			}
 
 			let existingRecord: CharacterFullRecord | null = resolvedLocalEnv?.record ?? null;
 
@@ -1576,6 +1716,7 @@
 						onInspectMagick={inspectMagick}
 						onInspectPerformance={inspectPerformance}
 						onAddEquipmentItem={addEquipmentItem}
+						onUseScrollOrScore={requestUseScrollOrScore}
 						onUpdateEquipmentQuantity={updateEquipmentQuantity}
 						onToggleEquipmentEquipped={toggleEquipmentEquipped}
 						onToggleSpell={toggleSpell}
@@ -1616,6 +1757,16 @@
 		wielderSize={sheet.stats.size}
 		wielderStr={sheet.attributes.str}
 		onConfirmReplace={handleConfirmEquipReplace}
+	/>
+
+	<LearnSpellDialog
+		bind:open={learnDialogOpen}
+		session={learnDialogSession}
+		request={pendingLearnRequest}
+		onConfirm={handleConfirmLearn}
+		onCancel={() => {
+			pendingLearnRequest = null;
+		}}
 	/>
 
 	<ConfirmActionDialog

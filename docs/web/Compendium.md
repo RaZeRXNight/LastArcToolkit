@@ -4,7 +4,7 @@ Stub overview for the multi-book Compendium browser, item detail views, and High
 
 ## Web Interface
 
-- **Browser (`/compendium`)**: Category switching across all 10 `ElementType` collections, multi-source book toggle popover, field filtering, sorting, pagination, URL history synchronization, table/card layout toggle, and inline detail drawer.
+- **Browser (`/compendium`)**: Viewport-locked desktop Left Category & Facets Split Rail (`Card`-separated domain-grouped categories + `Sources` selector + collapsible category-specific facets) and a matching mobile/tablet left slide-over `Sheet` drawer (`Browse & Filters`), streamlined search/sort/view toolbar, endless scrolling in the full-width table body and card grid, URL history synchronization, and a unified right-hand slide-over detail `Sheet` across desktop and mobile viewports.
 - **Standalone Item Pages (`/compendium/[type]/[item]`)**: Dedicated dossier views for Bestiary entries (with ranged/thrown attack range bands), Magick spells (including High Arcana compatibility), and editorial dossiers for classes, races, skills, technicks, performances, and equipage (including weapon range bands and Shield Block / size rules).
 
 ### Frontend Source Files
@@ -16,6 +16,7 @@ Stub overview for the multi-book Compendium browser, item detail views, and High
   - [`src/lastarctoolkit/web/frontend/src/routes/compendium/[type]/[item]/+page.ts`](../../src/lastarctoolkit/web/frontend/src/routes/compendium/%5Btype%5D/%5Bitem%5D/+page.ts)
 - **Browser & State**:
   - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumPage.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumPage.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumCategoryRail.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumCategoryRail.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumToolbar.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumToolbar.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumSourcesPopover.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumSourcesPopover.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumTable.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/compendium/CompendiumTable.svelte)
@@ -44,6 +45,7 @@ Stub overview for the multi-book Compendium browser, item detail views, and High
   - [`src/lastarctoolkit/web/frontend/src/lib/shared/weaponRanges.ts`](../../src/lastarctoolkit/web/frontend/src/lib/shared/weaponRanges.ts)
   - [`src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeDisplay.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/WeaponRangeDisplay.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/shared/ShieldRulesDisplay.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/ShieldRulesDisplay.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/scrollLinks.ts`](../../src/lastarctoolkit/web/frontend/src/lib/shared/scrollLinks.ts)
 
 ## Backend Logic & API
 

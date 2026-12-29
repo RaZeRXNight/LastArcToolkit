@@ -6,6 +6,11 @@
 	import { classifyShieldForWielder } from '#lib/characters/calculator.js';
 	import { isShieldCategory } from '#lib/characters/equipSlots.js';
 	import { CATEGORY_MAP, EQUIPAGE_RESERVED_KEYS } from '#lib/constants.js';
+	import {
+		isMagickScrollCategory,
+		isOrchestralScoreCategory,
+		resolveScrollOrScoreTarget
+	} from '#lib/shared/scrollLinks.js';
 	import ShieldRulesDisplay from '#lib/shared/ShieldRulesDisplay.svelte';
 	import WeaponRangeDisplay from '#lib/shared/WeaponRangeDisplay.svelte';
 	import { resolveEquipageWeaponRange } from '#lib/shared/weaponRanges.js';
@@ -16,8 +21,11 @@
 		ArrowDown01Icon,
 		ArrowLeft01Icon,
 		ArrowRight01Icon,
+		ArrowUpRight01Icon,
 		CheckmarkCircle02Icon,
 		Link01Icon,
+		MagicWand01Icon,
+		MusicNote01Icon,
 		Search01Icon,
 		SparklesIcon
 	} from '@hugeicons/core-free-icons';
@@ -28,6 +36,7 @@
 		expandCompendiumEntityLinks,
 		type ClassEntry,
 		type CompendiumEntry,
+		type CompendiumLinkedEntry,
 		type CompendiumNavEntry,
 		type CompatibleSpellItem,
 		type ElementType,
@@ -47,6 +56,7 @@
 		next: CompendiumNavEntry | null;
 		related: CompendiumNavEntry[];
 		compatibleSpells: CompatibleSpellItem[];
+		linkedEntry?: CompendiumLinkedEntry | null;
 		copied: boolean;
 		onCopyLink: () => void;
 	}
@@ -59,6 +69,7 @@
 		next,
 		related,
 		compatibleSpells,
+		linkedEntry = null,
 		copied,
 		onCopyLink
 	}: Props = $props();
@@ -188,6 +199,24 @@
 
 	let equipageItem = $derived(type === 'equipage' ? (entry as EquipageEntry) : null);
 	let equipageIsShield = $derived(equipageItem ? isShieldCategory(equipageItem.category) : false);
+	let equipageIsMagickScroll = $derived(
+		equipageItem ? isMagickScrollCategory(equipageItem.category) : false
+	);
+	let equipageIsOrchestralScore = $derived(
+		equipageItem ? isOrchestralScoreCategory(equipageItem.category) : false
+	);
+	let equipageLearnableTarget = $derived(
+		equipageItem
+			? resolveScrollOrScoreTarget({
+					name: equipageItem.name,
+					category: equipageItem.category,
+					effect: typeof equipageItem.effect === 'string' ? equipageItem.effect : undefined,
+					description: equipageItem.description,
+					magicks: equipageItem.magicks,
+					performances: equipageItem.performances
+				})
+			: null
+	);
 	let equipageShieldSize = $derived(
 		equipageItem && typeof equipageItem.size === 'string' ? equipageItem.size : undefined
 	);
@@ -208,9 +237,74 @@
 	let performanceItem = $derived(type === 'performances' ? (entry as PerformanceEntry) : null);
 	let highArcanaItem = $derived(type === 'high_arcana' ? (entry as HighArcanaEntry) : null);
 
-	let equipageMagickLinks = $derived(
-		(equipageItem?.magicks ?? []).flatMap((name) => expandCompendiumEntityLinks('magick', name))
-	);
+	let equipageMagickLinks = $derived.by(() => {
+		const results: {
+			label: string;
+			target: string | CompendiumLinkedEntry;
+			school?: string;
+			mpCost?: number;
+		}[] = [];
+		const seen: Record<string, true> = {};
+		if (linkedEntry?.type === 'magick') {
+			seen[linkedEntry.name.trim().toLowerCase()] = true;
+			results.push({
+				label: linkedEntry.name,
+				target: linkedEntry,
+				school: linkedEntry.school || equipageLearnableTarget?.school,
+				mpCost: linkedEntry.mp_cost
+			});
+		}
+		const fallbackNames = [
+			...(equipageItem?.magicks ?? []),
+			...(equipageLearnableTarget?.kind === 'magick' ? [equipageLearnableTarget.name] : [])
+		];
+		for (const rawName of fallbackNames) {
+			for (const link of expandCompendiumEntityLinks('magick', rawName)) {
+				const key = link.label.trim().toLowerCase();
+				if (seen[key]) continue;
+				seen[key] = true;
+				results.push({
+					label: link.label,
+					target: link.target,
+					school: equipageLearnableTarget?.school
+				});
+			}
+		}
+		return results;
+	});
+
+	let equipagePerformanceLinks = $derived.by(() => {
+		const results: {
+			label: string;
+			target: string | CompendiumLinkedEntry;
+			check?: string;
+		}[] = [];
+		const seen: Record<string, true> = {};
+		if (linkedEntry?.type === 'performances') {
+			seen[linkedEntry.name.trim().toLowerCase()] = true;
+			results.push({
+				label: linkedEntry.name,
+				target: linkedEntry,
+				check: linkedEntry.check
+			});
+		}
+		const fallbackNames = [
+			...(equipageItem?.performances ?? []),
+			...(equipageLearnableTarget?.kind === 'performances' ? [equipageLearnableTarget.name] : [])
+		];
+		for (const rawName of fallbackNames) {
+			for (const link of expandCompendiumEntityLinks('performances', rawName)) {
+				const key = link.label.trim().toLowerCase();
+				if (seen[key]) continue;
+				seen[key] = true;
+				results.push({
+					label: link.label,
+					target: link.target
+				});
+			}
+		}
+		return results;
+	});
 	let classSkillLinks = $derived(
 		(classItem?.class_skills?.skills ?? []).flatMap((name) =>
 			expandCompendiumEntityLinks('skills', name)
@@ -275,7 +369,7 @@
 			</nav>
 		</div>
 
-		<Button variant="outline" size="xs" onclick={onCopyLink} class="shrink-0">
+		<Button variant="outline" size="xs" onclick={onCopyLink} class="min-h-9 shrink-0 sm:min-h-0">
 			<HugeiconsIcon
 				icon={copied ? CheckmarkCircle02Icon : Link01Icon}
 				strokeWidth={2}
@@ -465,20 +559,92 @@
 				{/if}
 
 				{#if equipageMagickLinks.length > 0}
-					<section class="flex flex-col gap-2 border-t border-border pt-5">
+					<section class="flex flex-col gap-2.5 border-t border-border pt-5">
 						<h2
 							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
 						>
-							Associated Magick
+							{equipageIsMagickScroll ? 'Attached Magick Spell' : 'Associated Magick'}
 						</h2>
-						<div class="flex flex-wrap gap-2">
-							{#each equipageMagickLinks as link, idx (`${link.target}-${link.label}-${idx}`)}
+						<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+							{#each equipageMagickLinks as link, idx (`magick-${link.label}-${idx}`)}
 								<CompendiumItemLink
 									type="magick"
 									target={link.target}
-									class="rounded-md border border-border bg-card px-3 py-1.5 text-sm font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
+									class="group flex items-center justify-between gap-3 rounded-md border border-border bg-card p-3.5 transition-colors hover:border-primary"
 								>
-									{link.label}
+									<div class="flex min-w-0 items-center gap-2.5">
+										<div
+											class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary"
+										>
+											<HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} class="size-4" />
+										</div>
+										<div class="flex min-w-0 flex-col gap-1">
+											<span
+												class="truncate font-serif text-base font-bold text-foreground group-hover:text-primary"
+											>
+												{link.label}
+											</span>
+											<div class="flex flex-wrap items-center gap-1.5">
+												{#if link.school}
+													<Badge variant="outline" class="text-[10px]">{link.school}</Badge>
+												{/if}
+												{#if link.mpCost !== undefined}
+													<Badge variant="secondary" class="font-mono text-[10px] tabular-nums">
+														{link.mpCost} MP
+													</Badge>
+												{/if}
+											</div>
+										</div>
+									</div>
+									<HugeiconsIcon
+										icon={ArrowUpRight01Icon}
+										strokeWidth={2}
+										class="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
+									/>
+								</CompendiumItemLink>
+							{/each}
+						</div>
+					</section>
+				{/if}
+
+				{#if equipagePerformanceLinks.length > 0}
+					<section class="flex flex-col gap-2.5 border-t border-border pt-5">
+						<h2
+							class="text-xs font-semibold tracking-wider text-secondary uppercase dark:text-accent"
+						>
+							{equipageIsOrchestralScore ? 'Attached Performance' : 'Associated Performance'}
+						</h2>
+						<div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+							{#each equipagePerformanceLinks as link, idx (`perf-${link.label}-${idx}`)}
+								<CompendiumItemLink
+									type="performances"
+									target={link.target}
+									class="group flex items-center justify-between gap-3 rounded-md border border-border bg-card p-3.5 transition-colors hover:border-primary"
+								>
+									<div class="flex min-w-0 items-center gap-2.5">
+										<div
+											class="flex size-9 shrink-0 items-center justify-center rounded-lg border border-primary/25 bg-primary/10 text-primary"
+										>
+											<HugeiconsIcon icon={MusicNote01Icon} strokeWidth={2} class="size-4" />
+										</div>
+										<div class="flex min-w-0 flex-col gap-1">
+											<span
+												class="truncate font-serif text-base font-bold text-foreground group-hover:text-primary"
+											>
+												{link.label}
+											</span>
+											{#if link.check}
+												<span class="line-clamp-1 text-xs text-muted-foreground">
+													{link.check}
+												</span>
+											{/if}
+										</div>
+									</div>
+									<HugeiconsIcon
+										icon={ArrowUpRight01Icon}
+										strokeWidth={2}
+										class="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
+									/>
 								</CompendiumItemLink>
 							{/each}
 						</div>
@@ -1019,7 +1185,7 @@
 						<CompendiumItemLink
 							{type}
 							target={previous}
-							class="inline-flex items-center gap-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary"
+							class="inline-flex min-h-10 items-center gap-1.5 py-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary sm:min-h-0 sm:py-0"
 						>
 							<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} class="size-4 shrink-0" />
 							<span class="truncate">Previous: {previous.name}</span>
@@ -1031,7 +1197,7 @@
 						<CompendiumItemLink
 							{type}
 							target={next}
-							class="inline-flex items-center justify-end gap-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary"
+							class="inline-flex min-h-10 items-center justify-end gap-1.5 py-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary sm:min-h-0 sm:py-0"
 						>
 							<span class="truncate">Next: {next.name}</span>
 							<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} class="size-4 shrink-0" />

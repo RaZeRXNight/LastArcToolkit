@@ -31,6 +31,7 @@
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/CompendiumEntrySheet.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/CompendiumEntrySheet.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/DeleteCharacterDialog.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/DeleteCharacterDialog.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/EquipSlotReplaceDialog.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/EquipSlotReplaceDialog.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/characters/LearnSpellDialog.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/LearnSpellDialog.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/calculator.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/calculator.ts)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/effects.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/effects.ts)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/equipSlots.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/equipSlots.ts)
@@ -69,6 +70,7 @@
   - [`src/lastarctoolkit/web/frontend/src/lib/shared/equipageFilters.ts`](../../src/lastarctoolkit/web/frontend/src/lib/shared/equipageFilters.ts)
   - [`src/lastarctoolkit/web/frontend/src/lib/shared/ShieldRulesDisplay.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/ShieldRulesDisplay.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/shared/ConfirmActionDialog.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/shared/ConfirmActionDialog.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/shared/scrollLinks.ts`](../../src/lastarctoolkit/web/frontend/src/lib/shared/scrollLinks.ts)
 
 ## Backend Logic
 

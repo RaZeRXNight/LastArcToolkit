@@ -24,6 +24,7 @@
 		type EquipageEquippedFilter,
 		type EquipageTabFilter
 	} from '#lib/shared/equipageFilters.js';
+	import { hasLearnedEntry, resolveScrollOrScoreTarget } from '#lib/shared/scrollLinks.js';
 	import ShieldRulesDisplay from '#lib/shared/ShieldRulesDisplay.svelte';
 	import WeaponRangeDisplay from '#lib/shared/WeaponRangeDisplay.svelte';
 	import { resolveEquipageWeaponRange } from '#lib/shared/weaponRanges.js';
@@ -33,7 +34,9 @@
 		BookOpen01Icon,
 		Cancel01Icon,
 		Delete02Icon,
+		MagicWand01Icon,
 		MinusSignIcon,
+		MusicNote01Icon,
 		PlusSignIcon,
 		RefreshIcon,
 		Search01Icon,
@@ -51,6 +54,8 @@
 		noSourcesEnabled: boolean;
 		allowedEquipage: EquipageOption[];
 		equipageCatalogLoaded: boolean;
+		knownSpells?: string[];
+		knownPerformances?: string[];
 		activeFilter?: EquipageTabFilter;
 		onAdjustGold: (delta: number) => void;
 		onSetGold: (value: number) => void;
@@ -59,6 +64,7 @@
 		onAdjustQuantity: (index: number, delta: number) => void;
 		onToggleEquip: (index: number) => void;
 		onRemoveItem: (index: number) => void;
+		onUseScrollOrScore?: (index: number) => void;
 		onToggleSituationalEffect: (effectId: string) => void;
 	}
 
@@ -72,6 +78,8 @@
 		noSourcesEnabled,
 		allowedEquipage,
 		equipageCatalogLoaded,
+		knownSpells = [],
+		knownPerformances = [],
 		activeFilter = $bindable<EquipageTabFilter>('all'),
 		onAdjustGold,
 		onSetGold,
@@ -80,6 +88,7 @@
 		onAdjustQuantity,
 		onToggleEquip,
 		onRemoveItem,
+		onUseScrollOrScore,
 		onToggleSituationalEffect
 	}: Props = $props();
 
@@ -465,6 +474,13 @@
 						{@const itemEffects = effectsBySource[`equipage:${item.name.toLowerCase()}`] ?? []}
 						{@const outsideSources = isItemOutsideCharacterSources(item)}
 						{@const isShield = isShieldCategory(item.category)}
+						{@const learnTarget = resolveScrollOrScoreTarget(item)}
+						{@const isAlreadyLearned = learnTarget
+							? hasLearnedEntry(
+									learnTarget.kind === 'magick' ? knownSpells : knownPerformances,
+									learnTarget.name
+								)
+							: false}
 						{@const weaponRange = resolveEquipageWeaponRange(
 							{
 								name: item.name,
@@ -591,6 +607,31 @@
 											<HugeiconsIcon icon={PlusSignIcon} strokeWidth={2} />
 										</Button>
 									</div>
+
+									{#if learnTarget && onUseScrollOrScore}
+										<Button
+											type="button"
+											variant={isAlreadyLearned ? 'secondary' : 'default'}
+											size="xs"
+											disabled={isAlreadyLearned}
+											onclick={() => onUseScrollOrScore(entry.index)}
+											title={isAlreadyLearned
+												? `${learnTarget.name} is already learned`
+												: `Use ${item.name} to learn ${learnTarget.name}`}
+											aria-label={isAlreadyLearned
+												? `${learnTarget.name} already learned`
+												: `Use ${item.name} to learn ${learnTarget.name}`}
+										>
+											<HugeiconsIcon
+												icon={learnTarget.kind === 'performances'
+													? MusicNote01Icon
+													: MagicWand01Icon}
+												strokeWidth={2}
+												data-icon="inline-start"
+											/>
+											<span>{isAlreadyLearned ? 'Learned' : 'Use'}</span>
+										</Button>
+									{/if}
 
 									<Button
 										type="button"

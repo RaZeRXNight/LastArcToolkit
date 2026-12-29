@@ -821,7 +821,7 @@
 						<CompendiumItemLink
 							type="monsters"
 							target={previous}
-							class="inline-flex items-center gap-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary"
+							class="inline-flex min-h-10 items-center gap-1.5 py-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary sm:min-h-0 sm:py-0"
 						>
 							<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} class="size-4 shrink-0" />
 							<span class="truncate">Previous: {previous.name}</span>
@@ -833,7 +833,7 @@
 						<CompendiumItemLink
 							type="monsters"
 							target={next}
-							class="inline-flex items-center justify-end gap-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary"
+							class="inline-flex min-h-10 items-center justify-end gap-1.5 py-1.5 text-sm font-semibold text-muted-foreground transition-colors hover:text-primary sm:min-h-0 sm:py-0"
 						>
 							<span class="truncate">Next: {next.name}</span>
 							<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} class="size-4 shrink-0" />

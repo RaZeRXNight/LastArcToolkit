@@ -22,6 +22,9 @@ from lastarctoolkit.database.models.book_models import (
     Skill,
     Technick,
 )
+from lastarctoolkit.database.query.equipage import (
+    extract_scroll_or_score_target,
+)
 from lastarctoolkit.shared.constants import ElementType
 from lastarctoolkit.shared.database_query import (
     get_element_query_spec,
@@ -624,6 +627,61 @@ def get_compendium_item_detail(
         for entry in compatible_spells:
             entry["slug"] = build_entry_slug_id(entry.get("id"), entry["name"])
         payload["compatible_spells"] = compatible_spells
+
+    elif resolved_type == ElementType.equipage:
+        target = extract_scroll_or_score_target(
+            record.name,
+            record.category,
+            effect=serialized.get("effect")
+            if isinstance(serialized.get("effect"), str)
+            else None,
+            description=record.description,
+            magicks=serialized.get("magicks"),
+            performances=serialized.get("performances"),
+        )
+        if target is not None:
+            target_type, target_name = target
+            if target_type == "magick":
+                matched_spell = _find_record(
+                    session,
+                    ElementType.magick,
+                    target_name,
+                    source_id=record.source_id,
+                )
+                if matched_spell is not None:
+                    serialized["magicks"] = [matched_spell.name]
+                    payload["linked_entry"] = {
+                        "type": ElementType.magick.value,
+                        "id": matched_spell.id,
+                        "name": matched_spell.name,
+                        "slug": build_entry_slug_id(
+                            matched_spell.id, matched_spell.name
+                        ),
+                        "school": (
+                            matched_spell.school.name
+                            if matched_spell.school is not None
+                            else ""
+                        ),
+                        "mp_cost": int(matched_spell.mp_cost or 0),
+                    }
+            elif target_type == "performances":
+                matched_perf = _find_record(
+                    session,
+                    ElementType.performances,
+                    target_name,
+                    source_id=record.source_id,
+                )
+                if matched_perf is not None:
+                    serialized["performances"] = [matched_perf.name]
+                    payload["linked_entry"] = {
+                        "type": ElementType.performances.value,
+                        "id": matched_perf.id,
+                        "name": matched_perf.name,
+                        "slug": build_entry_slug_id(
+                            matched_perf.id, matched_perf.name
+                        ),
+                        "check": matched_perf.check or "",
+                    }
 
     return payload
 

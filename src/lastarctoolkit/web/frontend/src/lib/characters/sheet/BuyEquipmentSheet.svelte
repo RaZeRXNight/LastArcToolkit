@@ -20,11 +20,14 @@
 	import * as Sheet from '#lib/components/ui/sheet/index.js';
 	import { Spinner } from '#lib/components/ui/spinner/index.js';
 	import { CATEGORY_MAP, PAGE_SIZE } from '#lib/constants.js';
+	import { hasLearnedEntry, resolveScrollOrScoreTarget } from '#lib/shared/scrollLinks.js';
 	import {
 		AlertCircleIcon,
 		ArrowLeft01Icon,
 		BookOpen01Icon,
 		GiftIcon,
+		MagicWand01Icon,
+		MusicNote01Icon,
 		PlusSignIcon,
 		RefreshIcon,
 		Search01Icon
@@ -41,8 +44,11 @@
 		sourceScopeLabel?: string | null;
 		enabledSourceNames?: string[];
 		bookNameById?: Record<string, string>;
+		knownSpells?: string[];
+		knownPerformances?: string[];
 		onBuyItem: (item: EquipageEntry) => void;
 		onGiveItem: (item: EquipageEntry) => void;
+		onUseScrollOrScore?: (item: EquipageEntry) => void;
 	}
 
 	let {
@@ -54,8 +60,11 @@
 		sourceScopeLabel = null,
 		enabledSourceNames = [],
 		bookNameById = {},
+		knownSpells = [],
+		knownPerformances = [],
 		onBuyItem,
-		onGiveItem
+		onGiveItem,
+		onUseScrollOrScore
 	}: Props = $props();
 
 	const activeType = 'equipage' as const;
@@ -368,9 +377,38 @@
 	{@const owned = getOwnedCount(eq)}
 	{@const cost = parseCostValue(eq.cost)}
 	{@const canAfford = currentGold >= cost}
+	{@const learnTarget = resolveScrollOrScoreTarget(eq)}
+	{@const isAlreadyLearned = learnTarget
+		? hasLearnedEntry(
+				learnTarget.kind === 'magick' ? knownSpells : knownPerformances,
+				learnTarget.name
+			)
+		: false}
 	<div class="flex flex-wrap items-center justify-end gap-1.5">
 		{#if owned > 0}
 			<Badge variant="secondary" class="font-mono text-[10px]">&times;{owned}</Badge>
+		{/if}
+		{#if learnTarget && onUseScrollOrScore}
+			<Button
+				type="button"
+				variant={isAlreadyLearned ? 'secondary' : 'default'}
+				size="xs"
+				disabled={isAlreadyLearned}
+				onclick={() => onUseScrollOrScore(eq)}
+				title={isAlreadyLearned
+					? `${learnTarget.name} is already learned`
+					: `Use ${eq.name} to learn ${learnTarget.name}`}
+				aria-label={isAlreadyLearned
+					? `${learnTarget.name} already learned`
+					: `Use ${eq.name} to learn ${learnTarget.name}`}
+			>
+				<HugeiconsIcon
+					icon={learnTarget.kind === 'performances' ? MusicNote01Icon : MagicWand01Icon}
+					strokeWidth={2}
+					data-icon="inline-start"
+				/>
+				<span>{isAlreadyLearned ? 'Learned' : 'Use'}</span>
+			</Button>
 		{/if}
 		<Button
 			type="button"
@@ -468,6 +506,13 @@
 			{@const owned = getOwnedCount(selectedEntry)}
 			{@const selectedCost = parseCostValue(selectedEntry.cost)}
 			{@const canAffordSelected = currentGold >= selectedCost}
+			{@const selectedLearnTarget = resolveScrollOrScoreTarget(selectedEntry)}
+			{@const selectedAlreadyLearned = selectedLearnTarget
+				? hasLearnedEntry(
+						selectedLearnTarget.kind === 'magick' ? knownSpells : knownPerformances,
+						selectedLearnTarget.name
+					)
+				: false}
 			<div class="flex shrink-0 flex-wrap items-center justify-between gap-2">
 				<Button type="button" variant="outline" size="sm" onclick={() => (selectedEntry = null)}>
 					<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} data-icon="inline-start" />
@@ -477,6 +522,29 @@
 				<div class="flex flex-wrap items-center justify-end gap-2">
 					{#if owned > 0}
 						<Badge variant="secondary" class="font-mono">Owned &times;{owned}</Badge>
+					{/if}
+					{#if selectedLearnTarget && onUseScrollOrScore}
+						<Button
+							type="button"
+							variant={selectedAlreadyLearned ? 'secondary' : 'default'}
+							size="sm"
+							disabled={selectedAlreadyLearned}
+							title={selectedAlreadyLearned
+								? `${selectedLearnTarget.name} is already learned`
+								: `Use ${selectedEntry.name} to learn ${selectedLearnTarget.name}`}
+							onclick={() => {
+								if (selectedEntry) onUseScrollOrScore(selectedEntry);
+							}}
+						>
+							<HugeiconsIcon
+								icon={selectedLearnTarget.kind === 'performances'
+									? MusicNote01Icon
+									: MagicWand01Icon}
+								strokeWidth={2}
+								data-icon="inline-start"
+							/>
+							<span>{selectedAlreadyLearned ? 'Learned' : 'Use'}</span>
+						</Button>
 					{/if}
 					<Button
 						type="button"
