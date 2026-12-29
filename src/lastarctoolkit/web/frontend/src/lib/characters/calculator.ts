@@ -16,6 +16,7 @@ import type {
 	ComputedClassTalentBudget,
 	ComputedSkillEntry,
 	DefenceKey,
+	DualWieldSummary,
 	EquipageOption,
 	RaceOption,
 	RaceRules,
@@ -183,6 +184,13 @@ export const SHIELD_STR_ONE_HANDED_THRESHOLD = OVERSIZED_STR_ONE_HANDED_THRESHOL
 export const SHIELD_NON_PROFICIENT_CHECK_PENALTY = -5;
 export const SHIELD_PROFICIENT_CUMULATIVE_PENALTY = -5;
 export const SHIELD_NON_PROFICIENT_CUMULATIVE_PENALTY = -10;
+export const DUAL_WIELD_BASE_PENALTY = -10;
+export const DUAL_WIELD_TIER_PENALTIES: Record<0 | 1 | 2 | 3, number> = {
+	0: -10,
+	1: -5,
+	2: -2,
+	3: 0
+};
 
 export const MELEE_WEAPON_CATEGORIES = new Set([
 	'axes',
@@ -1379,6 +1387,47 @@ export function applyEquipmentAcquisition(params: {
 	};
 }
 
+export function getDualWieldSummary(
+	technicks: readonly string[] | null | undefined
+): DualWieldSummary {
+	const normalized = (technicks ?? []).map((t) => t.replace(/\*+$/, '').trim().toLowerCase());
+	if (normalized.includes('dual wield iii')) {
+		return { tier: 3, technick_label: 'Dual Wield III', penalty: DUAL_WIELD_TIER_PENALTIES[3] };
+	}
+	if (normalized.includes('dual wield ii')) {
+		return { tier: 2, technick_label: 'Dual Wield II', penalty: DUAL_WIELD_TIER_PENALTIES[2] };
+	}
+	if (normalized.includes('dual wield i')) {
+		return { tier: 1, technick_label: 'Dual Wield I', penalty: DUAL_WIELD_TIER_PENALTIES[1] };
+	}
+	return { tier: 0, technick_label: null, penalty: DUAL_WIELD_BASE_PENALTY };
+}
+
+export function canDualWieldEquippedWeapons(
+	sheet: Pick<ComputedCharacterSheet, 'equipment' | 'stats' | 'attributes'>
+): boolean {
+	const meleeOneHanded = sheet.equipment.equipped_weapons.filter((w) => {
+		const cat = (w.category ?? '').trim().toLowerCase();
+		return (
+			MELEE_WEAPON_CATEGORIES.has(cat) &&
+			getWeaponHandsRequired(w, sheet.stats.size, sheet.attributes.str) === 1
+		);
+	});
+	if (meleeOneHanded.length >= 2) {
+		return true;
+	}
+	// Support a stacked pair of identical 1H melee weapons (e.g. "Dagger ×2") with an empty off-hand
+	if (
+		meleeOneHanded.length === 1 &&
+		sheet.equipment.equipped_weapons.length === 1 &&
+		!sheet.equipment.equipped_shield &&
+		(meleeOneHanded[0].quantity ?? 1) >= 2
+	) {
+		return true;
+	}
+	return false;
+}
+
 export function getWeaponAttackSummary(
 	weapon: {
 		id?: number | string | null;
@@ -1389,7 +1438,8 @@ export function getWeaponAttackSummary(
 		damage_type?: string;
 	},
 	sheet: ComputedCharacterSheet,
-	preferredSkill?: string | null
+	preferredSkill?: string | null,
+	options?: { dualWielding?: boolean }
 ): WeaponAttackSummary {
 	const classification = classifyWeaponForWielder(weapon, sheet.stats.size, sheet.attributes.str);
 	const strMod = sheet.attribute_modifiers.str;
@@ -1489,17 +1539,24 @@ export function getWeaponAttackSummary(
 		}
 	}
 
+	const dualWield = getDualWieldSummary(sheet.technicks.all);
+	const dualWieldApplied = Boolean(
+		options?.dualWielding && isMeleeWeapon && classification.hands_required === 1
+	);
+	const dualWieldPenalty = dualWieldApplied ? dualWield.penalty : 0;
+	const totalAttackBonus = effectAttackBonus + dualWieldPenalty;
+
 	const adjustedSkillOptions =
-		effectAttackBonus !== 0
+		totalAttackBonus !== 0
 			? skillOptions.map((opt) => ({
 					...opt,
-					attack_mod: opt.attack_mod + effectAttackBonus
+					attack_mod: opt.attack_mod + totalAttackBonus
 				}))
 			: skillOptions;
 
 	return {
 		skill_name: chosenSkill,
-		attack_mod: (chosenEntry?.attack_mod ?? 0) + effectAttackBonus,
+		attack_mod: (chosenEntry?.attack_mod ?? 0) + totalAttackBonus,
 		damage_mod: damageMod + effectDamageBonus,
 		is_light: classification.is_light,
 		is_heavy: classification.is_heavy,
@@ -1513,7 +1570,11 @@ export function getWeaponAttackSummary(
 		skill_options: adjustedSkillOptions,
 		effect_attack_bonus: effectAttackBonus,
 		effect_damage_bonus: effectDamageBonus,
-		applied_weapon_effects: appliedWeaponEffects
+		applied_weapon_effects: appliedWeaponEffects,
+		dual_wield_applied: dualWieldApplied,
+		dual_wield_penalty: dualWieldPenalty,
+		dual_wield_tier: dualWield.tier,
+		dual_wield_technick: dualWield.technick_label
 	};
 }
 
@@ -2641,7 +2702,8 @@ export function calculateCharacterSheet(
 			second_wind_used: secondWindUsed,
 			gold_current: goldCurrent,
 			xp_current: progression.xp_current,
-			active_effect_ids: rawActiveEffectIds
+			active_effect_ids: rawActiveEffectIds,
+			dual_wielding: Boolean(buildData.play_state?.dual_wielding)
 		},
 		warnings
 	};

@@ -1500,3 +1500,108 @@ def test_oversized_str_15_one_handed_applies_to_larger_weapons_and_crossbows_but
     assert as_2h["damage_mod"] == 6  # 2x Str
 
 
+def test_dual_wield_penalties_and_technick_progression():
+    from lastarctoolkit.shared.character_logic import (
+        can_dual_wield_equipped_weapons,
+        get_dual_wield_summary,
+    )
+
+    assert get_dual_wield_summary([]) == {
+        "tier": 0,
+        "technick_label": None,
+        "penalty": -10,
+    }
+    assert get_dual_wield_summary(["Dual Wield I*"])["penalty"] == -5
+    assert get_dual_wield_summary(["Dual Wield I", "Dual Wield II"])["penalty"] == -2
+    assert (
+        get_dual_wield_summary(["Dual Wield I", "Dual Wield II", "Dual Wield III"])[
+            "penalty"
+        ]
+        == 0
+    )
+
+    longsword = {
+        "id": 901,
+        "name": "Longsword",
+        "category": "Swords",
+        "size": "Medium",
+        "damage": "1d8",
+        "quantity": 1,
+        "equipped": True,
+    }
+    dagger = {
+        "id": 902,
+        "name": "Dagger",
+        "category": "Knives",
+        "size": "Tiny",
+        "damage": "1d4",
+        "quantity": 1,
+        "equipped": True,
+    }
+    base_data = {
+        "level": 6,
+        "attribute_method": "manual",
+        "base_attributes": {
+            "str": 14,
+            "vit": 12,
+            "agi": 18,
+            "int": 10,
+            "mnd": 10,
+            "chr": 10,
+        },
+        "trained_skills": ["1-Handed", "Light Weapon"],
+        "equipment": [longsword, dagger],
+        "play_state": {"dual_wielding": True},
+    }
+
+    sheet_base = calculate_character_sheet(base_data)
+    assert can_dual_wield_equipped_weapons(sheet_base) is True
+    assert sheet_base["play_state"]["dual_wielding"] is True
+
+    sword_off = get_weapon_attack_summary(longsword, sheet_base, dual_wielding=False)
+    sword_on = get_weapon_attack_summary(longsword, sheet_base, dual_wielding=True)
+    dagger_off = get_weapon_attack_summary(dagger, sheet_base, dual_wielding=False)
+    dagger_on = get_weapon_attack_summary(dagger, sheet_base, dual_wielding=True)
+
+    assert sword_on["dual_wield_applied"] is True
+    assert sword_on["dual_wield_penalty"] == -10
+    assert sword_on["attack_mod"] == sword_off["attack_mod"] - 10
+    assert dagger_on["attack_mod"] == dagger_off["attack_mod"] - 10
+
+    sheet_dw1 = calculate_character_sheet(
+        {**base_data, "character_technicks": ["Dual Wield I"]}
+    )
+    assert (
+        get_weapon_attack_summary(longsword, sheet_dw1, dual_wielding=True)[
+            "attack_mod"
+        ]
+        == sword_off["attack_mod"] - 5
+    )
+
+    sheet_dw2 = calculate_character_sheet(
+        {**base_data, "character_technicks": ["Dual Wield I", "Dual Wield II"]}
+    )
+    assert (
+        get_weapon_attack_summary(longsword, sheet_dw2, dual_wielding=True)[
+            "attack_mod"
+        ]
+        == sword_off["attack_mod"] - 2
+    )
+
+    sheet_dw3 = calculate_character_sheet(
+        {
+            **base_data,
+            "character_technicks": [
+                "Dual Wield I",
+                "Dual Wield II",
+                "Dual Wield III",
+            ],
+        }
+    )
+    dw3_sword = get_weapon_attack_summary(longsword, sheet_dw3, dual_wielding=True)
+    assert dw3_sword["dual_wield_applied"] is True
+    assert dw3_sword["dual_wield_penalty"] == 0
+    assert dw3_sword["attack_mod"] == sword_off["attack_mod"]
+
+
+

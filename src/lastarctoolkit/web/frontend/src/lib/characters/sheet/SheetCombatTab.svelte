@@ -15,6 +15,7 @@
 		CharacterEquipmentItem,
 		ComputedCharacterSheet,
 		ComputedSkillEntry,
+		DualWieldSummary,
 		ShieldBlockSummary,
 		WeaponAttackSummary
 	} from '#lib/characters/types.js';
@@ -36,7 +37,8 @@
 		HandFistIcon,
 		MinusSignIcon,
 		Shield01Icon,
-		ShoppingBag01Icon
+		ShoppingBag01Icon,
+		Sword01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 
@@ -47,6 +49,9 @@
 		mobileTab: 'combat' | 'skills';
 		maxAttributeScore: number;
 		breakPenalties: BreakGaugePenalties;
+		dualWieldSummary: DualWieldSummary;
+		canDualWield: boolean;
+		dualWieldActive: boolean;
 		effectsBySource: Record<string, CharacterEffect[]>;
 		toggleableEffects: CharacterEffect[];
 		visibleSkills: ComputedSkillEntry[];
@@ -54,6 +59,7 @@
 		resolveWeaponAttack: (weapon: CharacterEquipmentItem) => WeaponAttackSummary;
 		resolveShieldBlock: (shield: CharacterEquipmentItem) => ShieldBlockSummary;
 		shieldBlocksThisTurn: number;
+		onToggleDualWield: () => void;
 		onSelectWeaponSkill: (wpnKey: string, skillName: string) => void;
 		onSelectShieldSkill: (shdKey: string, skillName: string) => void;
 		onUseShieldBlock: () => void;
@@ -80,6 +86,9 @@
 		mobileTab,
 		maxAttributeScore,
 		breakPenalties,
+		dualWieldSummary,
+		canDualWield,
+		dualWieldActive,
 		effectsBySource,
 		toggleableEffects,
 		visibleSkills,
@@ -87,6 +96,7 @@
 		resolveWeaponAttack,
 		resolveShieldBlock,
 		shieldBlocksThisTurn,
+		onToggleDualWield,
 		onSelectWeaponSkill,
 		onSelectShieldSkill,
 		onUseShieldBlock,
@@ -182,9 +192,50 @@
 		return trainedByAttr.slice(0, 3);
 	});
 
-	function getWeaponHandLabel(index: number, hands: 1 | 2): string {
+	let dualWieldTooltip = $derived.by(() => {
+		const penaltyDesc =
+			dualWieldSummary.penalty < 0
+				? `${dualWieldSummary.penalty} Atk penalty${dualWieldSummary.technick_label ? ` (${dualWieldSummary.technick_label})` : ' (base)'}`
+				: `No Atk penalty (${dualWieldSummary.technick_label ?? 'Dual Wield III'})`;
+		if (!canDualWield) {
+			return `Equip 1-handed melee weapons in both hands to dual wield · Current: ${penaltyDesc}`;
+		}
+		return dualWieldActive
+			? `Dual Wielding active on both melee hands: ${penaltyDesc}. Click to disable.`
+			: `Enable Dual Wielding on both melee hands: ${penaltyDesc}.`;
+	});
+
+	function getWeaponHandLabel(index: number, hands: 1 | 2, weapon: CharacterEquipmentItem): string {
 		if (hands === 2) return 'Two-Handed';
+		if (
+			dualWieldActive &&
+			sheet.equipment.equipped_weapons.length === 1 &&
+			!sheet.equipment.equipped_shield &&
+			(weapon.quantity ?? 1) >= 2
+		) {
+			return 'Both Hands (Dual)';
+		}
 		return index === 0 ? 'Primary Hand' : 'Off-Hand';
+	}
+
+	function formatWeaponAtkTooltip(atk: WeaponAttackSummary): string {
+		const dwPenalty = atk.dual_wield_penalty ?? 0;
+		const baseWithoutDw = atk.attack_mod - dwPenalty;
+		const modifiers: string[] = [];
+		if (atk.dual_wield_applied) {
+			if (dwPenalty < 0) {
+				modifiers.push(`${dwPenalty} ${atk.dual_wield_technick ?? 'Dual Wield'}`);
+			} else {
+				modifiers.push(`${atk.dual_wield_technick ?? 'Dual Wield III'}: no penalty`);
+			}
+		}
+		if (breakPenalties.roll_penalty < 0) {
+			modifiers.push(`${breakPenalties.roll_penalty} Break Gauge`);
+		}
+		if (modifiers.length === 0) {
+			return `${atk.skill_name} attack modifier`;
+		}
+		return `Base ${formatSignedModifier(baseWithoutDw)} (${modifiers.join(', ')}) via ${atk.skill_name}`;
 	}
 
 	function getItemEffects(item: CharacterEquipmentItem): CharacterEffect[] {
@@ -362,20 +413,49 @@
 			</Button>
 		</div>
 
-		<button
-			type="button"
-			onclick={onOpenBreakSheet}
-			class={cn(
-				'font-mono text-xs font-semibold tabular-nums transition-colors hover:underline',
-				breakPenalties.roll_penalty < 0 ? 'text-destructive' : 'text-secondary dark:text-accent'
-			)}
-		>
-			{#if breakPenalties.roll_penalty < 0}
-				Break Penalty Applied: {breakPenalties.roll_penalty}
-			{:else}
-				Break Thr {sheet.stats.break_threshold} · Step 0
-			{/if}
-		</button>
+		<div class="flex flex-wrap items-center gap-2">
+			<button
+				type="button"
+				role="switch"
+				aria-checked={dualWieldActive}
+				disabled={!canDualWield}
+				onclick={onToggleDualWield}
+				title={dualWieldTooltip}
+				class={cn(
+					'inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] font-semibold tabular-nums transition-colors',
+					!canDualWield
+						? 'cursor-not-allowed border-border/70 bg-muted/40 text-muted-foreground opacity-60'
+						: dualWieldActive
+							? dualWieldSummary.penalty < 0
+								? 'border-destructive bg-destructive/15 text-destructive hover:bg-destructive/20'
+								: 'border-primary bg-primary text-primary-foreground hover:opacity-90'
+							: 'border-border bg-background text-muted-foreground hover:border-primary/60 hover:text-foreground'
+				)}
+			>
+				<HugeiconsIcon icon={Sword01Icon} strokeWidth={2} class="size-3.5 shrink-0" />
+				<span>
+					Dual Wield
+					{#if canDualWield}
+						({dualWieldSummary.penalty})
+					{/if}
+				</span>
+			</button>
+
+			<button
+				type="button"
+				onclick={onOpenBreakSheet}
+				class={cn(
+					'font-mono text-xs font-semibold tabular-nums transition-colors hover:underline',
+					breakPenalties.roll_penalty < 0 ? 'text-destructive' : 'text-secondary dark:text-accent'
+				)}
+			>
+				{#if breakPenalties.roll_penalty < 0}
+					Break Penalty Applied: {breakPenalties.roll_penalty}
+				{:else}
+					Break Thr {sheet.stats.break_threshold} · Step 0
+				{/if}
+			</button>
+		</div>
 	</div>
 
 	<ScrollArea.Root orientation="vertical" class="min-h-0 flex-1 overflow-hidden">
@@ -386,8 +466,10 @@
 					{@const wpnKey = `${wpn.category}:${wpn.name}`}
 					{@const atk = resolveWeaponAttack(wpn)}
 					{@const hands = getWeaponHandsRequired(wpn, sheet.stats.size, sheet.attributes.str)}
-					{@const handLabel = getWeaponHandLabel(idx, hands)}
+					{@const handLabel = getWeaponHandLabel(idx, hands, wpn)}
 					{@const effectiveAtkMod = atk.attack_mod + breakPenalties.roll_penalty}
+					{@const hasAtkPenalty =
+						breakPenalties.roll_penalty < 0 || (atk.dual_wield_penalty ?? 0) < 0}
 					{@const weaponRange = resolveEquipageWeaponRange(
 						{
 							name: wpn.name,
@@ -421,13 +503,11 @@
 							<span
 								class={cn(
 									'shrink-0 rounded-md px-2.5 py-0.5 font-mono text-sm font-bold whitespace-nowrap tabular-nums',
-									breakPenalties.roll_penalty < 0
+									hasAtkPenalty
 										? 'bg-destructive text-destructive-foreground'
 										: 'bg-primary text-primary-foreground'
 								)}
-								title={breakPenalties.roll_penalty < 0
-									? `Base ${formatSignedModifier(atk.attack_mod)} (${breakPenalties.roll_penalty} Break Gauge) via ${atk.skill_name}`
-									: `${atk.skill_name} attack modifier`}
+								title={formatWeaponAtkTooltip(atk)}
 							>
 								{formatSignedModifier(effectiveAtkMod)} Atk
 							</span>
@@ -448,7 +528,12 @@
 									atk.can_use_one_handed_with_str ? 'STR 15+' : null,
 									atk.finesse_applied ? 'Finesse' : null,
 									atk.is_light ? 'Light' : null,
-									atk.can_be_thrown ? 'Thrown' : null
+									atk.can_be_thrown ? 'Thrown' : null,
+									atk.dual_wield_applied
+										? atk.dual_wield_technick
+											? `${atk.dual_wield_technick} (${atk.dual_wield_penalty ?? 0})`
+											: `Dual Wield (${atk.dual_wield_penalty ?? 0})`
+										: null
 								]
 									.filter(Boolean)
 									.join(' · ')}
@@ -483,7 +568,7 @@
 												class={cn(
 													'rounded-full border px-2 py-0.5 font-mono text-[10px] font-semibold tabular-nums transition-colors',
 													atk.skill_name === opt.skill_name
-														? breakPenalties.roll_penalty < 0
+														? hasAtkPenalty
 															? 'border-destructive bg-destructive text-destructive-foreground'
 															: 'border-primary bg-primary text-primary-foreground'
 														: 'border-border bg-background text-muted-foreground hover:text-foreground'

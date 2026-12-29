@@ -8,12 +8,14 @@ import {
 	calculateHeroPoints,
 	calculatePointBuyCost,
 	calculateXpProgress,
+	canDualWieldEquippedWeapons,
 	classifyShieldForWielder,
 	classifyWeaponForWielder,
 	createDefaultBuildData,
 	evaluatePrerequisites,
 	extractBuildDataFromRecord,
 	getBreakGaugePenalties,
+	getDualWieldSummary,
 	getShieldBlockSummary,
 	getShieldHandsRequired,
 	getWeaponAttackSummary,
@@ -1942,5 +1944,147 @@ describe('Last Arc Character Calculator', () => {
 		expect(greatswordConflict?.slotGroupLabel).toBe('Hand Slots (Two-Handed)');
 		const towerShieldConflict = detectEquipSlotConflict(hydrated, 2, 'Medium', 12);
 		expect(towerShieldConflict?.slotGroupLabel).toBe('Hand Slots (Heavy Shield · 2H)');
+	});
+
+	it('applies Dual Wield attack penalties to 1H melee weapons in both hands and scales with Dual Wield I-III', () => {
+		expect(getDualWieldSummary([])).toEqual({ tier: 0, technick_label: null, penalty: -10 });
+		expect(getDualWieldSummary(['Dual Wield I*'])).toEqual({
+			tier: 1,
+			technick_label: 'Dual Wield I',
+			penalty: -5
+		});
+		expect(getDualWieldSummary(['Dual Wield I', 'Dual Wield II'])).toEqual({
+			tier: 2,
+			technick_label: 'Dual Wield II',
+			penalty: -2
+		});
+		expect(getDualWieldSummary(['Dual Wield I', 'Dual Wield II', 'Dual Wield III'])).toEqual({
+			tier: 3,
+			technick_label: 'Dual Wield III',
+			penalty: 0
+		});
+
+		const longsword = {
+			id: 901,
+			name: 'Longsword',
+			category: 'Swords',
+			size: 'Medium',
+			damage: '1d8',
+			cost_value: 200,
+			bulk_value: 1,
+			quantity: 1,
+			equipped: true
+		};
+		const dagger = {
+			id: 902,
+			name: 'Dagger',
+			category: 'Knives',
+			size: 'Tiny',
+			damage: '1d4',
+			cost_value: 50,
+			bulk_value: 0.1,
+			quantity: 1,
+			equipped: true
+		};
+
+		const baseBuild: Partial<CharacterBuildData> = {
+			level: 6,
+			attribute_method: 'manual',
+			base_attributes: { str: 14, vit: 12, agi: 18, int: 10, mnd: 10, chr: 10 },
+			trained_skills: ['1-Handed', 'Light Weapon'],
+			equipment: [longsword, dagger],
+			play_state: {
+				hp_current: 40,
+				mp_current: 10,
+				break_gauge: 0,
+				hero_points_current: 3,
+				second_wind_used: 0,
+				gold_current: 100,
+				xp_current: 0,
+				dual_wielding: true
+			}
+		};
+
+		const noTechSheet = calculateCharacterSheet(baseBuild);
+		expect(canDualWieldEquippedWeapons(noTechSheet)).toBe(true);
+		expect(noTechSheet.play_state.dual_wielding).toBe(true);
+
+		const swordOff = getWeaponAttackSummary(longsword, noTechSheet, null, { dualWielding: false });
+		const swordOn = getWeaponAttackSummary(longsword, noTechSheet, null, { dualWielding: true });
+		const daggerOff = getWeaponAttackSummary(dagger, noTechSheet, null, { dualWielding: false });
+		const daggerOn = getWeaponAttackSummary(dagger, noTechSheet, null, { dualWielding: true });
+
+		expect(swordOn.dual_wield_applied).toBe(true);
+		expect(swordOn.dual_wield_penalty).toBe(-10);
+		expect(swordOn.attack_mod).toBe(swordOff.attack_mod - 10);
+		expect(daggerOn.dual_wield_applied).toBe(true);
+		expect(daggerOn.dual_wield_penalty).toBe(-10);
+		expect(daggerOn.attack_mod).toBe(daggerOff.attack_mod - 10);
+		expect(daggerOn.skill_options[0].attack_mod).toBe(daggerOff.skill_options[0].attack_mod - 10);
+
+		// Dual Wield I reduces penalty from -10 to -5
+		const dw1Sheet = calculateCharacterSheet({
+			...baseBuild,
+			character_technicks: ['Dual Wield I']
+		});
+		const dw1Sword = getWeaponAttackSummary(longsword, dw1Sheet, null, { dualWielding: true });
+		const dw1Dagger = getWeaponAttackSummary(dagger, dw1Sheet, null, { dualWielding: true });
+		expect(dw1Sword.dual_wield_penalty).toBe(-5);
+		expect(dw1Sword.attack_mod).toBe(swordOff.attack_mod - 5);
+		expect(dw1Dagger.attack_mod).toBe(daggerOff.attack_mod - 5);
+
+		// Dual Wield II reduces penalty to -2
+		const dw2Sheet = calculateCharacterSheet({
+			...baseBuild,
+			character_technicks: ['Dual Wield I', 'Dual Wield II']
+		});
+		const dw2Sword = getWeaponAttackSummary(longsword, dw2Sheet, null, { dualWielding: true });
+		expect(dw2Sword.dual_wield_penalty).toBe(-2);
+		expect(dw2Sword.attack_mod).toBe(swordOff.attack_mod - 2);
+
+		// Dual Wield III eliminates penalty (0)
+		const dw3Sheet = calculateCharacterSheet({
+			...baseBuild,
+			character_technicks: ['Dual Wield I', 'Dual Wield II', 'Dual Wield III']
+		});
+		const dw3Sword = getWeaponAttackSummary(longsword, dw3Sheet, null, { dualWielding: true });
+		expect(dw3Sword.dual_wield_applied).toBe(true);
+		expect(dw3Sword.dual_wield_penalty).toBe(0);
+		expect(dw3Sword.attack_mod).toBe(swordOff.attack_mod);
+
+		// Ranged & 2H weapons never receive melee dual-wield penalties
+		const bowOn = getWeaponAttackSummary(
+			{ name: 'Longbow', category: 'Bows', size: 'Medium', damage: '2d6' },
+			noTechSheet,
+			null,
+			{ dualWielding: true }
+		);
+		expect(bowOn.dual_wield_applied).toBe(false);
+		expect(bowOn.dual_wield_penalty).toBe(0);
+
+		// Eligibility: stacked pair of 1H melee weapons with free off-hand is eligible; weapon+shield is not
+		const pairedDaggersSheet = calculateCharacterSheet({
+			...baseBuild,
+			equipment: [{ ...dagger, quantity: 2 }]
+		});
+		expect(canDualWieldEquippedWeapons(pairedDaggersSheet)).toBe(true);
+
+		const swordAndShieldSheet = calculateCharacterSheet({
+			...baseBuild,
+			equipment: [
+				longsword,
+				{
+					id: 903,
+					name: 'Buckler',
+					category: 'Shields',
+					size: 'Small',
+					cost_value: 100,
+					bulk_value: 0.1,
+					quantity: 1,
+					equipped: true
+				}
+			]
+		});
+		expect(canDualWieldEquippedWeapons(swordAndShieldSheet)).toBe(false);
 	});
 });

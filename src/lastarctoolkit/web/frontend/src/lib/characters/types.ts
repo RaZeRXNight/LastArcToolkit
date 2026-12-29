@@ -82,6 +82,12 @@ export interface ShieldBlockSummary {
 	consecutive_block_mods: [number, number, number];
 }
 
+export interface DualWieldSummary {
+	tier: 0 | 1 | 2 | 3;
+	technick_label: string | null;
+	penalty: number;
+}
+
 export interface WeaponSkillOption {
 	skill_name: string;
 	attack_mod: number;
@@ -105,6 +111,10 @@ export interface WeaponAttackSummary {
 	effect_attack_bonus?: number;
 	effect_damage_bonus?: number;
 	applied_weapon_effects?: string[];
+	dual_wield_applied?: boolean;
+	dual_wield_penalty?: number;
+	dual_wield_tier?: 0 | 1 | 2 | 3;
+	dual_wield_technick?: string | null;
 }
 
 export interface UnarmedStrikeSummary {
@@ -322,6 +332,7 @@ export interface CharacterPlayState {
 	gold_current: number;
 	xp_current: number;
 	active_effect_ids?: string[];
+	dual_wielding?: boolean;
 }
 
 export interface CharacterXpProgression {

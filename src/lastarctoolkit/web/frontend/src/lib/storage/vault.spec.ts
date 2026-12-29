@@ -151,6 +151,48 @@ describe('Offline-First Character Vault & Backups', () => {
 		expect(reloaded.getByAnyId(saved.localId)?.record.name).toBe('Vladmir');
 	});
 
+	it('persists enabled_source_ids updates for quick-create characters (subset, empty, and all)', async () => {
+		const adapter = createMemoryVaultAdapter();
+		const mockCloud = createMockCloudTransport();
+		mockCloud.setAuthenticated(false);
+
+		const vault = new CharacterVaultStore(adapter, mockCloud.transport);
+		await vault.init();
+
+		const build = createDefaultBuildData();
+		build.name = 'Quick Hero';
+		build.is_quick_create = true;
+		build.enabled_source_ids = ['book-core'];
+
+		const first = await vault.saveBuildLocally({
+			build,
+			sheet: calculateCharacterSheet(build)
+		});
+		expect((first.record.data as Record<string, unknown>).enabled_source_ids).toEqual([
+			'book-core'
+		]);
+
+		// Restrict to zero sources
+		build.enabled_source_ids = [];
+		const emptySources = await vault.saveBuildLocally({
+			localId: first.localId,
+			build,
+			sheet: calculateCharacterSheet(build),
+			existingRecord: first.record
+		});
+		expect((emptySources.record.data as Record<string, unknown>).enabled_source_ids).toEqual([]);
+
+		// Re-enable all sources (null)
+		build.enabled_source_ids = null;
+		const allSources = await vault.saveBuildLocally({
+			localId: first.localId,
+			build,
+			sheet: calculateCharacterSheet(build),
+			existingRecord: emptySources.record
+		});
+		expect((allSources.record.data as Record<string, unknown>).enabled_source_ids).toBeNull();
+	});
+
 	it('round-trips full .lastarc.json vault backup and single character export with merge deduplication', async () => {
 		const adapter = createMemoryVaultAdapter();
 		const mockCloud = createMockCloudTransport();
@@ -421,12 +463,20 @@ describe('Offline-First Character Vault & Backups', () => {
 		const userALocal = makeEnv({ user_id: 'user-a', cloudId: null, name: 'UserALocal' });
 		const userBCloud = makeEnv({ user_id: 'user-b', cloudId: 'c-b', name: 'UserBCloud' });
 
-		// Signed-out guest sees ONLY unowned local-only characters
+		// Signed-out guest with no lastAuthenticatedUserId sees ONLY unowned local-only characters
 		expect(isEnvelopeVisibleForUser(guestLocal, null)).toBe(true);
 		expect(isEnvelopeVisibleForUser(cloudNoOwner, null)).toBe(false);
 		expect(isEnvelopeVisibleForUser(userACloud, null)).toBe(false);
 		expect(isEnvelopeVisibleForUser(userALocal, null)).toBe(false);
 		expect(isEnvelopeVisibleForUser(userBCloud, null)).toBe(false);
+
+		// Signed-out / offline user with lastAuthenticatedUserId = 'user-a' retains access to User A's
+		// cached cloud/local copies and legacy cloud copies, while User B remains strictly hidden
+		expect(isEnvelopeVisibleForUser(guestLocal, null, 'user-a')).toBe(true);
+		expect(isEnvelopeVisibleForUser(cloudNoOwner, null, 'user-a')).toBe(true);
+		expect(isEnvelopeVisibleForUser(userACloud, null, 'user-a')).toBe(true);
+		expect(isEnvelopeVisibleForUser(userALocal, null, 'user-a')).toBe(true);
+		expect(isEnvelopeVisibleForUser(userBCloud, null, 'user-a')).toBe(false);
 
 		// User A sees own cloud/local heroes plus unowned guest local heroes, never User B
 		expect(isEnvelopeVisibleForUser(guestLocal, 'user-a')).toBe(true);
@@ -503,8 +553,23 @@ describe('Offline-First Character Vault & Backups', () => {
 		expect(vault.backedUpCount).toBe(1);
 		expect(vault.unsyncedCount).toBe(2);
 
-		// 3. Sign out -> Guest must NOT see Alice's cloud OR account-owned local heroes
+		// 3. Sign out -> by default, Alice's cached heroes remain accessible offline while signed out
 		mockCloud.setActiveUser(null);
+		expect(vault.visibleEnvelopes.map((e) => e.record.name).sort()).toEqual([
+			'Alice Cloud Hero',
+			'Alice Draft Local',
+			'Shared Guest Hero'
+		]);
+		expect(vault.localCount).toBe(3);
+		expect(vault.backedUpCount).toBe(1);
+		expect(vault.unsyncedCount).toBe(2);
+
+		// When Alice clears cached offline cloud copies on a shared browser, only unowned guest heroes remain visible
+		// (we test non-destructive clearing on a separate check below; here verify clearCachedCloudCopies hides Alice's cloud session)
+		const preClearMeta = vault.meta.lastAuthenticatedUserId;
+		expect(preClearMeta).toBe('user-a');
+		await adapter.setMeta({ lastAuthenticatedUserId: null });
+		await vault.init(true);
 		expect(vault.visibleEnvelopes.map((e) => e.record.name)).toEqual(['Shared Guest Hero']);
 		expect(vault.localCount).toBe(1);
 		expect(vault.backedUpCount).toBe(0);
@@ -1405,5 +1470,279 @@ describe('Offline-First Character Vault & Backups', () => {
 
 		// Fallback raw payload with array data must be rejected
 		expect(() => parseBackupPayload(JSON.stringify({ data: [] }))).toThrow(/does not contain/i);
+	});
+
+	it('eagerly mirrors legacy cloud characters into local vault on authentication and respects clearCloudCopiesOnSignOut', async () => {
+		const legacyCloudHero: CharacterFullRecord = {
+			id: 'legacy-cloud-1',
+			user_id: 'legacy-user',
+			name: 'Legacy Cloud Knight',
+			level: 6,
+			race_id: null,
+			race_name: 'Hume',
+			class_id: null,
+			class_name: 'Knight',
+			max_hp: 52,
+			max_mp: 10,
+			init_bonus: 'd8',
+			data: {},
+			campaigns: [],
+			can_edit: true,
+			created_at: '2026-10-01T00:00:00.000Z',
+			updated_at: '2026-10-01T00:00:00.000Z'
+		};
+
+		const adapter = createMemoryVaultAdapter();
+		const mockCloud = createMockCloudTransport([legacyCloudHero]);
+		mockCloud.setActiveUser('legacy-user');
+		const vault = new CharacterVaultStore(adapter, mockCloud.transport);
+
+		// Eager mirror triggered on sign-in / authenticated session restore
+		await vault.handleUserAuthenticated('legacy-user');
+		expect(vault.meta.lastAuthenticatedUserId).toBe('legacy-user');
+		expect(vault.visibleEnvelopes.map((e) => e.record.name)).toEqual(['Legacy Cloud Knight']);
+
+		// Sign out with default setting (clearCloudCopiesOnSignOut = false) -> hero stays accessible offline
+		mockCloud.setActiveUser(null);
+		await vault.handleUserSignedOut('legacy-user');
+		expect(vault.visibleEnvelopes.map((e) => e.record.name)).toEqual(['Legacy Cloud Knight']);
+		expect(vault.cachedCloudCopyCount).toBe(1);
+
+		// Create a local-only hero while signed out
+		await vault.saveQuickLocalCharacter({
+			name: 'Local Only Squire',
+			level: 1,
+			max_hp: 20,
+			max_mp: 4,
+			init_bonus: 'd8'
+		});
+
+		// Enable opt-in clearCloudCopiesOnSignOut and sign out again -> synced cloud copy is purged,
+		// lastAuthenticatedUserId resets to null, while local-only hero remains intact
+		await vault.setClearCloudCopiesOnSignOut(true);
+		mockCloud.setActiveUser('legacy-user');
+		await vault.handleUserAuthenticated('legacy-user');
+		expect(vault.visibleEnvelopes).toHaveLength(2);
+
+		mockCloud.setActiveUser(null);
+		await vault.handleUserSignedOut('legacy-user');
+		expect(vault.meta.lastAuthenticatedUserId).toBeNull();
+		expect(vault.visibleEnvelopes.map((e) => e.record.name)).toEqual(['Local Only Squire']);
+		expect((await adapter.listCharacters()).map((e) => e.record.name)).toEqual([
+			'Local Only Squire'
+		]);
+
+		vault.detachBrowserSync();
+	});
+
+	it('deletes duplicate characters cleanly while signed out without silent no-ops or removing siblings', async () => {
+		const adapter = createMemoryVaultAdapter();
+		const mockCloud = createMockCloudTransport();
+		mockCloud.setAuthenticated(false);
+		const vault = new CharacterVaultStore(adapter, mockCloud.transport);
+
+		// Create two duplicate characters with identical names while signed out
+		const dupA = await vault.saveQuickLocalCharacter({
+			name: 'Ramza',
+			level: 3,
+			max_hp: 30,
+			max_mp: 8,
+			init_bonus: 'd8'
+		});
+		const dupB = await vault.saveQuickLocalCharacter({
+			name: 'Ramza',
+			level: 3,
+			max_hp: 30,
+			max_mp: 8,
+			init_bonus: 'd8'
+		});
+		expect(dupA.localId).not.toBe(dupB.localId);
+		expect(vault.visibleEnvelopes).toHaveLength(2);
+
+		// Deleting a non-existent ID returns false instead of silently succeeding
+		expect(await vault.deleteLocalCharacter('non-existent-id')).toBe(false);
+		expect(vault.visibleEnvelopes).toHaveLength(2);
+
+		// Delete duplicate A by exact localId -> only A is removed, B remains
+		expect(await vault.deleteLocalCharacter(dupA.localId)).toBe(true);
+		expect(vault.visibleEnvelopes).toHaveLength(1);
+		expect(vault.visibleEnvelopes[0].localId).toBe(dupB.localId);
+
+		// Delete remaining duplicate B -> vault is now empty even after reload
+		expect(await vault.deleteLocalCharacter(dupB.localId)).toBe(true);
+		expect(vault.visibleEnvelopes).toHaveLength(0);
+		await vault.init(true);
+		expect(vault.visibleEnvelopes).toHaveLength(0);
+
+		// Also verify deleting a cached cloud copy while signed out removes only the local copy
+		const cloudHero: CharacterFullRecord = {
+			id: 'cloud-dup-1',
+			user_id: 'user-1',
+			name: 'Agrias',
+			level: 4,
+			race_id: null,
+			race_name: null,
+			class_id: null,
+			class_name: null,
+			max_hp: 38,
+			max_mp: 10,
+			init_bonus: 'd8',
+			data: {},
+			campaigns: [],
+			can_edit: true,
+			created_at: '2026-12-20T00:00:00.000Z',
+			updated_at: '2026-12-20T00:00:00.000Z'
+		};
+		mockCloud.records.set(cloudHero.id, cloudHero);
+		mockCloud.setActiveUser('user-1');
+		await vault.syncWithCloud({ pushLocalOnly: false });
+		const cachedAgrias = vault.getByCloudId('cloud-dup-1')!;
+		expect(cachedAgrias).not.toBeNull();
+
+		// Sign out and delete the cached offline copy -> removed locally, untouched in cloud
+		mockCloud.setActiveUser(null);
+		expect(await vault.deleteLocalCharacter(cachedAgrias.localId)).toBe(true);
+		expect(vault.visibleEnvelopes).toHaveLength(0);
+		expect(mockCloud.records.has('cloud-dup-1')).toBe(true);
+
+		vault.detachBrowserSync();
+	});
+
+	it('prevents deleted characters from resurrecting via tombstones when either primary or mirror fails during delete', async () => {
+		const storage = createMockStorage();
+		const primaryBacking = createMemoryVaultAdapter();
+		let failPrimaryDelete = false;
+		let failMirrorDelete = false;
+
+		const flakyPrimary: VaultStorageAdapter = {
+			...primaryBacking,
+			async deleteCharacter(localId) {
+				if (failPrimaryDelete) throw new Error('IDB delete blocked');
+				return primaryBacking.deleteCharacter(localId);
+			}
+		};
+
+		const baseMirror = createLocalStorageAdapter(storage, { compact: true });
+		const flakyMirror: VaultStorageAdapter = {
+			...baseMirror,
+			async deleteCharacter(localId) {
+				if (failMirrorDelete) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+				return baseMirror.deleteCharacter(localId);
+			}
+		};
+
+		const resilient = createResilientVaultAdapter({
+			primary: flakyPrimary,
+			mirror: flakyMirror,
+			memory: createMemoryVaultAdapter()
+		});
+
+		const makeEnv = (id: string, name: string): LocalCharacterEnvelope => ({
+			localId: id,
+			cloudId: null,
+			schemaVersion: 1,
+			syncStatus: 'local_only',
+			localUpdatedAt: '2026-12-22T00:00:00.000Z',
+			cloudUpdatedAt: null,
+			record: {
+				id,
+				user_id: 'local',
+				name,
+				level: 2,
+				race_id: null,
+				race_name: null,
+				class_id: null,
+				class_name: null,
+				max_hp: 24,
+				max_mp: 6,
+				init_bonus: 'd8',
+				data: {},
+				campaigns: [],
+				can_edit: true,
+				created_at: '2026-12-22T00:00:00.000Z',
+				updated_at: '2026-12-22T00:00:00.000Z'
+			}
+		});
+
+		// Case 1: Primary delete fails while mirror succeeds -> character must NOT resurrect
+		const env1 = makeEnv('tomb-1', 'Ghost Primary');
+		await resilient.putCharacter(env1);
+		failPrimaryDelete = true;
+		await resilient.deleteCharacter('tomb-1');
+		expect(await primaryBacking.listCharacters()).toHaveLength(1);
+		expect(await baseMirror.listCharacters()).toHaveLength(0);
+
+		// Reading while primary still fails delete keeps tomb-1 hidden
+		expect(await resilient.listCharacters()).toHaveLength(0);
+
+		// Once primary recovers, listCharacters() actively purges tomb-1 from primary
+		failPrimaryDelete = false;
+		expect(await resilient.listCharacters()).toHaveLength(0);
+		expect(await primaryBacking.listCharacters()).toHaveLength(0);
+
+		// Case 2: Mirror delete fails while primary succeeds -> character must NOT resurrect
+		const env2 = makeEnv('tomb-2', 'Ghost Mirror');
+		await resilient.putCharacter(env2);
+		failMirrorDelete = true;
+		await resilient.deleteCharacter('tomb-2');
+		expect(await primaryBacking.listCharacters()).toHaveLength(0);
+		expect(await baseMirror.listCharacters()).toHaveLength(1);
+
+		// Reading must NOT resurrect tomb-2 from mirror and purges mirror via atomic sync
+		failMirrorDelete = false;
+		expect(await resilient.listCharacters()).toHaveLength(0);
+		expect(await baseMirror.listCharacters()).toHaveLength(0);
+
+		// Case 3: Explicitly re-putting a previously deleted localId clears its tombstone
+		await resilient.putCharacter(env1);
+		const afterReimport = await resilient.listCharacters();
+		expect(afterReimport).toHaveLength(1);
+		expect(afterReimport[0].localId).toBe('tomb-1');
+	});
+
+	it('deduplicates duplicate localId rows in raw localStorage JSON', async () => {
+		const storage = createMockStorage();
+		const dupRow = {
+			localId: 'dup-local-1',
+			cloudId: null,
+			schemaVersion: 1,
+			syncStatus: 'local_only',
+			localUpdatedAt: '2026-12-20T00:00:00.000Z',
+			cloudUpdatedAt: null,
+			record: {
+				id: 'dup-local-1',
+				user_id: 'local',
+				name: 'Older Copy',
+				level: 1,
+				race_id: null,
+				race_name: null,
+				class_id: null,
+				class_name: null,
+				max_hp: 20,
+				max_mp: 6,
+				init_bonus: 'd8',
+				data: {},
+				campaigns: [],
+				can_edit: true,
+				created_at: '2026-12-20T00:00:00.000Z',
+				updated_at: '2026-12-20T00:00:00.000Z'
+			}
+		};
+		storage.setItem(
+			LS_CHARACTERS_KEY,
+			JSON.stringify([
+				dupRow,
+				{
+					...dupRow,
+					localUpdatedAt: '2026-12-22T00:00:00.000Z',
+					record: { ...dupRow.record, name: 'Newer Copy' }
+				}
+			])
+		);
+
+		const mirror = createLocalStorageAdapter(storage, { compact: true });
+		const rows = await mirror.listCharacters();
+		expect(rows).toHaveLength(1);
+		expect(rows[0].record.name).toBe('Newer Copy');
 	});
 });

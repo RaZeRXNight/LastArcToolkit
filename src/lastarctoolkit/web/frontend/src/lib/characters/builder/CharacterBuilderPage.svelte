@@ -73,7 +73,11 @@
 		type PerformanceOption,
 		type TechnickOption
 	} from '#lib/characters/types.js';
-	import CompendiumSourcesPopover from '#lib/compendium/CompendiumSourcesPopover.svelte';
+	import {
+		formatSourceScopeLabel,
+		getEnabledSourceNames,
+		resolveSheetSourceIds
+	} from '#lib/characters/sourceScope.js';
 	import {
 		fetchCompendiumBooks,
 		type CompendiumBook,
@@ -100,7 +104,7 @@
 		resolveScrollOrScoreTarget,
 		type LearnableRepertoireKind
 	} from '#lib/shared/scrollLinks.js';
-	import { characterVault, isEnvelopeVisibleForUser } from '#lib/storage/characterVault.svelte.js';
+	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import type { CharacterSyncStatus } from '#lib/storage/types.js';
 	import VaultBackupSheet from '#lib/storage/VaultBackupSheet.svelte';
 	import { cn } from '#lib/utils.js';
@@ -111,8 +115,8 @@
 		CloudIcon,
 		CloudOffIcon,
 		CloudUploadIcon,
-		HardDriveIcon,
 		RefreshIcon,
+		Settings02Icon,
 		SparklesIcon,
 		Tick02Icon
 	} from '@hugeicons/core-free-icons';
@@ -192,7 +196,6 @@
 	let compendiumSheetType = $state<ElementType | null>(null);
 	let compendiumSheetEntry = $state.raw<CompendiumEntry | null>(null);
 	let vaultBackupOpen = $state(false);
-	let vaultBackupShowSources = $state(false);
 	let equipReplaceDialogOpen = $state(false);
 	let equipReplaceSession = $state(0);
 	let pendingEquipConflict = $state.raw<EquipSlotConflict | null>(null);
@@ -205,6 +208,19 @@
 	);
 
 	let activeSourceIdsList = $derived(resolveEffectiveSourceIds(selectedSourceIds, books));
+
+	let selectedCampaignSourceIds = $derived.by(() => {
+		if (!selectedCampaignId) return null;
+		const camp = campaigns.find((c) => c.campaign_id === selectedCampaignId);
+		if (!camp || camp.sources.length === 0) return null;
+		return camp.sources.filter((s) => s.enabled).map((s) => s.book_id);
+	});
+
+	let effectiveSourceIds = $derived(
+		resolveSheetSourceIds(selectedSourceIds, selectedCampaignSourceIds)
+	);
+	let enabledSourceNames = $derived(getEnabledSourceNames(effectiveSourceIds, books));
+	let sourceScopeLabel = $derived(formatSourceScopeLabel(effectiveSourceIds, books));
 
 	let activeEnvelope = $derived(
 		activeLocalId
@@ -1002,18 +1018,6 @@
 		saveSourcesPreference(savedSourcesPreference);
 	}
 
-	function handleSaveCurrentSourcesAsDefault() {
-		savedSourcesPreference = { remember: true, sourceIds: selectedSourceIds };
-		saveSourcesPreference(savedSourcesPreference);
-	}
-
-	function handleRestoreSavedSourcesDefault() {
-		const restored = savedSourcesPreference.sourceIds;
-		selectedSourceIds = restored;
-		build.enabled_source_ids = restored;
-		void reloadOptions(selectedCampaignId || null, restored);
-	}
-
 	function handleSelectCampaign(campId: string) {
 		selectedCampaignId = campId;
 		void reloadOptions(campId || null, selectedSourceIds);
@@ -1244,10 +1248,7 @@
 			let resolvedLocalEnv =
 				(params.localId ? characterVault.getByLocalId(params.localId) : null) ??
 				(params.cloudId ? characterVault.getByAnyId(params.cloudId) : null);
-			if (
-				resolvedLocalEnv &&
-				!isEnvelopeVisibleForUser(resolvedLocalEnv, authState.user?.id ?? null)
-			) {
+			if (resolvedLocalEnv && !characterVault.isVisibleEnvelope(resolvedLocalEnv)) {
 				resolvedLocalEnv = null;
 			}
 
@@ -1392,7 +1393,7 @@
 	let lastLoadedUserId: string | null = null;
 
 	$effect(() => {
-		if (!authState.initialized) return;
+		if (!authState.ready) return;
 		const currentUserId = authState.user?.id ?? null;
 		if (initializedForUrl && currentUserId === lastLoadedUserId) return;
 		const preserveInProgress = initializedForUrl;
@@ -1449,7 +1450,6 @@
 		{saving}
 		onSelectStep={selectStep}
 		onOpenSourcesBackup={() => {
-			vaultBackupShowSources = true;
 			vaultBackupOpen = true;
 		}}
 		onFinishAndOpenSheet={() => void handleFinishAndOpenSheet()}
@@ -1468,7 +1468,6 @@
 		{loading}
 		onApplyLevelUp={applyLevelUp}
 		onOpenSourcesBackup={() => {
-			vaultBackupShowSources = true;
 			vaultBackupOpen = true;
 		}}
 		onFinishAndOpenSheet={() => void handleFinishAndOpenSheet()}
@@ -1519,29 +1518,16 @@
 					<span>Level Up → Lv {sheet.progression.eligible_level}</span>
 				</button>
 			{/if}
-
-			{#if books.length > 0}
-				<CompendiumSourcesPopover
-					{books}
-					{selectedSourceIds}
-					savedPreference={savedSourcesPreference}
-					onSourcesChange={handleSourcesChange}
-					onToggleRemember={handleToggleRememberSources}
-					onSaveCurrentAsDefault={handleSaveCurrentSourcesAsDefault}
-					onRestoreSavedDefault={handleRestoreSavedSourcesDefault}
-				/>
-			{/if}
 		</div>
 
 		<div class="flex shrink-0 items-center gap-2">
 			<button
 				type="button"
 				onclick={() => {
-					vaultBackupShowSources = false;
 					vaultBackupOpen = true;
 				}}
 				class="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background/70 px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
-				title="Manage browser storage, file backups, and cloud sync"
+				title="Open Character Settings (source books, export, and cloud backup)"
 			>
 				<span
 					class={cn(
@@ -1561,12 +1547,11 @@
 				variant="outline"
 				size="sm"
 				onclick={() => {
-					vaultBackupShowSources = false;
 					vaultBackupOpen = true;
 				}}
 			>
-				<HugeiconsIcon icon={HardDriveIcon} strokeWidth={2} data-icon="inline-start" />
-				<span>Backup</span>
+				<HugeiconsIcon icon={Settings02Icon} strokeWidth={2} data-icon="inline-start" />
+				<span>Character Settings</span>
 			</Button>
 
 			{#if authState.isAuthenticated}
@@ -1823,13 +1808,19 @@
 
 	<VaultBackupSheet
 		bind:open={vaultBackupOpen}
+		title="Character Settings"
 		{activeLocalId}
 		activeCharacterName={build.name}
 		campaignId={selectedCampaignId || null}
-		showSources={vaultBackupShowSources}
+		showSources={true}
 		{books}
 		{selectedSourceIds}
+		{sourceScopeLabel}
+		{enabledSourceNames}
 		{savedSourcesPreference}
+		syncLabel={autosaveLabel}
+		isOffline={catalogsOffline || serverStatus.offline}
+		isCloudSynced={syncStatus === 'synced'}
 		campaignSourcesNote={selectedCampaignId
 			? 'Campaign is assigned — source selection is intersected with campaign-enabled rulebooks.'
 			: null}

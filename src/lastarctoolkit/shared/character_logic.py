@@ -155,6 +155,13 @@ SHIELD_STR_ONE_HANDED_THRESHOLD = OVERSIZED_STR_ONE_HANDED_THRESHOLD
 SHIELD_NON_PROFICIENT_CHECK_PENALTY = -5
 SHIELD_PROFICIENT_CUMULATIVE_PENALTY = -5
 SHIELD_NON_PROFICIENT_CUMULATIVE_PENALTY = -10
+DUAL_WIELD_BASE_PENALTY = -10
+DUAL_WIELD_TIER_PENALTIES: dict[int, int] = {
+    0: -10,
+    1: -5,
+    2: -2,
+    3: 0,
+}
 
 MELEE_WEAPON_CATEGORIES: frozenset[str] = frozenset(
     {"axes", "bludgeons", "knives", "polearms", "swords", "whips"}
@@ -1388,11 +1395,78 @@ def get_weapon_hands_required(
     )
 
 
+def get_dual_wield_summary(
+    technicks: Sequence[str] | None,
+) -> dict[str, Any]:
+    """Resolve the character's Dual Wield technick tier and attack penalty (-10, -5, -2, or 0)."""
+
+    normalized = {
+        str(t).rstrip("*").strip().casefold() for t in (technicks or []) if t
+    }
+    if "dual wield iii" in normalized:
+        return {
+            "tier": 3,
+            "technick_label": "Dual Wield III",
+            "penalty": DUAL_WIELD_TIER_PENALTIES[3],
+        }
+    if "dual wield ii" in normalized:
+        return {
+            "tier": 2,
+            "technick_label": "Dual Wield II",
+            "penalty": DUAL_WIELD_TIER_PENALTIES[2],
+        }
+    if "dual wield i" in normalized:
+        return {
+            "tier": 1,
+            "technick_label": "Dual Wield I",
+            "penalty": DUAL_WIELD_TIER_PENALTIES[1],
+        }
+    return {
+        "tier": 0,
+        "technick_label": None,
+        "penalty": DUAL_WIELD_BASE_PENALTY,
+    }
+
+
+def can_dual_wield_equipped_weapons(sheet: Mapping[str, Any]) -> bool:
+    """Return True when the character has 1-handed melee weapons ready in both hands."""
+
+    equipment = (
+        sheet.get("equipment") if isinstance(sheet.get("equipment"), Mapping) else {}
+    )
+    equipped_weapons = equipment.get("equipped_weapons") or []
+    stats = sheet.get("stats") if isinstance(sheet.get("stats"), Mapping) else {}
+    wielder_size = str(stats.get("size") or "Medium")
+    attrs = (
+        sheet.get("attributes") if isinstance(sheet.get("attributes"), Mapping) else {}
+    )
+    wielder_str = int(attrs.get("str", 10))
+
+    melee_one_handed = [
+        w
+        for w in equipped_weapons
+        if isinstance(w, Mapping)
+        and str(w.get("category") or "").strip().casefold() in MELEE_WEAPON_CATEGORIES
+        and get_weapon_hands_required(w, wielder_size, wielder_str) == 1
+    ]
+    if len(melee_one_handed) >= 2:
+        return True
+    if (
+        len(melee_one_handed) == 1
+        and len(equipped_weapons) == 1
+        and equipment.get("equipped_shield") is None
+        and int(melee_one_handed[0].get("quantity") or 1) >= 2
+    ):
+        return True
+    return False
+
+
 def get_weapon_attack_summary(
     weapon: Mapping[str, Any],
     sheet: Mapping[str, Any],
     *,
     preferred_skill: str | None = None,
+    dual_wielding: bool = False,
 ) -> dict[str, Any]:
     """Compute attack skill, attack modifier, damage modifier, and Light/Heavy/Finesse traits."""
 
@@ -1533,15 +1607,22 @@ def get_weapon_attack_summary(
                 f"{eff.get('source_name', '')}: {eff.get('label', '')}".strip(": ")
             )
 
-    if effect_attack_bonus:
+    dual_wield = get_dual_wield_summary(all_technicks)
+    dual_wield_applied = bool(
+        dual_wielding and is_melee_weapon and classification["hands_required"] == 1
+    )
+    dual_wield_penalty = int(dual_wield["penalty"]) if dual_wield_applied else 0
+    total_attack_bonus = effect_attack_bonus + dual_wield_penalty
+
+    if total_attack_bonus:
         skill_options = [
-            {**opt, "attack_mod": int(opt["attack_mod"]) + effect_attack_bonus}
+            {**opt, "attack_mod": int(opt["attack_mod"]) + total_attack_bonus}
             for opt in skill_options
         ]
 
     return {
         "skill_name": chosen_skill,
-        "attack_mod": int(chosen_entry.get("modifier", 0)) + effect_attack_bonus,
+        "attack_mod": int(chosen_entry.get("modifier", 0)) + total_attack_bonus,
         "damage_mod": damage_mod + effect_damage_bonus,
         "is_light": classification["is_light"],
         "is_heavy": classification["is_heavy"],
@@ -1556,6 +1637,10 @@ def get_weapon_attack_summary(
         "effect_attack_bonus": effect_attack_bonus,
         "effect_damage_bonus": effect_damage_bonus,
         "applied_weapon_effects": applied_weapon_effects,
+        "dual_wield_applied": dual_wield_applied,
+        "dual_wield_penalty": dual_wield_penalty,
+        "dual_wield_tier": dual_wield["tier"],
+        "dual_wield_technick": dual_wield["technick_label"],
     }
 
 
@@ -2951,6 +3036,7 @@ def calculate_character_sheet(
             "gold_current": gold_current,
             "xp_current": progression["xp_current"],
             "active_effect_ids": active_effect_ids,
+            "dual_wielding": bool(play_early_map.get("dual_wielding")),
         },
         "warnings": warnings,
     }
@@ -2963,6 +3049,8 @@ __all__ = [
     "ATTRIBUTE_NAMES",
     "CANONICAL_SKILLS",
     "DEFAULT_ATTRIBUTE_CAP",
+    "DUAL_WIELD_BASE_PENALTY",
+    "DUAL_WIELD_TIER_PENALTIES",
     "INIT_DIE_STEPS",
     "LEVEL_XP_THRESHOLDS",
     "LORE_SUBSKILLS",
@@ -2997,6 +3085,8 @@ __all__ = [
     "get_shield_block_summary",
     "get_shield_hands_required",
     "get_size_rank",
+    "can_dual_wield_equipped_weapons",
+    "get_dual_wield_summary",
     "get_weapon_attack_summary",
     "get_weapon_hands_required",
     "has_shield_proficiency",

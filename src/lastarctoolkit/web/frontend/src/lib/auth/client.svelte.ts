@@ -32,6 +32,8 @@ export interface AuthPayload {
 }
 
 const authChangeListeners: (() => void)[] = [];
+const authAuthenticatedListeners: ((user: AuthUser) => void)[] = [];
+const authSignedOutListeners: ((prevUserId: string) => void)[] = [];
 
 export function onAuthStateCleared(listener: () => void): () => void {
 	if (!authChangeListeners.includes(listener)) {
@@ -45,12 +47,56 @@ export function onAuthStateCleared(listener: () => void): () => void {
 	};
 }
 
+export function onAuthStateAuthenticated(listener: (user: AuthUser) => void): () => void {
+	if (!authAuthenticatedListeners.includes(listener)) {
+		authAuthenticatedListeners.push(listener);
+	}
+	return () => {
+		const idx = authAuthenticatedListeners.indexOf(listener);
+		if (idx >= 0) {
+			authAuthenticatedListeners.splice(idx, 1);
+		}
+	};
+}
+
+export function onAuthStateSignedOut(listener: (prevUserId: string) => void): () => void {
+	if (!authSignedOutListeners.includes(listener)) {
+		authSignedOutListeners.push(listener);
+	}
+	return () => {
+		const idx = authSignedOutListeners.indexOf(listener);
+		if (idx >= 0) {
+			authSignedOutListeners.splice(idx, 1);
+		}
+	};
+}
+
 function notifyAuthStateCleared(): void {
 	for (const listener of [...authChangeListeners]) {
 		try {
 			listener();
 		} catch {
 			// Best-effort cache invalidation listener
+		}
+	}
+}
+
+function notifyAuthStateAuthenticated(user: AuthUser): void {
+	for (const listener of [...authAuthenticatedListeners]) {
+		try {
+			listener(user);
+		} catch {
+			// Best-effort post-auth listener
+		}
+	}
+}
+
+function notifyAuthStateSignedOut(prevUserId: string): void {
+	for (const listener of [...authSignedOutListeners]) {
+		try {
+			listener(prevUserId);
+		} catch {
+			// Best-effort sign-out listener
 		}
 	}
 }
@@ -94,11 +140,13 @@ export class AuthClient {
 	session = $state.raw<AuthSessionData | null>(null);
 	loading = $state<boolean>(false);
 	initialized = $state<boolean>(false);
+	sessionChecked = $state<boolean>(false);
 	error = $state<string | null>(null);
 	sheetOpen = $state<boolean>(false);
 	sheetMode = $state<'sign-in' | 'sign-up'>('sign-in');
 
 	isAuthenticated = $derived(this.user !== null);
+	ready = $derived(this.initialized || (this.sessionChecked && serverStatus.offline));
 
 	private sessionPromise: Promise<AuthUser | null> | null = null;
 
@@ -129,6 +177,7 @@ export class AuthClient {
 		this.loading = true;
 		const request = (async () => {
 			let settledDefinitively = false;
+			const wasInitialized = this.initialized;
 			try {
 				const prevUserId = this.user?.id ?? null;
 				const res = await authFetch('/v1/api/auth/get-session', {}, customFetch);
@@ -143,6 +192,7 @@ export class AuthClient {
 					this.session = null;
 					if (prevUserId !== null) {
 						notifyAuthStateCleared();
+						notifyAuthStateSignedOut(prevUserId);
 					}
 					return null;
 				}
@@ -157,12 +207,19 @@ export class AuthClient {
 				this.session = data.session ?? null;
 				if (prevUserId !== nextUserId) {
 					notifyAuthStateCleared();
+					if (prevUserId !== null && nextUserId === null) {
+						notifyAuthStateSignedOut(prevUserId);
+					}
+				}
+				if (nextUser !== null && (prevUserId !== nextUserId || !wasInitialized)) {
+					notifyAuthStateAuthenticated(nextUser);
 				}
 				return this.user;
 			} catch {
 				return null;
 			} finally {
 				this.loading = false;
+				this.sessionChecked = true;
 				if (settledDefinitively) {
 					this.initialized = true;
 				}
@@ -199,10 +256,12 @@ export class AuthClient {
 			this.user = authData.user;
 			this.session = authData.session;
 			this.initialized = true;
+			this.sessionChecked = true;
 			this.sheetOpen = false;
 			if (prevUserId !== authData.user.id) {
 				notifyAuthStateCleared();
 			}
+			notifyAuthStateAuthenticated(authData.user);
 			return authData.user;
 		} finally {
 			this.loading = false;
@@ -232,10 +291,12 @@ export class AuthClient {
 			this.user = authData.user;
 			this.session = authData.session;
 			this.initialized = true;
+			this.sessionChecked = true;
 			this.sheetOpen = false;
 			if (prevUserId !== authData.user.id) {
 				notifyAuthStateCleared();
 			}
+			notifyAuthStateAuthenticated(authData.user);
 			return authData.user;
 		} finally {
 			this.loading = false;
@@ -245,6 +306,7 @@ export class AuthClient {
 	async signOut(): Promise<void> {
 		this.loading = true;
 		this.error = null;
+		const prevUserId = this.user?.id ?? null;
 		try {
 			const res = await authFetch('/v1/api/auth/sign-out', { method: 'POST' });
 			if (!res.ok) {
@@ -252,7 +314,11 @@ export class AuthClient {
 					this.user = null;
 					this.session = null;
 					this.initialized = true;
+					this.sessionChecked = true;
 					notifyAuthStateCleared();
+					if (prevUserId !== null) {
+						notifyAuthStateSignedOut(prevUserId);
+					}
 					return;
 				}
 				const payload = await res.json().catch(() => ({}));
@@ -263,7 +329,11 @@ export class AuthClient {
 			this.user = null;
 			this.session = null;
 			this.initialized = true;
+			this.sessionChecked = true;
 			notifyAuthStateCleared();
+			if (prevUserId !== null) {
+				notifyAuthStateSignedOut(prevUserId);
+			}
 		} catch (err) {
 			if (!this.error) {
 				this.error = err instanceof Error ? err.message : 'Unable to sign out.';

@@ -17,7 +17,7 @@
 		session: number;
 		characterName: string;
 		characterLevel: number;
-		storageScope: 'local' | 'cloud' | 'both';
+		storageScope: 'local' | 'local_cloud_copy' | 'cloud' | 'both';
 		busy?: boolean;
 		onBackupJson: () => Promise<string | null>;
 		onConfirmDelete: (options: { backupFirst: boolean }) => Promise<void>;
@@ -46,6 +46,9 @@
 	let scopeDescription = $derived.by(() => {
 		if (storageScope === 'both') {
 			return `This will permanently remove ${characterName} (Lv ${characterLevel}) from both your browser vault and your cloud account. This action cannot be undone.`;
+		}
+		if (storageScope === 'local_cloud_copy') {
+			return `This will remove the offline local copy of ${characterName} (Lv ${characterLevel}) from this browser. Your cloud copy remains safely stored in your account until you sign in and delete it.`;
 		}
 		if (storageScope === 'cloud') {
 			return `This will permanently remove ${characterName} (Lv ${characterLevel}) from your cloud account. This action cannot be undone.`;

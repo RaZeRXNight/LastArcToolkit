@@ -53,7 +53,6 @@
 - **Living Character Sheet**:
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/CharacterSheetPage.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/CharacterSheetPage.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetSidebar.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetSidebar.svelte)
-  - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetUtilityBar.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetUtilityBar.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetMobileHeader.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetMobileHeader.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetMobileBottomNav.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetMobileBottomNav.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetVitalsDrawers.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetVitalsDrawers.svelte)

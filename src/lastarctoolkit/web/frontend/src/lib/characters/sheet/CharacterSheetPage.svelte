@@ -7,8 +7,10 @@
 		applyEquipmentAcquisition,
 		calculateCharacterSheet,
 		calculateXpProgress,
+		canDualWieldEquippedWeapons,
 		extractBuildDataFromRecord,
 		getBreakGaugePenalties,
+		getDualWieldSummary,
 		getShieldBlockSummary,
 		getWeaponAttackSummary,
 		hydrateEquipmentFromCatalog,
@@ -56,7 +58,6 @@
 	import SheetMobileHeader from '#lib/characters/sheet/SheetMobileHeader.svelte';
 	import SheetSidebar, { type SheetSection } from '#lib/characters/sheet/SheetSidebar.svelte';
 	import SheetTalentsTechnicksTab from '#lib/characters/sheet/SheetTalentsTechnicksTab.svelte';
-	import SheetUtilityBar from '#lib/characters/sheet/SheetUtilityBar.svelte';
 	import SheetVitalsDrawers from '#lib/characters/sheet/SheetVitalsDrawers.svelte';
 	import {
 		fetchCharacterById,
@@ -75,8 +76,9 @@
 		slugifyFilename,
 		triggerJsonDownload
 	} from '#lib/storage/backup.js';
-	import { characterVault, isEnvelopeVisibleForUser } from '#lib/storage/characterVault.svelte.js';
+	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { VAULT_SCHEMA_VERSION } from '#lib/storage/types.js';
+	import VaultBackupSheet from '#lib/storage/VaultBackupSheet.svelte';
 	import {
 		fetchCompendiumBooks,
 		type CompendiumBook,
@@ -84,6 +86,7 @@
 		type ElementType,
 		type EquipageEntry
 	} from '#lib/compendium/types.js';
+	import { collapseAllSourcesSelection } from '#lib/compendium/url-state.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -120,6 +123,7 @@
 	let campaignSourceIds = $state.raw<string[] | null>(null);
 	let deferredLoaded = $state(false);
 	let loadVersion = 0;
+	let optionsReloadVersion = 0;
 
 	let build = $state<CharacterBuildData | null>(null);
 	let canEdit = $state(false);
@@ -185,6 +189,7 @@
 	let weaponSkillOverrides = $state<Record<string, string>>({});
 	let shieldSkillOverrides = $state<Record<string, string>>({});
 	let shieldBlocksThisTurn = $state(0);
+	let readOnlyDualWield = $state(false);
 
 	function openExtraActions(attribute: ExtraActionsAttributeFilter = 'all') {
 		extraActionsAttributeFilter = attribute;
@@ -205,6 +210,7 @@
 	let mpSheetOpen = $state(false);
 	let breakSheetOpen = $state(false);
 	let xpSheetOpen = $state(false);
+	let settingsSheetOpen = $state(false);
 	let buyEquipmentSheetOpen = $state(false);
 	let equipReplaceDialogOpen = $state(false);
 	let equipReplaceSession = $state(0);
@@ -301,6 +307,14 @@
 	});
 
 	let breakPenalties = $derived(getBreakGaugePenalties(sheet?.play_state.break_gauge ?? 0));
+
+	let dualWieldSummary = $derived(getDualWieldSummary(sheet?.technicks.all));
+
+	let canDualWield = $derived(sheet ? canDualWieldEquippedWeapons(sheet) : false);
+
+	let dualWieldActive = $derived(
+		canDualWield && (canEdit ? Boolean(sheet?.play_state.dual_wielding) : readOnlyDualWield)
+	);
 
 	let effectiveSpeed = $derived.by(() => {
 		if (!sheet) return 6;
@@ -439,6 +453,10 @@
 				if (activeEnvelope.cloudId) {
 					return 'Saved Locally · Cloud Pending';
 				}
+			} else if (activeEnvelope.cloudId) {
+				return activeEnvelope.syncStatus === 'local_modified'
+					? 'Offline Copy · Unsynced Edits'
+					: 'Offline Copy (Cloud Character)';
 			}
 			return 'Saved Locally in Vault';
 		}
@@ -452,7 +470,18 @@
 		Object.fromEntries(books.map((b) => [b.uuid, b.name])) as Record<string, string>
 	);
 
-	let characterSourceIds = $derived(extractCharacterSourceIds(character?.data));
+	let activeCampaignId = $derived(
+		character?.campaigns?.find((c) => c.active)?.campaign_id ??
+			character?.campaigns?.[0]?.campaign_id ??
+			null
+	);
+
+	let characterSourceIds = $derived.by(() => {
+		if (build && build.enabled_source_ids !== undefined) {
+			return build.enabled_source_ids;
+		}
+		return extractCharacterSourceIds(character?.data);
+	});
 
 	let effectiveSourceIds = $derived(resolveSheetSourceIds(characterSourceIds, campaignSourceIds));
 
@@ -556,11 +585,17 @@
 				hands_required: 1 as const,
 				finesse_applied: false,
 				allowed_skills: ['1-Handed'],
-				skill_options: [{ skill_name: '1-Handed', attack_mod: 0, trained: false }]
+				skill_options: [{ skill_name: '1-Handed', attack_mod: 0, trained: false }],
+				dual_wield_applied: false,
+				dual_wield_penalty: 0,
+				dual_wield_tier: 0 as const,
+				dual_wield_technick: null
 			};
 		}
 		const key = `${weapon.category}:${weapon.name}`;
-		return getWeaponAttackSummary(weapon, sheet, weaponSkillOverrides[key]);
+		return getWeaponAttackSummary(weapon, sheet, weaponSkillOverrides[key], {
+			dualWielding: dualWieldActive
+		});
 	}
 
 	function resolveShieldBlock(shield: CharacterEquipmentItem) {
@@ -640,6 +675,9 @@
 									spells: build.spells,
 									performances: build.performances,
 									bio: sheet.bio,
+									...(build.enabled_source_ids !== undefined
+										? { enabled_source_ids: build.enabled_source_ids }
+										: {}),
 									play_state: sheet.play_state
 								}
 							}
@@ -795,6 +833,17 @@
 			? current.filter((id) => id !== effectId)
 			: [...current, effectId];
 		build.play_state = { ...sheet.play_state, active_effect_ids: next };
+		void persistSheetState();
+	}
+
+	function toggleDualWield() {
+		if (!sheet || !canDualWield) return;
+		if (!canEdit || !build) {
+			readOnlyDualWield = !readOnlyDualWield;
+			return;
+		}
+		const next = !sheet.play_state.dual_wielding;
+		build.play_state = { ...sheet.play_state, dual_wielding: next };
 		void persistSheetState();
 	}
 
@@ -1159,6 +1208,74 @@
 		acquireEquipmentItem(entry, 'give');
 	}
 
+	async function reloadSheetOptions(campId: string | null, srcIds: string[] | null) {
+		const version = ++optionsReloadVersion;
+		const capturedLoadVersion = loadVersion;
+		deferredLoaded = false;
+		let failedOffline = false;
+
+		const deferredPromise = fetchCharacterOptionsSection({
+			campaign_id: campId,
+			sections: 'deferred',
+			source_ids: srcIds,
+			bypassCache: catalogsOffline
+		})
+			.then((deferred) => {
+				if (version !== optionsReloadVersion || capturedLoadVersion !== loadVersion) return;
+				options = {
+					...options,
+					technicks: deferred.technicks ?? [],
+					magick: deferred.magick ?? [],
+					performances: deferred.performances ?? [],
+					equipage: deferred.equipage ?? []
+				};
+				deferredLoaded = true;
+			})
+			.catch((err) => {
+				if (version !== optionsReloadVersion || capturedLoadVersion !== loadVersion) return;
+				if (isOfflineError(err) || serverStatus.offline) {
+					failedOffline = true;
+					catalogsOffline = true;
+				} else {
+					toast.error(err instanceof Error ? err.message : 'Failed to reload extended catalogs.');
+				}
+			});
+
+		try {
+			const coreOpts = await fetchCharacterOptionsSection({
+				campaign_id: campId,
+				sections: 'core',
+				source_ids: srcIds,
+				bypassCache: catalogsOffline
+			});
+			if (version !== optionsReloadVersion || capturedLoadVersion !== loadVersion) return;
+			catalogsOffline = failedOffline;
+			options = {
+				...options,
+				races: coreOpts.races ?? [],
+				classes: coreOpts.classes ?? [],
+				skills: coreOpts.skills ?? []
+			};
+		} catch (err) {
+			if (version !== optionsReloadVersion || capturedLoadVersion !== loadVersion) return;
+			if (isOfflineError(err) || serverStatus.offline) {
+				catalogsOffline = true;
+			} else {
+				toast.error(err instanceof Error ? err.message : 'Failed to reload source catalogs.');
+			}
+		}
+		void deferredPromise;
+	}
+
+	function handleSourcesChange(nextSourceIds: string[] | null) {
+		if (!build || !canEdit) return;
+		const collapsed =
+			nextSourceIds === null ? null : collapseAllSourcesSelection(nextSourceIds, books);
+		build.enabled_source_ids = collapsed;
+		void persistSheetState();
+		void reloadSheetOptions(activeCampaignId, collapsed);
+	}
+
 	async function loadCharacterSheet(localId: string | null, cloudId: string | null) {
 		const version = ++loadVersion;
 		loading = true;
@@ -1171,6 +1288,7 @@
 		buySheetInitialCategory = null;
 		shieldSkillOverrides = {};
 		shieldBlocksThisTurn = 0;
+		readOnlyDualWield = false;
 		options = {
 			races: [],
 			classes: [],
@@ -1187,7 +1305,7 @@
 			let localEnv =
 				(localId ? characterVault.getByLocalId(localId) : null) ??
 				(cloudId ? characterVault.getByAnyId(cloudId) : null);
-			if (localEnv && !isEnvelopeVisibleForUser(localEnv, authState.user?.id ?? null)) {
+			if (localEnv && !characterVault.isVisibleEnvelope(localEnv)) {
 				localEnv = null;
 			}
 
@@ -1248,7 +1366,7 @@
 			}
 
 			const enabledSources = extractCharacterSourceIds(loadedChar.data);
-			const activeCampaignId =
+			const loadedCampaignId =
 				loadedChar.campaigns?.find((c) => c.active)?.campaign_id ??
 				loadedChar.campaigns?.[0]?.campaign_id ??
 				null;
@@ -1263,11 +1381,14 @@
 					// Best-effort book names lookup
 				});
 
-			const campaignPromise = activeCampaignId
-				? fetchCampaignById(activeCampaignId)
+			const campaignPromise = loadedCampaignId
+				? fetchCampaignById(loadedCampaignId)
 						.then((campaign) => {
 							if (version === loadVersion) {
-								campaignSourceIds = campaign.sources.filter((s) => s.enabled).map((s) => s.book_id);
+								campaignSourceIds =
+									campaign.sources.length > 0
+										? campaign.sources.filter((s) => s.enabled).map((s) => s.book_id)
+										: null;
 							}
 						})
 						.catch(() => {
@@ -1277,7 +1398,7 @@
 
 			let optionsFailedOffline = false;
 			const deferredPromise = fetchCharacterOptionsSection({
-				campaign_id: activeCampaignId,
+				campaign_id: loadedCampaignId,
 				sections: 'deferred',
 				source_ids: enabledSources
 			})
@@ -1301,7 +1422,7 @@
 				});
 
 			const coreOpts = await fetchCharacterOptionsSection({
-				campaign_id: activeCampaignId,
+				campaign_id: loadedCampaignId,
 				sections: 'core',
 				source_ids: enabledSources
 			}).catch((err) => {
@@ -1341,7 +1462,7 @@
 	let loadedKey: string | null = null;
 
 	$effect(() => {
-		if (!authState.initialized) return;
+		if (!authState.ready) return;
 		const params = new URLSearchParams(window.location.search);
 		const localId = params.get('local_id');
 		const cloudId = params.get('id');
@@ -1362,7 +1483,7 @@
 	<title>{character?.name ?? 'Character Sheet'} — Last Arc Toolkit</title>
 </svelte:head>
 
-{#if !authState.initialized || loading}
+{#if !authState.ready || loading}
 	<main class="page-container page-main gap-4">
 		<Card.Root class="flex items-center justify-center py-20">
 			<Spinner class="size-8 text-primary" />
@@ -1412,23 +1533,6 @@
 	</main>
 {:else}
 	<div class="viewport-shell">
-		<!-- Desktop Sheet Utility Bar -->
-		<div class="shrink-0">
-			<SheetUtilityBar
-				{sheet}
-				{builderQueryString}
-				{canEdit}
-				{saving}
-				{syncLabel}
-				isOffline={catalogsOffline || serverStatus.offline}
-				{isCloudSynced}
-				{sourceScopeLabel}
-				{enabledSourceNames}
-				onExportJson={() => void handleExportJson()}
-				onTriggerFullRest={triggerFullRest}
-			/>
-		</div>
-
 		<!-- Mobile Compact Sticky Header + Pinned Quick-Vitals Strip -->
 		<SheetMobileHeader
 			{character}
@@ -1441,8 +1545,6 @@
 			{syncLabel}
 			isOffline={catalogsOffline || serverStatus.offline}
 			{isCloudSynced}
-			{sourceScopeLabel}
-			{enabledSourceNames}
 			{breakPenalties}
 			{effectiveSpeed}
 			{effectiveDefences}
@@ -1482,7 +1584,7 @@
 					});
 				}
 			}}
-			onExportJson={() => void handleExportJson()}
+			onOpenSettings={() => (settingsSheetOpen = true)}
 			onTriggerFullRest={triggerFullRest}
 			onOpenHpSheet={() => (hpSheetOpen = true)}
 			onOpenMpSheet={() => (mpSheetOpen = true)}
@@ -1511,7 +1613,12 @@
 					{sheet}
 					{selectedRace}
 					{selectedClass}
+					{builderQueryString}
 					{canEdit}
+					{saving}
+					{syncLabel}
+					isOffline={catalogsOffline || serverStatus.offline}
+					{isCloudSynced}
 					{breakPenalties}
 					{effectiveSpeed}
 					{effectiveDefences}
@@ -1551,6 +1658,8 @@
 							});
 						}
 					}}
+					onTriggerFullRest={triggerFullRest}
+					onOpenSettings={() => (settingsSheetOpen = true)}
 					onAdjustHp={adjustHp}
 					onTriggerSecondWind={triggerSecondWind}
 					onAdjustMp={adjustMp}
@@ -1686,6 +1795,9 @@
 								mobileTab={activeSection === 'skills' ? 'skills' : 'combat'}
 								{maxAttributeScore}
 								{breakPenalties}
+								{dualWieldSummary}
+								{canDualWield}
+								{dualWieldActive}
 								{effectsBySource}
 								{toggleableEffects}
 								{visibleSkills}
@@ -1693,6 +1805,7 @@
 								{resolveWeaponAttack}
 								{resolveShieldBlock}
 								{shieldBlocksThisTurn}
+								onToggleDualWield={toggleDualWield}
 								onSelectWeaponSkill={(wpnKey, skillName) => {
 									weaponSkillOverrides = { ...weaponSkillOverrides, [wpnKey]: skillName };
 								}}
@@ -1866,6 +1979,31 @@
 				entry={compendiumSheetEntry}
 				sourceName={compendiumSheetSourceName}
 				openPageInNewTab={compendiumSheetType === 'equipage'}
+			/>
+
+			<VaultBackupSheet
+				bind:open={settingsSheetOpen}
+				title="Character Settings"
+				{activeLocalId}
+				activeCharacterName={character.name}
+				campaignId={activeCampaignId}
+				showSources={true}
+				canEditSources={canEdit}
+				{books}
+				selectedSourceIds={characterSourceIds}
+				{sourceScopeLabel}
+				{enabledSourceNames}
+				{syncLabel}
+				isOffline={catalogsOffline || serverStatus.offline}
+				{isCloudSynced}
+				campaignSourcesNote={campaignSourceIds !== null
+					? 'Campaign is assigned — active sources are intersected with campaign-enabled rulebooks.'
+					: null}
+				onSourcesChange={canEdit ? handleSourcesChange : undefined}
+				onExportSingle={() => void handleExportJson()}
+				onVaultChanged={() => {
+					void loadCharacterSheet(activeLocalId, activeCloudId);
+				}}
 			/>
 		</main>
 
