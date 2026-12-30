@@ -1,5 +1,6 @@
 """Public SQLAlchemy book-resource model exports."""
 
+from .aeons import Aeon, AeonAbility
 from .books import Book
 from .classes import (
     BaseClass,
@@ -8,8 +9,10 @@ from .classes import (
     ClassTalent,
     ClassTalentTree,
     ClassTechnick,
+    SupplementalTalent,
+    SupplementalTalentTree,
 )
-from .equipage import Equipage, MagickEquipage
+from .equipage import Equipage, EquipageCraftingMaterial, MagickEquipage
 from .magick import (
     HighArcana,
     Magick,
@@ -21,6 +24,7 @@ from .monsters import (
     Ability,
     Behavior,
     Monster,
+    MonsterLoot,
     monster_abilities,
     monster_behaviors,
 )
@@ -35,6 +39,8 @@ from .technicks import Technick, monster_technicks
 
 __all__ = [
     "Ability",
+    "Aeon",
+    "AeonAbility",
     "BaseClass",
     "Behavior",
     "Book",
@@ -44,12 +50,14 @@ __all__ = [
     "ClassTalentTree",
     "ClassTechnick",
     "Equipage",
+    "EquipageCraftingMaterial",
     "HighArcana",
     "Magick",
     "MagickDCEffect",
     "MagickEquipage",
     "MagickSchool",
     "Monster",
+    "MonsterLoot",
     "MonsterSkill",
     "Performance",
     "PerformanceDCEffect",
@@ -57,6 +65,8 @@ __all__ = [
     "RacialTrait",
     "Skill",
     "SkillAction",
+    "SupplementalTalent",
+    "SupplementalTalentTree",
     "Technick",
     "monster_abilities",
     "monster_behaviors",

@@ -57,6 +57,14 @@ def test_all_json_columns_compile_to_jsonb_on_postgresql_and_json_on_sqlite() ->
     sqlite_dialect = sqlite.dialect()
 
     expected_json_cols = {
+        ("aeons", "spells"),
+        ("aeons", "stat_progression"),
+        ("aeons", "table_notes"),
+        ("aeons", "technicks"),
+        ("base_classes", "available_talent_trees"),
+        ("base_classes", "class_features"),
+        ("base_classes", "extra_sections"),
+        ("base_classes", "requirements"),
         ("characters", "data"),
         ("class_level_perks", "features"),
         ("class_talents", "prerequisites"),
@@ -71,6 +79,7 @@ def test_all_json_columns_compile_to_jsonb_on_postgresql_and_json_on_sqlite() ->
         ("monsters", "offence_data"),
         ("monsters", "attributes"),
         ("races", "metadata"),
+        ("supplemental_talents", "prerequisites"),
         ("technicks", "prerequisites"),
     }
 
@@ -142,10 +151,16 @@ def test_postgres_functional_partial_and_filter_indexes_compile_cleanly() -> Non
     }
 
     expected_indexes = {
+        "ix_aeons_source_lower_name",
+        "ix_aeons_lower_name",
+        "ix_aeons_source_category",
+        "ix_aeons_source_affinity",
         "ix_base_classes_source_lower_name",
         "ix_base_classes_lower_name",
         "ix_equipage_source_cat_lower_name",
         "ix_equipage_lower_name",
+        "ix_eq_craft_mat_equipage_sort",
+        "ix_eq_craft_mat_lower_name",
         "ix_magick_schools_source_lower_name",
         "ix_magicks_source_lower_name",
         "ix_magicks_lower_name",
@@ -156,6 +171,11 @@ def test_postgres_functional_partial_and_filter_indexes_compile_cleanly() -> Non
         "ix_monsters_source_type",
         "ix_monsters_source_size",
         "ix_monsters_source_level",
+        "ix_monster_loot_monster_drop_sort",
+        "ix_monster_loot_lower_raw_name",
+        "ix_supp_talent_trees_source_lower_name",
+        "ix_supp_talent_trees_lower_name",
+        "ix_supp_talent_trees_lower_target_class",
         "ix_abilities_source_lower_name",
         "ix_behaviors_source_lower_name",
         "ix_performances_source_lower_name",

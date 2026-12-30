@@ -31,10 +31,10 @@
 	let coreModules = $derived([
 		{
 			id: 'compendium',
-			eyebrow: '9 Categories',
+			eyebrow: `${COMPENDIUM_CATEGORIES.length} Categories`,
 			title: 'Compendium',
 			description:
-				'Instant lookup across Monsters, Races, Classes, Equipage, Skills, Technicks, Performances, Magick, and High Arcana. Free without an account.',
+				'Instant lookup across Monsters, Aeons & Primals, Races, Classes, Talents, Equipage, Skills, Technicks, Performances, Magick, and High Arcana. Free without an account.',
 			cta: 'Browse Rules',
 			href: '/compendium' as const,
 			icon: BookOpen01Icon
@@ -104,7 +104,7 @@
 	<title>Last Arc Nexus — Search-First Command Index</title>
 	<meta
 		name="description"
-		content="Instant Last Arc RPG rules lookup across all 9 compendium categories, plus live character sheets, APL encounter tracking, and campaign management."
+		content={`Instant Last Arc RPG rules lookup across all ${COMPENDIUM_CATEGORIES.length} compendium categories, plus live character sheets, APL encounter tracking, and campaign management.`}
 	/>
 </svelte:head>
 
@@ -124,8 +124,8 @@
 			</h1>
 
 			<p class="max-w-prose text-sm leading-relaxed text-pretty text-muted-foreground sm:text-base">
-				Browse all 9 compendium categories free without an account, or launch your character
-				builder, APL encounter tracker, and campaign roster.
+				Browse all {COMPENDIUM_CATEGORIES.length} compendium categories free without an account, or launch
+				your character builder, APL encounter tracker, and campaign roster.
 			</p>
 
 			<!-- Global Compendium Search Bar -->

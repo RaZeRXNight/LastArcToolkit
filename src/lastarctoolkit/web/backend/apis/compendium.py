@@ -199,6 +199,24 @@ def query_endpoint(
         str | None,
         Query(description="Case-insensitive exact match on monster level."),
     ] = None,
+    class_tier: Annotated[
+        str | None,
+        Query(
+            description="Case-insensitive exact match on class tier ('base' or 'advanced')."
+        ),
+    ] = None,
+    target_class: Annotated[
+        str | None,
+        Query(
+            description="Case-insensitive substring match on supplemental talent tree target class."
+        ),
+    ] = None,
+    target_class_tier: Annotated[
+        str | None,
+        Query(
+            description="Case-insensitive exact match on supplemental talent tree target class tier ('base', 'advanced', or 'general')."
+        ),
+    ] = None,
     hit_points: Annotated[
         str | None,
         Query(description="Case-insensitive substring match on class hit points."),
@@ -259,6 +277,14 @@ def query_endpoint(
         str | None,
         Query(description="Case-insensitive substring match on performance check."),
     ] = None,
+    affinity: Annotated[
+        str | None,
+        Query(description="Case-insensitive exact match on Aeon elemental affinity."),
+    ] = None,
+    idol_availability: Annotated[
+        str | None,
+        Query(description="Case-insensitive exact match on Aeon idol availability."),
+    ] = None,
     sort_by: Annotated[
         str | None,
         Query(description="Column to sort results by."),
@@ -298,6 +324,9 @@ def query_endpoint(
             "size": size,
             "alignment": alignment,
             "level": level,
+            "class_tier": class_tier,
+            "target_class": target_class,
+            "target_class_tier": target_class_tier,
             "hit_points": hit_points,
             "mana_points": mana_points,
             "category": category,
@@ -312,6 +341,8 @@ def query_endpoint(
             "trained_only": trained_only,
             "armour_check_penalty": armour_check_penalty,
             "check": check,
+            "affinity": affinity,
+            "idol_availability": idol_availability,
         }
 
         filters: dict[str, Any] = {}

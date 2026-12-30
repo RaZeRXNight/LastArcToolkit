@@ -28,6 +28,7 @@ class ElementType(str, Enum):
     monsters = "monsters"
     races = "races"
     classes = "classes"
+    talents = "talents"
     equipage = "equipage"
     skills = "skills"
     technicks = "technicks"
@@ -35,6 +36,7 @@ class ElementType(str, Enum):
     magick_schools = "magick_schools"
     high_arcana = "high_arcana"
     performances = "performances"
+    aeons = "aeons"
 
 
 ELEMENT_TYPE_ALIASES: dict[str, ElementType] = {
@@ -45,6 +47,14 @@ ELEMENT_TYPE_ALIASES: dict[str, ElementType] = {
     "class": ElementType.classes,
     "classes": ElementType.classes,
     "base_classes": ElementType.classes,
+    "advanced_classes": ElementType.classes,
+    "advanced-classes": ElementType.classes,
+    "talent": ElementType.talents,
+    "talents": ElementType.talents,
+    "talent_trees": ElementType.talents,
+    "talent-trees": ElementType.talents,
+    "supplemental_talents": ElementType.talents,
+    "supplemental-talents": ElementType.talents,
     "equipage": ElementType.equipage,
     "skill": ElementType.skills,
     "skills": ElementType.skills,
@@ -60,6 +70,12 @@ ELEMENT_TYPE_ALIASES: dict[str, ElementType] = {
     "high-arcana": ElementType.high_arcana,
     "performance": ElementType.performances,
     "performances": ElementType.performances,
+    "aeon": ElementType.aeons,
+    "aeons": ElementType.aeons,
+    "primal": ElementType.aeons,
+    "primals": ElementType.aeons,
+    "summon": ElementType.aeons,
+    "summons": ElementType.aeons,
 }
 
 ELEMENT_ALLOWED_FILTERS: dict[ElementType, tuple[str, ...]] = {
@@ -78,8 +94,16 @@ ELEMENT_ALLOWED_FILTERS: dict[ElementType, tuple[str, ...]] = {
         "source_id",
         "query",
         "name",
+        "class_tier",
         "hit_points",
         "mana_points",
+    ),
+    ElementType.talents: (
+        "source_id",
+        "query",
+        "name",
+        "target_class",
+        "target_class_tier",
     ),
     ElementType.equipage: (
         "source_id",
@@ -111,6 +135,14 @@ ELEMENT_ALLOWED_FILTERS: dict[ElementType, tuple[str, ...]] = {
     ElementType.magick_schools: ("source_id", "query", "name"),
     ElementType.high_arcana: ("source_id", "query", "name"),
     ElementType.performances: ("source_id", "query", "name", "check"),
+    ElementType.aeons: (
+        "source_id",
+        "query",
+        "name",
+        "category",
+        "affinity",
+        "idol_availability",
+    ),
 }
 
 ELEMENT_SORT_FIELDS: dict[ElementType, tuple[str, ...]] = {
@@ -130,9 +162,16 @@ ELEMENT_SORT_FIELDS: dict[ElementType, tuple[str, ...]] = {
     ElementType.classes: (
         "id",
         "name",
+        "class_tier",
         "hit_points",
         "mana_points",
         "initiative",
+    ),
+    ElementType.talents: (
+        "id",
+        "name",
+        "target_class",
+        "target_class_tier",
     ),
     ElementType.equipage: (
         "id",
@@ -148,6 +187,13 @@ ELEMENT_SORT_FIELDS: dict[ElementType, tuple[str, ...]] = {
     ElementType.magick_schools: ("id", "name"),
     ElementType.high_arcana: ("id", "name"),
     ElementType.performances: ("id", "name", "check"),
+    ElementType.aeons: (
+        "id",
+        "name",
+        "category",
+        "affinity",
+        "idol_availability",
+    ),
 }
 
 __all__ = [

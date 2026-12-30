@@ -4,7 +4,70 @@ from __future__ import annotations
 
 import re
 
-__all__ = ["clean_lines", "join_lines", "split_comma_values"]
+__all__ = [
+    "clean_lines",
+    "join_lines",
+    "parse_crafting_recipe",
+    "split_comma_values",
+]
+
+
+_CRAFTING_RECIPE_PATTERN = re.compile(
+    r"^(?P<skill>[A-Za-z][A-Za-z ]+?)\s*:\s*"
+    r"(?:DC\s*)?(?P<dc>\d+|N/?A)"
+    r"(?:\s*\((?P<materials>[^)]+)\))?\.?$",
+    re.IGNORECASE,
+)
+_LEADING_MAT_QTY = re.compile(r"^(?P<qty>\d+)\s+(?P<name>[A-Za-z].+)$")
+_TRAILING_MAT_QTY = re.compile(r"^(?P<name>[A-Za-z].+?)\s+(?P<qty>\d+)$")
+
+
+def parse_crafting_recipe(crafting_text: str | None) -> dict[str, object] | None:
+    """Parse an Equipage crafting string into ``{skill, dc, materials}``.
+
+    Handles formats such as ``"Smithing: DC 15"``,
+    ``"Alchemy: DC 25 (2 Poison Bulb)"``,
+    ``"Smithing: DC 40 (Daemon Heart, Orichalcum 2)"``, and ``"Alchemy: N/A"``.
+    Returns ``None`` when *crafting_text* is empty or does not match a recipe.
+    """
+
+    if not crafting_text or not isinstance(crafting_text, str):
+        return None
+    cleaned = re.sub(
+        r"\s+", " ", crafting_text.replace("\xa0", " ").replace("\u2002", " ")
+    ).strip()
+    if not cleaned:
+        return None
+
+    match = _CRAFTING_RECIPE_PATTERN.fullmatch(cleaned)
+    if match is None:
+        return None
+
+    skill = match.group("skill").strip()
+    raw_dc = match.group("dc").strip()
+    dc = int(raw_dc) if raw_dc.isdigit() else None
+
+    materials: list[dict[str, object]] = []
+    raw_materials = match.group("materials")
+    if raw_materials:
+        for token in split_comma_values(raw_materials):
+            entry = token.strip().rstrip(".")
+            if not entry:
+                continue
+            qty = 1
+            name = entry
+            lead = _LEADING_MAT_QTY.fullmatch(entry)
+            trail = _TRAILING_MAT_QTY.fullmatch(entry)
+            if lead:
+                qty = int(lead.group("qty"))
+                name = lead.group("name").strip()
+            elif trail:
+                qty = int(trail.group("qty"))
+                name = trail.group("name").strip()
+            if name:
+                materials.append({"name": name, "quantity": qty})
+
+    return {"skill": skill, "dc": dc, "materials": materials}
 
 
 def join_lines(lines: list[str]) -> str:

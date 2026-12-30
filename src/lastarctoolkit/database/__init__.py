@@ -220,6 +220,9 @@ def _apply_schema_upgrades(active_engine: Engine) -> None:
     """Apply lightweight additive column upgrades for pre-existing tables."""
 
     inspector = inspect(active_engine)
+    json_col_type = (
+        "JSONB" if active_engine.dialect.name == "postgresql" else "JSON"
+    )
     if inspector.has_table("encounter_states"):
         existing_cols = {
             col["name"] for col in inspector.get_columns("encounter_states")
@@ -232,6 +235,31 @@ def _apply_schema_upgrades(active_engine: Engine) -> None:
                         "ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"
                     )
                 )
+
+    if inspector.has_table("base_classes"):
+        existing_cols = {
+            col["name"] for col in inspector.get_columns("base_classes")
+        }
+        additions: list[tuple[str, str]] = [
+            ("class_tier", "VARCHAR(32) NOT NULL DEFAULT 'base'"),
+            ("requirements", json_col_type),
+            ("class_features", json_col_type),
+            ("available_talent_trees", json_col_type),
+            ("extra_sections", json_col_type),
+        ]
+        missing = [
+            (col_name, col_ddl)
+            for col_name, col_ddl in additions
+            if col_name not in existing_cols
+        ]
+        if missing:
+            with active_engine.begin() as conn:
+                for col_name, col_ddl in missing:
+                    conn.execute(
+                        text(
+                            f"ALTER TABLE base_classes ADD COLUMN {col_name} {col_ddl}"
+                        )
+                    )
 
 
 def init_db(target_engine: Engine | None = None, *, force: bool = False) -> Engine:
@@ -299,6 +327,7 @@ def populate_database(
     """Persist extracted PDF sections under a :class:`Book` source."""
 
     from lastarctoolkit.database.query import (
+        create_aeons,
         create_classes,
         create_equipage,
         create_magicks,
@@ -306,8 +335,11 @@ def populate_database(
         create_performances,
         create_races,
         create_skills,
+        create_supplemental_talents,
         create_technicks,
         get_or_create_book,
+        link_equipage_crafting_materials,
+        link_monster_loot_to_equipage,
     )
 
     def _populate(active_session: Session) -> Book:
@@ -339,13 +371,37 @@ def populate_database(
         if classes:
             create_classes(active_session, book, classes)
 
+        advanced_classes = parsed_data.get("advanced_classes") or []
+        if advanced_classes:
+            normalized_advanced = [
+                {**item, "class_tier": item.get("class_tier") or "advanced"}
+                for item in advanced_classes
+                if isinstance(item, dict)
+            ]
+            if normalized_advanced:
+                create_classes(active_session, book, normalized_advanced)
+
+        supplemental_talents = parsed_data.get("supplemental_talents") or []
+        if supplemental_talents:
+            create_supplemental_talents(
+                active_session, book, supplemental_talents
+            )
+
         equipage = parsed_data.get("equipage")
         if equipage:
             create_equipage(active_session, book, equipage)
+            link_equipage_crafting_materials(active_session)
+
+        aeons = parsed_data.get("aeons") or []
+        if aeons:
+            create_aeons(active_session, book, aeons)
 
         monsters = parsed_data.get("monsters") or []
         if monsters:
             create_monsters(active_session, book, monsters)
+
+        if equipage or monsters:
+            link_monster_loot_to_equipage(active_session)
 
         book.last_updated = _next_book_timestamp(book.last_updated)
         active_session.flush()
@@ -371,6 +427,9 @@ _POSTGRES_TRGM_SEARCH_TARGETS: tuple[tuple[str, str], ...] = (
     ("monsters", "description"),
     ("races", "name"),
     ("base_classes", "name"),
+    ("supplemental_talent_trees", "name"),
+    ("supplemental_talent_trees", "target_class_name"),
+    ("supplemental_talents", "name"),
     ("skills", "name"),
     ("technicks", "name"),
     ("magicks", "name"),
@@ -379,6 +438,8 @@ _POSTGRES_TRGM_SEARCH_TARGETS: tuple[tuple[str, str], ...] = (
     ("performances", "name"),
     ("equipage", "name"),
     ("equipage", "description"),
+    ("aeons", "name"),
+    ("aeons", "description"),
 )
 
 

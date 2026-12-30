@@ -196,6 +196,27 @@ def query_command(
             help="Case-insensitive exact match on monster level.",
         ),
     ] = None,
+    class_tier: Annotated[
+        str | None,
+        typer.Option(
+            "--class-tier",
+            help="Case-insensitive exact match on class tier ('base' or 'advanced').",
+        ),
+    ] = None,
+    target_class: Annotated[
+        str | None,
+        typer.Option(
+            "--target-class",
+            help="Case-insensitive substring match on supplemental talent tree target class.",
+        ),
+    ] = None,
+    target_class_tier: Annotated[
+        str | None,
+        typer.Option(
+            "--target-class-tier",
+            help="Case-insensitive exact match on supplemental talent tree target class tier ('base', 'advanced', or 'general').",
+        ),
+    ] = None,
     hit_points: Annotated[
         str | None,
         typer.Option(
@@ -297,6 +318,20 @@ def query_command(
             help="Case-insensitive substring match on performance check.",
         ),
     ] = None,
+    affinity: Annotated[
+        str | None,
+        typer.Option(
+            "--affinity",
+            help="Case-insensitive exact match on Aeon elemental affinity.",
+        ),
+    ] = None,
+    idol_availability: Annotated[
+        str | None,
+        typer.Option(
+            "--idol-availability",
+            help="Case-insensitive exact match on Aeon idol availability.",
+        ),
+    ] = None,
     sort_by: Annotated[
         str,
         typer.Option(
@@ -360,6 +395,9 @@ def query_command(
             "size": size,
             "alignment": alignment,
             "level": level,
+            "class_tier": class_tier,
+            "target_class": target_class,
+            "target_class_tier": target_class_tier,
             "hit_points": hit_points,
             "mana_points": mana_points,
             "category": category,
@@ -374,6 +412,8 @@ def query_command(
             "trained_only": trained_only,
             "armour_check_penalty": armour_check_penalty,
             "check": check,
+            "affinity": affinity,
+            "idol_availability": idol_availability,
         },
         sort_by=sort_by,
         sort_order=sort_order_value,

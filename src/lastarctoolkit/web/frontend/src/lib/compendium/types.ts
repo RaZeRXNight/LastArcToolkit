@@ -17,7 +17,9 @@ export { CATEGORY_ICONS, CATEGORY_MAP, COMPENDIUM_CATEGORIES, COMPENDIUM_DOMAINS
 
 export type ElementType =
 	| 'monsters'
+	| 'aeons'
 	| 'classes'
+	| 'talents'
 	| 'races'
 	| 'equipage'
 	| 'magick'
@@ -146,6 +148,54 @@ export interface CompendiumLinkedEntry {
 	check?: string;
 }
 
+export interface SupplementalTalentTreeDetail extends SupplementalTalentTreeEntry {
+	id: number;
+	slug: string;
+	source?: { uuid: string; name: string } | null;
+}
+
+export interface TalentTargetClassEntry {
+	id: number;
+	name: string;
+	slug: string;
+	class_tier?: 'base' | 'advanced';
+	source_id?: string;
+}
+
+export interface EquipageCraftingRecipe {
+	raw?: string;
+	skill?: string | null;
+	dc?: number | null;
+	materials: EquipageCraftingMaterialEntry[];
+}
+
+export interface EquipageCraftedUsageEntry {
+	id: number;
+	name: string;
+	slug: string;
+	category: string;
+	cost?: string;
+	availability?: string;
+	quantity: number;
+	craft_skill?: string | null;
+	craft_dc?: number | null;
+	source_id?: string;
+}
+
+export interface EquipageDroppedByMonsterEntry {
+	id: number;
+	name: string;
+	slug: string;
+	cr?: string;
+	level?: string;
+	monster_type?: string;
+	drop_type: 'equipped' | 'loot' | 'steal' | string;
+	drop_rate?: string;
+	quantity?: string;
+	notes?: string;
+	source_id?: string;
+}
+
 export interface CompendiumItemDetailResponse<T = CompendiumEntry> {
 	type: ElementType;
 	item: T;
@@ -157,6 +207,11 @@ export interface CompendiumItemDetailResponse<T = CompendiumEntry> {
 	compatible_high_arcana?: HighArcanaCompatibilityItem[];
 	compatible_spells?: CompatibleSpellItem[];
 	linked_entry?: CompendiumLinkedEntry | null;
+	supplemental_talent_trees?: SupplementalTalentTreeDetail[];
+	target_class_entry?: TalentTargetClassEntry | null;
+	crafting_recipe?: EquipageCraftingRecipe | null;
+	used_to_craft?: EquipageCraftedUsageEntry[];
+	dropped_by_monsters?: EquipageDroppedByMonsterEntry[];
 }
 
 export interface CompendiumBook {
@@ -171,6 +226,24 @@ export interface NamedDescription {
 	description: string;
 }
 
+export interface MonsterLootItem {
+	name: string;
+	quantity?: string;
+	drop_rate?: string;
+	notes?: string;
+	equipage_id?: number;
+	equipage_name?: string;
+	equipage_slug?: string;
+	equipage_category?: string;
+	equipage_source_id?: string;
+}
+
+export interface MonsterItems {
+	equipped?: MonsterLootItem[];
+	loot?: MonsterLootItem[];
+	steal?: MonsterLootItem[];
+}
+
 export interface MonsterEntry extends CompendiumEntryMeta {
 	name: string;
 	header?: MonsterHeader;
@@ -178,6 +251,7 @@ export interface MonsterEntry extends CompendiumEntryMeta {
 	offence?: MonsterOffence;
 	statistics?: MonsterStatistics;
 	abilities?: NamedDescription[];
+	items?: MonsterItems;
 }
 
 export interface ClassLevelPerk {
@@ -197,10 +271,35 @@ export interface ClassTalentTree {
 	talents: ClassTalent[];
 }
 
+export interface SupplementalTalentTreeEntry extends CompendiumEntryMeta {
+	name: string;
+	target_class: string;
+	target_class_tier?: 'base' | 'advanced' | 'general';
+	description?: string;
+	talents: ClassTalent[];
+}
+
+export interface ClassRequirements {
+	min_level?: number | null;
+	trained_skills?: string[];
+	technicks?: string[];
+	talents?: string;
+	special?: NamedDescription[];
+	raw?: string[];
+}
+
+export interface ClassExtraSection {
+	title: string;
+	content: string;
+}
+
 export interface ClassEntry extends CompendiumEntryMeta {
 	name: string;
+	class_tier?: 'base' | 'advanced';
 	description?: string;
+	requirements?: ClassRequirements | null;
 	progression?: ClassLevelPerk[];
+	class_features?: NamedDescription[];
 	class_skills?: {
 		trained?: string;
 		skills?: string[];
@@ -211,8 +310,10 @@ export interface ClassEntry extends CompendiumEntryMeta {
 	initiative?: string;
 	starting_technicks?: string[];
 	bonus_technicks?: string[];
+	available_talent_trees?: string[];
 	talent_trees?: ClassTalentTree[];
 	starting_gold?: string;
+	extra_sections?: ClassExtraSection[];
 }
 
 export interface RaceEntry extends CompendiumEntryMeta {
@@ -222,6 +323,18 @@ export interface RaceEntry extends CompendiumEntryMeta {
 	technicks?: string[];
 }
 
+export interface EquipageCraftingMaterialEntry {
+	name: string;
+	quantity: number;
+	craft_skill?: string;
+	craft_dc?: number;
+	equipage_id?: number;
+	equipage_name?: string;
+	equipage_slug?: string;
+	equipage_category?: string;
+	equipage_source_id?: string;
+}
+
 export interface EquipageEntry extends CompendiumEntryMeta {
 	name: string;
 	category: string;
@@ -229,11 +342,62 @@ export interface EquipageEntry extends CompendiumEntryMeta {
 	availability?: string;
 	description?: string;
 	crafting?: string | null;
+	crafting_materials?: EquipageCraftingMaterialEntry[];
 	cursed_item?: string | null;
 	bulk?: string | null;
 	magicks?: string[];
 	performances?: string[];
 	[key: string]: unknown;
+}
+
+export interface AeonAbilityEntry {
+	name: string;
+	description: string;
+	is_ultimate: boolean;
+}
+
+export interface AeonSpellTier {
+	level: number;
+	spells: string[];
+	text: string;
+}
+
+export interface AeonTechnickTier {
+	level: number;
+	technicks: string[];
+	text: string;
+}
+
+export interface AeonStatRow {
+	level: number;
+	hp: string;
+	mp: string;
+	attack: string;
+	damage: string;
+	ref: string;
+	fort: string;
+	will: string;
+	dr: string;
+	skills: string;
+}
+
+export interface AeonEntry extends CompendiumEntryMeta {
+	name: string;
+	title?: string | null;
+	category: 'primal' | 'special_summon';
+	affinity?: string | null;
+	idol_name?: string | null;
+	idol_availability?: string | null;
+	idol_description?: string | null;
+	summon_cost?: string | null;
+	description?: string;
+	speed?: string;
+	size?: string;
+	spells?: AeonSpellTier[];
+	technicks?: AeonTechnickTier[];
+	abilities?: AeonAbilityEntry[];
+	stat_progression?: AeonStatRow[];
+	table_notes?: string[];
 }
 
 export interface DCEffect {
@@ -291,7 +455,9 @@ export interface TechnickEntry extends CompendiumEntryMeta {
 
 export type CompendiumEntry =
 	| MonsterEntry
+	| AeonEntry
 	| ClassEntry
+	| SupplementalTalentTreeEntry
 	| RaceEntry
 	| EquipageEntry
 	| MagickEntry
@@ -615,6 +781,10 @@ export function getEntryKey(type: ElementType, entry: CompendiumEntry): string {
 	if (type === 'equipage') {
 		const eq = entry as EquipageEntry;
 		return `${type}:${sourcePrefix}${eq.category ?? ''}:${eq.name}`;
+	}
+	if (type === 'talents') {
+		const tree = entry as SupplementalTalentTreeEntry;
+		return `${type}:${sourcePrefix}${tree.target_class ?? ''}:${tree.name}`;
 	}
 	return `${type}:${sourcePrefix}${entry.name}`;
 }

@@ -10,16 +10,20 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from lastarctoolkit.database.models.book_models import (
+    Aeon,
     BaseClass,
     Book,
     Equipage,
+    EquipageCraftingMaterial,
     HighArcana,
     Magick,
     MagickSchool,
     Monster,
+    MonsterLoot,
     Performance,
     Race,
     Skill,
+    SupplementalTalentTree,
     Technick,
 )
 from lastarctoolkit.database.query.equipage import (
@@ -55,6 +59,7 @@ _ELEMENT_MODEL_MAP: dict[ElementType, Any] = {
     ElementType.monsters: Monster,
     ElementType.races: Race,
     ElementType.classes: BaseClass,
+    ElementType.talents: SupplementalTalentTree,
     ElementType.equipage: Equipage,
     ElementType.skills: Skill,
     ElementType.technicks: Technick,
@@ -62,6 +67,7 @@ _ELEMENT_MODEL_MAP: dict[ElementType, Any] = {
     ElementType.magick_schools: MagickSchool,
     ElementType.high_arcana: HighArcana,
     ElementType.performances: Performance,
+    ElementType.aeons: Aeon,
 }
 
 
@@ -492,13 +498,332 @@ def _get_related_entries(
             for m in items
         ]
 
-    # Generic related entries for classes, races, skills, technicks, performances, high_arcana
+    if element_type == ElementType.classes:
+        stmt = base_stmt
+        record_tier = getattr(record, "class_tier", None) or "base"
+        stmt = stmt.where(BaseClass.class_tier == record_tier)
+        items = list(
+            session.scalars(
+                stmt.order_by(func.lower(BaseClass.name).asc()).limit(limit)
+            ).all()
+        )
+        if len(items) < 3:
+            existing_ids = {c.id for c in items}
+            fallback_stmt = base_stmt
+            if existing_ids:
+                fallback_stmt = fallback_stmt.where(BaseClass.id.notin_(existing_ids))
+            items.extend(
+                session.scalars(
+                    fallback_stmt.order_by(func.lower(BaseClass.name).asc()).limit(
+                        limit - len(items)
+                    )
+                ).all()
+            )
+        return [
+            {
+                "id": c.id,
+                "name": c.name,
+                "slug": build_entry_slug_id(c.id, c.name),
+                "subtitle": " · ".join(
+                    p
+                    for p in (
+                        "Advanced Class"
+                        if (getattr(c, "class_tier", None) or "base") == "advanced"
+                        else "Base Class",
+                        f"HP {c.hit_points}" if c.hit_points else None,
+                    )
+                    if p
+                ),
+            }
+            for c in items
+        ]
+
+    if element_type == ElementType.talents:
+        stmt = base_stmt.options(selectinload(SupplementalTalentTree.talents))
+        if getattr(record, "target_class_name", None):
+            same_class = list(
+                session.scalars(
+                    stmt.where(
+                        func.lower(SupplementalTalentTree.target_class_name)
+                        == record.target_class_name.casefold()
+                    )
+                    .order_by(func.lower(SupplementalTalentTree.name).asc())
+                    .limit(limit)
+                ).all()
+            )
+        else:
+            same_class = []
+        items = list(same_class)
+        if len(items) < limit:
+            existing_ids = {t.id for t in items}
+            fallback_stmt = stmt
+            if existing_ids:
+                fallback_stmt = fallback_stmt.where(
+                    SupplementalTalentTree.id.notin_(existing_ids)
+                )
+            items.extend(
+                session.scalars(
+                    fallback_stmt.order_by(
+                        func.lower(SupplementalTalentTree.target_class_name).asc(),
+                        func.lower(SupplementalTalentTree.name).asc(),
+                    ).limit(limit - len(items))
+                ).all()
+            )
+        return [
+            {
+                "id": t.id,
+                "name": t.name,
+                "slug": build_entry_slug_id(t.id, t.name),
+                "subtitle": " · ".join(
+                    p
+                    for p in (
+                        t.target_class_name,
+                        f"{len(t.talents)} talents" if t.talents else None,
+                    )
+                    if p
+                ),
+            }
+            for t in items
+        ]
+
+    if element_type == ElementType.aeons:
+        stmt = base_stmt
+        if getattr(record, "category", None):
+            stmt = stmt.where(Aeon.category == record.category)
+        items = list(
+            session.scalars(
+                stmt.order_by(func.lower(Aeon.name).asc()).limit(limit)
+            ).all()
+        )
+        if len(items) < 3:
+            existing_ids = {a.id for a in items}
+            fallback_stmt = base_stmt
+            if existing_ids:
+                fallback_stmt = fallback_stmt.where(Aeon.id.notin_(existing_ids))
+            items.extend(
+                session.scalars(
+                    fallback_stmt.order_by(func.lower(Aeon.name).asc()).limit(
+                        limit - len(items)
+                    )
+                ).all()
+            )
+        return [
+            {
+                "id": a.id,
+                "name": a.name,
+                "slug": build_entry_slug_id(a.id, a.name),
+                "subtitle": " · ".join(
+                    p
+                    for p in (
+                        a.affinity
+                        or (
+                            "Special Summon"
+                            if a.category == "special_summon"
+                            else "Primal"
+                        ),
+                        a.title,
+                    )
+                    if p
+                ),
+            }
+            for a in items
+        ]
+
+    # Generic related entries for races, skills, technicks, performances, high_arcana
     rows = session.execute(
         base_stmt.with_only_columns(model.id, model.name)
         .order_by(func.lower(model.name).asc())
         .limit(limit)
     ).all()
     return [_summarize_nav_entry(row_id, row_name) for row_id, row_name in rows]
+
+
+def _get_supplemental_talent_trees_for_class_detail(
+    session: Session,
+    class_name: str,
+) -> list[dict[str, Any]]:
+    """Return supplemental talent trees targeting *class_name* with source book metadata."""
+
+    cleaned = class_name.strip()
+    if not cleaned:
+        return []
+    trees = list(
+        session.scalars(
+            select(SupplementalTalentTree)
+            .options(
+                selectinload(SupplementalTalentTree.talents),
+                joinedload(SupplementalTalentTree.source),
+            )
+            .where(
+                func.lower(SupplementalTalentTree.target_class_name)
+                == cleaned.casefold()
+            )
+            .order_by(
+                SupplementalTalentTree.sort_order.asc(),
+                SupplementalTalentTree.id.asc(),
+            )
+        ).all()
+    )
+    return [
+        {
+            "id": tree.id,
+            "name": tree.name,
+            "slug": build_entry_slug_id(tree.id, tree.name),
+            "target_class": tree.target_class_name,
+            "target_class_tier": tree.target_class_tier or "base",
+            "description": tree.description or "",
+            "talents": [
+                {
+                    "name": t.name,
+                    "description": t.description or "",
+                    "prerequisites": list(t.prerequisites or []),
+                }
+                for t in tree.talents
+            ],
+            "source": (
+                {"uuid": str(tree.source.uuid), "name": tree.source.name}
+                if tree.source is not None
+                else None
+            ),
+        }
+        for tree in trees
+    ]
+
+
+def _build_equipage_cross_links(
+    session: Session,
+    item: Equipage,
+    serialized: dict[str, Any],
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Build forward ``crafting_recipe`` and reverse ``used_to_craft`` & ``dropped_by_monsters``."""
+
+    # 1. Forward crafting materials (eager-loaded)
+    mat_rows = list(
+        session.scalars(
+            select(EquipageCraftingMaterial)
+            .options(joinedload(EquipageCraftingMaterial.material_equipage))
+            .where(EquipageCraftingMaterial.equipage_id == item.id)
+            .order_by(
+                EquipageCraftingMaterial.sort_order.asc(),
+                EquipageCraftingMaterial.id.asc(),
+            )
+        ).all()
+    )
+    crafting_recipe: dict[str, Any] | None = None
+    if mat_rows:
+        skill: str | None = None
+        dc: int | None = None
+        materials_out: list[dict[str, Any]] = []
+        for mat in mat_rows:
+            if skill is None and mat.craft_skill:
+                skill = mat.craft_skill
+            if dc is None and mat.craft_dc is not None:
+                dc = mat.craft_dc
+            entry: dict[str, Any] = {
+                "name": mat.material_name,
+                "quantity": mat.quantity,
+            }
+            if mat.craft_skill is not None:
+                entry["craft_skill"] = mat.craft_skill
+            if mat.craft_dc is not None:
+                entry["craft_dc"] = mat.craft_dc
+            if (
+                mat.material_equipage_id is not None
+                and mat.material_equipage is not None
+            ):
+                eq = mat.material_equipage
+                entry["equipage_id"] = eq.id
+                entry["equipage_name"] = eq.name
+                entry["equipage_slug"] = build_entry_slug_id(eq.id, eq.name)
+                entry["equipage_category"] = eq.category
+                entry["equipage_source_id"] = str(eq.source_id)
+            materials_out.append(entry)
+        serialized["crafting_materials"] = materials_out
+        crafting_recipe = {
+            "raw": item.crafting or "",
+            "skill": skill,
+            "dc": dc,
+            "materials": materials_out,
+        }
+
+    # 2. Reverse: Equipage items that consume this item as a crafting material
+    used_rows = list(
+        session.scalars(
+            select(EquipageCraftingMaterial)
+            .join(Equipage, EquipageCraftingMaterial.equipage_id == Equipage.id)
+            .options(joinedload(EquipageCraftingMaterial.equipage))
+            .where(EquipageCraftingMaterial.material_equipage_id == item.id)
+            .order_by(
+                func.lower(Equipage.category).asc(),
+                func.lower(Equipage.name).asc(),
+                Equipage.id.asc(),
+            )
+        ).all()
+    )
+    used_to_craft: list[dict[str, Any]] = []
+    seen_crafted: set[int] = set()
+    for link in used_rows:
+        eq = link.equipage
+        if eq is None or eq.id in seen_crafted:
+            continue
+        seen_crafted.add(eq.id)
+        entry = {
+            "id": eq.id,
+            "name": eq.name,
+            "slug": build_entry_slug_id(eq.id, eq.name),
+            "category": eq.category,
+            "cost": eq.cost or "",
+            "availability": eq.availability or "",
+            "quantity": link.quantity,
+            "craft_skill": link.craft_skill,
+            "craft_dc": link.craft_dc,
+            "source_id": str(eq.source_id),
+        }
+        used_to_craft.append(entry)
+
+    # 3. Reverse: Monsters that equip, drop (loot), or yield (steal) this item
+    loot_rows = list(
+        session.scalars(
+            select(MonsterLoot)
+            .join(Monster, MonsterLoot.monster_id == Monster.id)
+            .options(joinedload(MonsterLoot.monster))
+            .where(MonsterLoot.equipage_id == item.id)
+            .order_by(
+                func.lower(Monster.name).asc(),
+                MonsterLoot.drop_type.asc(),
+                MonsterLoot.sort_order.asc(),
+            )
+        ).all()
+    )
+    dropped_by_monsters: list[dict[str, Any]] = []
+    seen_drops: set[tuple[int, str, str | None, str | None]] = set()
+    for loot in loot_rows:
+        monster = loot.monster
+        if monster is None:
+            continue
+        dedupe_key = (monster.id, loot.drop_type, loot.drop_rate, loot.quantity)
+        if dedupe_key in seen_drops:
+            continue
+        seen_drops.add(dedupe_key)
+        drop_entry: dict[str, Any] = {
+            "id": monster.id,
+            "name": monster.name,
+            "slug": build_entry_slug_id(monster.id, monster.name),
+            "cr": monster.challenge_rating or "",
+            "level": monster.level or "",
+            "monster_type": monster.monster_type or "",
+            "drop_type": loot.drop_type,
+            "source_id": str(monster.source_id),
+        }
+        if loot.drop_rate is not None:
+            drop_entry["drop_rate"] = loot.drop_rate
+        if loot.quantity is not None:
+            drop_entry["quantity"] = loot.quantity
+        if loot.notes is not None:
+            drop_entry["notes"] = loot.notes
+        dropped_by_monsters.append(drop_entry)
+
+    return crafting_recipe, used_to_craft, dropped_by_monsters
 
 
 def _get_magick_siblings(
@@ -604,11 +929,50 @@ def get_compendium_item_detail(
     if record is None:
         return None
 
+    if resolved_type == ElementType.monsters:
+        # Eager-load loot_entries -> equipage to avoid N+1 during serialization
+        session.scalars(
+            select(Monster)
+            .options(selectinload(Monster.loot_entries).joinedload(MonsterLoot.equipage))
+            .where(Monster.id == record.id)
+        ).first()
+    elif resolved_type == ElementType.aeons:
+        session.scalars(
+            select(Aeon)
+            .options(selectinload(Aeon.abilities))
+            .where(Aeon.id == record.id)
+        ).first()
+    elif resolved_type == ElementType.talents:
+        session.scalars(
+            select(SupplementalTalentTree)
+            .options(selectinload(SupplementalTalentTree.talents))
+            .where(SupplementalTalentTree.id == record.id)
+        ).first()
+
     spec = get_element_query_spec(resolved_type)
     serialized = dict(spec.serializer(record))
     serialized["id"] = record.id
     serialized["source_id"] = str(record.source_id)
     serialized["slug"] = build_entry_slug_id(record.id, record.name)
+
+    if resolved_type == ElementType.classes:
+        serialized["class_tier"] = getattr(record, "class_tier", None) or "base"
+    elif resolved_type == ElementType.monsters:
+        items_map = serialized.get("items")
+        if isinstance(items_map, dict):
+            for entries in items_map.values():
+                if not isinstance(entries, list):
+                    continue
+                for entry in entries:
+                    if (
+                        isinstance(entry, dict)
+                        and entry.get("equipage_id") is not None
+                        and entry.get("equipage_name")
+                    ):
+                        entry["equipage_slug"] = build_entry_slug_id(
+                            int(entry["equipage_id"]),
+                            str(entry["equipage_name"]),
+                        )
 
     book = session.get(Book, record.source_id)
     source_payload = (
@@ -627,7 +991,27 @@ def get_compendium_item_detail(
         "related": related_entries,
     }
 
-    if resolved_type == ElementType.magick:
+    if resolved_type == ElementType.classes:
+        payload["supplemental_talent_trees"] = (
+            _get_supplemental_talent_trees_for_class_detail(session, record.name)
+        )
+
+    elif resolved_type == ElementType.talents:
+        matched_class = _find_record(
+            session,
+            ElementType.classes,
+            record.target_class_name,
+        )
+        if matched_class is not None:
+            payload["target_class_entry"] = {
+                "id": matched_class.id,
+                "name": matched_class.name,
+                "slug": build_entry_slug_id(matched_class.id, matched_class.name),
+                "class_tier": getattr(matched_class, "class_tier", None) or "base",
+                "source_id": str(matched_class.source_id),
+            }
+
+    elif resolved_type == ElementType.magick:
         payload["siblings"] = _get_magick_siblings(session, record)
         high_arcana_rows = _load_high_arcana_for_source(session, record.source_id)
         evaluated = evaluate_spell_high_arcana(serialized, high_arcana_rows)
@@ -647,6 +1031,16 @@ def get_compendium_item_detail(
         payload["compatible_spells"] = compatible_spells
 
     elif resolved_type == ElementType.equipage:
+        crafting_recipe, used_to_craft, dropped_by_monsters = (
+            _build_equipage_cross_links(session, record, serialized)
+        )
+        if crafting_recipe is not None:
+            payload["crafting_recipe"] = crafting_recipe
+        if used_to_craft:
+            payload["used_to_craft"] = used_to_craft
+        if dropped_by_monsters:
+            payload["dropped_by_monsters"] = dropped_by_monsters
+
         target = extract_scroll_or_score_target(
             record.name,
             record.category,

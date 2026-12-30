@@ -10,7 +10,7 @@ import time
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload, object_session, selectinload
 
 from lastarctoolkit.database.models.book_models import (
@@ -856,7 +856,9 @@ def get_character_builder_options(
         class_rows = list(
             session.scalars(
                 _scope(
-                    select(BaseClass).options(
+                    select(BaseClass)
+                    .where(func.coalesce(BaseClass.class_tier, "base") == "base")
+                    .options(
                         selectinload(BaseClass.level_perks),
                         selectinload(BaseClass.class_skills).joinedload(
                             ClassSkill.skill

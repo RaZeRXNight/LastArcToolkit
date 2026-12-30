@@ -164,6 +164,23 @@ class ElementQuerySpec:
     sort_fields: tuple[str, ...]
 
 
+def _extract_pdf_classes(parser: Any) -> list[dict[str, Any]]:
+    base = list(parser.parseClasses())
+    adv_fn = getattr(parser, "parseAdvancedClasses", None)
+    advanced = list(adv_fn()) if callable(adv_fn) else []
+    return [*base, *advanced]
+
+
+def _extract_pdf_supplemental_talents(parser: Any) -> list[dict[str, Any]]:
+    fn = getattr(parser, "parseSupplementalTalents", None)
+    return list(fn()) if callable(fn) else []
+
+
+def _extract_pdf_aeons(parser: Any) -> list[dict[str, Any]]:
+    fn = getattr(parser, "parseAeons", None)
+    return list(fn()) if callable(fn) else []
+
+
 def _extract_pdf_equipage(parser: Any) -> list[dict[str, Any]]:
     raw = parser.parseEquipage()
     if isinstance(raw, dict):
@@ -212,8 +229,10 @@ def get_element_query_registry() -> dict[ElementType, ElementQuerySpec]:
         return _ELEMENT_QUERY_REGISTRY
 
     from lastarctoolkit.database.query import (
+        aeon_to_dict,
         class_to_dict,
         equipage_to_dict,
+        get_aeons,
         get_classes,
         get_equipage,
         get_high_arcana,
@@ -223,6 +242,7 @@ def get_element_query_registry() -> dict[ElementType, ElementQuerySpec]:
         get_performances,
         get_races,
         get_skills,
+        get_supplemental_talents,
         get_technicks,
         high_arcana_to_dict,
         magick_school_to_dict,
@@ -231,6 +251,7 @@ def get_element_query_registry() -> dict[ElementType, ElementQuerySpec]:
         performance_to_dict,
         race_to_dict,
         skill_to_dict,
+        supplemental_talent_tree_to_dict,
         technick_to_dict,
     )
 
@@ -255,9 +276,17 @@ def get_element_query_registry() -> dict[ElementType, ElementQuerySpec]:
             element_type=ElementType.classes,
             db_query=get_classes,
             serializer=class_to_dict,
-            pdf_extractor=lambda parser: list(parser.parseClasses()),
+            pdf_extractor=_extract_pdf_classes,
             allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.classes],
             sort_fields=ELEMENT_SORT_FIELDS[ElementType.classes],
+        ),
+        ElementType.talents: ElementQuerySpec(
+            element_type=ElementType.talents,
+            db_query=get_supplemental_talents,
+            serializer=supplemental_talent_tree_to_dict,
+            pdf_extractor=_extract_pdf_supplemental_talents,
+            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.talents],
+            sort_fields=ELEMENT_SORT_FIELDS[ElementType.talents],
         ),
         ElementType.equipage: ElementQuerySpec(
             element_type=ElementType.equipage,
@@ -315,6 +344,14 @@ def get_element_query_registry() -> dict[ElementType, ElementQuerySpec]:
             allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.performances],
             sort_fields=ELEMENT_SORT_FIELDS[ElementType.performances],
         ),
+        ElementType.aeons: ElementQuerySpec(
+            element_type=ElementType.aeons,
+            db_query=get_aeons,
+            serializer=aeon_to_dict,
+            pdf_extractor=_extract_pdf_aeons,
+            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.aeons],
+            sort_fields=ELEMENT_SORT_FIELDS[ElementType.aeons],
+        ),
     }
     return _ELEMENT_QUERY_REGISTRY
 
@@ -360,6 +397,10 @@ def _serialize_record(
     record_source_id = getattr(record, "source_id", None)
     if record_source_id is not None:
         serialized["source_id"] = str(record_source_id)
+    if spec.element_type == ElementType.classes:
+        serialized.setdefault(
+            "class_tier", getattr(record, "class_tier", None) or "base"
+        )
     return serialized
 
 

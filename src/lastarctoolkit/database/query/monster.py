@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+import re
 from typing import Any
 from uuid import UUID
 
@@ -13,8 +14,10 @@ from lastarctoolkit.database.models.book_models import (
     Ability,
     Behavior,
     Book,
+    Equipage,
     Magick,
     Monster,
+    MonsterLoot,
     MonsterSkill,
     Performance,
     Technick,
@@ -41,6 +44,146 @@ _KNOWN_DEFENCE_KEYS = frozenset(
 _KNOWN_OFFENCE_KEYS = frozenset(
     {"attacks", "space", "reach", "spells", "performances"}
 )
+_CURRENCY_LOOT_PATTERN = re.compile(
+    r"^\d{1,3}(?:[,.]\d{3})*\s*(?:gp|gil)$|^\d+\s*(?:gp|gil)$",
+    re.IGNORECASE,
+)
+_LOOT_SKIP_LINK_NAMES = frozenset({"none", "nothing"})
+_LOOT_NAME_TYPO_ALIASES: dict[str, str] = {
+    "poisoner's stilletto": "poisoner's stiletto",
+    "thieve's gloves": "thieves' gloves",
+    "aviator goggles": "aviator's goggles",
+    "sages surplice": "sage's surplice",
+}
+
+
+def _normalize_loot_exact_key(name: str) -> str:
+    cleaned = (
+        name.replace("\u2019", "'")
+        .replace("\u2018", "'")
+        .replace("\xa0", " ")
+        .strip()
+    )
+    cleaned = re.sub(r"[*†]+$", "", cleaned).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned).casefold()
+    return _LOOT_NAME_TYPO_ALIASES.get(cleaned, cleaned)
+
+
+def _normalize_loot_fuzzy_key(name: str) -> str:
+    exact = _normalize_loot_exact_key(name)
+    # Fold apostrophes, hyphens, and punctuation so "Mega Ether" matches
+    # "Mega-Ether", "Double-Edge" matches "Double Edge", and "Thieves Gloves"
+    # matches "Thieves' Gloves".
+    folded = re.sub(r"['’-]+", " ", exact)
+    folded = re.sub(r"[^a-z0-9\s]", "", folded)
+    return re.sub(r"\s+", " ", folded).strip()
+
+
+class _EquipageLookup:
+    """In-memory index for fast Equipage resolution during monster loot import."""
+
+    def __init__(self, rows: Sequence[tuple[int, UUID, str]]) -> None:
+        self.by_source_exact: dict[tuple[UUID, str], int] = {}
+        self.any_exact: dict[str, int] = {}
+        self.by_source_fuzzy: dict[tuple[UUID, str], int] = {}
+        self.any_fuzzy: dict[str, int] = {}
+
+        for eq_id, source_id, eq_name in rows:
+            name_variants = [eq_name]
+            # Equipage tables (especially Resources & Potions) often list items in
+            # inverted alphabetical order (e.g. "Crystal, Fire", "Bone, Cursed",
+            # "Mane, Beast") while monster loot uses natural order ("Fire Crystal",
+            # "Cursed Bone", "Beast Mane"). Index both forms.
+            if "," in eq_name:
+                left, _, right = eq_name.partition(",")
+                if left.strip() and right.strip() and "," not in right:
+                    name_variants.append(f"{right.strip()} {left.strip()}")
+
+            # Ammunition / bundle items include pack sizes like "Wooden Arrows (10)"
+            # or "Crossbow Bolts (10)" while monster loot lists "Wooden Arrows".
+            stripped_pack = re.sub(r"\s*\(\d+\)\s*$", "", eq_name).strip()
+            if stripped_pack and stripped_pack != eq_name:
+                name_variants.append(stripped_pack)
+
+            for variant in name_variants:
+                exact = _normalize_loot_exact_key(variant)
+                fuzzy = _normalize_loot_fuzzy_key(variant)
+                self.by_source_exact.setdefault((source_id, exact), eq_id)
+                self.any_exact.setdefault(exact, eq_id)
+                if fuzzy:
+                    self.by_source_fuzzy.setdefault((source_id, fuzzy), eq_id)
+                    self.any_fuzzy.setdefault(fuzzy, eq_id)
+
+    def resolve(self, raw_name: str, source_id: UUID) -> int | None:
+        cleaned = raw_name.strip()
+        if (
+            not cleaned
+            or cleaned.casefold() in _LOOT_SKIP_LINK_NAMES
+            or _CURRENCY_LOOT_PATTERN.fullmatch(cleaned)
+        ):
+            return None
+
+        candidates = [cleaned]
+        # Handle simple pluralised names (e.g. "2 Mythril Blades" -> "Mythril Blade",
+        # "Beast Scales" -> "Beast Scale") without clobbering real plurals first.
+        if cleaned.endswith("s") and not cleaned.endswith("ss") and len(cleaned) > 3:
+            candidates.append(cleaned[:-1])
+
+        for candidate in candidates:
+            exact = _normalize_loot_exact_key(candidate)
+            hit = self.by_source_exact.get((source_id, exact))
+            if hit is not None:
+                return hit
+            hit = self.any_exact.get(exact)
+            if hit is not None:
+                return hit
+
+        for candidate in candidates:
+            fuzzy = _normalize_loot_fuzzy_key(candidate)
+            if not fuzzy:
+                continue
+            hit = self.by_source_fuzzy.get((source_id, fuzzy))
+            if hit is not None:
+                return hit
+            hit = self.any_fuzzy.get(fuzzy)
+            if hit is not None:
+                return hit
+
+        return None
+
+
+def _build_equipage_lookup(session: Session) -> _EquipageLookup:
+    rows = session.execute(
+        select(Equipage.id, Equipage.source_id, Equipage.name).order_by(
+            Equipage.id.asc()
+        )
+    ).all()
+    return _EquipageLookup([(int(r[0]), r[1], str(r[2])) for r in rows])
+
+
+def link_monster_loot_to_equipage(session: Session) -> int:
+    """Resolve unlinked :class:`MonsterLoot` rows against all canonical :class:`Equipage` items.
+
+    Returns the number of newly linked rows. Useful after importing a second
+    source book so cross-book drops link regardless of import order.
+    """
+
+    lookup = _build_equipage_lookup(session)
+    unlinked = session.execute(
+        select(MonsterLoot, Monster.source_id)
+        .join(Monster, MonsterLoot.monster_id == Monster.id)
+        .where(MonsterLoot.equipage_id.is_(None))
+    ).all()
+
+    linked_count = 0
+    for loot_row, monster_source_id in unlinked:
+        matched_id = lookup.resolve(loot_row.raw_name, monster_source_id)
+        if matched_id is not None:
+            loot_row.equipage_id = matched_id
+            linked_count += 1
+    if linked_count:
+        session.flush()
+    return linked_count
 
 
 def _get_or_create_ability(
@@ -349,6 +492,61 @@ def create_monster(
             )
 
     session.flush()
+
+    if "items" in data:
+        raw_items = data.get("items")
+        monster.loot_entries.clear()
+        session.flush()
+        if isinstance(raw_items, dict):
+            equipage_lookup: _EquipageLookup | None = (
+                _caches.get("_equipage_lookup") if _caches is not None else None
+            )
+            if equipage_lookup is None:
+                equipage_lookup = _build_equipage_lookup(session)
+                if _caches is not None:
+                    _caches["_equipage_lookup"] = equipage_lookup
+
+            sort_idx = 0
+            for drop_type in ("equipped", "loot", "steal"):
+                bucket_entries = raw_items.get(drop_type) or []
+                for entry in bucket_entries:
+                    if isinstance(entry, dict):
+                        item_name = str(
+                            entry.get("name") or entry.get("raw_name") or ""
+                        ).strip()
+                        qty = entry.get("quantity")
+                        drop_rate = entry.get("drop_rate")
+                        notes = entry.get("notes")
+                    else:
+                        item_name = str(entry).strip()
+                        qty = None
+                        drop_rate = None
+                        notes = None
+                    if not item_name:
+                        continue
+                    matched_eq_id = equipage_lookup.resolve(
+                        item_name, book.uuid
+                    )
+                    monster.loot_entries.append(
+                        MonsterLoot(
+                            drop_type=drop_type,
+                            raw_name=item_name,
+                            quantity=str(qty).strip() if qty is not None else None,
+                            drop_rate=(
+                                str(drop_rate).strip()
+                                if drop_rate is not None
+                                else None
+                            ),
+                            notes=(
+                                str(notes).strip() if notes is not None else None
+                            ),
+                            equipage_id=matched_eq_id,
+                            sort_order=sort_idx,
+                        )
+                    )
+                    sort_idx += 1
+        session.flush()
+
     return monster
 
 
@@ -360,13 +558,14 @@ def create_monsters(
     """Persist an iterable of parsed monster dicts for *source*."""
 
     book = get_or_create_book(session, source)
-    caches: dict[str, dict[str, Any]] = {
+    caches: dict[str, Any] = {
         "abilities": {},
         "behaviors": {},
         "technicks": {},
         "skills": {},
         "magicks": {},
         "performances": {},
+        "_equipage_lookup": _build_equipage_lookup(session),
     }
     created: list[Monster] = []
     for item in monsters_data:
@@ -435,6 +634,7 @@ def get_monsters(
             selectinload(Monster.magicks),
             selectinload(Monster.performances),
             selectinload(Monster.skill_links).joinedload(MonsterSkill.skill),
+            selectinload(Monster.loot_entries).joinedload(MonsterLoot.equipage),
         ),
         Monster,
         source_id=source_id,
@@ -544,7 +744,7 @@ def monster_to_dict(monster: Monster) -> dict[str, Any]:
         {"name": a.name, "description": a.description} for a in monster.abilities
     ]
 
-    return {
+    result: dict[str, Any] = {
         "name": monster.name,
         "header": header,
         "defence": defence,
@@ -553,6 +753,27 @@ def monster_to_dict(monster: Monster) -> dict[str, Any]:
         "abilities": abilities,
     }
 
+    if monster.loot_entries:
+        items_payload: dict[str, list[dict[str, Any]]] = {}
+        for loot in monster.loot_entries:
+            item_dict: dict[str, Any] = {"name": loot.raw_name}
+            if loot.quantity is not None:
+                item_dict["quantity"] = loot.quantity
+            if loot.drop_rate is not None:
+                item_dict["drop_rate"] = loot.drop_rate
+            if loot.notes is not None:
+                item_dict["notes"] = loot.notes
+            if loot.equipage_id is not None and loot.equipage is not None:
+                item_dict["equipage_id"] = loot.equipage_id
+                item_dict["equipage_name"] = loot.equipage.name
+                item_dict["equipage_category"] = loot.equipage.category
+                item_dict["equipage_source_id"] = str(loot.equipage.source_id)
+            items_payload.setdefault(loot.drop_type, []).append(item_dict)
+        if items_payload:
+            result["items"] = items_payload
+
+    return result
+
 
 __all__ = [
     "create_monster",
@@ -560,5 +781,6 @@ __all__ = [
     "get_monster_by_id",
     "get_monster_by_name",
     "get_monsters",
+    "link_monster_loot_to_equipage",
     "monster_to_dict",
 ]

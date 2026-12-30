@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -38,12 +38,27 @@ class BaseClass(Base):
         ForeignKey("books.uuid", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(255))
+    class_tier: Mapped[str] = mapped_column(
+        String(32), default="base", server_default="base"
+    )
     description: Mapped[str | None] = mapped_column(Text, default="")
     hit_points: Mapped[str | None] = mapped_column(Text, default="")
     mana_points: Mapped[str | None] = mapped_column(Text, default="")
     defence_bonuses: Mapped[str | None] = mapped_column(Text, default="")
     initiative: Mapped[str | None] = mapped_column(Text, default="")
     starting_gold: Mapped[str | None] = mapped_column(Text, default="")
+    requirements: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONBVariant, default=None
+    )
+    class_features: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSONBVariant, default=list
+    )
+    available_talent_trees: Mapped[list[str] | None] = mapped_column(
+        JSONBVariant, default=list
+    )
+    extra_sections: Mapped[list[dict[str, str]] | None] = mapped_column(
+        JSONBVariant, default=list
+    )
 
     source: Mapped[Book] = relationship(back_populates="base_classes")
     level_perks: Mapped[list[ClassLevelPerk]] = relationship(
@@ -172,9 +187,78 @@ class ClassTechnick(Base):
     technick: Mapped[Technick] = relationship(back_populates="class_technicks")
 
 
+class SupplementalTalentTree(Base):
+    """A standalone supplemental talent tree (e.g. Atlas & Gazetteer) targeting a class."""
+
+    __tablename__ = "supplemental_talent_trees"
+    __table_args__ = (
+        UniqueConstraint("source_id", "target_class_name", "name"),
+        CheckConstraint(
+            "target_class_tier IN ('base', 'advanced', 'general')",
+            name="ck_supp_talent_trees_target_class_tier",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(
+        ForeignKey("books.uuid", ondelete="CASCADE")
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    target_class_name: Mapped[str] = mapped_column(String(255))
+    target_class_tier: Mapped[str] = mapped_column(
+        String(32), default="base", server_default="base"
+    )
+    description: Mapped[str | None] = mapped_column(Text, default="")
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+
+    source: Mapped[Book] = relationship(
+        back_populates="supplemental_talent_trees"
+    )
+    talents: Mapped[list[SupplementalTalent]] = relationship(
+        back_populates="tree",
+        cascade="all, delete-orphan",
+        order_by="SupplementalTalent.sort_order",
+    )
+
+
+class SupplementalTalent(Base):
+    """An individual talent within a :class:`SupplementalTalentTree`."""
+
+    __tablename__ = "supplemental_talents"
+    __table_args__ = (UniqueConstraint("tree_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tree_id: Mapped[int] = mapped_column(
+        ForeignKey("supplemental_talent_trees.id", ondelete="CASCADE")
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text, default="")
+    prerequisites: Mapped[list[str] | None] = mapped_column(
+        JSONBVariant, default=list
+    )
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+
+    tree: Mapped[SupplementalTalentTree] = relationship(
+        back_populates="talents"
+    )
+
+
 Index(
     "ix_base_classes_source_lower_name",
     BaseClass.source_id,
     func.lower(BaseClass.name),
 )
 Index("ix_base_classes_lower_name", func.lower(BaseClass.name))
+Index(
+    "ix_supp_talent_trees_source_lower_name",
+    SupplementalTalentTree.source_id,
+    func.lower(SupplementalTalentTree.name),
+)
+Index(
+    "ix_supp_talent_trees_lower_name",
+    func.lower(SupplementalTalentTree.name),
+)
+Index(
+    "ix_supp_talent_trees_lower_target_class",
+    func.lower(SupplementalTalentTree.target_class_name),
+)
