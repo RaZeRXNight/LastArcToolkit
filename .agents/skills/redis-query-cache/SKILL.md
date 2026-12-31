@@ -11,8 +11,9 @@ Last Arc Toolkit uses a dual-backend query response cache in `src/lastarctoolkit
 
 ## Connection & Resilience Rules
 - Always configure `socket_connect_timeout`, `socket_timeout` (`settings.lastarc_redis_socket_timeout_seconds`), `health_check_interval=30`, and `retry_on_timeout=True`.
-- Enable **RESP3 (`protocol=3`) with `redis.cache.CacheConfig()`** so Redis pushes invalidations for hot keys (including `{prefix}:catalog:epoch`), avoiding redundant network round trips. Fall back cleanly to standard `Redis.from_url(...)` when `CacheConfig` is unavailable or unsupported.
+- Enable **RESP3 (`protocol=3`) with bounded `redis.cache.CacheConfig(max_size=...)`** so Redis pushes invalidations for hot keys (including `{prefix}:catalog:epoch`) without unbounded in-process RAM growth. Fall back cleanly to standard `Redis.from_url(...)` when `CacheConfig` is unavailable or unsupported.
 - Always **fail open** on Redis errors: log a warning, increment `_errors`, and return a cache miss so a Redis outage never returns HTTP 500.
+- In multi-worker deployments where round-robin routing causes per-worker sketch admission lag, operators can set `LASTARC_REDIS_ADMISSION_MIN_HITS=1`.
 
 ## Key Naming & Invalidation Rules
 - Scope all keys under `{prefix}` (`LASTARC_REDIS_KEY_PREFIX`, default `"lastarc"`):

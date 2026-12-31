@@ -22,9 +22,9 @@ services:
       retries: 5
       start_period: 10s
 
-  # Optional bundled Redis cache configured with native LFU eviction.
-  # Set LASTARC_REDIS_URL="redis://redis:6379/0" in .env to enable it
-  # (leave unset to use the built-in in-process W-TinyLFU cache).
+  # Bundled Redis query cache configured with native LFU eviction.
+  # Enabled by default in Compose via LASTARC_REDIS_URL on the `app` service.
+  # Set LASTARC_REDIS_URL="" in .env to fall back to the built-in in-process W-TinyLFU cache.
   redis:
     image: redis:7-alpine
     restart: unless-stopped
@@ -68,6 +68,7 @@ services:
       # even when .env keeps APP_HOST=127.0.0.1 for local development.
       APP_HOST: "0.0.0.0"
       APP_PORT: "${APP_PORT:-8000}"
+      LASTARC_REDIS_URL: "${LASTARC_REDIS_URL:-redis://redis:6379/0}"
     ports:
       - "${APP_PORT:-8000}:${APP_PORT:-8000}"
 

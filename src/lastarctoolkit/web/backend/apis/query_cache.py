@@ -9,7 +9,7 @@ import hashlib
 import json
 import logging
 import struct
-from threading import Lock
+from threading import Lock, get_ident
 import time
 from typing import Any
 
@@ -230,6 +230,10 @@ class WTinyLFUCache:
             )
 
         self._sketch = _FrequencySketch(max_entries)
+
+    @property
+    def is_shared(self) -> bool:
+        return False
 
     @property
     def enabled(self) -> bool:
@@ -573,6 +577,7 @@ class RedisQueryCache:
         sketch_entries: int = 512,
         max_bytes: int = 32 * 1024 * 1024,
         enabled: bool = True,
+        client_side_cache: bool = False,
     ) -> None:
         self._client = client
         self._prefix = key_prefix.strip().rstrip(":") or "lastarc"
@@ -583,14 +588,15 @@ class RedisQueryCache:
         self._enabled = bool(enabled)
         self._lock = Lock()
         self._sketch = _FrequencySketch(sketch_entries)
-        self._pending_epochs: OrderedDict[str, str] = OrderedDict()
+        self._pending_epochs: OrderedDict[tuple[int, str], tuple[str, int]] = OrderedDict()
         self._pending_epochs_cap = max(16, int(sketch_entries))
+        self._clear_generation = 0
         self._hits = 0
         self._misses = 0
         self._admissions = 0
         self._rejections = 0
         self._errors = 0
-        self._client_side_cache = False
+        self._client_side_cache = bool(client_side_cache)
 
     @property
     def is_shared(self) -> bool:
@@ -613,8 +619,10 @@ class RedisQueryCache:
     def get(self, key: str) -> CachedHttpResponse | None:
         if not self._enabled:
             return None
+        pending_key = (get_ident(), key)
         with self._lock:
             self._sketch.increment(key)
+            start_gen = self._clear_generation
         try:
             epoch = self._current_epoch()
             raw = self._client.get(self._redis_key(key, epoch))
@@ -628,8 +636,8 @@ class RedisQueryCache:
         if raw is None:
             with self._lock:
                 self._misses += 1
-                self._pending_epochs[key] = epoch
-                self._pending_epochs.move_to_end(key)
+                self._pending_epochs[pending_key] = (epoch, start_gen)
+                self._pending_epochs.move_to_end(pending_key)
                 if len(self._pending_epochs) > self._pending_epochs_cap:
                     self._pending_epochs.popitem(last=False)
             return None
@@ -639,28 +647,32 @@ class RedisQueryCache:
         if decoded is None:
             with self._lock:
                 self._misses += 1
-                self._pending_epochs[key] = epoch
-                self._pending_epochs.move_to_end(key)
+                self._pending_epochs[pending_key] = (epoch, start_gen)
+                self._pending_epochs.move_to_end(pending_key)
                 if len(self._pending_epochs) > self._pending_epochs_cap:
                     self._pending_epochs.popitem(last=False)
             return None
 
         with self._lock:
             self._hits += 1
-            self._pending_epochs.pop(key, None)
+            self._pending_epochs.pop(pending_key, None)
         return decoded
 
     def put(self, key: str, value: CachedHttpResponse) -> bool:
         if not self._enabled:
             return False
+        pending_key = (get_ident(), key)
         if value.byte_size > self._max_bytes:
             with self._lock:
                 self._rejections += 1
-                self._pending_epochs.pop(key, None)
+                self._pending_epochs.pop(pending_key, None)
             return False
 
         with self._lock:
-            expected_epoch = self._pending_epochs.pop(key, None)
+            pending = self._pending_epochs.pop(pending_key, None)
+            if pending is not None and pending[1] != self._clear_generation:
+                return False
+            expected_epoch = pending[0] if pending is not None else None
             if self._sketch.estimate(key) == 0:
                 self._sketch.increment(key)
             if self._admission_min_hits > 1 and self._sketch.estimate(key) < self._admission_min_hits:
@@ -691,6 +703,7 @@ class RedisQueryCache:
         """Invalidate all cached entries across all workers via O(1) epoch increment."""
 
         with self._lock:
+            self._clear_generation += 1
             self._sketch.clear()
             self._pending_epochs.clear()
         try:
@@ -751,10 +764,15 @@ def _build_redis_client(redis_module: Any, redis_url: str) -> tuple[Any, bool]:
 
     if cache_cls is not None:
         try:
+            csc_max_size = max(16, min(settings.lastarc_query_cache_max_entries, 256))
+            try:
+                cache_config = cache_cls(max_size=csc_max_size)
+            except TypeError:
+                cache_config = cache_cls()
             client = redis_module.Redis.from_url(
                 redis_url,
                 protocol=3,
-                cache_config=cache_cls(),
+                cache_config=cache_config,
                 **common_kwargs,
             )
             return client, True
@@ -777,7 +795,7 @@ def create_query_cache() -> WTinyLFUCache | RedisQueryCache:
             import redis  # type: ignore[import-not-found]
 
             client, csc_enabled = _build_redis_client(redis, redis_url)
-            cache = RedisQueryCache(
+            return RedisQueryCache(
                 client=client,
                 key_prefix=settings.lastarc_redis_key_prefix,
                 ttl_seconds=settings.lastarc_query_cache_ttl_seconds,
@@ -785,9 +803,8 @@ def create_query_cache() -> WTinyLFUCache | RedisQueryCache:
                 sketch_entries=settings.lastarc_query_cache_max_entries,
                 max_bytes=settings.lastarc_query_cache_max_bytes,
                 enabled=settings.lastarc_query_cache_enabled,
+                client_side_cache=csc_enabled,
             )
-            cache._client_side_cache = csc_enabled
-            return cache
         except Exception as exc:
             logger.warning(
                 "LASTARC_REDIS_URL is configured but Redis could not be initialized (%s); "

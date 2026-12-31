@@ -207,6 +207,14 @@ def _is_in_memory_sqlite_url(url: str) -> bool:
     }
 
 
+def _is_in_memory_sqlite_engine(target: Any) -> bool:
+    active_engine = getattr(target, "engine", target)
+    url = getattr(active_engine, "url", None)
+    if url is None:
+        return False
+    return _is_in_memory_sqlite_url(url.render_as_string(hide_password=False))
+
+
 def _invalidate_catalog_caches(*, clear_remote: bool = True) -> None:
     """Clear rulebook/catalog caches (fingerprint, HTTP query cache, options)."""
 
@@ -298,7 +306,7 @@ def reset_database(target_engine: Engine | None = None) -> Engine:
         Base.metadata.drop_all(active_engine)
         Base.metadata.create_all(active_engine)
         _initialized_engines.add(active_engine)
-    _invalidate_catalog_caches()
+    _invalidate_catalog_caches(clear_remote=not _is_in_memory_sqlite_engine(active_engine))
     return active_engine
 
 
@@ -419,14 +427,16 @@ def populate_database(
 
     if session is not None:
         book = _populate(session)
-        _invalidate_catalog_caches()
+        _invalidate_catalog_caches(
+            clear_remote=not _is_in_memory_sqlite_engine(session.get_bind())
+        )
         return book
 
     init_db()
     with get_session() as managed_session:
         book = _populate(managed_session)
         managed_session.commit()
-    _invalidate_catalog_caches()
+    _invalidate_catalog_caches(clear_remote=not _is_in_memory_sqlite_engine(engine))
     return book
 
 

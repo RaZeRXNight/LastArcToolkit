@@ -24,7 +24,7 @@ Persists characters, encounters, and vault metadata in IndexedDB with a compact 
 
 ## Server-Side HTTP & Query Caching
 
-Computes deterministic catalog fingerprints from imported [`Book`](../database/book-models.md#books) timestamps, emits weak ETags / `Cache-Control` headers for read-only compendium and static SPA responses, and caches serialized JSON payloads in either the default in-process `WTinyLFUCache` or optional `RedisQueryCache` (`LASTARC_REDIS_URL`, RESP3 `CacheConfig`, 2-hit admission gate, O(1) `{prefix}:catalog:epoch` invalidation, fail-open).
+Computes deterministic catalog fingerprints from imported [`Book`](../database/book-models.md#books) timestamps (cached locally for `5s` per worker, bounding cross-worker `304` staleness), emits weak ETags / `Cache-Control` headers for read-only compendium and static SPA responses, and caches serialized JSON payloads in either the default in-process `WTinyLFUCache` or optional `RedisQueryCache` (`LASTARC_REDIS_URL`, bounded RESP3 `CacheConfig`, 2-hit admission gate, O(1) `{prefix}:catalog:epoch` invalidation, fail-open).
 
 - **Source Files**:
   - [`src/lastarctoolkit/web/backend/apis/caching.py`](../../src/lastarctoolkit/web/backend/apis/caching.py)

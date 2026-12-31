@@ -949,8 +949,23 @@ def test_shared_redis_cache_key_stale_epoch_guard_and_sqlite_isolation(
     assert k_worker_a == k_worker_b
     assert k_worker_a.startswith("shared|")
 
-    # configure_database("sqlite://") must NOT bump the remote Redis epoch
+    # configure_database("sqlite://"), reset_database(), and populate_database()
+    # on in-memory SQLite must NOT bump the remote Redis epoch.
     configure_database("sqlite://")
+    reset_database()
+    populate_database(
+        {
+            "monsters": [],
+            "races": [],
+            "classes": [],
+            "equipage": [],
+            "skills": [],
+            "technicks": [],
+            "magick": [],
+            "performances": [],
+        },
+        source_name="InMemoryBook",
+    )
     assert fake.incr_calls == 0
 
     # Explicit invalidate_catalog_caches() DOES bump the remote Redis epoch
@@ -967,3 +982,127 @@ def test_shared_redis_cache_key_stale_epoch_guard_and_sqlite_isolation(
     fake.incr("testarc:catalog:epoch")  # external worker invalidation
     assert redis_cache.put(k_worker_a, entry) is False
     assert not any(k.startswith("testarc:qc:2:") for k in fake.store)
+
+
+def test_redis_query_cache_concurrent_miss_stale_write_guard() -> None:
+    """Two threads missing concurrently at epoch N cannot leak stale data into epoch N+1."""
+
+    import threading
+
+    from lastarctoolkit.web.backend.apis.query_cache import RedisQueryCache
+
+    class FakeRedis:
+        def __init__(self) -> None:
+            self.store: dict[str, bytes] = {}
+
+        def get(self, key: str) -> bytes | None:
+            return self.store.get(key)
+
+        def setex(self, key: str, ttl: int, value: bytes) -> None:
+            self.store[key] = value
+
+        def set(self, key: str, value: bytes) -> None:
+            self.store[key] = value
+
+        def incr(self, key: str) -> int:
+            cur = int(self.store.get(key, b"0").decode("utf-8")) + 1
+            self.store[key] = str(cur).encode("utf-8")
+            return cur
+
+    fake = FakeRedis()
+    cache = RedisQueryCache(
+        client=fake,
+        key_prefix="race",
+        ttl_seconds=300,
+        admission_min_hits=1,
+    )
+    stale_entry = CachedHttpResponse(
+        body=b'{"stale":true}',
+        etag='W/"stale"',
+        cache_control="public, max-age=300",
+    )
+    fresh_entry = CachedHttpResponse(
+        body=b'{"fresh":true}',
+        etag='W/"fresh"',
+        cache_control="public, max-age=300",
+    )
+
+    both_missed = threading.Barrier(2)
+    thread_a_done = threading.Event()
+    epoch_bumped = threading.Event()
+    results: dict[str, bool] = {}
+
+    def worker_a() -> None:
+        assert cache.get("shared|k") is None
+        both_missed.wait(timeout=5)
+        results["a"] = cache.put("shared|k", fresh_entry)
+        thread_a_done.set()
+
+    def worker_b() -> None:
+        assert cache.get("shared|k") is None
+        both_missed.wait(timeout=5)
+        assert epoch_bumped.wait(timeout=5)
+        results["b"] = cache.put("shared|k", stale_entry)
+
+    ta = threading.Thread(target=worker_a)
+    tb = threading.Thread(target=worker_b)
+    ta.start()
+    tb.start()
+    assert thread_a_done.wait(timeout=5)
+    fake.incr("race:catalog:epoch")  # bump to epoch 1 before Thread B calls put()
+    epoch_bumped.set()
+    ta.join(timeout=5)
+    tb.join(timeout=5)
+
+    assert results["a"] is True
+    assert results["b"] is False
+    assert not any(k.startswith("race:qc:1:") for k in fake.store)
+
+
+def test_create_query_cache_fallback_and_bounded_csc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """create_query_cache falls back to WTinyLFUCache cleanly and bounds CacheConfig max_size."""
+
+    import sys
+    import types
+
+    from lastarctoolkit.shared.settings import settings as app_settings
+    from lastarctoolkit.web.backend.apis.query_cache import (
+        WTinyLFUCache,
+        _build_redis_client,
+        create_query_cache,
+    )
+
+    # Disabled cache always yields WTinyLFUCache with is_shared=False
+    monkeypatch.setattr(app_settings, "lastarc_redis_url", "redis://localhost:6379/0")
+    monkeypatch.setattr(app_settings, "lastarc_query_cache_enabled", False)
+    disabled_cache = create_query_cache()
+    assert isinstance(disabled_cache, WTinyLFUCache)
+    assert disabled_cache.is_shared is False
+    assert disabled_cache.enabled is False
+
+    # Broken redis module falls back to WTinyLFUCache
+    monkeypatch.setattr(app_settings, "lastarc_query_cache_enabled", True)
+    broken_redis = types.ModuleType("redis")
+    monkeypatch.setitem(sys.modules, "redis", broken_redis)
+    fallback_cache = create_query_cache()
+    assert isinstance(fallback_cache, WTinyLFUCache)
+    assert fallback_cache.is_shared is False
+
+    # _build_redis_client passes bounded max_size to CacheConfig
+    recorded_sizes: list[int] = []
+
+    class SizedCacheConfig:
+        def __init__(self, *, max_size: int) -> None:
+            recorded_sizes.append(max_size)
+
+    fake_cache_mod = types.ModuleType("redis.cache")
+    fake_cache_mod.CacheConfig = SizedCacheConfig  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "redis.cache", fake_cache_mod)
+    fake_redis_mod = types.SimpleNamespace(
+        Redis=types.SimpleNamespace(from_url=lambda url, **kw: (url, kw))
+    )
+    _client, csc = _build_redis_client(fake_redis_mod, "redis://redis:6379/0")
+    assert csc is True
+    assert recorded_sizes == [min(app_settings.lastarc_query_cache_max_entries, 256)]
