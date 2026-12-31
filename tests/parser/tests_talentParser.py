@@ -160,41 +160,13 @@ def test_supplemental_talents_db_cli_and_api_round_trip() -> None:
             session, "mage", source_id=book.uuid
         )
         assert [t.name for t in mage_trees] == ["Stargazer"]
-        holy_id = all_trees[2].id
 
-    # CLI query
+    # Standalone 'talents' Compendium category is intentionally removed;
+    # supplemental talent trees surface directly under their target Classes.
     runner = CliRunner()
-    cli_res = runner.invoke(
-        cli_app,
-        [
-            "query",
-            "talents",
-            "--target-class",
-            "Dragoon",
-            "--target-class-tier",
-            "advanced",
-            "--json",
-        ],
-    )
-    assert cli_res.exit_code == 0, cli_res.output
-    cli_payload = json.loads(cli_res.output)
-    assert [t["name"] for t in cli_payload] == ["Holy Dragoon"]
+    cli_res = runner.invoke(cli_app, ["query", "talents", "--json"])
+    assert cli_res.exit_code != 0
 
-    # FastAPI query + detail endpoints
     client = TestClient(create_app())
-    api_list = client.get(
-        "/v1/api/query",
-        params={"type": "talents", "target_class_tier": "base", "sort_by": "name"},
-    )
-    assert api_list.status_code == 200
-    body = api_list.json()
-    assert body["type"] == "talents"
-    assert [item["name"] for item in body["results"]] == ["Spy", "Stargazer"]
-
-    api_detail = client.get(f"/v1/api/compendium/talents/{holy_id}")
-    assert api_detail.status_code == 200
-    detail = api_detail.json()
-    assert detail["type"] == "talents"
-    assert detail["item"]["name"] == "Holy Dragoon"
-    assert detail["item"]["target_class"] == "Dragoon"
-    assert len(detail["item"]["talents"]) == 3
+    api_list = client.get("/v1/api/query", params={"type": "talents"})
+    assert api_list.status_code == 400

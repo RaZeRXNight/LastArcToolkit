@@ -19,7 +19,6 @@ export type ElementType =
 	| 'monsters'
 	| 'aeons'
 	| 'classes'
-	| 'talents'
 	| 'races'
 	| 'equipage'
 	| 'magick'
@@ -148,18 +147,15 @@ export interface CompendiumLinkedEntry {
 	check?: string;
 }
 
-export interface SupplementalTalentTreeDetail extends SupplementalTalentTreeEntry {
-	id: number;
-	slug: string;
-	source?: { uuid: string; name: string } | null;
-}
-
-export interface TalentTargetClassEntry {
+export interface SupplementalTalentTreeDetail {
 	id: number;
 	name: string;
-	slug: string;
-	class_tier?: 'base' | 'advanced';
-	source_id?: string;
+	slug?: string;
+	target_class: string;
+	target_class_tier?: 'base' | 'advanced' | 'general';
+	description?: string;
+	talents: ClassTalent[];
+	source?: { uuid: string; name: string } | null;
 }
 
 export interface EquipageCraftingRecipe {
@@ -208,7 +204,6 @@ export interface CompendiumItemDetailResponse<T = CompendiumEntry> {
 	compatible_spells?: CompatibleSpellItem[];
 	linked_entry?: CompendiumLinkedEntry | null;
 	supplemental_talent_trees?: SupplementalTalentTreeDetail[];
-	target_class_entry?: TalentTargetClassEntry | null;
 	crafting_recipe?: EquipageCraftingRecipe | null;
 	used_to_craft?: EquipageCraftedUsageEntry[];
 	dropped_by_monsters?: EquipageDroppedByMonsterEntry[];
@@ -269,14 +264,11 @@ export interface ClassTalentTree {
 	name: string;
 	description?: string;
 	talents: ClassTalent[];
-}
-
-export interface SupplementalTalentTreeEntry extends CompendiumEntryMeta {
-	name: string;
-	target_class: string;
-	target_class_tier?: 'base' | 'advanced' | 'general';
-	description?: string;
-	talents: ClassTalent[];
+	source_id?: string;
+	source_name?: string | null;
+	is_supplemental?: boolean;
+	is_inherited?: boolean;
+	origin_class_name?: string | null;
 }
 
 export interface ClassRequirements {
@@ -312,6 +304,7 @@ export interface ClassEntry extends CompendiumEntryMeta {
 	bonus_technicks?: string[];
 	available_talent_trees?: string[];
 	talent_trees?: ClassTalentTree[];
+	supplemental_talent_trees?: SupplementalTalentTreeDetail[];
 	starting_gold?: string;
 	extra_sections?: ClassExtraSection[];
 }
@@ -457,7 +450,6 @@ export type CompendiumEntry =
 	| MonsterEntry
 	| AeonEntry
 	| ClassEntry
-	| SupplementalTalentTreeEntry
 	| RaceEntry
 	| EquipageEntry
 	| MagickEntry
@@ -781,10 +773,6 @@ export function getEntryKey(type: ElementType, entry: CompendiumEntry): string {
 	if (type === 'equipage') {
 		const eq = entry as EquipageEntry;
 		return `${type}:${sourcePrefix}${eq.category ?? ''}:${eq.name}`;
-	}
-	if (type === 'talents') {
-		const tree = entry as SupplementalTalentTreeEntry;
-		return `${type}:${sourcePrefix}${tree.target_class ?? ''}:${tree.name}`;
 	}
 	return `${type}:${sourcePrefix}${entry.name}`;
 }

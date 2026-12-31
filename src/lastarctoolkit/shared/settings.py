@@ -38,6 +38,16 @@ class Settings(BaseSettings):
     lastarc_db_statement_timeout_ms: int = 30_000
     lastarc_db_idle_in_transaction_timeout_ms: int = 30_000
 
+    lastarc_query_cache_enabled: bool = True
+    lastarc_query_cache_max_entries: int = 512
+    lastarc_query_cache_max_bytes: int = 32 * 1024 * 1024
+    lastarc_query_cache_ttl_seconds: float = 300.0
+    lastarc_fingerprint_cache_ttl_seconds: float = 5.0
+    lastarc_redis_url: str | None = None
+    lastarc_redis_key_prefix: str = "lastarc"
+    lastarc_redis_admission_min_hits: int = 2
+    lastarc_redis_socket_timeout_seconds: float = 0.5
+
     @field_validator(
         "lastarc_db_statement_timeout_ms",
         "lastarc_db_idle_in_transaction_timeout_ms",
@@ -49,9 +59,48 @@ class Settings(BaseSettings):
             raise ValueError("Database timeout values must be >= 0 milliseconds.")
         return value
 
-    @field_validator("lastarc_database_url", mode="before")
+    @field_validator("lastarc_query_cache_max_entries", mode="after")
     @classmethod
-    def _normalize_database_url(cls, value: Any) -> str | None:
+    def _validate_query_cache_max_entries(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("Query cache max_entries must be >= 1.")
+        return value
+
+    @field_validator("lastarc_query_cache_max_bytes", mode="after")
+    @classmethod
+    def _validate_query_cache_max_bytes(cls, value: int) -> int:
+        if value < 1024:
+            raise ValueError("Query cache max_bytes must be >= 1024 bytes.")
+        return value
+
+    @field_validator(
+        "lastarc_query_cache_ttl_seconds",
+        "lastarc_fingerprint_cache_ttl_seconds",
+        mode="after",
+    )
+    @classmethod
+    def _validate_non_negative_cache_ttl(cls, value: float) -> float:
+        if value < 0:
+            raise ValueError("Cache TTL values must be >= 0 seconds.")
+        return value
+
+    @field_validator("lastarc_redis_admission_min_hits", mode="after")
+    @classmethod
+    def _validate_redis_admission_min_hits(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("Redis admission min_hits must be >= 1.")
+        return value
+
+    @field_validator("lastarc_redis_socket_timeout_seconds", mode="after")
+    @classmethod
+    def _validate_redis_socket_timeout(cls, value: float) -> float:
+        if value <= 0:
+            raise ValueError("Redis socket timeout must be > 0 seconds.")
+        return value
+
+    @field_validator("lastarc_database_url", "lastarc_redis_url", mode="before")
+    @classmethod
+    def _normalize_optional_url(cls, value: Any) -> str | None:
         if value is None:
             return None
         if isinstance(value, str):

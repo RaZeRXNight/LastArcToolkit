@@ -1,7 +1,12 @@
 import { authFetch, onAuthStateCleared } from '#lib/auth/client.svelte.js';
 import { QueryCache } from '#lib/cache/queryCache.js';
 import type {
+	AeonAbilityEntry,
+	AeonSpellTier,
+	AeonStatRow,
+	AeonTechnickTier,
 	ClassLevelPerk,
+	ClassRequirements,
 	ClassTalentTree,
 	DCEffect,
 	NamedDescription,
@@ -19,6 +24,7 @@ export type CharacterOptionSection =
 	| 'magick'
 	| 'performances'
 	| 'equipage'
+	| 'aeons'
 	| 'core'
 	| 'deferred'
 	| 'all';
@@ -159,6 +165,8 @@ export interface RaceOption {
 
 export interface ClassRules {
 	name: string | null;
+	class_tier: 'base' | 'advanced';
+	max_level: number;
 	base_hp: number;
 	hp_per_level: number;
 	base_mp: number;
@@ -172,12 +180,16 @@ export interface ClassRules {
 	bonus_technicks: string[];
 	talent_trees: ClassTalentTree[];
 	progression: ClassLevelPerk[];
+	requirements?: ClassRequirements | null;
+	class_features?: NamedDescription[];
+	available_talent_trees?: string[];
 }
 
 export interface ClassOption {
 	id: number;
 	source_id: string;
 	name: string;
+	class_tier?: 'base' | 'advanced';
 	description?: string;
 	progression?: ClassLevelPerk[];
 	class_skills?: {
@@ -192,7 +204,31 @@ export interface ClassOption {
 	bonus_technicks?: string[];
 	talent_trees?: ClassTalentTree[];
 	starting_gold?: string;
+	requirements?: ClassRequirements | null;
+	class_features?: NamedDescription[];
+	available_talent_trees?: string[];
 	rules?: ClassRules;
+}
+
+export interface AeonOption {
+	id: number;
+	source_id: string;
+	name: string;
+	title?: string | null;
+	category?: 'primal' | 'special_summon' | string;
+	affinity?: string | null;
+	idol_name?: string | null;
+	idol_availability?: string | null;
+	idol_description?: string | null;
+	summon_cost?: string | null;
+	description?: string;
+	speed?: string;
+	size?: string;
+	spells?: AeonSpellTier[];
+	technicks?: AeonTechnickTier[];
+	abilities?: AeonAbilityEntry[];
+	stat_progression?: AeonStatRow[];
+	table_notes?: string[];
 }
 
 export interface SkillOption {
@@ -277,6 +313,7 @@ export interface CharacterBuilderOptions {
 	magick: MagickOption[];
 	performances: PerformanceOption[];
 	equipage: EquipageOption[];
+	aeons?: AeonOption[];
 }
 
 export interface CharacterEquipmentItem {
@@ -323,6 +360,22 @@ export interface CharacterBioData {
 	bonus_language_slots?: number;
 }
 
+export type FeatureUseReset = 'encounter' | 'day' | 'custom';
+
+export interface CharacterFeatureUseState {
+	used: number;
+	max: number;
+	reset: FeatureUseReset;
+}
+
+export interface ActiveAeonState {
+	name: string;
+	hp_current: number;
+	mp_current: number;
+	turns_remaining: number | null;
+	summoned: boolean;
+}
+
 export interface CharacterPlayState {
 	hp_current: number;
 	mp_current: number;
@@ -333,6 +386,9 @@ export interface CharacterPlayState {
 	xp_current: number;
 	active_effect_ids?: string[];
 	dual_wielding?: boolean;
+	feature_uses?: Record<string, CharacterFeatureUseState>;
+	pinned_features?: string[];
+	active_aeon?: ActiveAeonState | null;
 }
 
 export interface CharacterXpProgression {
@@ -359,15 +415,19 @@ export interface CharacterClassEntry {
 	class_name: string | null;
 	level: number;
 	starting_technick_choice?: string | null;
+	talent_tree?: string | null;
 }
 
 export interface ComputedClassSummary {
 	class_id: number | null;
 	class_name: string | null;
+	class_tier?: 'base' | 'advanced';
+	max_level?: number;
 	level: number;
 	is_starting: boolean;
 	talent_slots: number;
 	talents_selected: number;
+	selected_talent_tree: string | null;
 	bonus_technick_slots: number;
 	starting_technick_choice: string | null;
 	available_starting_technicks: string[];
@@ -380,6 +440,9 @@ export interface ComputedClassTalentBudget {
 	level: number;
 	slots_total: number;
 	selected_count: number;
+	selected_talent_tree: string | null;
+	used_talent_trees: string[];
+	assigned_talents?: string[];
 }
 
 export interface CharacterBuildData {
@@ -407,6 +470,7 @@ export interface CharacterBuildData {
 	allow_uncommon_gear: boolean;
 	spells: string[];
 	performances: string[];
+	aeons?: string[];
 	bonus_languages: string[];
 	bio: CharacterBioData;
 	misc_modifiers: {
@@ -566,6 +630,9 @@ export interface ComputedCharacterSheet {
 		bardic_study_count: number;
 		max_performances_known: number;
 		performances: string[];
+		aeons?: string[];
+		can_summon_aeons?: boolean;
+		summoner_level?: number;
 	};
 	equipment: {
 		starting_gold: number;
@@ -737,7 +804,8 @@ export async function fetchCharacterOptions(
 		technicks: data.technicks ?? [],
 		magick: data.magick ?? [],
 		performances: data.performances ?? [],
-		equipage: data.equipage ?? []
+		equipage: data.equipage ?? [],
+		aeons: data.aeons ?? []
 	};
 }
 

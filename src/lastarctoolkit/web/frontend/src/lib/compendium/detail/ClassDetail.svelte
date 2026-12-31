@@ -2,10 +2,12 @@
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Table from '#lib/components/ui/table/index.js';
-	import { ArrowUpRight01Icon } from '@hugeicons/core-free-icons';
-	import { HugeiconsIcon } from '@hugeicons/svelte';
-	import CompendiumItemLink from '../CompendiumItemLink.svelte';
-	import type { ClassEntry, SupplementalTalentTreeDetail } from '../types.js';
+	import {
+		fetchCompendiumItemDetail,
+		type ClassEntry,
+		type ClassTalentTree,
+		type SupplementalTalentTreeDetail
+	} from '../types.js';
 	import { entityLink, statPill } from './DetailPrimitives.svelte';
 
 	interface Props {
@@ -14,6 +16,71 @@
 	}
 
 	let { cls, supplementalTrees = [] }: Props = $props();
+
+	let fetchedSupplementalTrees = $state.raw<SupplementalTalentTreeDetail[]>([]);
+
+	let coreTrees = $derived<ClassTalentTree[]>(
+		(cls.talent_trees ?? []).filter((t) => !t.is_supplemental)
+	);
+
+	let inlineSupplementalTrees = $derived<SupplementalTalentTreeDetail[]>(
+		(cls.talent_trees ?? [])
+			.filter((t) => Boolean(t.is_supplemental))
+			.map((t, idx) => ({
+				id: -(idx + 1),
+				name: t.name,
+				target_class: cls.name,
+				target_class_tier: cls.class_tier ?? 'base',
+				description: t.description,
+				talents: t.talents,
+				source: t.source_name ? { uuid: t.source_id ?? '', name: t.source_name } : null
+			}))
+	);
+
+	let mergedSupplementalTrees = $derived.by(() => {
+		const combined: SupplementalTalentTreeDetail[] = [
+			...supplementalTrees,
+			...(cls.supplemental_talent_trees ?? []),
+			...inlineSupplementalTrees,
+			...fetchedSupplementalTrees
+		];
+		const seen: Record<string, true> = {};
+		const deduped: SupplementalTalentTreeDetail[] = [];
+		for (const tree of combined) {
+			const key = tree.name.trim().toLowerCase();
+			if (!key || seen[key]) continue;
+			seen[key] = true;
+			deduped.push(tree);
+		}
+		return deduped;
+	});
+
+	$effect(() => {
+		const target = cls;
+		const hasExplicitSupplemental =
+			supplementalTrees.length > 0 ||
+			target.supplemental_talent_trees !== undefined ||
+			inlineSupplementalTrees.length > 0;
+		fetchedSupplementalTrees = [];
+		if (hasExplicitSupplemental || (!target.id && !target.name)) {
+			return;
+		}
+		const controller = new AbortController();
+		const identifier = target.id != null ? String(target.id) : target.name;
+		void fetchCompendiumItemDetail('classes', identifier, {
+			source_id: target.source_id,
+			signal: controller.signal
+		})
+			.then((detail) => {
+				if (!controller.signal.aborted) {
+					fetchedSupplementalTrees = detail.supplemental_talent_trees ?? [];
+				}
+			})
+			.catch(() => {
+				// Best-effort hydration when opened from a partial/offline class object
+			});
+		return () => controller.abort();
+	});
 
 	let req = $derived(cls.requirements ?? null);
 	let hasRequirements = $derived(
@@ -240,10 +307,10 @@
 	</section>
 {/if}
 
-{#if cls.talent_trees && cls.talent_trees.length > 0}
+{#if coreTrees.length > 0}
 	<section class="flex min-w-0 flex-col gap-4">
 		<h3 class="section-eyebrow section-eyebrow--muted">Talent Trees</h3>
-		{#each cls.talent_trees as tree (tree.name)}
+		{#each coreTrees as tree (tree.name)}
 			<Card.Root class="min-w-0 py-4">
 				<Card.Header class="px-4 py-0">
 					<Card.Title class="text-base font-bold text-wrap wrap-break-word">{tree.name}</Card.Title>
@@ -278,31 +345,21 @@
 	</section>
 {/if}
 
-{#if supplementalTrees.length > 0}
+{#if mergedSupplementalTrees.length > 0}
 	<section class="flex min-w-0 flex-col gap-4">
 		<h3 class="section-eyebrow section-eyebrow--muted">Supplemental Talent Trees</h3>
-		{#each supplementalTrees as tree (tree.id)}
+		{#each mergedSupplementalTrees as tree (tree.name)}
 			<Card.Root class="min-w-0 py-4">
 				<Card.Header class="px-4 py-0">
-					<div class="flex flex-wrap items-start justify-between gap-2">
-						<div class="flex min-w-0 flex-col gap-1">
-							<Card.Title class="text-base font-bold text-wrap wrap-break-word">
-								{tree.name}
-							</Card.Title>
-							{#if tree.source?.name}
-								<Badge variant="secondary" class="w-fit text-[10px]">
-									{tree.source.name}
-								</Badge>
-							{/if}
-						</div>
-						<CompendiumItemLink
-							type="talents"
-							target={tree}
-							class="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-						>
-							<span>Open Tree</span>
-							<HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} class="size-3.5" />
-						</CompendiumItemLink>
+					<div class="flex flex-wrap items-center justify-between gap-2">
+						<Card.Title class="text-base font-bold text-wrap wrap-break-word">
+							{tree.name}
+						</Card.Title>
+						{#if tree.source?.name}
+							<Badge variant="secondary" class="w-fit text-[10px]">
+								{tree.source.name}
+							</Badge>
+						{/if}
 					</div>
 					{#if tree.description}
 						<Card.Description class="pt-1 text-wrap wrap-break-word">
@@ -311,7 +368,7 @@
 					{/if}
 				</Card.Header>
 				<Card.Content class="flex min-w-0 flex-col gap-2.5 px-4 pt-3 pb-0">
-					{#each tree.talents as talent, idx (`${tree.id}-${talent.name}-${idx}`)}
+					{#each tree.talents as talent, idx (`${tree.name}-${talent.name}-${idx}`)}
 						<div
 							class="flex min-w-0 flex-col gap-1 overflow-hidden rounded-lg border border-border bg-muted/30 p-3"
 						>

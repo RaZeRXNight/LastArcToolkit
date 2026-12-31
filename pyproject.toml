@@ -1,6 +1,6 @@
 [project]
 name = "lastarctoolkit"
-version = "1.1.9"
+version = "1.2.0"
 description = "A Simple Tool Kit to Build Characters, Encounters, etc for Last Arc Tactics Analogue."
 readme = "README.md"
 authors = [
@@ -16,6 +16,11 @@ dependencies = [
     "regex>=2026.9.29",
     "sqlalchemy>=2.1.5",
     "typer>=0.27.3",
+]
+
+[project.optional-dependencies]
+redis = [
+    "redis[hiredis]>=5.0",
 ]
 
 [project.scripts]

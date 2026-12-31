@@ -197,6 +197,32 @@ _initialized_engines: WeakSet[Engine] = WeakSet()
 _init_lock = Lock()
 
 
+def _is_in_memory_sqlite_url(url: str) -> bool:
+    normalized = url.strip().lower()
+    if not normalized.startswith("sqlite"):
+        return False
+    return ":memory:" in normalized or normalized.rstrip("/") in {
+        "sqlite:",
+        "sqlite://",
+    }
+
+
+def _is_in_memory_sqlite_engine(target: Any) -> bool:
+    active_engine = getattr(target, "engine", target)
+    url = getattr(active_engine, "url", None)
+    if url is None:
+        return False
+    return _is_in_memory_sqlite_url(url.render_as_string(hide_password=False))
+
+
+def _invalidate_catalog_caches(*, clear_remote: bool = True) -> None:
+    """Clear rulebook/catalog caches (fingerprint, HTTP query cache, options)."""
+
+    from lastarctoolkit.web.backend.apis.caching import invalidate_catalog_caches
+
+    invalidate_catalog_caches(clear_remote=clear_remote)
+
+
 def configure_database(url: str = DEFAULT_DATABASE_URL, **engine_kwargs: Any) -> Engine:
     """Configure the module-level SQLAlchemy engine and session factory."""
 
@@ -208,11 +234,7 @@ def configure_database(url: str = DEFAULT_DATABASE_URL, **engine_kwargs: Any) ->
         SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
         _initialized_engines.discard(previous_engine)
     previous_engine.dispose()
-    from lastarctoolkit.database.query.character import (
-        clear_character_builder_options_cache,
-    )
-
-    clear_character_builder_options_cache()
+    _invalidate_catalog_caches(clear_remote=not _is_in_memory_sqlite_url(url))
     return engine
 
 
@@ -284,11 +306,7 @@ def reset_database(target_engine: Engine | None = None) -> Engine:
         Base.metadata.drop_all(active_engine)
         Base.metadata.create_all(active_engine)
         _initialized_engines.add(active_engine)
-    from lastarctoolkit.database.query.character import (
-        clear_character_builder_options_cache,
-    )
-
-    clear_character_builder_options_cache()
+    _invalidate_catalog_caches(clear_remote=not _is_in_memory_sqlite_engine(active_engine))
     return active_engine
 
 
@@ -405,21 +423,21 @@ def populate_database(
 
         book.last_updated = _next_book_timestamp(book.last_updated)
         active_session.flush()
-        from lastarctoolkit.database.query.character import (
-            clear_character_builder_options_cache,
-        )
-
-        clear_character_builder_options_cache()
         return book
 
     if session is not None:
-        return _populate(session)
+        book = _populate(session)
+        _invalidate_catalog_caches(
+            clear_remote=not _is_in_memory_sqlite_engine(session.get_bind())
+        )
+        return book
 
     init_db()
     with get_session() as managed_session:
         book = _populate(managed_session)
         managed_session.commit()
-        return book
+    _invalidate_catalog_caches(clear_remote=not _is_in_memory_sqlite_engine(engine))
+    return book
 
 
 _POSTGRES_TRGM_SEARCH_TARGETS: tuple[tuple[str, str], ...] = (

@@ -59,7 +59,6 @@ _ELEMENT_MODEL_MAP: dict[ElementType, Any] = {
     ElementType.monsters: Monster,
     ElementType.races: Race,
     ElementType.classes: BaseClass,
-    ElementType.talents: SupplementalTalentTree,
     ElementType.equipage: Equipage,
     ElementType.skills: Skill,
     ElementType.technicks: Technick,
@@ -538,54 +537,6 @@ def _get_related_entries(
             for c in items
         ]
 
-    if element_type == ElementType.talents:
-        stmt = base_stmt.options(selectinload(SupplementalTalentTree.talents))
-        if getattr(record, "target_class_name", None):
-            same_class = list(
-                session.scalars(
-                    stmt.where(
-                        func.lower(SupplementalTalentTree.target_class_name)
-                        == record.target_class_name.casefold()
-                    )
-                    .order_by(func.lower(SupplementalTalentTree.name).asc())
-                    .limit(limit)
-                ).all()
-            )
-        else:
-            same_class = []
-        items = list(same_class)
-        if len(items) < limit:
-            existing_ids = {t.id for t in items}
-            fallback_stmt = stmt
-            if existing_ids:
-                fallback_stmt = fallback_stmt.where(
-                    SupplementalTalentTree.id.notin_(existing_ids)
-                )
-            items.extend(
-                session.scalars(
-                    fallback_stmt.order_by(
-                        func.lower(SupplementalTalentTree.target_class_name).asc(),
-                        func.lower(SupplementalTalentTree.name).asc(),
-                    ).limit(limit - len(items))
-                ).all()
-            )
-        return [
-            {
-                "id": t.id,
-                "name": t.name,
-                "slug": build_entry_slug_id(t.id, t.name),
-                "subtitle": " · ".join(
-                    p
-                    for p in (
-                        t.target_class_name,
-                        f"{len(t.talents)} talents" if t.talents else None,
-                    )
-                    if p
-                ),
-            }
-            for t in items
-        ]
-
     if element_type == ElementType.aeons:
         stmt = base_stmt
         if getattr(record, "category", None):
@@ -942,12 +893,6 @@ def get_compendium_item_detail(
             .options(selectinload(Aeon.abilities))
             .where(Aeon.id == record.id)
         ).first()
-    elif resolved_type == ElementType.talents:
-        session.scalars(
-            select(SupplementalTalentTree)
-            .options(selectinload(SupplementalTalentTree.talents))
-            .where(SupplementalTalentTree.id == record.id)
-        ).first()
 
     spec = get_element_query_spec(resolved_type)
     serialized = dict(spec.serializer(record))
@@ -995,21 +940,6 @@ def get_compendium_item_detail(
         payload["supplemental_talent_trees"] = (
             _get_supplemental_talent_trees_for_class_detail(session, record.name)
         )
-
-    elif resolved_type == ElementType.talents:
-        matched_class = _find_record(
-            session,
-            ElementType.classes,
-            record.target_class_name,
-        )
-        if matched_class is not None:
-            payload["target_class_entry"] = {
-                "id": matched_class.id,
-                "name": matched_class.name,
-                "slug": build_entry_slug_id(matched_class.id, matched_class.name),
-                "class_tier": getattr(matched_class, "class_tier", None) or "base",
-                "source_id": str(matched_class.source_id),
-            }
 
     elif resolved_type == ElementType.magick:
         payload["siblings"] = _get_magick_siblings(session, record)

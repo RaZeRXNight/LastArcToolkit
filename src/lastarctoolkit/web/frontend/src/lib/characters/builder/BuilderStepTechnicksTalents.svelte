@@ -7,6 +7,7 @@
 		ComputedCharacterSheet,
 		TechnickOption
 	} from '#lib/characters/types.js';
+	import type { ClassTalentTree } from '#lib/compendium/types.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -16,7 +17,13 @@
 	import * as Tabs from '#lib/components/ui/tabs/index.js';
 	import { Toggle } from '#lib/components/ui/toggle/index.js';
 	import { cn } from '#lib/utils.js';
-	import { PlusSignIcon, Search01Icon } from '@hugeicons/core-free-icons';
+	import {
+		ArrowDown01Icon,
+		ArrowRight01Icon,
+		LockKeyIcon,
+		PlusSignIcon,
+		Search01Icon
+	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import { onDestroy, untrack } from 'svelte';
 
@@ -38,7 +45,16 @@
 		onInspectTechnick: (techOrName: TechnickOption | string) => void;
 		onAddTechnick: (name: string, pool: 'character' | 'class_bonus') => void;
 		onRemoveTechnickAt: (index: number, pool: 'character' | 'class_bonus') => void;
-		onToggleTalent: (talentName: string) => void;
+		onSelectTalentTree: (
+			classKey: { classId?: number | null; className?: string | null },
+			treeName: string | null
+		) => void;
+		onToggleTalent: (
+			classKey: { classId?: number | null; className?: string | null },
+			treeName: string,
+			talentName: string
+		) => void;
+		onJumpToStep?: (step: number) => void;
 	}
 
 	let {
@@ -59,7 +75,9 @@
 		onInspectTechnick,
 		onAddTechnick,
 		onRemoveTechnickAt,
-		onToggleTalent
+		onSelectTalentTree,
+		onToggleTalent,
+		onJumpToStep
 	}: Props = $props();
 
 	const TECHNICK_PAGE_STEP = 20;
@@ -156,34 +174,289 @@
 
 	onDestroy(clearLoadMoreTimer);
 
+	const SKILLS_BUILDER_STEP = 6;
+
+	function getSkillTechnickRedirect(
+		techName: string,
+		isTaken: boolean
+	): { label: string; highlight: boolean } | null {
+		const norm = techName
+			.replace(/\s*\([^)]*\)\s*$/, '')
+			.trim()
+			.toLowerCase();
+		if (norm === 'skill focus') {
+			const openFocus = Math.max(0, sheet.skills.focus_slots_total - sheet.skills.focus_slots_used);
+			if (isTaken && openFocus > 0) {
+				return {
+					label: `Assign Skill Focus in Skills (${openFocus} open)`,
+					highlight: true
+				};
+			}
+			return {
+				label: isTaken ? 'Manage Skill Focus in Skills' : 'Go to Skills Step',
+				highlight: false
+			};
+		}
+		if (norm === 'skill training') {
+			const openTrained = Math.max(0, sheet.skills.slots_remaining);
+			if (isTaken && openTrained > 0) {
+				return {
+					label: `Train Skill in Skills (${openTrained} open)`,
+					highlight: true
+				};
+			}
+			return {
+				label: isTaken ? 'Manage Trained Skills in Skills' : 'Go to Skills Step',
+				highlight: false
+			};
+		}
+		return null;
+	}
+
+	let hasSkillStepTechnick = $derived(
+		sheet.technicks.all.some((t) => {
+			const norm = t.trim().toLowerCase();
+			return norm === 'skill focus' || norm === 'skill training';
+		})
+	);
+	let openSkillTrainingSlots = $derived(Math.max(0, sheet.skills.slots_remaining));
+	let openSkillFocusSlots = $derived(
+		Math.max(0, sheet.skills.focus_slots_total - sheet.skills.focus_slots_used)
+	);
+
+	let expandedSharedTreesByClass = $state<Record<string, boolean>>({});
+
+	function toggleSharedTreesForClass(sectionKey: string) {
+		expandedSharedTreesByClass = {
+			...expandedSharedTreesByClass,
+			[sectionKey]: !expandedSharedTreesByClass[sectionKey]
+		};
+	}
+
+	function findOtherOwnerClass(talentName: string, currentSectionIndex: number): string | null {
+		const targetLow = talentName.trim().toLowerCase();
+		if (!targetLow) return null;
+		for (let i = 0; i < sheet.talents.by_class.length; i += 1) {
+			if (i === currentSectionIndex) continue;
+			const budget = sheet.talents.by_class[i];
+			const assigned = budget.assigned_talents ?? [];
+			if (assigned.some((t) => t.trim().toLowerCase() === targetLow)) {
+				return budget.class_name ?? 'Another Class';
+			}
+		}
+		return null;
+	}
+
 	let talentSectionsByClass = $derived.by(() => {
 		if (!sheet.is_multiclass || sheet.classes.length <= 1) {
+			const primaryBudget = sheet.talents.by_class[0] ?? null;
+			const allTrees = classRules.talent_trees;
 			return [
 				{
+					sectionIndex: 0,
+					classId: sheet.classes[0]?.class_id ?? selectedClass?.id ?? null,
 					className: selectedClass?.name ?? sheet.class_name ?? 'Class',
 					level: sheet.level,
 					slotsTotal: sheet.talents.slots_total,
 					selectedCount: sheet.talents.selected.length,
-					trees: classRules.talent_trees
+					selectedTree:
+						primaryBudget?.selected_talent_tree ?? sheet.classes[0]?.selected_talent_tree ?? null,
+					usedTrees: primaryBudget?.used_talent_trees ?? [],
+					assignedTalents: primaryBudget?.assigned_talents ?? sheet.talents.selected,
+					classTrees: allTrees.filter((t) => !t.is_inherited),
+					sharedTrees: allTrees.filter((t) => Boolean(t.is_inherited))
 				}
 			];
 		}
-		return sheet.classes.map((clsEntry) => {
+		return sheet.classes.map((clsEntry, idx) => {
 			const matched =
 				classesCatalog.find((c) => c.id === clsEntry.class_id) ??
 				classesCatalog.find((c) => c.name === clsEntry.class_name) ??
 				null;
 			const parsed = parseClassRules(matched);
+			const budget = sheet.talents.by_class[idx] ?? null;
+			const allTrees = parsed.talent_trees;
 			return {
+				sectionIndex: idx,
+				classId: clsEntry.class_id,
 				className: clsEntry.class_name ?? parsed.name ?? 'Class',
 				level: clsEntry.level,
 				slotsTotal: clsEntry.talent_slots,
 				selectedCount: clsEntry.talents_selected,
-				trees: parsed.talent_trees
+				selectedTree: budget?.selected_talent_tree ?? clsEntry.selected_talent_tree ?? null,
+				usedTrees: budget?.used_talent_trees ?? [],
+				assignedTalents: budget?.assigned_talents ?? [],
+				classTrees: allTrees.filter((t) => !t.is_inherited),
+				sharedTrees: allTrees.filter((t) => Boolean(t.is_inherited))
 			};
 		});
 	});
 </script>
+
+{#snippet talentTreePanel(
+	section: (typeof talentSectionsByClass)[number],
+	classKey: { classId?: number | null; className?: string | null },
+	tree: ClassTalentTree
+)}
+	{@const isChosenTree =
+		section.selectedTree != null && section.selectedTree.toLowerCase() === tree.name.toLowerCase()}
+	{@const isLockedTree = section.selectedTree != null && !isChosenTree}
+	{@const assignedLows = new Set(section.assignedTalents.map((t) => t.trim().toLowerCase()))}
+	<div
+		class={cn(
+			'flex flex-col gap-2 rounded-xl border p-3 transition-opacity',
+			isChosenTree
+				? 'border-primary/70 bg-primary/5'
+				: isLockedTree
+					? 'border-border/60 bg-muted/10 opacity-75'
+					: 'border-border bg-muted/20'
+		)}
+	>
+		<div class="flex flex-wrap items-start justify-between gap-2">
+			<div class="flex min-w-0 flex-col gap-0.5">
+				<div class="flex flex-wrap items-center gap-1.5">
+					<h3 class="font-serif text-sm font-bold text-foreground">
+						{tree.name} Talent Tree
+					</h3>
+					{#if tree.is_inherited}
+						<Badge variant="outline" class="h-4 px-1.5 text-[10px] text-muted-foreground">
+							{tree.origin_class_name ? `Shared · ${tree.origin_class_name}` : 'Shared Base Tree'}
+						</Badge>
+					{:else if tree.is_supplemental && (tree.source_name || (tree.source_id && bookNameById[tree.source_id]))}
+						<Badge variant="secondary" class="h-4 px-1.5 text-[10px]">
+							{tree.source_name ?? (tree.source_id ? bookNameById[tree.source_id] : '')}
+						</Badge>
+					{/if}
+					{#if isChosenTree}
+						<Badge variant="default" class="h-4 px-1.5 text-[10px]">Active Tree</Badge>
+					{:else if isLockedTree}
+						<Badge variant="outline" class="h-4 gap-1 px-1.5 text-[10px]">
+							<HugeiconsIcon icon={LockKeyIcon} strokeWidth={2} class="size-2.5" />
+							Locked (1 tree/class)
+						</Badge>
+					{/if}
+				</div>
+				{#if tree.description}
+					<p class="text-[11px] text-muted-foreground">{tree.description}</p>
+				{/if}
+			</div>
+			<div class="shrink-0">
+				{#if !section.selectedTree}
+					<Button
+						type="button"
+						variant="outline"
+						size="xs"
+						onclick={() => onSelectTalentTree(classKey, tree.name)}
+					>
+						Choose Tree
+					</Button>
+				{:else if isLockedTree}
+					<Button
+						type="button"
+						variant="outline"
+						size="xs"
+						onclick={() => onSelectTalentTree(classKey, tree.name)}
+					>
+						Switch to {tree.name}
+					</Button>
+				{/if}
+			</div>
+		</div>
+
+		<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+			{#each tree.talents as talent (talent.name)}
+				{@const isOwnedHere = assignedLows.has(talent.name.trim().toLowerCase())}
+				{@const otherOwnerClass = isOwnedHere
+					? null
+					: findOtherOwnerClass(talent.name, section.sectionIndex)}
+				{@const prereq = evaluatePrerequisites(talent.prerequisites, {
+					level: sheet.level,
+					finalAttributes: sheet.attributes,
+					trainedSkills: sheet.skills.trained_skills,
+					activeTechnicks: sheet.technicks.all,
+					selectedTalents: sheet.talents.selected
+				})}
+				{@const previewEffects = previewEntryEffects({
+					sourceType: 'talent',
+					name: talent.name,
+					description: talent.description,
+					level: sheet.level,
+					intMod: sheet.attribute_modifiers.int,
+					knownSkillNames: skillNames
+				})}
+				<div
+					class={cn(
+						'flex flex-col justify-between gap-1.5 rounded-xl border p-2.5',
+						isOwnedHere
+							? 'border-primary bg-primary/10'
+							: otherOwnerClass
+								? 'border-border/60 bg-muted/25 opacity-80'
+								: 'border-border bg-background'
+					)}
+				>
+					<div class="flex flex-col gap-1">
+						<div class="flex items-center justify-between gap-1.5">
+							<span class="text-xs font-bold text-foreground">{talent.name}</span>
+							{#if otherOwnerClass}
+								<Badge variant="secondary" class="h-5 px-1.5 text-[10px]">
+									Taken via {otherOwnerClass}
+								</Badge>
+							{:else}
+								<Button
+									type="button"
+									variant={isOwnedHere ? 'default' : 'outline'}
+									size="xs"
+									disabled={!isOwnedHere && (isLockedTree || !prereq.met)}
+									title={isLockedTree && !isOwnedHere
+										? `Restricted to 1 talent tree per class (active: ${section.selectedTree})`
+										: undefined}
+									onclick={() => onToggleTalent(classKey, tree.name, talent.name)}
+								>
+									{isOwnedHere ? 'Remove' : 'Select'}
+								</Button>
+							{/if}
+						</div>
+
+						{#if previewEffects.length > 0}
+							<div class="flex flex-wrap gap-1">
+								{#each previewEffects as eff (eff.id)}
+									<Badge
+										variant={eff.active ? 'secondary' : 'outline'}
+										class="h-auto max-w-full px-1.5 py-0.5 text-left font-mono text-[10px] leading-tight whitespace-normal"
+										title={eff.condition ?? 'Applies automatically to character sheet'}
+									>
+										{eff.active ? eff.label : `Situational: ${eff.label}`}
+									</Badge>
+								{/each}
+							</div>
+						{/if}
+
+						{#if (talent.prerequisites ?? []).length > 0}
+							<div class="flex flex-wrap gap-1">
+								{#each prereq.items as reqItem (reqItem.text)}
+									<Badge
+										variant={reqItem.met ? 'secondary' : 'outline'}
+										class={cn(
+											'h-4 px-1.5 text-[10px]',
+											!reqItem.met && 'border-destructive/50 text-destructive'
+										)}
+									>
+										{reqItem.met ? '✓' : '✗'}
+										{reqItem.text}
+									</Badge>
+								{/each}
+							</div>
+						{/if}
+
+						<p class="text-[11px] leading-snug text-muted-foreground">
+							{talent.description}
+						</p>
+					</div>
+				</div>
+			{/each}
+		</div>
+	</div>
+{/snippet}
 
 {#if step === 7}
 	<Card.Root class="builder-step-card-fill rounded-2xl border-border/80">
@@ -304,6 +577,38 @@
 						{/if}
 					</div>
 				{/if}
+				{#if hasSkillStepTechnick && onJumpToStep}
+					<div
+						class="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-2"
+					>
+						<span class="text-[11px] text-muted-foreground">
+							{#if openSkillTrainingSlots > 0 || openSkillFocusSlots > 0}
+								Unassigned skill selections ready:
+								<strong class="text-foreground">
+									{[
+										openSkillTrainingSlots > 0 ? `${openSkillTrainingSlots} trained` : '',
+										openSkillFocusSlots > 0 ? `${openSkillFocusSlots} focus` : ''
+									]
+										.filter(Boolean)
+										.join(', ')}
+								</strong>
+							{:else}
+								Skill Training / Skill Focus selections are configured in Step 6 (Skills).
+							{/if}
+						</span>
+						<Button
+							type="button"
+							variant={openSkillTrainingSlots > 0 || openSkillFocusSlots > 0
+								? 'default'
+								: 'outline'}
+							size="xs"
+							onclick={() => onJumpToStep(SKILLS_BUILDER_STEP)}
+						>
+							<span>Go to Skills Step</span>
+							<HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} data-icon="inline-end" />
+						</Button>
+					</div>
+				{/if}
 			</div>
 
 			<!-- Technick Pool Tabs & Search -->
@@ -400,6 +705,9 @@
 								intMod: sheet.attribute_modifiers.int,
 								knownSkillNames: skillNames
 							})}
+							{@const skillRedirect = onJumpToStep
+								? getSkillTechnickRedirect(tech.name, isAlreadyTaken)
+								: null}
 							<div
 								class={cn(
 									'flex flex-col justify-between gap-2 rounded-xl border p-2.5',
@@ -446,7 +754,10 @@
 									</div>
 
 									{#if showSourceBadge && bookNameById[tech.source_id]}
-										<span class="font-mono text-[10px] text-muted-foreground">
+										<span
+											class="block truncate font-mono text-[10px] text-muted-foreground"
+											title={bookNameById[tech.source_id]}
+										>
 											{bookNameById[tech.source_id]}
 										</span>
 									{/if}
@@ -493,6 +804,24 @@
 										</p>
 									{/if}
 								</div>
+
+								{#if skillRedirect && onJumpToStep}
+									<div class="flex justify-end border-t border-border/50 pt-2">
+										<Button
+											type="button"
+											variant={skillRedirect.highlight ? 'default' : 'outline'}
+											size="xs"
+											onclick={() => onJumpToStep(SKILLS_BUILDER_STEP)}
+										>
+											<span>{skillRedirect.label}</span>
+											<HugeiconsIcon
+												icon={ArrowRight01Icon}
+												strokeWidth={2}
+												data-icon="inline-end"
+											/>
+										</Button>
+									</div>
+								{/if}
 							</div>
 						{/each}
 						{#if activeTechList.length > visibleTechnickLimit}
@@ -546,8 +875,8 @@
 				</div>
 			</div>
 			<Card.Description class="text-xs">
-				At 1st level (and every odd class level in each class), select a talent from one of that
-				class’s talent trees for which you meet the prerequisites.
+				Choose <strong>1 talent tree per class</strong>. At 1st level and every odd class level,
+				select a talent from your chosen tree for which you meet the prerequisites.
 			</Card.Description>
 		</Card.Header>
 
@@ -555,12 +884,36 @@
 			<ScrollArea.Root type="auto" orientation="vertical" class="builder-step-scroll-pane">
 				<div class="flex flex-col gap-4 p-0.5">
 					{#each talentSectionsByClass as section (section.className)}
+						{@const classKey = { classId: section.classId, className: section.className }}
+						{@const hasMultiTreeConflict = section.usedTrees.length > 1}
 						<div class="flex flex-col gap-3">
-							{#if sheet.is_multiclass}
-								<div class="flex items-center justify-between border-b border-border/70 pb-1">
+							<div
+								class="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-1.5"
+							>
+								<div class="flex flex-wrap items-center gap-2">
 									<span class="font-serif text-sm font-bold text-foreground">
 										{section.className} (Lv {section.level})
 									</span>
+									{#if section.selectedTree}
+										<Badge variant="default" class="text-[10px]">
+											Tree: {section.selectedTree}
+										</Badge>
+									{:else}
+										<Badge variant="outline" class="text-[10px]">Choose 1 Talent Tree</Badge>
+									{/if}
+								</div>
+								<div class="flex flex-wrap items-center gap-1.5">
+									{#if section.selectedTree}
+										<Button
+											type="button"
+											variant="ghost"
+											size="xs"
+											class="h-6 px-2 text-[11px]"
+											onclick={() => onSelectTalentTree(classKey, null)}
+										>
+											Change Tree
+										</Button>
+									{/if}
 									<Badge
 										variant={section.selectedCount <= section.slotsTotal
 											? 'outline'
@@ -570,100 +923,70 @@
 										{section.selectedCount} / {section.slotsTotal} Talents
 									</Badge>
 								</div>
+							</div>
+
+							{#if hasMultiTreeConflict}
+								<div
+									class="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+								>
+									Multiple {section.className} talent trees currently have selected talents ({section.usedTrees.join(
+										', '
+									)}). Choose one tree below to resolve this conflict.
+								</div>
 							{/if}
 
-							{#each section.trees as tree (`${section.className}-${tree.name}`)}
-								<div class="flex flex-col gap-2 rounded-xl border border-border bg-muted/20 p-3">
-									<div class="flex flex-col gap-0.5">
-										<h3 class="font-serif text-sm font-bold text-foreground">
-											{tree.name} Talent Tree
-										</h3>
-										{#if tree.description}
-											<p class="text-[11px] text-muted-foreground">{tree.description}</p>
-										{/if}
-									</div>
-
-									<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-										{#each tree.talents as talent (talent.name)}
-											{@const isSelected = sheet.talents.selected.includes(talent.name)}
-											{@const prereq = evaluatePrerequisites(talent.prerequisites, {
-												level: sheet.level,
-												finalAttributes: sheet.attributes,
-												trainedSkills: sheet.skills.trained_skills,
-												activeTechnicks: sheet.technicks.all,
-												selectedTalents: sheet.talents.selected
-											})}
-											{@const previewEffects = previewEntryEffects({
-												sourceType: 'talent',
-												name: talent.name,
-												description: talent.description,
-												level: sheet.level,
-												intMod: sheet.attribute_modifiers.int,
-												knownSkillNames: skillNames
-											})}
-											<div
-												class={cn(
-													'flex flex-col justify-between gap-1.5 rounded-xl border p-2.5',
-													isSelected
-														? 'border-primary bg-primary/10'
-														: 'border-border bg-background'
-												)}
-											>
-												<div class="flex flex-col gap-1">
-													<div class="flex items-center justify-between gap-1.5">
-														<span class="text-xs font-bold text-foreground">{talent.name}</span>
-														<Button
-															type="button"
-															variant={isSelected ? 'default' : 'outline'}
-															size="xs"
-															disabled={!isSelected && !prereq.met}
-															onclick={() => onToggleTalent(talent.name)}
-														>
-															{isSelected ? 'Remove' : 'Select'}
-														</Button>
-													</div>
-
-													{#if previewEffects.length > 0}
-														<div class="flex flex-wrap gap-1">
-															{#each previewEffects as eff (eff.id)}
-																<Badge
-																	variant={eff.active ? 'default' : 'outline'}
-																	class="h-4 px-1.5 font-mono text-[10px]"
-																	title={eff.condition ??
-																		'Applies automatically to character sheet'}
-																>
-																	{eff.active ? eff.label : `Situational: ${eff.label}`}
-																</Badge>
-															{/each}
-														</div>
-													{/if}
-
-													{#if (talent.prerequisites ?? []).length > 0}
-														<div class="flex flex-wrap gap-1">
-															{#each prereq.items as reqItem (reqItem.text)}
-																<Badge
-																	variant={reqItem.met ? 'secondary' : 'outline'}
-																	class={cn(
-																		'h-4 px-1.5 text-[10px]',
-																		!reqItem.met && 'border-destructive/50 text-destructive'
-																	)}
-																>
-																	{reqItem.met ? '✓' : '✗'}
-																	{reqItem.text}
-																</Badge>
-															{/each}
-														</div>
-													{/if}
-
-													<p class="text-[11px] leading-snug text-muted-foreground">
-														{talent.description}
-													</p>
-												</div>
-											</div>
-										{/each}
-									</div>
-								</div>
+							{#each section.classTrees as tree (`${section.className}-${tree.name}`)}
+								{@render talentTreePanel(section, classKey, tree)}
 							{/each}
+
+							{#if section.sharedTrees.length > 0}
+								{@const sharedSectionKey = `${section.classId ?? section.className}-${section.sectionIndex}`}
+								{@const activeIsShared =
+									section.selectedTree != null &&
+									section.sharedTrees.some(
+										(t) => t.name.toLowerCase() === section.selectedTree?.toLowerCase()
+									)}
+								{@const sharedExpanded =
+									activeIsShared || Boolean(expandedSharedTreesByClass[sharedSectionKey])}
+								<div
+									class="flex flex-col gap-2.5 rounded-xl border border-dashed border-border/80 bg-muted/15 p-2.5"
+								>
+									<button
+										type="button"
+										onclick={() => toggleSharedTreesForClass(sharedSectionKey)}
+										class="flex w-full flex-wrap items-center justify-between gap-2 text-left"
+									>
+										<div class="flex min-w-0 flex-col gap-0.5">
+											<span class="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+												<HugeiconsIcon
+													icon={sharedExpanded ? ArrowDown01Icon : ArrowRight01Icon}
+													strokeWidth={2}
+													class="size-3.5 text-muted-foreground"
+												/>
+												<span>
+													Shared Base Trees ({section.sharedTrees.length}):
+													{section.sharedTrees.map((t) => t.name).join(', ')}
+												</span>
+											</span>
+											<span class="pl-5 text-[11px] text-muted-foreground">
+												Per rulebook, {section.className} may optionally pick one of these base-class
+												trees instead of a {section.className} tree.
+											</span>
+										</div>
+										<Badge variant="outline" class="h-5 px-2 text-[10px]">
+											{sharedExpanded ? 'Hide' : 'Show'}
+										</Badge>
+									</button>
+
+									{#if sharedExpanded}
+										<div class="flex flex-col gap-2.5 pt-1">
+											{#each section.sharedTrees as tree (`${section.className}-shared-${tree.name}`)}
+												{@render talentTreePanel(section, classKey, tree)}
+											{/each}
+										</div>
+									{/if}
+								</div>
+							{/if}
 						</div>
 					{/each}
 				</div>

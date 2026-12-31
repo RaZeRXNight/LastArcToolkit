@@ -9,10 +9,12 @@
 		type BreakGaugePenalties
 	} from '#lib/characters/calculator.js';
 	import type { ExtraActionsAttributeFilter } from '#lib/characters/extraActions.js';
+	import type { UnifiedSheetFeature } from '#lib/characters/features.js';
 	import type {
 		AttributeKey,
 		CharacterEffect,
 		CharacterEquipmentItem,
+		CharacterFeatureUseState,
 		ComputedCharacterSheet,
 		ComputedSkillEntry,
 		DualWieldSummary,
@@ -36,8 +38,10 @@
 		Diamond01Icon,
 		HandFistIcon,
 		MinusSignIcon,
+		PinIcon,
 		Shield01Icon,
 		ShoppingBag01Icon,
+		SparklesIcon,
 		Sword01Icon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
@@ -54,6 +58,7 @@
 		dualWieldActive: boolean;
 		effectsBySource: Record<string, CharacterEffect[]>;
 		toggleableEffects: CharacterEffect[];
+		pinnedFeatures?: UnifiedSheetFeature[];
 		visibleSkills: ComputedSkillEntry[];
 		skillsTrainedOnlyFilter: boolean;
 		resolveWeaponAttack: (weapon: CharacterEquipmentItem) => WeaponAttackSummary;
@@ -65,6 +70,9 @@
 		onUseShieldBlock: () => void;
 		onResetShieldBlocks: () => void;
 		onToggleSituationalEffect: (effectId: string) => void;
+		onSetFeatureUse?: (featureId: string, next: CharacterFeatureUseState | null) => void;
+		onTogglePinFeature?: (featureId: string) => void;
+		onSpendFeatureMp?: (label: string, mpCost: number) => void;
 		onToggleSkillsFilter: (pressed: boolean) => void;
 		onTriggerSecondWind: () => void;
 		onCycleHeroPoints: () => void;
@@ -91,6 +99,7 @@
 		dualWieldActive,
 		effectsBySource,
 		toggleableEffects,
+		pinnedFeatures = [],
 		visibleSkills,
 		skillsTrainedOnlyFilter,
 		resolveWeaponAttack,
@@ -102,6 +111,9 @@
 		onUseShieldBlock,
 		onResetShieldBlocks,
 		onToggleSituationalEffect,
+		onSetFeatureUse,
+		onTogglePinFeature,
+		onSpendFeatureMp,
 		onToggleSkillsFilter,
 		onTriggerSecondWind,
 		onCycleHeroPoints,
@@ -521,7 +533,7 @@
 									? formatSignedModifier(atk.damage_mod)
 									: ''}{wpn.damage_type ? ` ${wpn.damage_type}` : ''}
 							</span>
-							<span class="shrink-0 text-muted-foreground">
+							<span class="min-w-0 break-words text-muted-foreground">
 								{[
 									atk.skill_name,
 									hands === 2 ? '2H' : '1H',
@@ -646,7 +658,7 @@
 									.filter(Boolean)
 									.join(' · ')}
 							</span>
-							<span class="shrink-0 text-muted-foreground">
+							<span class="min-w-0 break-words text-muted-foreground">
 								{[
 									shdBlock.skill_name,
 									shdBlock.hands_required === 2 ? '2H' : '1H',
@@ -824,7 +836,7 @@
 									? formatSignedModifier(unarmed.damage_mod)
 									: ''}{unarmed.damage_type ? ` ${unarmed.damage_type}` : ''}
 							</span>
-							<span class="shrink-0 text-muted-foreground">
+							<span class="min-w-0 break-words text-muted-foreground">
 								{[
 									unarmed.skill_name,
 									brawlerLabel,
@@ -1081,6 +1093,106 @@
 					</ul>
 				{/if}
 			</div>
+
+			<!-- Pinned Combat Features (Class Features, Talents, Technicks) -->
+			{#if pinnedFeatures.length > 0}
+				<div class="flex flex-col gap-2 border-t border-border/70 pt-2.5">
+					<span
+						class="inline-flex items-center gap-1.5 text-[11px] font-bold tracking-wider text-muted-foreground uppercase"
+					>
+						<HugeiconsIcon icon={PinIcon} strokeWidth={2} class="size-3.5 shrink-0" />
+						<span>Pinned Abilities ({pinnedFeatures.length})</span>
+					</span>
+					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+						{#each pinnedFeatures as feat (feat.id)}
+							{@const savedUse = sheet.play_state.feature_uses?.[feat.id]}
+							{@const usage =
+								savedUse ??
+								(feat.detectedUses
+									? { used: 0, max: feat.detectedUses.max, reset: feat.detectedUses.reset }
+									: null)}
+							<div
+								class="flex min-w-0 flex-col justify-between gap-1.5 rounded-xl border border-border/80 bg-card/75 p-2.5"
+							>
+								<div class="flex flex-col gap-1">
+									<div class="flex items-start justify-between gap-1.5">
+										<div class="min-w-0 flex-1">
+											<span class="text-xs font-bold break-words text-foreground">
+												{feat.name}
+											</span>
+											<span class="ms-1 text-[10px] text-muted-foreground">
+												· {feat.subtitle}
+											</span>
+										</div>
+										{#if canEdit && onTogglePinFeature}
+											<button
+												type="button"
+												onclick={() => onTogglePinFeature(feat.id)}
+												class="shrink-0 text-[10px] text-muted-foreground hover:text-destructive"
+												title="Unpin from Combat tab"
+											>
+												Unpin
+											</button>
+										{/if}
+									</div>
+									{#if feat.description}
+										<p class="line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+											{feat.description}
+										</p>
+									{/if}
+								</div>
+
+								{#if usage || (feat.mpCost != null && canEdit && onSpendFeatureMp)}
+									<div class="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
+										{#if usage}
+											<div class="inline-flex items-center gap-1">
+												{#each Array.from({ length: usage.max }, (_, idx) => idx) as pipIdx (pipIdx)}
+													{@const isSpent = pipIdx < usage.used}
+													<button
+														type="button"
+														disabled={!canEdit || !onSetFeatureUse}
+														onclick={() => {
+															if (!onSetFeatureUse) return;
+															const nextUsed = pipIdx < usage.used ? pipIdx : pipIdx + 1;
+															onSetFeatureUse(feat.id, {
+																...usage,
+																used: Math.min(usage.max, Math.max(0, nextUsed))
+															});
+														}}
+														aria-label={`${feat.name} use ${pipIdx + 1}`}
+														class={cn(
+															'size-3.5 rounded-full border transition-colors',
+															isSpent
+																? 'border-muted-foreground/40 bg-muted-foreground/25'
+																: 'border-primary bg-primary'
+														)}
+													></button>
+												{/each}
+												<span class="ms-0.5 font-mono text-[10px] text-muted-foreground">
+													{usage.max - usage.used}/{usage.max} ({usage.reset})
+												</span>
+											</div>
+										{/if}
+										{#if feat.mpCost != null && canEdit && onSpendFeatureMp}
+											<Button
+												type="button"
+												variant="outline"
+												size="xs"
+												disabled={sheet.play_state.mp_current < feat.mpCost}
+												onclick={() => onSpendFeatureMp(feat.name, feat.mpCost!)}
+												class="h-5 px-1.5 font-mono text-[10px] text-teal-700 dark:text-teal-400"
+											>
+												<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} class="size-2.5" />
+												<span>-{feat.mpCost} MP</span>
+											</Button>
+										{/if}
+									</div>
+								{/if}
+							</div>
+						{/each}
+					</div>
+				</div>
+			{/if}
 
 			<!-- Toggleable Active Talent / Technick / Item Effects -->
 			{#if toggleableEffects.length > 0}

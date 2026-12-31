@@ -14,7 +14,6 @@
 	import PerformanceDetail from './detail/PerformanceDetail.svelte';
 	import RaceDetail from './detail/RaceDetail.svelte';
 	import SkillDetail from './detail/SkillDetail.svelte';
-	import TalentDetail from './detail/TalentDetail.svelte';
 	import TechnickDetail from './detail/TechnickDetail.svelte';
 	import { CATEGORY_MAP } from '#lib/constants.js';
 	import { resolve } from '$app/paths';
@@ -31,7 +30,6 @@
 		type PerformanceEntry,
 		type RaceEntry,
 		type SkillEntry,
-		type SupplementalTalentTreeEntry,
 		type TechnickEntry
 	} from './types.js';
 
@@ -116,22 +114,6 @@
 					{#if c.requirements?.min_level != null}
 						<Badge variant="outline" class="font-mono">Lv. {c.requirements.min_level}+</Badge>
 					{/if}
-				{:else if type === 'talents'}
-					{@const tr = entry as SupplementalTalentTreeEntry}
-					<Badge variant="secondary">{tr.target_class}</Badge>
-					<Badge variant="outline">
-						{tr.target_class_tier === 'advanced'
-							? 'Advanced Class'
-							: tr.target_class_tier === 'general'
-								? 'General'
-								: 'Base Class'}
-					</Badge>
-					{#if tr.talents?.length}
-						<Badge variant="outline" class="font-mono">
-							{tr.talents.length}
-							{tr.talents.length === 1 ? 'Talent' : 'Talents'}
-						</Badge>
-					{/if}
 				{:else if type === 'magick'}
 					{@const spell = entry as MagickEntry}
 					{#if spell.school}
@@ -214,9 +196,8 @@
 			{:else if type === 'aeons'}
 				<AeonDetail aeon={entry as AeonEntry} />
 			{:else if type === 'classes'}
-				<ClassDetail cls={entry as ClassEntry} />
-			{:else if type === 'talents'}
-				<TalentDetail tree={entry as SupplementalTalentTreeEntry} />
+				{@const c = entry as ClassEntry}
+				<ClassDetail cls={c} supplementalTrees={c.supplemental_talent_trees ?? []} />
 			{:else if type === 'races'}
 				<RaceDetail race={entry as RaceEntry} />
 			{:else if type === 'equipage'}

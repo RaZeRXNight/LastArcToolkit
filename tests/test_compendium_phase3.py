@@ -227,7 +227,8 @@ def test_classes_tier_filter_and_supplemental_talents_cross_links() -> None:
     all_names = [row["name"] for row in all_res.json()["results"]]
     assert all_names == ["Paladin", "Warrior"]
 
-    # Base filter returns only Base classes and always includes explicit class_tier
+    # Base filter returns only Base classes, always includes explicit class_tier,
+    # and attaches matching supplemental_talent_trees from supplementary books.
     base_res = client.get(
         "/v1/api/query", params={"type": "classes", "class_tier": "base"}
     )
@@ -235,6 +236,9 @@ def test_classes_tier_filter_and_supplemental_talents_cross_links() -> None:
     base_rows = base_res.json()["results"]
     assert [row["name"] for row in base_rows] == ["Warrior"]
     assert all(row.get("class_tier") == "base" for row in base_rows)
+    assert [t["name"] for t in base_rows[0]["supplemental_talent_trees"]] == [
+        "Siegebreaker"
+    ]
 
     # Advanced filter returns only Advanced classes and includes explicit class_tier
     adv_res = client.get(
@@ -254,7 +258,6 @@ def test_classes_tier_filter_and_supplemental_talents_cross_links() -> None:
     assert len(supp_trees) == 1
     assert supp_trees[0]["name"] == "Siegebreaker"
     assert supp_trees[0]["source"]["name"] == "Atlas & Gazetteer"
-    assert supp_trees[0]["slug"].endswith("-siegebreaker")
 
     # Paladin detail preserves advanced class fields
     paladin_detail = client.get("/v1/api/compendium/classes/paladin")
@@ -265,14 +268,64 @@ def test_classes_tier_filter_and_supplemental_talents_cross_links() -> None:
     assert p_body["item"]["class_features"][0]["name"] == "Smite Evil"
     assert p_body["item"]["extra_sections"][0]["title"] == "Knight Brigades"
 
-    # Standalone Talent Tree detail links back to Warrior class
-    talent_detail = client.get("/v1/api/compendium/talents/siegebreaker")
-    assert talent_detail.status_code == 200
-    t_body = talent_detail.json()
-    assert t_body["item"]["target_class"] == "Warrior"
-    assert t_body["target_class_entry"]["name"] == "Warrior"
-    assert t_body["target_class_entry"]["class_tier"] == "base"
-    assert t_body["target_class_entry"]["slug"].endswith("-warrior")
+    # Standalone 'talents' category is no longer exposed in the Compendium
+    assert client.get("/v1/api/query", params={"type": "talents"}).status_code == 400
+    assert client.get("/v1/api/compendium/talents/siegebreaker").status_code == 400
+
+
+def test_character_builder_merges_supplemental_talents_and_enforces_single_tree_per_class() -> None:
+    books = _seed_phase3_db()
+    client = TestClient(create_app())
+
+    # Unrestricted character builder options merge Siegebreaker into Warrior's talent_trees
+    all_opts = client.get("/v1/api/characters/options", params={"sections": "classes"})
+    assert all_opts.status_code == 200
+    warrior_opt = next(c for c in all_opts.json()["classes"] if c["name"] == "Warrior")
+    tree_names = [t["name"] for t in warrior_opt["talent_trees"]]
+    assert tree_names == ["Vanguard", "Siegebreaker"]
+    siege_tree = warrior_opt["talent_trees"][1]
+    assert siege_tree["is_supplemental"] is True
+    assert siege_tree["source_name"] == "Atlas & Gazetteer"
+
+    # Scoping options strictly to Rules Cyclopedia omits Atlas & Gazetteer supplemental trees
+    core_only_opts = client.get(
+        "/v1/api/characters/options",
+        params={"sections": "classes", "source_id": books["core"]},
+    )
+    assert core_only_opts.status_code == 200
+    core_warrior = next(c for c in core_only_opts.json()["classes"] if c["name"] == "Warrior")
+    assert [t["name"] for t in core_warrior["talent_trees"]] == ["Vanguard"]
+
+    # Backend sheet calculator enforces the 1 talent tree per class restriction
+    from lastarctoolkit.shared.character_logic import calculate_character_sheet
+
+    valid_sheet = calculate_character_sheet(
+        {
+            "level": 3,
+            "classes": [{"class_id": warrior_opt["id"], "class_name": "Warrior", "level": 3, "talent_tree": "Siegebreaker"}],
+            "talents": ["Shatter Wall"],
+        },
+        class_dict=warrior_opt,
+        class_dicts=[warrior_opt],
+    )
+    assert valid_sheet["classes"][0]["selected_talent_tree"] == "Siegebreaker"
+    assert valid_sheet["talents"]["by_class"][0]["selected_talent_tree"] == "Siegebreaker"
+    assert not any("restricted to 1 talent tree" in w for w in valid_sheet["warnings"])
+
+    conflict_sheet = calculate_character_sheet(
+        {
+            "level": 3,
+            "classes": [{"class_id": warrior_opt["id"], "class_name": "Warrior", "level": 3}],
+            "talents": ["Hold the Line", "Shatter Wall"],
+        },
+        class_dict=warrior_opt,
+        class_dicts=[warrior_opt],
+    )
+    assert conflict_sheet["talents"]["by_class"][0]["used_talent_trees"] == [
+        "Vanguard",
+        "Siegebreaker",
+    ]
+    assert any("restricted to 1 talent tree" in w for w in conflict_sheet["warnings"])
 
 
 def test_monster_loot_and_equipage_bidirectional_cross_links() -> None:

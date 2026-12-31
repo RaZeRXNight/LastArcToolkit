@@ -340,9 +340,12 @@ def test_advanced_classes_persist_filter_and_isolate_builder_starting_classes() 
         assert [c.name for c in base_only] == ["Mage"]
         assert "class_tier" not in class_to_dict(base_only[0])
 
-        # Character builder starting-class options should stay scoped to base classes for now
+        # Character builder class options include both base and advanced classes (base first)
         opts = get_character_builder_options(session, sections=("classes",))
-        assert [c["name"] for c in opts["classes"]] == ["Mage"]
+        assert [c["name"] for c in opts["classes"]] == ["Mage", "Archmage"]
+        assert opts["classes"][0]["class_tier"] == "base"
+        assert opts["classes"][1]["class_tier"] == "advanced"
+        assert opts["classes"][1]["rules"]["max_level"] == 10
 
     app = create_app()
     client = TestClient(app)

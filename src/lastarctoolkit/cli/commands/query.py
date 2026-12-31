@@ -203,20 +203,6 @@ def query_command(
             help="Case-insensitive exact match on class tier ('base' or 'advanced').",
         ),
     ] = None,
-    target_class: Annotated[
-        str | None,
-        typer.Option(
-            "--target-class",
-            help="Case-insensitive substring match on supplemental talent tree target class.",
-        ),
-    ] = None,
-    target_class_tier: Annotated[
-        str | None,
-        typer.Option(
-            "--target-class-tier",
-            help="Case-insensitive exact match on supplemental talent tree target class tier ('base', 'advanced', or 'general').",
-        ),
-    ] = None,
     hit_points: Annotated[
         str | None,
         typer.Option(
@@ -396,8 +382,6 @@ def query_command(
             "alignment": alignment,
             "level": level,
             "class_tier": class_tier,
-            "target_class": target_class,
-            "target_class_tier": target_class_tier,
             "hit_points": hit_points,
             "mana_points": mana_points,
             "category": category,

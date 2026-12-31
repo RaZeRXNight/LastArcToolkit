@@ -386,9 +386,19 @@ class advancedClassParser:
                     flags=re.IGNORECASE,
                 )
                 req["technicks"] = [
-                    item.rstrip(".").strip()
+                    re.sub(
+                        r"^and\s+(?=either\b)",
+                        "",
+                        item.rstrip(".").strip(),
+                        flags=re.IGNORECASE,
+                    ).strip()
                     for item in split_comma_values(fixed_val)
                     if item.rstrip(".").strip()
+                ]
+                # Capitalize leading "either " after stripping leading "and "
+                req["technicks"] = [
+                    (t[0].upper() + t[1:]) if t.casefold().startswith("either ") else t
+                    for t in req["technicks"]
                 ]
             elif label_low in ("talents", "talent"):
                 req["talents"] = value

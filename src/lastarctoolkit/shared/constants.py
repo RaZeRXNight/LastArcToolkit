@@ -28,7 +28,6 @@ class ElementType(str, Enum):
     monsters = "monsters"
     races = "races"
     classes = "classes"
-    talents = "talents"
     equipage = "equipage"
     skills = "skills"
     technicks = "technicks"
@@ -49,12 +48,6 @@ ELEMENT_TYPE_ALIASES: dict[str, ElementType] = {
     "base_classes": ElementType.classes,
     "advanced_classes": ElementType.classes,
     "advanced-classes": ElementType.classes,
-    "talent": ElementType.talents,
-    "talents": ElementType.talents,
-    "talent_trees": ElementType.talents,
-    "talent-trees": ElementType.talents,
-    "supplemental_talents": ElementType.talents,
-    "supplemental-talents": ElementType.talents,
     "equipage": ElementType.equipage,
     "skill": ElementType.skills,
     "skills": ElementType.skills,
@@ -97,13 +90,6 @@ ELEMENT_ALLOWED_FILTERS: dict[ElementType, tuple[str, ...]] = {
         "class_tier",
         "hit_points",
         "mana_points",
-    ),
-    ElementType.talents: (
-        "source_id",
-        "query",
-        "name",
-        "target_class",
-        "target_class_tier",
     ),
     ElementType.equipage: (
         "source_id",
@@ -166,12 +152,6 @@ ELEMENT_SORT_FIELDS: dict[ElementType, tuple[str, ...]] = {
         "hit_points",
         "mana_points",
         "initiative",
-    ),
-    ElementType.talents: (
-        "id",
-        "name",
-        "target_class",
-        "target_class_tier",
     ),
     ElementType.equipage: (
         "id",

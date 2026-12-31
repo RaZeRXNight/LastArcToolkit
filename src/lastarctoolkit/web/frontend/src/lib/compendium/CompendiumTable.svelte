@@ -30,7 +30,6 @@
 		type PerformanceEntry,
 		type RaceEntry,
 		type SkillEntry,
-		type SupplementalTalentTreeEntry,
 		type TechnickEntry
 	} from './types.js';
 
@@ -171,12 +170,6 @@
 						{@render sortHeader('hit_points', 'Hit Points')}
 						{@render sortHeader('mana_points', 'Mana Points', 'hidden sm:table-cell')}
 						{@render sortHeader('initiative', 'Initiative', 'hidden w-24 md:table-cell')}
-					{:else if activeType === 'talents'}
-						{@render sortHeader('target_class', 'Target Class')}
-						{@render sortHeader('target_class_tier', 'Tier', 'w-28')}
-						<Table.Head class="hidden text-start font-semibold text-muted-foreground sm:table-cell">
-							Talents
-						</Table.Head>
 					{:else if activeType === 'races'}
 						<Table.Head class="text-start font-semibold text-muted-foreground">
 							Adjustments
@@ -328,31 +321,6 @@
 							</Table.Cell>
 							<Table.Cell class="hidden font-mono text-xs whitespace-nowrap md:table-cell">
 								{c.initiative || '—'}
-							</Table.Cell>
-						{:else if activeType === 'talents'}
-							{@const tr = entry as SupplementalTalentTreeEntry}
-							<Table.Cell class="text-xs font-medium break-words whitespace-normal">
-								{tr.target_class}
-							</Table.Cell>
-							<Table.Cell class="whitespace-nowrap">
-								<Badge variant={tr.target_class_tier === 'advanced' ? 'default' : 'outline'}>
-									{tr.target_class_tier === 'advanced'
-										? 'Advanced'
-										: tr.target_class_tier === 'general'
-											? 'General'
-											: 'Base'}
-								</Badge>
-							</Table.Cell>
-							<Table.Cell
-								class="hidden text-xs break-words whitespace-normal text-muted-foreground sm:table-cell"
-							>
-								{#if tr.talents?.length}
-									<span class="line-clamp-2">
-										{tr.talents.length} ({tr.talents.map((t) => t.name).join(', ')})
-									</span>
-								{:else}
-									—
-								{/if}
 							</Table.Cell>
 						{:else if activeType === 'races'}
 							{@const r = entry as RaceEntry}

@@ -19,7 +19,6 @@
 		type PerformanceEntry,
 		type RaceEntry,
 		type SkillEntry,
-		type SupplementalTalentTreeEntry,
 		type TechnickEntry
 	} from './types.js';
 
@@ -86,11 +85,6 @@
 	{:else if activeType === 'classes'}
 		{@const c = entry as ClassEntry}
 		{c.description || `HP: ${c.hit_points ?? '—'} · MP: ${c.mana_points ?? '—'}`}
-	{:else if activeType === 'talents'}
-		{@const tr = entry as SupplementalTalentTreeEntry}
-		{tr.description ||
-			tr.talents?.map((t) => t.name).join(', ') ||
-			`Supplemental talents for ${tr.target_class}`}
 	{:else if activeType === 'races'}
 		{@const r = entry as RaceEntry}
 		{r.traits?.map((t) => t.name).join(', ') || 'Playable race'}
@@ -161,9 +155,6 @@
 								<Badge variant={c.class_tier === 'advanced' ? 'default' : 'outline'}>
 									{c.class_tier === 'advanced' ? 'Advanced' : 'Base'}
 								</Badge>
-							{:else if activeType === 'talents'}
-								{@const tr = entry as SupplementalTalentTreeEntry}
-								<Badge variant="secondary">{tr.target_class}</Badge>
 							{:else if activeType === 'magick'}
 								{@const sp = entry as MagickEntry}
 								<Badge variant="secondary">{sp.mp_cost ?? 0} MP</Badge>
@@ -216,6 +207,8 @@
 							</div>
 						{:else if activeType === 'classes'}
 							{@const c = entry as ClassEntry}
+							{@const totalTreeCount =
+								(c.talent_trees?.length ?? 0) + (c.supplemental_talent_trees?.length ?? 0)}
 							<div class="flex flex-wrap items-center gap-1.5">
 								{#if c.requirements?.min_level != null}
 									<Badge variant="secondary" class="font-mono text-[11px]">
@@ -231,30 +224,10 @@
 								{#if c.initiative}
 									<Badge variant="outline" class="text-[11px]">Init: {c.initiative}</Badge>
 								{/if}
-								{#if c.talent_trees?.length}
+								{#if totalTreeCount > 0}
 									<Badge variant="outline" class="text-[11px]">
-										{c.talent_trees.length}
-										{c.talent_trees.length === 1 ? 'tree' : 'trees'}
-									</Badge>
-								{/if}
-							</div>
-						{:else if activeType === 'talents'}
-							{@const tr = entry as SupplementalTalentTreeEntry}
-							<div class="flex flex-wrap items-center gap-1.5">
-								<Badge
-									variant={tr.target_class_tier === 'advanced' ? 'default' : 'outline'}
-									class="text-[11px]"
-								>
-									{tr.target_class_tier === 'advanced'
-										? 'Advanced Class'
-										: tr.target_class_tier === 'general'
-											? 'General'
-											: 'Base Class'}
-								</Badge>
-								{#if tr.talents?.length}
-									<Badge variant="outline" class="font-mono text-[11px]">
-										{tr.talents.length}
-										{tr.talents.length === 1 ? 'talent' : 'talents'}
+										{totalTreeCount}
+										{totalTreeCount === 1 ? 'tree' : 'trees'}
 									</Badge>
 								{/if}
 							</div>

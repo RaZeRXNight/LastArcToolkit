@@ -11,8 +11,10 @@
 		applyAddMulticlass,
 		applyAdjustClassLevel,
 		applyRemoveClass,
+		applySelectClassTalentTree,
 		applySelectStartingClass,
 		applySetMulticlassStartingTechnick,
+		applyToggleClassTalent,
 		applyTotalLevel,
 		type ClassAllocationState
 	} from '#lib/characters/builder/classAllocation.js';
@@ -40,6 +42,7 @@
 		xpThresholdForLevel
 	} from '#lib/characters/calculator.js';
 	import CompendiumEntrySheet, {
+		resolveAeonCompendiumEntry,
 		resolveEquipageCompendiumEntry,
 		resolveMagickCompendiumEntry,
 		resolvePerformanceCompendiumEntry,
@@ -62,6 +65,7 @@
 	import {
 		fetchCharacterById,
 		fetchCharacterOptionsSection,
+		type AeonOption,
 		type AttributeKey,
 		type CharacterBuildData,
 		type CharacterBuilderOptions,
@@ -143,7 +147,8 @@
 		technicks: [],
 		magick: [],
 		performances: [],
-		equipage: []
+		equipage: [],
+		aeons: []
 	});
 	let books = $state.raw<CompendiumBook[]>([]);
 	let campaigns = $state.raw<CampaignRecord[]>([]);
@@ -186,9 +191,11 @@
 	let technickTab = $state<'character' | 'class_bonus'>('character');
 	let equipSearch = $state('');
 	let equipCategory = $state('all');
-	let equipSectionTab = $state<'shop' | 'spells' | 'performances'>('shop');
+	let equipSectionTab = $state<'shop' | 'spells' | 'performances' | 'aeons'>('shop');
 	let spellSearch = $state('');
 	let perfSearch = $state('');
+	let aeonSearch = $state('');
+	let allowGmAeonPacts = $state(false);
 	let customRollInputs = $state<[number, number, number]>([10, 8, 6]);
 
 	// Drawers
@@ -203,8 +210,19 @@
 	let learnDialogSession = $state(0);
 	let pendingLearnRequest = $state.raw<LearnSpellRequest | null>(null);
 
+	function formatBookDisplayName(raw: string): string {
+		return raw
+			.replace(/\.pdf$/i, '')
+			.replace(/[_]+/g, ' ')
+			.replace(/\s+/g, ' ')
+			.trim();
+	}
+
 	let bookNameById = $derived(
-		Object.fromEntries(books.map((b) => [b.uuid, b.name])) as Record<string, string>
+		Object.fromEntries(books.map((b) => [b.uuid, formatBookDisplayName(b.name)])) as Record<
+			string,
+			string
+		>
 	);
 
 	let activeSourceIdsList = $derived(resolveEffectiveSourceIds(selectedSourceIds, books));
@@ -336,7 +354,7 @@
 
 	let filteredEquipage = $derived.by(() => {
 		const q = equipSearch.trim().toLowerCase();
-		const restrictCommon = sheet.level === 1 && !build.allow_uncommon_gear;
+		const restrictCommon = !build.allow_uncommon_gear;
 		return options.equipage.filter((item) => {
 			if (restrictCommon && item.availability && item.availability.toLowerCase() !== 'common') {
 				return false;
@@ -368,6 +386,16 @@
 		});
 	});
 
+	let filteredAeons = $derived.by(() => {
+		const q = aeonSearch.trim().toLowerCase();
+		return (options.aeons ?? []).filter((a) => {
+			if (!q) return true;
+			return `${a.name} ${a.title ?? ''} ${a.affinity ?? ''} ${a.idol_name ?? ''} ${a.description ?? ''}`
+				.toLowerCase()
+				.includes(q);
+		});
+	});
+
 	function openCompendiumEntry(type: ElementType, entry: CompendiumEntry) {
 		compendiumSheetType = type;
 		compendiumSheetEntry = entry;
@@ -392,6 +420,10 @@
 
 	function inspectPerformance(perfOrName: PerformanceOption | string) {
 		openCompendiumEntry('performances', resolvePerformanceCompendiumEntry(perfOrName, options));
+	}
+
+	function inspectAeon(aeonOrName: AeonOption | string) {
+		openCompendiumEntry('aeons', resolveAeonCompendiumEntry(aeonOrName, options));
 	}
 
 	function selectMethod(method: CharacterBuildData['attribute_method']) {
@@ -574,12 +606,37 @@
 		}
 	}
 
-	function toggleTalent(talentName: string) {
-		if (build.talents.includes(talentName)) {
-			build.talents = build.talents.filter((t) => t !== talentName);
-		} else {
-			build.talents = [...build.talents, talentName];
+	function selectTalentTree(
+		classKey: { classId?: number | null; className?: string | null },
+		treeName: string | null
+	) {
+		const next = applySelectClassTalentTree(build, options.classes, classKey, treeName);
+		if (!next) return;
+		build.classes = next.classes;
+		build.talents = next.talents;
+		if (next.clearedTalents.length > 0) {
+			toast.info(
+				treeName
+					? `Switched ${classKey.className ?? 'class'} talent tree to ${treeName} (cleared ${next.clearedTalents.join(', ')}).`
+					: `Cleared ${classKey.className ?? 'class'} talent tree lock (${next.clearedTalents.join(', ')} removed).`
+			);
 		}
+	}
+
+	function toggleTalent(
+		classKey: { classId?: number | null; className?: string | null },
+		treeName: string,
+		talentName: string
+	) {
+		const next = applyToggleClassTalent(build, options.classes, classKey, treeName, talentName);
+		if (!next) {
+			toast.warning(
+				`Each class is restricted to 1 talent tree. Switch ${classKey.className ?? 'this class'} to ${treeName} first.`
+			);
+			return;
+		}
+		build.classes = next.classes;
+		build.talents = next.talents;
 	}
 
 	function addEquipmentItem(item: EquipageOption) {
@@ -809,6 +866,16 @@
 		openLearnDialog('performances', perfName);
 	}
 
+	function toggleAeon(aeonName: string) {
+		const current = build.aeons ?? [];
+		const low = aeonName.trim().toLowerCase();
+		if (current.some((a) => a.trim().toLowerCase() === low)) {
+			build.aeons = current.filter((a) => a.trim().toLowerCase() !== low);
+		} else {
+			build.aeons = [...current, aeonName.trim()];
+		}
+	}
+
 	function toggleBonusLanguage(lang: string) {
 		if (raceRules.known_languages.includes(lang)) return;
 		build.bonus_languages = build.bonus_languages.includes(lang)
@@ -841,6 +908,17 @@
 			)
 		);
 		build.talents = build.talents.filter((t) => validTalents.has(t.toLowerCase()));
+		build.classes = nextClasses.map((entry) => {
+			if (!entry.talent_tree) return entry;
+			const matched = options.classes.find((o) => matchesClassEntry(entry, o)) ?? null;
+			const validTrees = new Set(
+				(matched?.talent_trees ?? []).map((tr) => tr.name.trim().toLowerCase())
+			);
+			if (validTrees.size > 0 && !validTrees.has(entry.talent_tree.trim().toLowerCase())) {
+				return { ...entry, talent_tree: null };
+			}
+			return entry;
+		});
 
 		const bonusList = activeOpts.flatMap((opt, i) => {
 			const rules = parseClassRules(opt);
@@ -867,7 +945,9 @@
 	}
 
 	function adjustClassLevel(index: number, delta: number) {
-		const next = applyAdjustClassLevel(build, index, delta);
+		const entry = sheet.classes[index];
+		const maxClassLevel = entry?.max_level ?? 20;
+		const next = applyAdjustClassLevel(build, index, delta, maxClassLevel);
 		if (next) applyClassAllocation(next);
 	}
 
@@ -953,7 +1033,8 @@
 				technicks: deferred.technicks ?? [],
 				magick: deferred.magick ?? [],
 				performances: deferred.performances ?? [],
-				equipage: deferred.equipage ?? []
+				equipage: deferred.equipage ?? [],
+				aeons: deferred.aeons ?? []
 			};
 		} catch (err) {
 			if (version !== optionsLoadVersion) return;
@@ -1714,7 +1795,9 @@
 						onInspectTechnick={inspectTechnick}
 						onAddTechnick={addTechnick}
 						onRemoveTechnickAt={removeTechnickAt}
+						onSelectTalentTree={selectTalentTree}
 						onToggleTalent={toggleTalent}
+						onJumpToStep={selectStep}
 					/>
 				{:else if currentStep === 9 || currentStep === 10}
 					<BuilderStepEquipmentBio
@@ -1730,21 +1813,27 @@
 						{filteredEquipage}
 						{filteredSpells}
 						{filteredPerformances}
+						{filteredAeons}
+						totalAeonsCount={(options.aeons ?? []).length}
 						{bookNameById}
 						bind:equipSectionTab
 						bind:equipSearch
 						bind:equipCategory
 						bind:spellSearch
 						bind:perfSearch
+						bind:aeonSearch
+						bind:allowGmAeonPacts
 						onInspectEquipage={inspectEquipage}
 						onInspectMagick={inspectMagick}
 						onInspectPerformance={inspectPerformance}
+						onInspectAeon={inspectAeon}
 						onAddEquipmentItem={addEquipmentItem}
 						onUseScrollOrScore={requestUseScrollOrScore}
 						onUpdateEquipmentQuantity={updateEquipmentQuantity}
 						onToggleEquipmentEquipped={toggleEquipmentEquipped}
 						onToggleSpell={toggleSpell}
 						onTogglePerformance={togglePerformance}
+						onToggleAeon={toggleAeon}
 						onToggleBonusLanguage={toggleBonusLanguage}
 					/>
 				{/if}

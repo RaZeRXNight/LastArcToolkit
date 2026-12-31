@@ -6,13 +6,13 @@
 - **Guided 10-Step Character Builder (`/characters/builder`)**: Step-by-step character creator and editor (`?id=<character_id>&campaign_id=<campaign_id>`) implementing the Last Arc core rulebook walkthrough for Levels 1–20 (including multiclass level allocation):
   1. **Generate Attributes**: Standard Array (`16, 14, 12, 10, 10, 8`), 35-Point Buy (starting at `7`, costs up to `18`), or Balanced `2d6` Pair Rolling (`b + 6` and `19 - b` repeated 3 times).
   2. **Select Your Race**: Playable races with fixed or flexible (`+2 Any`) attribute adjustments, racial attribute caps, size, speed, known languages, and racial traits (including Half-Elven `Elven Heritage` defence choice).
-  3. **Choose Your Class**: Base classes (`Bard`, `Initiate`, `Mage`, `Ranger`, `Rogue`, `Warrior`) with HP/MP scaling, defence bonuses, initiative die, starting gold, class skills, starting technicks, and talent trees.
+  3. **Choose Your Class**: Base classes (`Bard`, `Initiate`, `Mage`, `Ranger`, `Rogue`, `Warrior`) and Advanced Classes (`class_tier: "advanced"`) with prerequisite filtering/sorting, prior-level `min_level` enforcement, and an explicit **GM Waiver** toggle.
   4. **Assign Attributes**: Allocate generated scores to the 6 attributes plus permanent `+1 / +1` milestone increases at levels 4, 8, 12, 16, and 20 (capped at racial maximums).
   5. **Calculate Character Statistics**: Automatic calculation of Hit Points, Mana Points, Reflex/Fortitude/Will Defences, Break Threshold, Movement Speed, Initiative Die, Second Wind, and daily Hero Points.
   6. **Select Skills**: Train class skills (including individual `Lore` fields and `Perform` categories) with automatic skill check modifier math (`floor(level / 2) + attr_mod + 5`) and `Skill Focus` (+5) support.
   7. **Select Technicks**: Automatic starting class technicks plus prerequisite-validated Character Technicks (odd levels + Human `Versatile`) and Class Bonus Technicks (even levels).
-  8. **Select a Talent**: Class talent tree browser with prerequisite validation (`1` at Lv 1, `+1` every odd level).
-  9. **Purchase Starting Equipment**: Class starting gold budget, Level 1 Common gear filter, equipment loadout with live Bulk (including size-derived shield Bulk), Reflex, DR, and Armour Check Penalty updates, `Arcane Study` spells, `Bardic Study` performances, and confirmation prompts for removing items, removing multiclasses, or resetting manual attributes.
+  8. **Select a Talent**: Class talent tree browser (including supplemental trees and shared base trees) with prerequisite validation, 1-talent-tree-per-class locking, and `Skill Focus` / `Skill Training` redirects to Step 6.
+  9. **Purchase Starting Equipment**: Class starting gold budget (`base + floor(xp_for_level / 2)` above Lv 1), Level 1 Common gear filter, equipment loadout with live Bulk, `Arcane Study` spells, `Bardic Study` performances, optional **Aeons / Primals** pact binding (`GM Aeon Pact`), and confirmation prompts.
   10. **Finishing Touches**: Character name, ethos, bonus languages (`Int` + `Linguist`), physical appearance, background notes, and campaign assignment.
 - **Interactive Living Character Sheet (`/characters/sheet?id=<uuid>`)**: Full character sheet with desktop sidebar and mobile header/bottom nav, live play trackers for Current HP, Second Wind, Current MP, 6-step Break Gauge track (`0` down to `-5`), daily Hero Point pips, Gold pouch, equipped gear toggles (with slot replacement and deletion confirmation dialogs), weapon attack/damage & range band summaries, shared `15+ Str` one-handed wielding for larger weapons (including crossbows, with bows as the only 2-handed outlier) and heavy shields, active Shield Block reaction tracking (Light/Standard/Heavy sizing, Light Shield `Light Weapon`/`1-Handed` skill switching, cumulative `-5`/`-10` block penalties), per-empty-hand **Unarmed Strike** slots (up to two when both hands are free), searchable/filterable Equipage tab (auto-filtering from empty Armour/Tome/Accessory slots and Buy Equipment), General & Extra Actions tabs, skills table, talents, technicks, and spellbook.
 - **Campaign Character Listing (`/campaigns`)**: Campaign party tab displaying each assigned character's race, class, level, HP/MP, defences, initiative die, active status toggle, and direct links to view their Character Sheet or launch the Character Builder for that campaign.
@@ -36,6 +36,7 @@
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/effects.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/effects.ts)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/equipSlots.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/equipSlots.ts)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/extraActions.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/extraActions.ts)
+  - [`src/lastarctoolkit/web/frontend/src/lib/characters/features.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/features.ts)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sourceScope.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sourceScope.ts)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/types.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/types.ts)
 - **Character Builder**:
@@ -60,6 +61,7 @@
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetExtraActionsTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetExtraActionsTab.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetEquipageTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetEquipageTab.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetMagickTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetMagickTab.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetAeonsTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetAeonsTab.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetTalentsTechnicksTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetTalentsTechnicksTab.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetBioTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetBioTab.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/BuyEquipmentSheet.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/BuyEquipmentSheet.svelte)

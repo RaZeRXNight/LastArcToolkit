@@ -2,7 +2,6 @@ import {
 	Award01Icon,
 	Compass01Icon,
 	CrownIcon,
-	GitBranchIcon,
 	MagicWand01Icon,
 	MusicNote01Icon,
 	Orbit01Icon,
@@ -113,7 +112,6 @@ export const DIFFICULTY_META: Record<
 
 export const CATEGORY_ICONS: Record<ElementType, IconSvgElement> = {
 	classes: CrownIcon,
-	talents: GitBranchIcon,
 	races: UserGroupIcon,
 	skills: Compass01Icon,
 	technicks: Sword01Icon,
@@ -135,7 +133,7 @@ export const COMPENDIUM_DOMAINS: DomainGroup[] = [
 	{
 		id: 'character',
 		title: 'Character Options',
-		subtitle: 'Classes, talents, races, skills, technicks, performances, and magick'
+		subtitle: 'Classes, races, skills, technicks, performances, and magick'
 	},
 	{
 		id: 'equipment',
@@ -197,39 +195,6 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 					{ value: '6+Mnd', label: '6 + Mnd ( +2 / Lv )' },
 					{ value: '12+Mnd', label: '12 + Mnd ( +3 / Lv )' }
 				]
-			}
-		]
-	},
-	{
-		type: 'talents',
-		label: 'Talents',
-		singular: 'Talent Tree',
-		domain: 'character',
-		subtitle: 'Supplemental class talent trees',
-		blurb:
-			'Supplemental talent trees expanding base, advanced, and general character builds from sourcebooks.',
-		sortFields: [
-			{ value: 'name', label: 'Name' },
-			{ value: 'target_class', label: 'Target Class' },
-			{ value: 'target_class_tier', label: 'Class Tier' },
-			{ value: 'id', label: 'Book Order' }
-		],
-		filters: [
-			{
-				key: 'target_class_tier',
-				label: 'Class Tier',
-				placeholder: 'All Class Tiers',
-				kind: 'select',
-				options: [
-					{ value: 'base', label: 'Base Classes' },
-					{ value: 'advanced', label: 'Advanced Classes' },
-					{ value: 'general', label: 'General' }
-				]
-			},
-			{
-				key: 'target_class',
-				label: 'Target Class',
-				placeholder: 'e.g. Warrior, Mage, Paladin'
 			}
 		]
 	},

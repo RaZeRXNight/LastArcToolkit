@@ -22,6 +22,32 @@ services:
       retries: 5
       start_period: 10s
 
+  # Bundled Redis query cache configured with native LFU eviction.
+  # Enabled by default in Compose via LASTARC_REDIS_URL on the `app` service.
+  # Set LASTARC_REDIS_URL="" in .env to fall back to the built-in in-process W-TinyLFU cache.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --maxmemory
+      - 64mb
+      - --maxmemory-policy
+      - allkeys-lfu
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    # Uncomment to access Redis locally from the host:
+    # ports:
+    #   - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
   app:
     image: ghcr.io/razerxnight/lastarctoolkit:latest
     # Uncomment to build locally from source instead of pulling from GHCR:
@@ -32,6 +58,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     env_file:
       - path: .env
         required: false
@@ -40,6 +68,7 @@ services:
       # even when .env keeps APP_HOST=127.0.0.1 for local development.
       APP_HOST: "0.0.0.0"
       APP_PORT: "${APP_PORT:-8000}"
+      LASTARC_REDIS_URL: "${LASTARC_REDIS_URL:-redis://redis:6379/0}"
     ports:
       - "${APP_PORT:-8000}:${APP_PORT:-8000}"
 
