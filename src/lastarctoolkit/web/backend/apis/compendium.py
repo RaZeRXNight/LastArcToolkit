@@ -27,6 +27,7 @@ from lastarctoolkit.shared.database_query import (
     query_elements,
     resolve_element_type,
     resolve_pagination,
+    validate_element_query_params,
 )
 from lastarctoolkit.web.backend.apis.auth import DbSessionDep
 from lastarctoolkit.web.backend.apis.caching import (
@@ -404,6 +405,14 @@ def query_endpoint(
         resolved_sort_by = sort_by.strip() if sort_by and sort_by.strip() else "id"
         resolved_sort_order = (
             sort_order.strip().lower() if sort_order and sort_order.strip() else "asc"
+        )
+        # Validate filters, sort_by, and sort_order before touching ETag or cache
+        # so malformed requests never pollute the frequency sketch or cache.
+        validate_element_query_params(
+            resolved_type,
+            filters=filters,
+            sort_by=resolved_sort_by,
+            sort_order=resolved_sort_order,
         )
 
         debug = is_request_debug(request)

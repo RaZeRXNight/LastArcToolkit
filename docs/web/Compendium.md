@@ -51,7 +51,7 @@ Stub overview for the multi-book Compendium browser, item detail views, and High
 
 - **API Router**: [`src/lastarctoolkit/web/backend/apis/compendium.py`](../../src/lastarctoolkit/web/backend/apis/compendium.py) (prefix `/v1/api`)
   - `GET /v1/api/query/schema` — Pagination bounds, supported `ElementType` keys, allowed filters, and sort fields.
-  - `GET /v1/api/query` — Paginated, filtered, and sorted rulebook queries backed by weak ETags (`caching.py`).
+  - `GET /v1/api/query` — Paginated, filtered, and sorted rulebook queries (including `classes` with `class_tier` and `aeons`) with pre-cache parameter validation and weak ETags / query caching (`caching.py`, `query_cache.py`).
   - `GET /v1/api/compendium/high-arcana/compatibility` — High Arcana / Magick spell compatibility matrix.
   - `GET /v1/api/compendium/{element_type}/{identifier}` — Single-entry detail payload with cross-referenced related items.
 - **Shared Logic**:
@@ -59,6 +59,7 @@ Stub overview for the multi-book Compendium browser, item detail views, and High
   - [`src/lastarctoolkit/shared/constants.py`](../../src/lastarctoolkit/shared/constants.py)
   - [`src/lastarctoolkit/shared/high_arcana_logic.py`](../../src/lastarctoolkit/shared/high_arcana_logic.py)
   - [`src/lastarctoolkit/web/backend/apis/caching.py`](../../src/lastarctoolkit/web/backend/apis/caching.py)
+  - [`src/lastarctoolkit/web/backend/apis/query_cache.py`](../../src/lastarctoolkit/web/backend/apis/query_cache.py)
 
 ## Database Dependencies
 

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import hashlib
 import json
+import logging
 import struct
 from threading import Lock
 import time
@@ -15,6 +16,8 @@ from typing import Any
 from fastapi.encoders import jsonable_encoder
 
 from lastarctoolkit.shared.settings import settings
+
+logger = logging.getLogger(__name__)
 
 _SKETCH_DEPTH = 4
 _SKETCH_MAX_COUNTER = 15
@@ -493,6 +496,7 @@ class WTinyLFUCache:
 
         with self._lock:
             return {
+                "backend": "memory",
                 "enabled": self._enabled,
                 "hits": self._hits,
                 "misses": self._misses,
@@ -515,12 +519,291 @@ class WTinyLFUCache:
             }
 
 
-query_response_cache = WTinyLFUCache(
-    max_entries=settings.lastarc_query_cache_max_entries,
-    max_bytes=settings.lastarc_query_cache_max_bytes,
-    ttl_seconds=settings.lastarc_query_cache_ttl_seconds,
-    enabled=settings.lastarc_query_cache_enabled,
-)
+def encode_cached_response(entry: CachedHttpResponse) -> bytes:
+    """Pack a :class:`CachedHttpResponse` into compact newline-framed bytes for Redis."""
+
+    for field_name, field_value in (
+        ("etag", entry.etag),
+        ("cache_control", entry.cache_control),
+        ("media_type", entry.media_type),
+    ):
+        if "\n" in field_value or "\r" in field_value:
+            raise ValueError(
+                f"Cached response header '{field_name}' must not contain CR/LF characters."
+            )
+    header = (
+        f"{entry.etag}\n{entry.cache_control}\n{entry.media_type}\n"
+    ).encode("utf-8")
+    return header + entry.body
+
+
+def decode_cached_response(raw: bytes) -> CachedHttpResponse | None:
+    """Unpack newline-framed bytes back into a :class:`CachedHttpResponse`."""
+
+    parts = raw.split(b"\n", 3)
+    if len(parts) != 4:
+        return None
+    try:
+        return CachedHttpResponse(
+            etag=parts[0].decode("utf-8"),
+            cache_control=parts[1].decode("utf-8"),
+            media_type=parts[2].decode("utf-8"),
+            body=parts[3],
+        )
+    except UnicodeDecodeError:
+        return None
+
+
+class RedisQueryCache:
+    """Redis-backed query response cache with O(1) epoch invalidation and 2-hit admission.
+
+    Designed for multi-worker deployments running Redis with ``maxmemory-policy allkeys-lfu``.
+    When ``admission_min_hits > 1``, a lightweight in-process Count-Min Sketch prevents
+    one-off scan queries from consuming Redis memory before being requested again.
+    All Redis errors fail open (log warning, return cache miss) so outages never 500 APIs.
+    """
+
+    def __init__(
+        self,
+        *,
+        client: Any,
+        key_prefix: str = "lastarc",
+        ttl_seconds: float = 300.0,
+        admission_min_hits: int = 2,
+        sketch_entries: int = 512,
+        max_bytes: int = 32 * 1024 * 1024,
+        enabled: bool = True,
+    ) -> None:
+        self._client = client
+        self._prefix = key_prefix.strip().rstrip(":") or "lastarc"
+        self._epoch_key = f"{self._prefix}:catalog:epoch"
+        self._ttl_seconds = max(0, int(ttl_seconds))
+        self._admission_min_hits = max(1, int(admission_min_hits))
+        self._max_bytes = max(1, int(max_bytes))
+        self._enabled = bool(enabled)
+        self._lock = Lock()
+        self._sketch = _FrequencySketch(sketch_entries)
+        self._pending_epochs: OrderedDict[str, str] = OrderedDict()
+        self._pending_epochs_cap = max(16, int(sketch_entries))
+        self._hits = 0
+        self._misses = 0
+        self._admissions = 0
+        self._rejections = 0
+        self._errors = 0
+        self._client_side_cache = False
+
+    @property
+    def is_shared(self) -> bool:
+        return True
+
+    @property
+    def enabled(self) -> bool:
+        return self._enabled
+
+    def _current_epoch(self) -> str:
+        raw = self._client.get(self._epoch_key)
+        if raw is None:
+            return "0"
+        return raw.decode("utf-8") if isinstance(raw, (bytes, bytearray)) else str(raw)
+
+    def _redis_key(self, key: str, epoch: str) -> str:
+        digest = hashlib.blake2b(key.encode("utf-8"), digest_size=20).hexdigest()
+        return f"{self._prefix}:qc:{epoch}:{digest}"
+
+    def get(self, key: str) -> CachedHttpResponse | None:
+        if not self._enabled:
+            return None
+        with self._lock:
+            self._sketch.increment(key)
+        try:
+            epoch = self._current_epoch()
+            raw = self._client.get(self._redis_key(key, epoch))
+        except Exception as exc:
+            logger.warning("Redis query cache GET failed (failing open): %s", exc)
+            with self._lock:
+                self._errors += 1
+                self._misses += 1
+            return None
+
+        if raw is None:
+            with self._lock:
+                self._misses += 1
+                self._pending_epochs[key] = epoch
+                self._pending_epochs.move_to_end(key)
+                if len(self._pending_epochs) > self._pending_epochs_cap:
+                    self._pending_epochs.popitem(last=False)
+            return None
+
+        raw_bytes = bytes(raw) if not isinstance(raw, bytes) else raw
+        decoded = decode_cached_response(raw_bytes)
+        if decoded is None:
+            with self._lock:
+                self._misses += 1
+                self._pending_epochs[key] = epoch
+                self._pending_epochs.move_to_end(key)
+                if len(self._pending_epochs) > self._pending_epochs_cap:
+                    self._pending_epochs.popitem(last=False)
+            return None
+
+        with self._lock:
+            self._hits += 1
+            self._pending_epochs.pop(key, None)
+        return decoded
+
+    def put(self, key: str, value: CachedHttpResponse) -> bool:
+        if not self._enabled:
+            return False
+        if value.byte_size > self._max_bytes:
+            with self._lock:
+                self._rejections += 1
+                self._pending_epochs.pop(key, None)
+            return False
+
+        with self._lock:
+            expected_epoch = self._pending_epochs.pop(key, None)
+            if self._sketch.estimate(key) == 0:
+                self._sketch.increment(key)
+            if self._admission_min_hits > 1 and self._sketch.estimate(key) < self._admission_min_hits:
+                self._rejections += 1
+                return False
+
+        payload = encode_cached_response(value)
+        try:
+            epoch = self._current_epoch()
+            if expected_epoch is not None and epoch != expected_epoch:
+                return False
+            redis_key = self._redis_key(key, epoch)
+            if self._ttl_seconds > 0:
+                self._client.setex(redis_key, self._ttl_seconds, payload)
+            else:
+                self._client.set(redis_key, payload)
+        except Exception as exc:
+            logger.warning("Redis query cache PUT failed (failing open): %s", exc)
+            with self._lock:
+                self._errors += 1
+            return False
+
+        with self._lock:
+            self._admissions += 1
+        return True
+
+    def clear(self) -> None:
+        """Invalidate all cached entries across all workers via O(1) epoch increment."""
+
+        with self._lock:
+            self._sketch.clear()
+            self._pending_epochs.clear()
+        try:
+            self._client.incr(self._epoch_key)
+        except Exception as exc:
+            logger.warning("Redis query cache CLEAR (epoch INCR) failed: %s", exc)
+            with self._lock:
+                self._errors += 1
+
+    def reset_stats(self) -> None:
+        with self._lock:
+            self._hits = 0
+            self._misses = 0
+            self._admissions = 0
+            self._rejections = 0
+            self._errors = 0
+
+    def get_stats(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "backend": "redis",
+                "enabled": self._enabled,
+                "hits": self._hits,
+                "misses": self._misses,
+                "admissions": self._admissions,
+                "rejections": self._rejections,
+                "errors": self._errors,
+                "sketch_resets": self._sketch.resets,
+                "admission_min_hits": self._admission_min_hits,
+                "ttl_seconds": self._ttl_seconds,
+                "max_bytes": self._max_bytes,
+                "key_prefix": self._prefix,
+                "client_side_cache": self._client_side_cache,
+            }
+
+
+def _build_redis_client(redis_module: Any, redis_url: str) -> tuple[Any, bool]:
+    """Build a Redis client configured with RESP3 client-side caching when supported.
+
+    Returns ``(client, client_side_cache_enabled)``. Falls back gracefully if the
+    installed ``redis-py`` version does not expose ``redis.cache.CacheConfig``.
+    """
+
+    common_kwargs: dict[str, Any] = {
+        "decode_responses": False,
+        "socket_connect_timeout": settings.lastarc_redis_socket_timeout_seconds,
+        "socket_timeout": settings.lastarc_redis_socket_timeout_seconds,
+        "health_check_interval": 30,
+        "retry_on_timeout": True,
+    }
+    cache_cls = None
+    try:
+        from redis.cache import CacheConfig  # type: ignore[import-not-found]
+
+        cache_cls = CacheConfig
+    except Exception:
+        cache_cls = None
+
+    if cache_cls is not None:
+        try:
+            client = redis_module.Redis.from_url(
+                redis_url,
+                protocol=3,
+                cache_config=cache_cls(),
+                **common_kwargs,
+            )
+            return client, True
+        except Exception as exc:
+            logger.warning(
+                "RESP3 client-side caching unavailable (%s); falling back to standard Redis client.",
+                exc,
+            )
+
+    client = redis_module.Redis.from_url(redis_url, **common_kwargs)
+    return client, False
+
+
+def create_query_cache() -> WTinyLFUCache | RedisQueryCache:
+    """Create the configured query cache backend (Redis if ``LASTARC_REDIS_URL`` is set)."""
+
+    redis_url = settings.lastarc_redis_url
+    if redis_url and settings.lastarc_query_cache_enabled:
+        try:
+            import redis  # type: ignore[import-not-found]
+
+            client, csc_enabled = _build_redis_client(redis, redis_url)
+            cache = RedisQueryCache(
+                client=client,
+                key_prefix=settings.lastarc_redis_key_prefix,
+                ttl_seconds=settings.lastarc_query_cache_ttl_seconds,
+                admission_min_hits=settings.lastarc_redis_admission_min_hits,
+                sketch_entries=settings.lastarc_query_cache_max_entries,
+                max_bytes=settings.lastarc_query_cache_max_bytes,
+                enabled=settings.lastarc_query_cache_enabled,
+            )
+            cache._client_side_cache = csc_enabled
+            return cache
+        except Exception as exc:
+            logger.warning(
+                "LASTARC_REDIS_URL is configured but Redis could not be initialized (%s); "
+                "falling back to in-process W-TinyLFU cache.",
+                exc,
+            )
+
+    return WTinyLFUCache(
+        max_entries=settings.lastarc_query_cache_max_entries,
+        max_bytes=settings.lastarc_query_cache_max_bytes,
+        ttl_seconds=settings.lastarc_query_cache_ttl_seconds,
+        enabled=settings.lastarc_query_cache_enabled,
+    )
+
+
+query_response_cache: WTinyLFUCache | RedisQueryCache = create_query_cache()
 
 
 def get_cache_stats() -> dict[str, Any]:
@@ -531,7 +814,11 @@ def get_cache_stats() -> dict[str, Any]:
 
 __all__ = [
     "CachedHttpResponse",
+    "RedisQueryCache",
     "WTinyLFUCache",
+    "create_query_cache",
+    "decode_cached_response",
+    "encode_cached_response",
     "get_cache_stats",
     "query_response_cache",
     "serialize_json_bytes",

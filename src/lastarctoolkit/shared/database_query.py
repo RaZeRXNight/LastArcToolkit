@@ -499,6 +499,48 @@ def _run_db_query_and_serialize(
     return serialized
 
 
+def validate_element_query_params(
+    element_type: ElementType | str,
+    *,
+    filters: Mapping[str, Any] | None = None,
+    sort_by: str = DEFAULT_SORT_BY,
+    sort_order: str = DEFAULT_SORT_ORDER,
+) -> tuple[ElementQuerySpec, dict[str, Any]]:
+    """Validate *filters*, *sort_by*, and *sort_order* for *element_type* without running a DB query."""
+
+    spec = get_element_query_spec(element_type)
+    active_filters = {
+        key: value
+        for key, value in (filters or {}).items()
+        if value is not None
+    }
+
+    unsupported_filters = [
+        key for key in active_filters if key not in spec.allowed_filters
+    ]
+    if unsupported_filters:
+        unsupported_str = ", ".join(sorted(unsupported_filters))
+        allowed_str = ", ".join(spec.allowed_filters)
+        raise ValueError(
+            f"Unsupported filter(s) for '{spec.element_type.value}': "
+            f"{unsupported_str}. Allowed filters: {allowed_str}."
+        )
+
+    if sort_order not in ALLOWED_SORT_ORDERS:
+        raise ValueError(
+            f"Unsupported sort_order '{sort_order}'. Expected 'asc' or 'desc'."
+        )
+
+    if sort_by not in spec.sort_fields:
+        valid_sort = ", ".join(spec.sort_fields)
+        raise ValueError(
+            f"Unsupported sort_by '{sort_by}' for '{spec.element_type.value}'. "
+            f"Allowed sort fields: {valid_sort}."
+        )
+
+    return spec, active_filters
+
+
 def query_elements(
     element_type: ElementType | str,
     *,
@@ -555,12 +597,12 @@ def query_elements(
         parser = pdf_parser_cls(str(path))
         return spec.pdf_extractor(parser)
 
-    if sort_by not in spec.sort_fields:
-        valid_sort = ", ".join(spec.sort_fields)
-        raise ValueError(
-            f"Unsupported sort_by '{sort_by}' for '{spec.element_type.value}'. "
-            f"Allowed sort fields: {valid_sort}."
-        )
+    spec, active_filters = validate_element_query_params(
+        spec.element_type,
+        filters=active_filters,
+        sort_by=sort_by,
+        sort_order=sort_order,
+    )
 
     resolved_limit, resolved_offset = resolve_pagination(
         limit=limit,
@@ -605,4 +647,5 @@ __all__ = [
     "resolve_element_type",
     "resolve_pagination",
     "resolve_uuid",
+    "validate_element_query_params",
 ]

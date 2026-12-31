@@ -80,17 +80,18 @@ def clear_catalog_fingerprint_cache() -> None:
         _FINGERPRINT_CACHE.clear()
 
 
-def invalidate_catalog_caches() -> None:
-    """Invalidate all backend rulebook/catalog caches atomically.
+def invalidate_catalog_caches(*, clear_remote: bool = True) -> None:
+    """Invalidate backend rulebook/catalog caches.
 
     Clears:
     1. Per-engine catalog fingerprint cache
-    2. W-TinyLFU HTTP query response cache
+    2. W-TinyLFU HTTP query response cache (or Redis epoch when ``clear_remote`` is True)
     3. Character builder options cache
     """
 
     clear_catalog_fingerprint_cache()
-    query_response_cache.clear()
+    if clear_remote or not getattr(query_response_cache, "is_shared", False):
+        query_response_cache.clear()
     from lastarctoolkit.database.query.character import (
         clear_character_builder_options_cache,
     )
@@ -188,11 +189,20 @@ def build_query_cache_key(
     *,
     schema_version: str | None = None,
 ) -> str:
-    """Build a deterministic cache key scoped to engine, schema version, catalog state, route, and params."""
+    """Build a deterministic cache key scoped to engine, schema version, catalog state, route, and params.
+
+    When backed by a shared/distributed cache (e.g. Redis), the per-process ``engine_key``
+    is replaced with ``"shared"`` so multiple workers hash identical queries to the same key.
+    """
 
     version_token = CACHE_SCHEMA_VERSION if schema_version is None else schema_version
     serialized = _serialize_canonical_params(canonical_params)
-    return f"{engine_key}|{version_token}|{catalog_fingerprint}|{scope}|{serialized}"
+    engine_scope = (
+        "shared"
+        if getattr(query_response_cache, "is_shared", False)
+        else str(engine_key)
+    )
+    return f"{engine_scope}|{version_token}|{catalog_fingerprint}|{scope}|{serialized}"
 
 
 def is_request_debug(request: Request) -> bool:

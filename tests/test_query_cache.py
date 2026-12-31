@@ -715,3 +715,255 @@ def test_high_arcana_compat_validates_params_before_cache_lookup() -> None:
     r_none = client.get("/v1/api/compendium/high-arcana/compatibility")
     assert r_none.status_code == 400
     assert get_cache_stats()["misses"] == misses_before
+
+
+def test_query_endpoint_validates_filters_and_sort_before_cache_lookup() -> None:
+    """Invalid filter keys and sort_by return 400 without polluting the query cache."""
+
+    _seed_compendium_db()
+    query_response_cache.reset_stats()
+    client = TestClient(create_app(debug=True))
+
+    misses_before = get_cache_stats()["misses"]
+    r_bad_filter = client.get(
+        "/v1/api/query", params={"type": "monsters", "bogus_filter": "abc"}
+    )
+    assert r_bad_filter.status_code == 400
+    assert get_cache_stats()["misses"] == misses_before
+
+    r_bad_sort = client.get(
+        "/v1/api/query", params={"type": "monsters", "sort_by": "nonexistent"}
+    )
+    assert r_bad_sort.status_code == 400
+    assert get_cache_stats()["misses"] == misses_before
+
+
+def test_characters_options_endpoint_does_not_double_cache() -> None:
+    """HTTP /v1/api/characters/options bypasses _OPTIONS_CACHE and uses query_response_cache."""
+
+    from lastarctoolkit.database.query.character import (
+        _OPTIONS_CACHE,
+        clear_character_builder_options_cache,
+    )
+
+    _seed_compendium_db()
+    clear_character_builder_options_cache()
+    query_response_cache.clear()
+    query_response_cache.reset_stats()
+    client = TestClient(create_app(debug=True))
+
+    r1 = client.get("/v1/api/characters/options", params={"sections": "core"})
+    assert r1.status_code == 200
+    assert r1.headers.get("x-query-cache") == "MISS"
+    assert len(_OPTIONS_CACHE) == 0
+
+    r2 = client.get("/v1/api/characters/options", params={"sections": "core"})
+    assert r2.status_code == 200
+    assert r2.headers.get("x-query-cache") == "HIT"
+    assert len(_OPTIONS_CACHE) == 0
+
+
+def test_redis_query_cache_framing_admission_epoch_and_fail_open() -> None:
+    """RedisQueryCache round-trips framed bytes, enforces 2-hit admission, invalidates by epoch, and fails open."""
+
+    from lastarctoolkit.web.backend.apis.query_cache import (
+        RedisQueryCache,
+        decode_cached_response,
+        encode_cached_response,
+    )
+
+    entry = CachedHttpResponse(
+        body=b'{"name":"Ifrit \\u2605","notes":"line1\\nline2"}',
+        etag='W/"abc123"',
+        cache_control="public, max-age=300",
+    )
+    assert decode_cached_response(encode_cached_response(entry)) == entry
+    assert decode_cached_response(b"corrupt") is None
+
+    class FakeRedis:
+        def __init__(self) -> None:
+            self.store: dict[str, bytes] = {}
+            self.should_fail = False
+
+        def get(self, key: str) -> bytes | None:
+            if self.should_fail:
+                raise ConnectionError("redis down")
+            return self.store.get(key)
+
+        def setex(self, key: str, ttl: int, value: bytes) -> None:
+            if self.should_fail:
+                raise ConnectionError("redis down")
+            assert ttl == 300
+            self.store[key] = value
+
+        def set(self, key: str, value: bytes) -> None:
+            if self.should_fail:
+                raise ConnectionError("redis down")
+            self.store[key] = value
+
+        def incr(self, key: str) -> int:
+            if self.should_fail:
+                raise ConnectionError("redis down")
+            cur = int(self.store.get(key, b"0").decode("utf-8")) + 1
+            self.store[key] = str(cur).encode("utf-8")
+            return cur
+
+    fake = FakeRedis()
+    cache = RedisQueryCache(
+        client=fake,
+        key_prefix="testarc",
+        ttl_seconds=300,
+        admission_min_hits=2,
+    )
+
+    # 1st miss: rejected by 2-hit admission filter
+    assert cache.get("k1") is None
+    assert cache.put("k1", entry) is False
+    assert cache.get_stats()["rejections"] == 1
+    assert not any(k.startswith("testarc:qc:") for k in fake.store)
+
+    # 2nd miss: admitted to Redis
+    assert cache.get("k1") is None
+    assert cache.put("k1", entry) is True
+    assert cache.get_stats()["admissions"] == 1
+
+    # 3rd call: HIT from Redis
+    assert cache.get("k1") == entry
+    assert cache.get_stats()["hits"] == 1
+
+    # Epoch invalidation makes previous key miss immediately in O(1)
+    cache.clear()
+    assert fake.store["testarc:catalog:epoch"] == b"1"
+    assert cache.get("k1") is None
+
+    # Fail-open resilience on outage
+    fake.should_fail = True
+    assert cache.get("k1") is None
+    assert cache.put("k1", entry) is False
+    cache.clear()
+    assert cache.get_stats()["errors"] >= 3
+
+
+def test_build_redis_client_enables_resp3_cache_config_with_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_build_redis_client wires protocol=3 + CacheConfig when available and falls back safely."""
+
+    import sys
+    import types
+
+    from lastarctoolkit.web.backend.apis.query_cache import _build_redis_client
+
+    calls: list[dict[str, object]] = []
+
+    class FakeRedisClass:
+        @staticmethod
+        def from_url(url: str, **kwargs: object) -> dict[str, object]:
+            calls.append({"url": url, **kwargs})
+            return {"url": url, **kwargs}
+
+    fake_redis_mod = types.SimpleNamespace(Redis=FakeRedisClass)
+    fake_cache_mod = types.ModuleType("redis.cache")
+
+    class FakeCacheConfig:
+        pass
+
+    fake_cache_mod.CacheConfig = FakeCacheConfig  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "redis.cache", fake_cache_mod)
+
+    _client, csc = _build_redis_client(fake_redis_mod, "redis://redis:6379/0")
+    assert csc is True
+    assert calls[-1]["protocol"] == 3
+    assert isinstance(calls[-1]["cache_config"], FakeCacheConfig)
+    assert calls[-1]["health_check_interval"] == 30
+    assert calls[-1]["retry_on_timeout"] is True
+
+    # Fallback when CacheConfig init fails on older server/client
+    def _failing_from_url(url: str, **kwargs: object) -> dict[str, object]:
+        calls.append({"url": url, **kwargs})
+        if kwargs.get("protocol") == 3:
+            raise RuntimeError("RESP3 unsupported")
+        return {"url": url, **kwargs}
+
+    fallback_mod = types.SimpleNamespace(
+        Redis=types.SimpleNamespace(from_url=_failing_from_url)
+    )
+    _client2, csc2 = _build_redis_client(fallback_mod, "redis://redis:6379/0")
+    assert csc2 is False
+    assert "protocol" not in calls[-1]
+    assert calls[-1]["health_check_interval"] == 30
+    assert calls[-1]["retry_on_timeout"] is True
+
+
+def test_shared_redis_cache_key_stale_epoch_guard_and_sqlite_isolation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify shared Redis keys drop engine_key, stale writes are skipped, and sqlite:// skips remote INCR."""
+
+    import lastarctoolkit.web.backend.apis.caching as caching_mod
+    from lastarctoolkit.web.backend.apis.query_cache import (
+        RedisQueryCache,
+        encode_cached_response,
+    )
+
+    class FakeRedis:
+        def __init__(self) -> None:
+            self.store: dict[str, bytes] = {}
+            self.incr_calls = 0
+
+        def get(self, key: str) -> bytes | None:
+            return self.store.get(key)
+
+        def setex(self, key: str, ttl: int, value: bytes) -> None:
+            self.store[key] = value
+
+        def set(self, key: str, value: bytes) -> None:
+            self.store[key] = value
+
+        def incr(self, key: str) -> int:
+            self.incr_calls += 1
+            cur = int(self.store.get(key, b"0").decode("utf-8")) + 1
+            self.store[key] = str(cur).encode("utf-8")
+            return cur
+
+    # Header injection guard
+    bad_entry = CachedHttpResponse(
+        body=b"{}",
+        etag='W/"ok"\nEvil: 1',
+        cache_control="public, max-age=300",
+    )
+    with pytest.raises(ValueError, match="CR/LF"):
+        encode_cached_response(bad_entry)
+
+    # build_query_cache_key uses "shared" for RedisQueryCache regardless of engine_key
+    fake = FakeRedis()
+    redis_cache = RedisQueryCache(
+        client=fake,
+        key_prefix="testarc",
+        ttl_seconds=300,
+        admission_min_hits=1,
+    )
+    monkeypatch.setattr(caching_mod, "query_response_cache", redis_cache)
+    k_worker_a = caching_mod.build_query_cache_key(1, "fp1", "query", {"type": "monsters"})
+    k_worker_b = caching_mod.build_query_cache_key(42, "fp1", "query", {"type": "monsters"})
+    assert k_worker_a == k_worker_b
+    assert k_worker_a.startswith("shared|")
+
+    # configure_database("sqlite://") must NOT bump the remote Redis epoch
+    configure_database("sqlite://")
+    assert fake.incr_calls == 0
+
+    # Explicit invalidate_catalog_caches() DOES bump the remote Redis epoch
+    caching_mod.invalidate_catalog_caches()
+    assert fake.incr_calls == 1
+
+    # Stale-write race: miss at epoch 1, another worker bumps epoch to 2, put() skips write
+    entry = CachedHttpResponse(
+        body=b'{"ok":true}',
+        etag='W/"v1"',
+        cache_control="public, max-age=300",
+    )
+    assert redis_cache.get(k_worker_a) is None
+    fake.incr("testarc:catalog:epoch")  # external worker invalidation
+    assert redis_cache.put(k_worker_a, entry) is False
+    assert not any(k.startswith("testarc:qc:2:") for k in fake.store)

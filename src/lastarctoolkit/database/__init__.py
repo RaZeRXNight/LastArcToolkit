@@ -197,12 +197,22 @@ _initialized_engines: WeakSet[Engine] = WeakSet()
 _init_lock = Lock()
 
 
-def _invalidate_catalog_caches() -> None:
-    """Clear all in-memory rulebook/catalog caches (fingerprint, HTTP query cache, options)."""
+def _is_in_memory_sqlite_url(url: str) -> bool:
+    normalized = url.strip().lower()
+    if not normalized.startswith("sqlite"):
+        return False
+    return ":memory:" in normalized or normalized.rstrip("/") in {
+        "sqlite:",
+        "sqlite://",
+    }
+
+
+def _invalidate_catalog_caches(*, clear_remote: bool = True) -> None:
+    """Clear rulebook/catalog caches (fingerprint, HTTP query cache, options)."""
 
     from lastarctoolkit.web.backend.apis.caching import invalidate_catalog_caches
 
-    invalidate_catalog_caches()
+    invalidate_catalog_caches(clear_remote=clear_remote)
 
 
 def configure_database(url: str = DEFAULT_DATABASE_URL, **engine_kwargs: Any) -> Engine:
@@ -216,7 +226,7 @@ def configure_database(url: str = DEFAULT_DATABASE_URL, **engine_kwargs: Any) ->
         SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
         _initialized_engines.discard(previous_engine)
     previous_engine.dispose()
-    _invalidate_catalog_caches()
+    _invalidate_catalog_caches(clear_remote=not _is_in_memory_sqlite_url(url))
     return engine
 
 

@@ -22,10 +22,14 @@ Persists characters, encounters, and vault metadata in IndexedDB with a compact 
   - [`src/lastarctoolkit/web/frontend/src/lib/api/status.svelte.ts`](../../src/lastarctoolkit/web/frontend/src/lib/api/status.svelte.ts)
   - [`src/lastarctoolkit/web/frontend/src/routes/+error.svelte`](../../src/lastarctoolkit/web/frontend/src/routes/+error.svelte)
 
-## Server-Side HTTP Caching
+## Server-Side HTTP & Query Caching
 
-Computes deterministic catalog fingerprints from imported [`Book`](../database/book-models.md#books) timestamps and emits weak ETags / `Cache-Control` headers for read-only compendium and static SPA responses.
+Computes deterministic catalog fingerprints from imported [`Book`](../database/book-models.md#books) timestamps, emits weak ETags / `Cache-Control` headers for read-only compendium and static SPA responses, and caches serialized JSON payloads in either the default in-process `WTinyLFUCache` or optional `RedisQueryCache` (`LASTARC_REDIS_URL`, RESP3 `CacheConfig`, 2-hit admission gate, O(1) `{prefix}:catalog:epoch` invalidation, fail-open).
 
 - **Source Files**:
   - [`src/lastarctoolkit/web/backend/apis/caching.py`](../../src/lastarctoolkit/web/backend/apis/caching.py)
+  - [`src/lastarctoolkit/web/backend/apis/query_cache.py`](../../src/lastarctoolkit/web/backend/apis/query_cache.py)
+  - [`src/lastarctoolkit/shared/settings.py`](../../src/lastarctoolkit/shared/settings.py)
   - [`src/lastarctoolkit/web/backend/app.py`](../../src/lastarctoolkit/web/backend/app.py)
+  - [`.env.example`](../../.env.example) | [`compose.yml`](../../compose.yml)
+  - [`.agents/skills/redis-query-cache/SKILL.md`](../../.agents/skills/redis-query-cache/SKILL.md)

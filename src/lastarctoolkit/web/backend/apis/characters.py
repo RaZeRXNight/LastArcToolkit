@@ -281,6 +281,7 @@ def get_character_options_endpoint(
             session,
             source_ids=source_ids,
             sections=resolved_sections,
+            use_cache=False,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
