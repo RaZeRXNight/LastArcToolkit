@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from lastarctoolkit.database.query.book import book_to_dict, get_books
@@ -38,11 +38,16 @@ from lastarctoolkit.web.backend.apis.auth import (
     DbSessionDep,
 )
 from lastarctoolkit.web.backend.apis.caching import (
+    build_query_cache_key,
     build_weak_etag,
     check_not_modified,
     get_catalog_fingerprint,
-    set_public_cache_headers,
+    get_engine_cache_key,
+    is_request_debug,
+    make_cached_json_response,
+    store_and_build_json_response,
 )
+from lastarctoolkit.web.backend.apis.query_cache import query_response_cache
 
 router = APIRouter(prefix="/v1/api", tags=["campaigns"])
 campaigns_router = router
@@ -97,22 +102,37 @@ class CampaignEncounterRequest(BaseModel):
 @router.get("/books")
 def list_books_endpoint(
     request: Request,
-    response: Response,
     session: DbSessionDep,
 ) -> Any:
     """List all imported source books."""
 
-    etag = build_weak_etag(get_catalog_fingerprint(session), "books")
+    debug = is_request_debug(request)
+    fingerprint = get_catalog_fingerprint(session)
+    engine_key = get_engine_cache_key(session)
+    etag = build_weak_etag(fingerprint, "books")
     not_modified = check_not_modified(request, etag=etag)
     if not_modified is not None:
         return not_modified
 
+    cache_key = build_query_cache_key(engine_key, fingerprint, "books")
+    cached = query_response_cache.get(cache_key)
+    if cached is not None:
+        return make_cached_json_response(
+            cached,
+            debug=debug,
+            cache_status="HIT",
+        )
+
     books = get_books(session)
-    set_public_cache_headers(response, etag=etag)
-    return {
-        "count": len(books),
-        "results": [book_to_dict(b) for b in books],
-    }
+    return store_and_build_json_response(
+        cache_key,
+        {
+            "count": len(books),
+            "results": [book_to_dict(b) for b in books],
+        },
+        etag=etag,
+        debug=debug,
+    )
 
 
 @router.get("/campaigns")

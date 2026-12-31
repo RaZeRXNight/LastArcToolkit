@@ -10,6 +10,7 @@
 		level: number;
 		totalLevel: number;
 		maxLevel?: number;
+		maxClassLevel?: number;
 		canRemove?: boolean;
 		compact?: boolean;
 		onAdjustLevel: (delta: number) => void;
@@ -21,6 +22,7 @@
 		level,
 		totalLevel,
 		maxLevel = MAX_BUILDER_LEVEL,
+		maxClassLevel = MAX_BUILDER_LEVEL,
 		canRemove = true,
 		compact = false,
 		onAdjustLevel,
@@ -59,7 +61,7 @@
 		variant="outline"
 		size="icon"
 		class={btnSizeClass}
-		disabled={totalLevel >= maxLevel}
+		disabled={totalLevel >= maxLevel || level >= maxClassLevel}
 		onclick={() => onAdjustLevel(1)}
 		aria-label={`Increase ${className} level`}
 	>

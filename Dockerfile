@@ -32,13 +32,13 @@ WORKDIR /app
 
 # Install third-party dependencies first for layer caching
 COPY pyproject.toml uv.lock ./
-RUN uv sync --locked --no-dev --no-install-project
+RUN uv sync --locked --no-dev --extra redis --no-install-project
 
 # Copy package source (excluding frontend sources) and install the project
 COPY README.md ./
 COPY src ./src
 RUN rm -rf ./src/lastarctoolkit/web/frontend \
-    && uv sync --locked --no-dev --no-editable
+    && uv sync --locked --no-dev --extra redis --no-editable
 
 
 # ---------------------------------------------------------------------------

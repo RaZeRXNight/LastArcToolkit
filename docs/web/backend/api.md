@@ -10,6 +10,7 @@ FastAPI application ([`src/lastarctoolkit/web/backend/app.py`](../../../src/last
 - [`src/lastarctoolkit/web/backend/app.py`](../../../src/lastarctoolkit/web/backend/app.py) — FastAPI factory (`create_app`), GZip & CORS middleware, debug-gated OpenAPI routes (`/docs`, `/redoc`, `/openapi.json`), and SPA static asset serving with `Cache-Control` headers.
 - [`src/lastarctoolkit/web/backend/apis/__init__.py`](../../../src/lastarctoolkit/web/backend/apis/__init__.py) — Exports all `/v1/api` routers.
 - [`src/lastarctoolkit/web/backend/apis/caching.py`](../../../src/lastarctoolkit/web/backend/apis/caching.py) — Catalog fingerprinting and weak-ETag / `304 Not Modified` helpers.
+- [`src/lastarctoolkit/web/backend/apis/query_cache.py`](../../../src/lastarctoolkit/web/backend/apis/query_cache.py) — In-process `WTinyLFUCache` and optional `RedisQueryCache` (RESP3 `CacheConfig`, O(1) epoch invalidation, 2-hit scan filter).
 
 ## Routers
 

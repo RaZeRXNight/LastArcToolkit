@@ -1,4 +1,9 @@
-import { authState, onAuthStateCleared } from '#lib/auth/client.svelte.js';
+import {
+	authState,
+	onAuthStateAuthenticated,
+	onAuthStateCleared,
+	onAuthStateSignedOut
+} from '#lib/auth/client.svelte.js';
 import { upsertCampaignCharacterApi } from '#lib/campaigns/types.js';
 import {
 	calculateCharacterSheet,
@@ -68,7 +73,20 @@ const defaultCloudTransport: CloudSyncTransport = {
 };
 
 function sortEnvelopes(list: LocalCharacterEnvelope[]): LocalCharacterEnvelope[] {
-	return [...list].sort((a, b) => {
+	const byId: Record<string, LocalCharacterEnvelope> = Object.create(null);
+	for (const env of list) {
+		const existing = byId[env.localId];
+		if (!existing) {
+			byId[env.localId] = env;
+		} else {
+			const existingTime = Date.parse(existing.localUpdatedAt ?? '') || 0;
+			const nextTime = Date.parse(env.localUpdatedAt ?? '') || 0;
+			if (nextTime >= existingTime) {
+				byId[env.localId] = env;
+			}
+		}
+	}
+	return Object.values(byId).sort((a, b) => {
 		const aTime = Date.parse(a.localUpdatedAt ?? '') || 0;
 		const bTime = Date.parse(b.localUpdatedAt ?? '') || 0;
 		if (bTime !== aTime) return bTime - aTime;
@@ -93,6 +111,9 @@ function buildLocalRecordFromPayload(params: {
 			...(existing?.data ?? {}),
 			equipment: params.sheet.equipment.items,
 			bio: params.sheet.bio,
+			...(params.build.enabled_source_ids !== undefined
+				? { enabled_source_ids: params.build.enabled_source_ids }
+				: {}),
 			play_state: params.sheet.play_state
 		};
 		return {
@@ -146,13 +167,25 @@ function buildLocalRecordFromPayload(params: {
 
 export function isEnvelopeVisibleForUser(
 	env: LocalCharacterEnvelope,
-	activeUserId: string | null
+	activeUserId: string | null,
+	lastAuthenticatedUserId: string | null = null
 ): boolean {
 	const rawOwnerId = env.record.user_id?.trim() ?? '';
 	const ownerUserId = rawOwnerId && rawOwnerId !== 'local' ? rawOwnerId : null;
 
 	if (!activeUserId) {
-		return ownerUserId === null && env.cloudId === null;
+		if (ownerUserId === null && env.cloudId === null) {
+			return true;
+		}
+		if (lastAuthenticatedUserId) {
+			if (ownerUserId === lastAuthenticatedUserId) {
+				return true;
+			}
+			if (ownerUserId === null && env.cloudId !== null) {
+				return true;
+			}
+		}
+		return false;
 	}
 	if (ownerUserId === null) {
 		return true;
@@ -183,30 +216,85 @@ export class CharacterVaultStore {
 	private broadcastChannel: BroadcastChannel | null = null;
 	private storageListener: ((e: StorageEvent) => void) | null = null;
 	private unsubscribeAuthCleared: (() => void) | null = null;
+	private unsubscribeAuthAuthenticated: (() => void) | null = null;
+	private unsubscribeAuthSignedOut: (() => void) | null = null;
 
 	constructor(adapter?: VaultStorageAdapter, cloud?: CloudSyncTransport) {
 		this.adapter = adapter ?? getBrowserVaultAdapter();
 		this.cloud = cloud ?? defaultCloudTransport;
 		this.syncBackendState();
-		this.unsubscribeAuthCleared = onAuthStateCleared(() => {
-			this.clearAuthScopedState();
-		});
+		this.attachAuthListeners();
 	}
 
 	visibleEnvelopes = $derived(
-		this.envelopes.filter((e) => isEnvelopeVisibleForUser(e, this.cloud.getUserId()))
+		this.envelopes.filter((e) =>
+			isEnvelopeVisibleForUser(e, this.cloud.getUserId(), this.meta.lastAuthenticatedUserId)
+		)
 	);
 	localCount = $derived(this.visibleEnvelopes.length);
 	backedUpCount = $derived(this.visibleEnvelopes.filter((e) => e.cloudId !== null).length);
+	cachedCloudCopyCount = $derived(this.visibleEnvelopes.filter((e) => e.cloudId !== null).length);
 	unsyncedCount = $derived(
 		this.visibleEnvelopes.filter(
 			(e) => e.syncStatus === 'local_modified' || e.syncStatus === 'local_only'
 		).length
 	);
 
+	isVisibleEnvelope(env: LocalCharacterEnvelope): boolean {
+		return isEnvelopeVisibleForUser(env, this.cloud.getUserId(), this.meta.lastAuthenticatedUserId);
+	}
+
 	clearAuthScopedState(): void {
 		this.conflicts = [];
 		this.lastError = null;
+	}
+
+	private attachAuthListeners(): void {
+		if (!this.unsubscribeAuthCleared) {
+			this.unsubscribeAuthCleared = onAuthStateCleared(() => {
+				this.clearAuthScopedState();
+			});
+		}
+		if (this.cloud === defaultCloudTransport) {
+			if (!this.unsubscribeAuthAuthenticated) {
+				this.unsubscribeAuthAuthenticated = onAuthStateAuthenticated((user) => {
+					void this.handleUserAuthenticated(user.id);
+				});
+			}
+			if (!this.unsubscribeAuthSignedOut) {
+				this.unsubscribeAuthSignedOut = onAuthStateSignedOut((prevUserId) => {
+					void this.handleUserSignedOut(prevUserId);
+				});
+			}
+		}
+	}
+
+	async handleUserAuthenticated(userId: string): Promise<void> {
+		const cleanUserId = userId.trim();
+		if (!cleanUserId) return;
+		await this.init();
+		if (this.meta.lastAuthenticatedUserId !== cleanUserId) {
+			this.meta = await this.adapter.setMeta({ lastAuthenticatedUserId: cleanUserId });
+		}
+		if (this.cloud.isAuthenticated() && this.cloud.getUserId() === cleanUserId) {
+			await this.syncWithCloud({ pushLocalOnly: false }).catch(() => {
+				// Best-effort eager mirror of cloud characters into local vault
+			});
+		}
+	}
+
+	async handleUserSignedOut(prevUserId: string): Promise<void> {
+		await this.init();
+		if (this.meta.clearCloudCopiesOnSignOut) {
+			await this.clearCachedCloudCopies({ userId: prevUserId, includeLocalModified: false });
+		}
+	}
+
+	private async recordAuthenticatedUserIfNeeded(explicitUserId?: string | null): Promise<void> {
+		const userId = explicitUserId ?? this.cloud.getUserId();
+		if (userId && this.meta.lastAuthenticatedUserId !== userId) {
+			this.meta = await this.adapter.setMeta({ lastAuthenticatedUserId: userId });
+		}
 	}
 
 	private syncBackendState(): void {
@@ -229,11 +317,7 @@ export class CharacterVaultStore {
 	}
 
 	attachBrowserSync(): void {
-		if (!this.unsubscribeAuthCleared) {
-			this.unsubscribeAuthCleared = onAuthStateCleared(() => {
-				this.clearAuthScopedState();
-			});
-		}
+		this.attachAuthListeners();
 		if (typeof window === 'undefined') return;
 		if (!this.broadcastChannel && typeof BroadcastChannel !== 'undefined') {
 			try {
@@ -276,6 +360,14 @@ export class CharacterVaultStore {
 		if (this.unsubscribeAuthCleared) {
 			this.unsubscribeAuthCleared();
 			this.unsubscribeAuthCleared = null;
+		}
+		if (this.unsubscribeAuthAuthenticated) {
+			this.unsubscribeAuthAuthenticated();
+			this.unsubscribeAuthAuthenticated = null;
+		}
+		if (this.unsubscribeAuthSignedOut) {
+			this.unsubscribeAuthSignedOut();
+			this.unsubscribeAuthSignedOut = null;
 		}
 	}
 
@@ -350,7 +442,8 @@ export class CharacterVaultStore {
 
 		const nowIso = nextMonotonicIsoString(existingEnv?.localUpdatedAt);
 
-		const localId = existingEnv?.localId ?? params.localId ?? generateLocalId();
+		const requestedLocalId = params.localId?.trim() || null;
+		const localId = existingEnv?.localId ?? requestedLocalId ?? generateLocalId();
 		const cloudId = params.cloudId !== undefined ? params.cloudId : (existingEnv?.cloudId ?? null);
 
 		const record = buildLocalRecordFromPayload({
@@ -374,6 +467,7 @@ export class CharacterVaultStore {
 		};
 
 		await this.adapter.putCharacter(envelope);
+		await this.recordAuthenticatedUserIfNeeded();
 		this.syncBackendState();
 		this.upsertStateEnvelope(envelope);
 		this.notifyCrossTabChange();
@@ -438,6 +532,7 @@ export class CharacterVaultStore {
 			record
 		};
 		await this.adapter.putCharacter(envelope);
+		await this.recordAuthenticatedUserIfNeeded();
 		this.syncBackendState();
 		this.upsertStateEnvelope(envelope);
 		this.notifyCrossTabChange();
@@ -460,6 +555,9 @@ export class CharacterVaultStore {
 			record: { ...cloudRecord, can_edit: cloudRecord.can_edit ?? true }
 		};
 		await this.adapter.putCharacter(envelope);
+		await this.recordAuthenticatedUserIfNeeded(
+			cloudRecord.user_id && cloudRecord.user_id !== 'local' ? cloudRecord.user_id : null
+		);
 		this.syncBackendState();
 		this.upsertStateEnvelope(envelope);
 		this.notifyCrossTabChange();
@@ -562,7 +660,11 @@ export class CharacterVaultStore {
 		this.syncBackendState();
 		this.upsertStateEnvelope(updatedEnv);
 		this.conflicts = this.conflicts.filter((c) => c.localId !== localId);
-		this.meta = await this.adapter.setMeta({ lastCloudSyncAt: nowIsoString() });
+		const activeUserId = this.cloud.getUserId();
+		this.meta = await this.adapter.setMeta({
+			lastCloudSyncAt: nowIsoString(),
+			...(activeUserId ? { lastAuthenticatedUserId: activeUserId } : {})
+		});
 		this.notifyCrossTabChange();
 		return updatedEnv;
 	}
@@ -715,7 +817,10 @@ export class CharacterVaultStore {
 			}
 
 			this.conflicts = detectedConflicts;
-			this.meta = await this.adapter.setMeta({ lastCloudSyncAt: nowIsoString() });
+			this.meta = await this.adapter.setMeta({
+				lastCloudSyncAt: nowIsoString(),
+				...(userId ? { lastAuthenticatedUserId: userId } : {})
+			});
 			if (mutatedStorage) {
 				this.syncBackendState();
 				this.notifyCrossTabChange();
@@ -786,28 +891,94 @@ export class CharacterVaultStore {
 	}
 
 	async deleteLocalCharacter(
-		localId: string,
+		idOrLocalId: string,
 		options?: { alsoDeleteCloud?: boolean }
-	): Promise<void> {
+	): Promise<boolean> {
 		await this.init();
-		const env = this.getByLocalId(localId);
-		if (!env) return;
+		const targetKey = idOrLocalId.trim();
+		if (!targetKey) return false;
+
+		let env = this.getByLocalId(targetKey);
+		if (!env) {
+			const recordMatches = this.envelopes.filter(
+				(e) => e.record.id === targetKey || e.cloudId === targetKey
+			);
+			if (recordMatches.length === 1) {
+				env = recordMatches[0];
+			}
+		}
+		if (!env) {
+			env = await this.adapter.getCharacter(targetKey);
+		}
+		if (!env) return false;
+
+		const resolvedLocalId = env.localId;
 
 		if (options?.alsoDeleteCloud && env.cloudId && this.cloud.isAuthenticated()) {
 			await this.cloud.deleteCloudCharacter(env.cloudId);
 		}
 
-		await this.adapter.deleteCharacter(localId);
+		await this.adapter.deleteCharacter(resolvedLocalId);
 		this.syncBackendState();
 		this.initSeq += 1;
-		this.envelopes = this.envelopes.filter((e) => e.localId !== localId);
-		this.conflicts = this.conflicts.filter((c) => c.localId !== localId);
+		this.envelopes = this.envelopes.filter((e) => e.localId !== resolvedLocalId);
+		this.conflicts = this.conflicts.filter((c) => c.localId !== resolvedLocalId);
 		this.notifyCrossTabChange();
+		return true;
 	}
 
 	async setAutoCloudBackup(enabled: boolean): Promise<void> {
 		await this.init();
 		this.meta = await this.adapter.setMeta({ autoCloudBackup: enabled });
+	}
+
+	async setClearCloudCopiesOnSignOut(enabled: boolean): Promise<void> {
+		await this.init();
+		this.meta = await this.adapter.setMeta({ clearCloudCopiesOnSignOut: enabled });
+	}
+
+	async clearCachedCloudCopies(options?: {
+		userId?: string | null;
+		includeLocalModified?: boolean;
+	}): Promise<number> {
+		await this.init();
+		const targetUserId =
+			options?.userId ?? this.cloud.getUserId() ?? this.meta.lastAuthenticatedUserId;
+		const includeLocalModified = options?.includeLocalModified ?? true;
+
+		const toRemove = this.envelopes.filter((env) => {
+			if (!env.cloudId) return false;
+			if (!includeLocalModified && env.syncStatus !== 'synced') return false;
+			const rawOwner = env.record.user_id?.trim() ?? '';
+			const ownerId = rawOwner && rawOwner !== 'local' ? rawOwner : null;
+			if (targetUserId) {
+				return ownerId === targetUserId || ownerId === null;
+			}
+			return true;
+		});
+
+		const removedIds: Record<string, true> = Object.create(null);
+		let removedCount = 0;
+		for (const env of toRemove) {
+			await this.adapter.deleteCharacter(env.localId);
+			removedIds[env.localId] = true;
+			removedCount += 1;
+		}
+
+		const activeUserId = this.cloud.getUserId();
+		if (!activeUserId && this.meta.lastAuthenticatedUserId !== null) {
+			this.meta = await this.adapter.setMeta({ lastAuthenticatedUserId: null });
+		}
+
+		if (removedCount > 0) {
+			this.syncBackendState();
+			this.initSeq += 1;
+			this.envelopes = this.envelopes.filter((e) => !removedIds[e.localId]);
+			this.conflicts = this.conflicts.filter((c) => !removedIds[c.localId]);
+			this.notifyCrossTabChange();
+		}
+
+		return removedCount;
 	}
 
 	buildVaultBackupBundle(): VaultBackupBundle {
@@ -827,7 +998,7 @@ export class CharacterVaultStore {
 	async exportSingleCharacterFile(localId: string): Promise<{ filename: string }> {
 		await this.init();
 		const env = this.getByLocalId(localId);
-		if (!env || !isEnvelopeVisibleForUser(env, this.cloud.getUserId())) {
+		if (!env || !this.isVisibleEnvelope(env)) {
 			throw new Error('Character not found in browser vault.');
 		}
 		const payload = createSingleCharacterExport(env);
@@ -843,8 +1014,13 @@ export class CharacterVaultStore {
 		await this.init();
 		const parsed = parseBackupPayload(rawText);
 		const activeUserId = this.cloud.getUserId();
-		const visible = this.envelopes.filter((e) => isEnvelopeVisibleForUser(e, activeUserId));
-		const hidden = this.envelopes.filter((e) => !isEnvelopeVisibleForUser(e, activeUserId));
+		const lastAuthUserId = this.meta.lastAuthenticatedUserId;
+		const visible = this.envelopes.filter((e) =>
+			isEnvelopeVisibleForUser(e, activeUserId, lastAuthUserId)
+		);
+		const hidden = this.envelopes.filter(
+			(e) => !isEnvelopeVisibleForUser(e, activeUserId, lastAuthUserId)
+		);
 		const hiddenLocalIds: Record<string, true> = Object.create(null);
 		const hiddenCloudIds: Record<string, true> = Object.create(null);
 		for (const env of hidden) {

@@ -81,6 +81,16 @@
 		})
 	);
 
+	let craftingSkillInfo = $derived.by(() => {
+		const mats = item.crafting_materials ?? [];
+		const withMeta = mats.find((m) => m.craft_skill || m.craft_dc != null);
+		if (!withMeta) return null;
+		return {
+			skill: withMeta.craft_skill ?? null,
+			dc: withMeta.craft_dc ?? null
+		};
+	});
+
 	let extraProps = $derived.by(() => {
 		const pairs: [string, string][] = [];
 		for (const [key, val] of Object.entries(item)) {
@@ -123,8 +133,67 @@
 	</section>
 {/if}
 
-{#if item.crafting}
-	{@render statPill('Crafting Requirements', item.crafting)}
+{#if item.crafting || (item.crafting_materials && item.crafting_materials.length > 0)}
+	<section class="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-muted/30 p-3.5">
+		<div class="flex flex-wrap items-center justify-between gap-2">
+			<h3 class="section-eyebrow section-eyebrow--muted">Crafting Requirements</h3>
+			{#if craftingSkillInfo && (craftingSkillInfo.skill || craftingSkillInfo.dc != null)}
+				<Badge variant="secondary" class="font-mono text-[11px]">
+					{[
+						craftingSkillInfo.skill,
+						craftingSkillInfo.dc != null ? `DC ${craftingSkillInfo.dc}` : null
+					]
+						.filter(Boolean)
+						.join(' · ')}
+				</Badge>
+			{/if}
+		</div>
+
+		{#if item.crafting_materials && item.crafting_materials.length > 0}
+			<div class="flex flex-wrap gap-1.5">
+				{#each item.crafting_materials as mat, idx (`mat-${mat.name}-${idx}`)}
+					{#if mat.equipage_id != null}
+						<CompendiumItemLink
+							type="equipage"
+							target={{
+								id: mat.equipage_id,
+								name: mat.equipage_name ?? mat.name,
+								slug: mat.equipage_slug
+							}}
+							sourceId={mat.equipage_source_id}
+							title={`View Crafting Material: ${mat.equipage_name ?? mat.name}`}
+							class="group inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+						>
+							<span class="truncate">{mat.name}</span>
+							<Badge variant="secondary" class="h-4 px-1.5 py-0 font-mono text-[10px] tabular-nums">
+								×{mat.quantity}
+							</Badge>
+							<HugeiconsIcon
+								icon={ArrowUpRight01Icon}
+								strokeWidth={2}
+								class="size-3 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
+							/>
+						</CompendiumItemLink>
+					{:else}
+						<span
+							class="inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-card/70 px-2.5 py-1 text-xs text-foreground"
+						>
+							<span class="truncate">{mat.name}</span>
+							<Badge variant="outline" class="h-4 px-1.5 py-0 font-mono text-[10px] tabular-nums">
+								×{mat.quantity}
+							</Badge>
+						</span>
+					{/if}
+				{/each}
+			</div>
+		{/if}
+
+		{#if item.crafting}
+			<p class="font-mono text-xs text-wrap wrap-break-word text-muted-foreground">
+				{item.crafting}
+			</p>
+		{/if}
+	</section>
 {/if}
 
 {#if item.cursed_item}

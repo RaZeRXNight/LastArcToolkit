@@ -6,6 +6,7 @@
 	import { cn } from '#lib/utils.js';
 	import { ArrowUpRight01Icon, Cancel01Icon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
+	import AeonDetail from './detail/AeonDetail.svelte';
 	import ClassDetail from './detail/ClassDetail.svelte';
 	import EquipageDetail from './detail/EquipageDetail.svelte';
 	import MagickDetail from './detail/MagickDetail.svelte';
@@ -18,6 +19,7 @@
 	import { resolve } from '$app/paths';
 	import CompendiumItemLink from './CompendiumItemLink.svelte';
 	import {
+		type AeonEntry,
 		type ClassEntry,
 		type CompendiumEntry,
 		type ElementType,
@@ -92,6 +94,25 @@
 					{/if}
 					{#if m.header?.type}
 						<Badge variant="outline" class="capitalize">{m.header.type}</Badge>
+					{/if}
+				{:else if type === 'aeons'}
+					{@const a = entry as AeonEntry}
+					<Badge variant={a.category === 'special_summon' ? 'secondary' : 'default'}>
+						{a.category === 'special_summon' ? 'Special Summon' : 'Primal'}
+					</Badge>
+					{#if a.affinity}
+						<Badge variant="outline">{a.affinity}</Badge>
+					{/if}
+					{#if a.idol_availability}
+						<Badge variant="outline">{a.idol_availability}</Badge>
+					{/if}
+				{:else if type === 'classes'}
+					{@const c = entry as ClassEntry}
+					<Badge variant={c.class_tier === 'advanced' ? 'secondary' : 'outline'}>
+						{c.class_tier === 'advanced' ? 'Advanced Class' : 'Base Class'}
+					</Badge>
+					{#if c.requirements?.min_level != null}
+						<Badge variant="outline" class="font-mono">Lv. {c.requirements.min_level}+</Badge>
 					{/if}
 				{:else if type === 'magick'}
 					{@const spell = entry as MagickEntry}
@@ -172,8 +193,11 @@
 		<div class="flex min-w-0 flex-col gap-6">
 			{#if type === 'monsters'}
 				<MonsterDetail monster={entry as MonsterEntry} />
+			{:else if type === 'aeons'}
+				<AeonDetail aeon={entry as AeonEntry} />
 			{:else if type === 'classes'}
-				<ClassDetail cls={entry as ClassEntry} />
+				{@const c = entry as ClassEntry}
+				<ClassDetail cls={c} supplementalTrees={c.supplemental_talent_trees ?? []} />
 			{:else if type === 'races'}
 				<RaceDetail race={entry as RaceEntry} />
 			{:else if type === 'equipage'}

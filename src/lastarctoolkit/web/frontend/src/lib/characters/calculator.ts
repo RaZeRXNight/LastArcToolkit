@@ -8,6 +8,7 @@ import type {
 	CharacterClassEntry,
 	CharacterEquipmentItem,
 	CharacterFullRecord,
+	CharacterPlayState,
 	CharacterXpProgression,
 	ClassOption,
 	ClassRules,
@@ -16,6 +17,7 @@ import type {
 	ComputedClassTalentBudget,
 	ComputedSkillEntry,
 	DefenceKey,
+	DualWieldSummary,
 	EquipageOption,
 	RaceOption,
 	RaceRules,
@@ -115,6 +117,18 @@ export function xpThresholdForLevel(level: number): number {
 	return (1000 * lv * (lv - 1)) / 2;
 }
 
+/**
+ * Calculate Starting Gold under Last Arc rules:
+ * - Level 1: primary class starting gold.
+ * - Above Level 1: half of total XP for the current level + primary class starting gold.
+ */
+export function calculateStartingGold(classStartingGold: number, level: number): number {
+	const baseGold = Math.max(0, Math.trunc(Number(classStartingGold) || 0));
+	const lv = Math.max(MIN_CHARACTER_LEVEL, Math.trunc(level || 1));
+	const xpBonusGold = lv > 1 ? Math.floor(xpThresholdForLevel(lv) / 2) : 0;
+	return baseGold + xpBonusGold;
+}
+
 export function calculateXpProgress(
 	level: number,
 	xpCurrent?: number | null
@@ -183,6 +197,13 @@ export const SHIELD_STR_ONE_HANDED_THRESHOLD = OVERSIZED_STR_ONE_HANDED_THRESHOL
 export const SHIELD_NON_PROFICIENT_CHECK_PENALTY = -5;
 export const SHIELD_PROFICIENT_CUMULATIVE_PENALTY = -5;
 export const SHIELD_NON_PROFICIENT_CUMULATIVE_PENALTY = -10;
+export const DUAL_WIELD_BASE_PENALTY = -10;
+export const DUAL_WIELD_TIER_PENALTIES: Record<0 | 1 | 2 | 3, number> = {
+	0: -10,
+	1: -5,
+	2: -2,
+	3: 0
+};
 
 export const MELEE_WEAPON_CATEGORIES = new Set([
 	'axes',
@@ -779,7 +800,8 @@ export function parseRaceRules(race: RaceOption | null | undefined): RaceRules {
 function parseBaseAndPerLevelStat(
 	text: string,
 	defaultBase: number,
-	defaultPerLevel: number
+	defaultPerLevel: number,
+	isAdvanced = false
 ): [number, number] {
 	if (!text) return [defaultBase, defaultPerLevel];
 	const plusMatches = [...text.matchAll(/(\d+)\s*\+/g)].map((m) => Number.parseInt(m[1], 10));
@@ -788,6 +810,9 @@ function parseBaseAndPerLevelStat(
 	}
 	if (plusMatches.length === 1) {
 		const b = plusMatches[0];
+		if (isAdvanced || text.toLowerCase().includes('each level')) {
+			return [b, b];
+		}
 		if (b >= 30) return [b, 6];
 		if (b >= 24) return [b, 5];
 		if (b >= 18) return [b, 4];
@@ -825,6 +850,8 @@ export function parseClassRules(cls: ClassOption | null | undefined): ClassRules
 	if (!cls) {
 		return {
 			name: null,
+			class_tier: 'base',
+			max_level: MAX_BUILDER_LEVEL,
 			base_hp: 24,
 			hp_per_level: 5,
 			base_mp: 6,
@@ -837,21 +864,34 @@ export function parseClassRules(cls: ClassOption | null | undefined): ClassRules
 			starting_technicks: [],
 			bonus_technicks: [],
 			talent_trees: [],
-			progression: []
+			progression: [],
+			requirements: null,
+			class_features: [],
+			available_talent_trees: []
 		};
 	}
 
 	if (cls.rules) {
-		return cls.rules;
+		const tier = cls.rules.class_tier ?? (cls.class_tier === 'advanced' ? 'advanced' : 'base');
+		return {
+			...cls.rules,
+			class_tier: tier,
+			max_level: cls.rules.max_level ?? (tier === 'advanced' ? 10 : MAX_BUILDER_LEVEL),
+			requirements: cls.rules.requirements ?? cls.requirements ?? null,
+			class_features: cls.rules.class_features ?? cls.class_features ?? [],
+			available_talent_trees: cls.rules.available_talent_trees ?? cls.available_talent_trees ?? []
+		};
 	}
 
-	const [base_hp, hp_per_level] = parseBaseAndPerLevelStat(cls.hit_points ?? '', 24, 5);
-	const [base_mp, mp_per_level] = parseBaseAndPerLevelStat(cls.mana_points ?? '', 6, 2);
+	const class_tier: 'base' | 'advanced' = cls.class_tier === 'advanced' ? 'advanced' : 'base';
+	const isAdvanced = class_tier === 'advanced';
+	const [base_hp, hp_per_level] = parseBaseAndPerLevelStat(cls.hit_points ?? '', 24, 5, isAdvanced);
+	const [base_mp, mp_per_level] = parseBaseAndPerLevelStat(cls.mana_points ?? '', 6, 2, isAdvanced);
 
 	const defence_bonuses: Record<DefenceKey, number> = { ref: 0, fort: 0, will: 0 };
 	const defText = cls.defence_bonuses ?? '';
 	for (const match of defText.matchAll(
-		/\+(\d+)\s*(?:bonus\s+to\s+(?:their\s+)?)?(Ref|Reflex|Fort|Fortitude|Will)/gi
+		/\+(\d+)\s*(?:(?:bonus\s+)?to\s+(?:their\s+)?)?(Ref|Reflex|Fort|Fortitude|Will)/gi
 	)) {
 		const val = Number.parseInt(match[1], 10);
 		const kind = match[2].toLowerCase();
@@ -898,9 +938,21 @@ export function parseClassRules(cls: ClassOption | null | undefined): ClassRules
 		t.replace(/\*+$/, '').trim()
 	);
 	const bonus_technicks = (cls.bonus_technicks ?? []).map((t) => t.replace(/\*+$/, '').trim());
+	const progression = cls.progression ?? [];
+	const max_level = isAdvanced
+		? Math.max(
+				1,
+				Math.min(
+					MAX_BUILDER_LEVEL,
+					progression.length > 0 ? Math.max(...progression.map((p) => p.level || 0)) : 10
+				)
+			)
+		: MAX_BUILDER_LEVEL;
 
 	return {
 		name: cls.name,
+		class_tier,
+		max_level,
 		base_hp,
 		hp_per_level,
 		base_mp,
@@ -913,8 +965,530 @@ export function parseClassRules(cls: ClassOption | null | undefined): ClassRules
 		starting_technicks,
 		bonus_technicks,
 		talent_trees: cls.talent_trees ?? [],
-		progression: cls.progression ?? []
+		progression,
+		requirements: cls.requirements ?? null,
+		class_features: cls.class_features ?? [],
+		available_talent_trees: cls.available_talent_trees ?? []
 	};
+}
+
+export interface AdvancedClassRequirementItem {
+	kind: 'level' | 'skill' | 'technick' | 'talent' | 'special';
+	label: string;
+	text: string;
+	met: boolean;
+}
+
+export interface AdvancedClassRequirementEvaluation {
+	met: boolean;
+	mechanical_met: boolean;
+	mechanical_met_count: number;
+	mechanical_total_count: number;
+	completion_ratio: number;
+	items: AdvancedClassRequirementItem[];
+}
+
+const WORD_TO_COUNT: Record<string, number> = {
+	a: 1,
+	an: 1,
+	one: 1,
+	two: 2,
+	three: 3,
+	four: 4,
+	five: 5,
+	'1': 1,
+	'2': 2,
+	'3': 3,
+	'4': 4,
+	'5': 5
+};
+
+const ROMAN_TIER_ORDER: Record<string, number> = {
+	i: 1,
+	ii: 2,
+	iii: 3,
+	iv: 4,
+	v: 5
+};
+
+function normalizePrereqText(value: string | null | undefined): string {
+	return String(value ?? '')
+		.replace(/[\u2018\u2019]/g, "'")
+		.replace(/\s+/g, ' ')
+		.trim()
+		.toLowerCase();
+}
+
+function compactPrereqKey(value: string | null | undefined): string {
+	return normalizePrereqText(value).replace(/[^a-z0-9]+/g, '');
+}
+
+export function extractTalentTreeNames(treePart: string): string[] {
+	const cleanedPart = String(treePart ?? '')
+		.trim()
+		.replace(/\.$/, '');
+	if (!cleanedPart) return [];
+
+	const rawChunks = cleanedPart.split(/[,;]|\b(?:or|and)\b/i);
+	const trees: string[] = [];
+	for (const raw of rawChunks) {
+		let chunk = raw.trim();
+		while (chunk) {
+			const nextChunk = chunk.replace(/^(?:from|either|any|the|a|an|of)\s+/i, '').trim();
+			if (nextChunk === chunk) break;
+			chunk = nextChunk;
+		}
+		chunk = normalizePrereqText(chunk.replace(/\s+talent\s+trees?$/i, '').trim());
+		if (chunk && !trees.includes(chunk)) {
+			trees.push(chunk);
+		}
+	}
+	return trees;
+}
+
+function cleanRequirementDisplayLabel(rawText: string): string {
+	let cleaned = String(rawText ?? '')
+		.trim()
+		.replace(/^and\s+(?=either\b)/i, '')
+		.replace(/\.$/, '')
+		.trim();
+	if (cleaned.toLowerCase().startsWith('either ')) {
+		cleaned = cleaned[0].toUpperCase() + cleaned.slice(1);
+	}
+	return cleaned;
+}
+
+function skillEntryMatches(
+	reqSkill: string,
+	trainedLows: Set<string>,
+	trainedCompacts: Set<string>
+): boolean {
+	const cleaned = reqSkill
+		.trim()
+		.replace(/^(?:and\s+)?either\s+/i, '')
+		.replace(/\.$/, '')
+		.trim();
+	if (!cleaned) return true;
+	const alternatives = cleaned
+		.split(/\bor\b/i)
+		.map((s) => s.trim())
+		.filter(Boolean);
+	for (const alt of alternatives) {
+		const altNorm = normalizePrereqText(alt);
+		const altCompact = compactPrereqKey(alt);
+		if (trainedLows.has(altNorm) || (altCompact && trainedCompacts.has(altCompact))) {
+			return true;
+		}
+		const anySub = altNorm.match(/^(lore|perform)\s*\(\s*any\s*\)$/);
+		if (anySub) {
+			const prefix = anySub[1];
+			if ([...trainedLows].some((sk) => sk.startsWith(prefix))) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+function technickEntryMatches(
+	reqToken: string,
+	activeTechLows: Set<string>,
+	activeTechCompacts: Set<string>,
+	focusedSkillCompacts?: Set<string> | null
+): boolean {
+	const cleaned = reqToken
+		.trim()
+		.replace(/^(?:and\s+)?either\s+/i, '')
+		.replace(/\.$/, '')
+		.trim();
+	if (!cleaned) return true;
+	const alternatives = cleaned
+		.split(/\bor\b/i)
+		.map((s) => s.trim())
+		.filter(Boolean);
+	for (const alt of alternatives) {
+		const altNorm = normalizePrereqText(alt);
+		const altCompact = compactPrereqKey(alt);
+		if (activeTechLows.has(altNorm) || (altCompact && activeTechCompacts.has(altCompact))) {
+			return true;
+		}
+
+		// Specific Skill Focus requirement, e.g. "Skill Focus (persuasion)" or "Skill Focus (perform instrument)"
+		const sfMatch = altNorm.match(/^skill\s+focus\s*\(([^)]+)\)$/);
+		if (sfMatch) {
+			const hasSkillFocus =
+				activeTechLows.has('skill focus') ||
+				[...activeTechLows].some((t) => t.startsWith('skill focus ('));
+			const targetSkillCompact = compactPrereqKey(sfMatch[1]);
+			if (focusedSkillCompacts != null) {
+				if (hasSkillFocus && focusedSkillCompacts.has(targetSkillCompact)) {
+					return true;
+				}
+			} else if (activeTechLows.has('skill focus')) {
+				return true;
+			}
+			continue;
+		}
+
+		// Parenthetical specialization (e.g. "Weapon Proficiency (polearms)"):
+		// allow generic unspecialized technick ("Weapon Proficiency"), NEVER a different specialization
+		// (so "Armour Proficiency (light)" never falsely satisfies "Armour Proficiency (heavy)").
+		const specMatch = altNorm.match(/^(.+?)\s*\(([^)]+)\)$/);
+		if (specMatch) {
+			const baseAlt = specMatch[1].trim();
+			if (baseAlt && activeTechLows.has(baseAlt)) {
+				return true;
+			}
+			continue;
+		}
+
+		// Tiered Roman-numeral technick (e.g. "Dual Wield I" satisfied by "Dual Wield II" / "Dual Wield III")
+		const romanMatch = altNorm.match(/^(.+?)\s+(i{1,3}|iv|v)$/);
+		if (romanMatch) {
+			const baseName = romanMatch[1].trim();
+			const reqTier = ROMAN_TIER_ORDER[romanMatch[2]] ?? 1;
+			for (const activeT of activeTechLows) {
+				const activeRoman = activeT.match(/^(.+?)\s+(i{1,3}|iv|v)$/);
+				if (
+					activeRoman &&
+					activeRoman[1].trim() === baseName &&
+					(ROMAN_TIER_ORDER[activeRoman[2]] ?? 0) >= reqTier
+				) {
+					return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+function evaluateTalentRequirementProse(
+	talentsText: string,
+	selectedTalents: readonly string[],
+	talentTreesByName: ReadonlyMap<string, Set<string>>
+): boolean {
+	const text = talentsText.trim().replace(/\.$/, '');
+	if (!text) return true;
+
+	const selectedCompacts = new Set(selectedTalents.map((t) => compactPrereqKey(t)).filter(Boolean));
+	const normalizedTrees = new Map<string, Set<string>>();
+	for (const [rawTreeName, rawTalents] of talentTreesByName.entries()) {
+		const tKey = normalizePrereqText(rawTreeName);
+		if (!tKey) continue;
+		let bucket = normalizedTrees.get(tKey);
+		if (!bucket) {
+			bucket = new Set<string>();
+			normalizedTrees.set(tKey, bucket);
+		}
+		for (const talName of rawTalents) {
+			const cKey = compactPrereqKey(talName);
+			if (cKey) bucket.add(cKey);
+		}
+	}
+
+	const poolForTrees = (treeNames: readonly string[]): Set<string> => {
+		const pool = new Set<string>();
+		for (const tn of treeNames) {
+			for (const tal of normalizedTrees.get(tn) ?? []) {
+				pool.add(tal);
+			}
+		}
+		return pool;
+	};
+
+	const intersectionCount = (a: Set<string>, b: Set<string>): number => {
+		let count = 0;
+		for (const item of a) {
+			if (b.has(item)) count += 1;
+		}
+		return count;
+	};
+
+	// Pattern A: "Any <M> talent(s) from <Trees A>, and at least <N> other talent(s) from <Trees B>"
+	const anyPlusOtherMatch = text.match(
+		/^(?:any|at\s+least)?\s*(a|an|one|two|three|four|five|\d+)\s+talents?\s+from\s+(.+?)(?:,\s*|\s+)and\s+(?:at\s+least\s+)?(a|an|one|two|three|four|five|\d+)\s+other\s+talents?\s+from\s+(.+)$/i
+	);
+	if (anyPlusOtherMatch) {
+		const needA = WORD_TO_COUNT[anyPlusOtherMatch[1].toLowerCase()] ?? 1;
+		const treesA = extractTalentTreeNames(anyPlusOtherMatch[2]);
+		const needB = WORD_TO_COUNT[anyPlusOtherMatch[3].toLowerCase()] ?? 1;
+		const treesB = extractTalentTreeNames(anyPlusOtherMatch[4]);
+		if ((treesA.length > 0 || treesB.length > 0) && normalizedTrees.size > 0) {
+			const poolA = poolForTrees(treesA);
+			const poolB = poolForTrees(treesB);
+			const unionPool = new Set<string>([...poolA, ...poolB]);
+			return (
+				intersectionCount(selectedCompacts, poolA) >= needA &&
+				intersectionCount(selectedCompacts, poolB) >= needB &&
+				intersectionCount(selectedCompacts, unionPool) >= needA + needB
+			);
+		}
+		return selectedCompacts.size >= needA + needB;
+	}
+
+	// Do NOT split on "and at least ... other" so Pattern 1 ("<Named>, and at least N other...") stays intact.
+	const compoundParts = text.split(/,?\s+and\s+(?=any\s+)/i);
+	const anyClausePools: Array<{ needed: number; pool: Set<string> }> = [];
+
+	for (const rawPart of compoundParts) {
+		const clause = rawPart.trim().replace(/\.$/, '');
+		if (!clause) continue;
+
+		// Pattern 1: "<Named Talent>, and at least <N> other talent(s) from <Trees>"
+		const namedPlusMatch = clause.match(
+			/^(.+?)(?:,\s*|\s+)and\s+at\s+least\s+(a|an|one|two|three|four|five|\d+)\s+other\s+talents?\s+from\s+(.+)$/i
+		);
+		if (namedPlusMatch) {
+			const requiredKeys = namedPlusMatch[1]
+				.split(/,|\band\b/i)
+				.map((n) => compactPrereqKey(n))
+				.filter(Boolean);
+			const extraNeeded = WORD_TO_COUNT[namedPlusMatch[2].toLowerCase()] ?? 1;
+			if (!requiredKeys.every((rk) => selectedCompacts.has(rk))) return false;
+			const treeNames = extractTalentTreeNames(namedPlusMatch[3]);
+			const reqSet = new Set(requiredKeys);
+			if (treeNames.length > 0 && normalizedTrees.size > 0) {
+				const pool = poolForTrees(treeNames);
+				const otherCount = [...selectedCompacts].filter(
+					(t) => pool.has(t) && !reqSet.has(t)
+				).length;
+				if (otherCount < extraNeeded) return false;
+			} else {
+				const otherCount = [...selectedCompacts].filter((t) => !reqSet.has(t)).length;
+				if (otherCount < extraNeeded) return false;
+			}
+			continue;
+		}
+
+		// Pattern 2: "[Any | At least] <count> talent(s) from <Trees>"
+		const anyMatch = clause.match(
+			/^(?:(?:any|at\s+least)\s+)?(a|an|one|two|three|four|five|\d+)\s+(?:other\s+)?talents?\s+from\s+(.+)$/i
+		);
+		if (anyMatch) {
+			const needed = WORD_TO_COUNT[anyMatch[1].toLowerCase()] ?? 1;
+			const treeNames = extractTalentTreeNames(anyMatch[2]);
+			if (treeNames.length > 0 && normalizedTrees.size > 0) {
+				const pool = poolForTrees(treeNames);
+				if (intersectionCount(selectedCompacts, pool) < needed) return false;
+				anyClausePools.push({ needed, pool });
+			} else if (selectedCompacts.size < needed) {
+				return false;
+			}
+			continue;
+		}
+
+		// Pattern 3: Explicit comma/and-separated talent names
+		if (!clause.toLowerCase().includes('talent tree')) {
+			const requiredKeys = clause
+				.split(/,|\band\b/i)
+				.map((n) => compactPrereqKey(n))
+				.filter(Boolean);
+			if (requiredKeys.length > 0 && !requiredKeys.every((rk) => selectedCompacts.has(rk))) {
+				return false;
+			}
+		}
+	}
+
+	if (anyClausePools.length >= 2) {
+		const totalNeeded = anyClausePools.reduce((sum, entry) => sum + entry.needed, 0);
+		const unionPool = new Set<string>();
+		for (const entry of anyClausePools) {
+			for (const tal of entry.pool) unionPool.add(tal);
+		}
+		if (intersectionCount(selectedCompacts, unionPool) < totalNeeded) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+export function buildTalentTreeLookup(
+	classesCatalog: readonly Pick<ClassOption, 'talent_trees' | 'rules'>[]
+): Map<string, Set<string>> {
+	const map = new Map<string, Set<string>>();
+	for (const cls of classesCatalog) {
+		const trees = cls.talent_trees ?? cls.rules?.talent_trees ?? [];
+		for (const tree of trees) {
+			const key = normalizePrereqText(tree.name);
+			if (!key) continue;
+			let set = map.get(key);
+			if (!set) {
+				set = new Set<string>();
+				map.set(key, set);
+			}
+			for (const tal of tree.talents ?? []) {
+				const tn = tal.name.trim().toLowerCase();
+				if (tn) set.add(tn);
+			}
+		}
+	}
+	return map;
+}
+
+export function evaluateAdvancedClassRequirements(
+	cls: Pick<ClassOption, 'requirements'> | Pick<ClassRules, 'requirements'> | null | undefined,
+	context: {
+		level: number;
+		trainedSkills: readonly string[];
+		activeTechnicks: readonly string[];
+		selectedTalents: readonly string[];
+		talentTreesByName?: ReadonlyMap<string, Set<string>>;
+		focusedSkills?: readonly string[] | null;
+	}
+): AdvancedClassRequirementEvaluation {
+	const reqs = cls?.requirements;
+	if (!reqs) {
+		return {
+			met: true,
+			mechanical_met: true,
+			mechanical_met_count: 0,
+			mechanical_total_count: 0,
+			completion_ratio: 1,
+			items: []
+		};
+	}
+
+	const items: AdvancedClassRequirementItem[] = [];
+	const trainedLows = new Set(
+		context.trainedSkills.map((s) => normalizePrereqText(s)).filter(Boolean)
+	);
+	const trainedCompacts = new Set(
+		context.trainedSkills.map((s) => compactPrereqKey(s)).filter(Boolean)
+	);
+	const activeTechLows = new Set(
+		context.activeTechnicks.map((t) => normalizePrereqText(t.replace(/\*+$/, ''))).filter(Boolean)
+	);
+	const activeTechCompacts = new Set(
+		context.activeTechnicks.map((t) => compactPrereqKey(t.replace(/\*+$/, ''))).filter(Boolean)
+	);
+	const focusedSkillCompacts =
+		context.focusedSkills != null
+			? new Set(context.focusedSkills.map((s) => compactPrereqKey(s)).filter(Boolean))
+			: null;
+	const treeMap = context.talentTreesByName ?? new Map<string, Set<string>>();
+
+	if (typeof reqs.min_level === 'number' && reqs.min_level > 0) {
+		items.push({
+			kind: 'level',
+			label: `Character Level ${reqs.min_level}+`,
+			text: `Minimum Character Level: ${reqs.min_level}`,
+			met: context.level >= reqs.min_level
+		});
+	}
+
+	for (const skill of reqs.trained_skills ?? []) {
+		const cleaned = cleanRequirementDisplayLabel(skill);
+		if (!cleaned) continue;
+		items.push({
+			kind: 'skill',
+			label: `Trained: ${cleaned}`,
+			text: `Trained Skill: ${cleaned}`,
+			met: skillEntryMatches(cleaned, trainedLows, trainedCompacts)
+		});
+	}
+
+	for (const tech of reqs.technicks ?? []) {
+		const cleaned = cleanRequirementDisplayLabel(tech);
+		if (!cleaned) continue;
+		items.push({
+			kind: 'technick',
+			label: cleaned,
+			text: `Technick: ${cleaned}`,
+			met: technickEntryMatches(cleaned, activeTechLows, activeTechCompacts, focusedSkillCompacts)
+		});
+	}
+
+	if (reqs.talents && reqs.talents.trim()) {
+		items.push({
+			kind: 'talent',
+			label: 'Talents',
+			text: reqs.talents.trim(),
+			met: evaluateTalentRequirementProse(reqs.talents, context.selectedTalents, treeMap)
+		});
+	}
+
+	for (const spec of reqs.special ?? []) {
+		const sName = (spec.name || 'Special').trim();
+		const sDesc = (spec.description || '').trim();
+		items.push({
+			kind: 'special',
+			label: sName,
+			text: sDesc ? `${sName}: ${sDesc}` : sName,
+			met: true
+		});
+	}
+
+	const mechanicalItems = items.filter((it) => it.kind !== 'special');
+	const mechanicalTotal = mechanicalItems.length;
+	const mechanicalMetCount = mechanicalItems.filter((it) => it.met).length;
+	const mechanicalMet = mechanicalMetCount === mechanicalTotal;
+	const completionRatio = mechanicalTotal === 0 ? 1 : mechanicalMetCount / mechanicalTotal;
+	return {
+		met: mechanicalMet,
+		mechanical_met: mechanicalMet,
+		mechanical_met_count: mechanicalMetCount,
+		mechanical_total_count: mechanicalTotal,
+		completion_ratio: completionRatio,
+		items
+	};
+}
+
+export type ClassCatalogSortMode = 'default' | 'prereqs_desc' | 'prereqs_asc' | 'name_asc';
+
+export function compareClassesForCatalog(
+	a: {
+		cls: Pick<ClassOption, 'name' | 'class_tier'>;
+		evalResult: AdvancedClassRequirementEvaluation | null;
+	},
+	b: {
+		cls: Pick<ClassOption, 'name' | 'class_tier'>;
+		evalResult: AdvancedClassRequirementEvaluation | null;
+	},
+	sortMode: ClassCatalogSortMode
+): number {
+	const aIsAdv = a.cls.class_tier === 'advanced';
+	const bIsAdv = b.cls.class_tier === 'advanced';
+
+	const comparePrereqProgress = (direction: 'desc' | 'asc'): number => {
+		const aEval = a.evalResult;
+		const bEval = b.evalResult;
+		const aRatio = aEval ? aEval.completion_ratio : 1;
+		const bRatio = bEval ? bEval.completion_ratio : 1;
+		if (aRatio !== bRatio) {
+			return direction === 'desc' ? bRatio - aRatio : aRatio - bRatio;
+		}
+		const aMet = aEval ? aEval.mechanical_met_count : 0;
+		const bMet = bEval ? bEval.mechanical_met_count : 0;
+		if (aMet !== bMet) {
+			return direction === 'desc' ? bMet - aMet : aMet - bMet;
+		}
+		const aMissing = aEval ? aEval.mechanical_total_count - aEval.mechanical_met_count : 0;
+		const bMissing = bEval ? bEval.mechanical_total_count - bEval.mechanical_met_count : 0;
+		if (aMissing !== bMissing) {
+			return direction === 'desc' ? aMissing - bMissing : bMissing - aMissing;
+		}
+		return a.cls.name.localeCompare(b.cls.name);
+	};
+
+	if (sortMode === 'name_asc') {
+		return a.cls.name.localeCompare(b.cls.name);
+	}
+	if (sortMode === 'prereqs_desc' || sortMode === 'prereqs_asc') {
+		// Prioritize Advanced Classes (which have prerequisites to evaluate) over Base Classes when sorting by prerequisites
+		if (aIsAdv !== bIsAdv) return aIsAdv ? -1 : 1;
+		if (aIsAdv && bIsAdv) {
+			return comparePrereqProgress(sortMode === 'prereqs_desc' ? 'desc' : 'asc');
+		}
+		return a.cls.name.localeCompare(b.cls.name);
+	}
+
+	// Default: Base classes first (A-Z), then Advanced classes sorted Most Met -> Least Met
+	if (aIsAdv !== bIsAdv) return aIsAdv ? 1 : -1;
+	if (aIsAdv && bIsAdv) {
+		return comparePrereqProgress('desc');
+	}
+	return a.cls.name.localeCompare(b.cls.name);
 }
 
 export function calculateHeroPoints(level: number, hasHeroic = false): number {
@@ -1379,6 +1953,47 @@ export function applyEquipmentAcquisition(params: {
 	};
 }
 
+export function getDualWieldSummary(
+	technicks: readonly string[] | null | undefined
+): DualWieldSummary {
+	const normalized = (technicks ?? []).map((t) => t.replace(/\*+$/, '').trim().toLowerCase());
+	if (normalized.includes('dual wield iii')) {
+		return { tier: 3, technick_label: 'Dual Wield III', penalty: DUAL_WIELD_TIER_PENALTIES[3] };
+	}
+	if (normalized.includes('dual wield ii')) {
+		return { tier: 2, technick_label: 'Dual Wield II', penalty: DUAL_WIELD_TIER_PENALTIES[2] };
+	}
+	if (normalized.includes('dual wield i')) {
+		return { tier: 1, technick_label: 'Dual Wield I', penalty: DUAL_WIELD_TIER_PENALTIES[1] };
+	}
+	return { tier: 0, technick_label: null, penalty: DUAL_WIELD_BASE_PENALTY };
+}
+
+export function canDualWieldEquippedWeapons(
+	sheet: Pick<ComputedCharacterSheet, 'equipment' | 'stats' | 'attributes'>
+): boolean {
+	const meleeOneHanded = sheet.equipment.equipped_weapons.filter((w) => {
+		const cat = (w.category ?? '').trim().toLowerCase();
+		return (
+			MELEE_WEAPON_CATEGORIES.has(cat) &&
+			getWeaponHandsRequired(w, sheet.stats.size, sheet.attributes.str) === 1
+		);
+	});
+	if (meleeOneHanded.length >= 2) {
+		return true;
+	}
+	// Support a stacked pair of identical 1H melee weapons (e.g. "Dagger ×2") with an empty off-hand
+	if (
+		meleeOneHanded.length === 1 &&
+		sheet.equipment.equipped_weapons.length === 1 &&
+		!sheet.equipment.equipped_shield &&
+		(meleeOneHanded[0].quantity ?? 1) >= 2
+	) {
+		return true;
+	}
+	return false;
+}
+
 export function getWeaponAttackSummary(
 	weapon: {
 		id?: number | string | null;
@@ -1389,7 +2004,8 @@ export function getWeaponAttackSummary(
 		damage_type?: string;
 	},
 	sheet: ComputedCharacterSheet,
-	preferredSkill?: string | null
+	preferredSkill?: string | null,
+	options?: { dualWielding?: boolean }
 ): WeaponAttackSummary {
 	const classification = classifyWeaponForWielder(weapon, sheet.stats.size, sheet.attributes.str);
 	const strMod = sheet.attribute_modifiers.str;
@@ -1489,17 +2105,24 @@ export function getWeaponAttackSummary(
 		}
 	}
 
+	const dualWield = getDualWieldSummary(sheet.technicks.all);
+	const dualWieldApplied = Boolean(
+		options?.dualWielding && isMeleeWeapon && classification.hands_required === 1
+	);
+	const dualWieldPenalty = dualWieldApplied ? dualWield.penalty : 0;
+	const totalAttackBonus = effectAttackBonus + dualWieldPenalty;
+
 	const adjustedSkillOptions =
-		effectAttackBonus !== 0
+		totalAttackBonus !== 0
 			? skillOptions.map((opt) => ({
 					...opt,
-					attack_mod: opt.attack_mod + effectAttackBonus
+					attack_mod: opt.attack_mod + totalAttackBonus
 				}))
 			: skillOptions;
 
 	return {
 		skill_name: chosenSkill,
-		attack_mod: (chosenEntry?.attack_mod ?? 0) + effectAttackBonus,
+		attack_mod: (chosenEntry?.attack_mod ?? 0) + totalAttackBonus,
 		damage_mod: damageMod + effectDamageBonus,
 		is_light: classification.is_light,
 		is_heavy: classification.is_heavy,
@@ -1513,7 +2136,11 @@ export function getWeaponAttackSummary(
 		skill_options: adjustedSkillOptions,
 		effect_attack_bonus: effectAttackBonus,
 		effect_damage_bonus: effectDamageBonus,
-		applied_weapon_effects: appliedWeaponEffects
+		applied_weapon_effects: appliedWeaponEffects,
+		dual_wield_applied: dualWieldApplied,
+		dual_wield_penalty: dualWieldPenalty,
+		dual_wield_tier: dualWield.tier,
+		dual_wield_technick: dualWield.technick_label
 	};
 }
 
@@ -1556,6 +2183,9 @@ export function calculateCharacterSheet(
 		bonus_technicks_pool: string[];
 		talent_slots: number;
 		talents_selected: number;
+		talent_tree: string | null;
+		selected_talent_tree: string | null;
+		used_talent_trees: string[];
 		bonus_technick_slots: number;
 	}
 
@@ -1582,12 +2212,16 @@ export function calculateCharacterSheet(
 			const choiceStr = entry.starting_technick_choice
 				? entry.starting_technick_choice.replace(/\*+$/, '').trim() || null
 				: null;
+			const treeChoiceStr = entry.talent_tree ? entry.talent_tree.trim() || null : null;
 
 			const existingIdx = seenKeys.get(dedupeKey);
 			if (existingIdx != null) {
 				resolvedClasses[existingIdx].level += clv;
 				if (!resolvedClasses[existingIdx].starting_technick_choice && choiceStr) {
 					resolvedClasses[existingIdx].starting_technick_choice = choiceStr;
+				}
+				if (!resolvedClasses[existingIdx].talent_tree && treeChoiceStr) {
+					resolvedClasses[existingIdx].talent_tree = treeChoiceStr;
 				}
 			} else {
 				seenKeys.set(dedupeKey, resolvedClasses.length);
@@ -1602,6 +2236,9 @@ export function calculateCharacterSheet(
 					bonus_technicks_pool: [],
 					talent_slots: 0,
 					talents_selected: 0,
+					talent_tree: treeChoiceStr,
+					selected_talent_tree: null,
+					used_talent_trees: [],
 					bonus_technick_slots: 0
 				});
 			}
@@ -1621,6 +2258,9 @@ export function calculateCharacterSheet(
 			bonus_technicks_pool: [],
 			talent_slots: 0,
 			talents_selected: 0,
+			talent_tree: null,
+			selected_talent_tree: null,
+			used_talent_trees: [],
 			bonus_technick_slots: 0
 		});
 	}
@@ -1838,7 +2478,7 @@ export function calculateCharacterSheet(
 
 	const characterTechnickSlots = Math.floor((level + 1) / 2) + raceRules.bonus_character_technicks;
 	const classBonusTechnickSlots = resolvedClasses.reduce(
-		(sum, c) => sum + Math.floor(c.level / 2),
+		(sum, c) => sum + (c.rules.class_tier === 'advanced' ? 0 : Math.floor(c.level / 2)),
 		0
 	);
 
@@ -1846,23 +2486,115 @@ export function calculateCharacterSheet(
 	const talentSlots = resolvedClasses.reduce((sum, c) => sum + Math.floor((c.level + 1) / 2), 0);
 
 	const combinedTalentTrees = resolvedClasses.flatMap((c) => c.rules.talent_trees);
-	const talentsByClass: ComputedClassTalentBudget[] = resolvedClasses.map((clsEntry) => {
-		const cTalentNames = new Set(
-			clsEntry.rules.talent_trees.flatMap((tree) =>
-				tree.talents.map((t) => t.name.trim().toLowerCase())
-			)
-		);
-		const cSelectedCount = selectedTalents.filter((t) => cTalentNames.has(t.toLowerCase())).length;
+	const classTreeMaps = resolvedClasses.map((clsEntry) =>
+		clsEntry.rules.talent_trees
+			.map((tree) => ({
+				name: tree.name.trim(),
+				talents: new Set(tree.talents.map((t) => t.name.trim().toLowerCase()).filter(Boolean))
+			}))
+			.filter((entry) => entry.name.length > 0)
+	);
+	const explicitTrees: (string | null)[] = resolvedClasses.map((clsEntry, idx) => {
+		if (!clsEntry.talent_tree) return null;
+		const expLow = clsEntry.talent_tree.trim().toLowerCase();
+		const matched = classTreeMaps[idx].find((tr) => tr.name.toLowerCase() === expLow);
+		return matched ? matched.name : null;
+	});
+
+	// Attribute each selected talent to one owning class so shared trees (e.g. Fighter on
+	// Warrior + Gladiator/Berserker) do not double-count base class talents into advanced classes.
+	const assignedTalents: string[][] = resolvedClasses.map(() => []);
+	const claimedIndices = new Set<number>();
+	const primaryClaimedTree: (string | null)[] = [...explicitTrees];
+
+	for (let idx = 0; idx < resolvedClasses.length; idx += 1) {
+		const cTalentSlots = Math.floor((resolvedClasses[idx].level + 1) / 2);
+		const treePairs = classTreeMaps[idx];
+		const expTree = explicitTrees[idx];
+		let targetTreeLows: Set<string> | null = null;
+		if (expTree) {
+			targetTreeLows = treePairs.find((tr) => tr.name === expTree)?.talents ?? null;
+		} else {
+			for (const tr of treePairs) {
+				const hasUnclaimed = selectedTalents.some(
+					(t, i) => !claimedIndices.has(i) && tr.talents.has(t.toLowerCase())
+				);
+				if (hasUnclaimed) {
+					primaryClaimedTree[idx] = tr.name;
+					targetTreeLows = tr.talents;
+					break;
+				}
+			}
+		}
+
+		if (targetTreeLows) {
+			for (let i = 0; i < selectedTalents.length; i += 1) {
+				if (assignedTalents[idx].length >= cTalentSlots) break;
+				if (!claimedIndices.has(i) && targetTreeLows.has(selectedTalents[i].toLowerCase())) {
+					assignedTalents[idx].push(selectedTalents[i]);
+					claimedIndices.add(i);
+				}
+			}
+		}
+	}
+
+	// Pass 2: assign any leftover talents (over-budget or multi-tree conflicts)
+	for (let i = 0; i < selectedTalents.length; i += 1) {
+		if (claimedIndices.has(i)) continue;
+		const talLow = selectedTalents[i].toLowerCase();
+		let targetIdx = -1;
+		for (let idx = 0; idx < resolvedClasses.length; idx += 1) {
+			const prefTree = primaryClaimedTree[idx];
+			if (
+				prefTree &&
+				classTreeMaps[idx].some((tr) => tr.name === prefTree && tr.talents.has(talLow))
+			) {
+				targetIdx = idx;
+				break;
+			}
+		}
+		if (targetIdx < 0) {
+			for (let idx = 0; idx < resolvedClasses.length; idx += 1) {
+				if (classTreeMaps[idx].some((tr) => tr.talents.has(talLow))) {
+					targetIdx = idx;
+					break;
+				}
+			}
+		}
+		if (targetIdx >= 0) {
+			assignedTalents[targetIdx].push(selectedTalents[i]);
+			claimedIndices.add(i);
+		}
+	}
+
+	const talentsByClass: ComputedClassTalentBudget[] = resolvedClasses.map((clsEntry, idx) => {
+		const assignedLows = new Set(assignedTalents[idx].map((t) => t.toLowerCase()));
+		const cSelectedCount = assignedTalents[idx].length;
+		const usedTrees: string[] = [];
+		for (const tr of classTreeMaps[idx]) {
+			const treeHasAssigned = [...assignedLows].some((t) => tr.talents.has(t));
+			if (treeHasAssigned && !usedTrees.includes(tr.name)) {
+				usedTrees.push(tr.name);
+			}
+		}
+
+		const selectedTree = explicitTrees[idx] ?? usedTrees[0] ?? null;
 		const cTalentSlots = Math.floor((clsEntry.level + 1) / 2);
 		clsEntry.talent_slots = cTalentSlots;
 		clsEntry.talents_selected = cSelectedCount;
-		clsEntry.bonus_technick_slots = Math.floor(clsEntry.level / 2);
+		clsEntry.selected_talent_tree = selectedTree;
+		clsEntry.used_talent_trees = usedTrees;
+		clsEntry.bonus_technick_slots =
+			clsEntry.rules.class_tier === 'advanced' ? 0 : Math.floor(clsEntry.level / 2);
 		return {
 			class_id: clsEntry.class_id,
 			class_name: clsEntry.class_name,
 			level: clsEntry.level,
 			slots_total: cTalentSlots,
-			selected_count: cSelectedCount
+			selected_count: cSelectedCount,
+			selected_talent_tree: selectedTree,
+			used_talent_trees: usedTrees,
+			assigned_talents: assignedTalents[idx]
 		};
 	});
 
@@ -2363,6 +3095,22 @@ export function calculateCharacterSheet(
 			`Selected ${selectedTalents.length} talent(s), exceeding limit of ${talentSlots}.`
 		);
 	}
+	for (const tc of talentsByClass) {
+		const cLabel = tc.class_name ?? 'Class';
+		if (tc.used_talent_trees.length > 1) {
+			warnings.push(
+				`Selected talents from multiple ${cLabel} talent trees (${tc.used_talent_trees.join(', ')}). Each class is restricted to 1 talent tree.`
+			);
+		} else if (
+			tc.selected_talent_tree &&
+			tc.used_talent_trees.length === 1 &&
+			tc.used_talent_trees[0].toLowerCase() !== tc.selected_talent_tree.toLowerCase()
+		) {
+			warnings.push(
+				`Selected ${cLabel} talents from '${tc.used_talent_trees[0]}', which conflicts with chosen talent tree '${tc.selected_talent_tree}'. Each class is restricted to 1 talent tree.`
+			);
+		}
+	}
 	if (isMulticlass) {
 		for (const tc of talentsByClass) {
 			if (tc.selected_count > tc.slots_total) {
@@ -2397,6 +3145,56 @@ export function calculateCharacterSheet(
 		}
 	}
 
+	// Advanced Class prerequisites & level-cap warnings (non-blocking for GM waivers)
+	const talentTreesLookup = buildTalentTreeLookup([
+		...(options?.classesCatalog ?? []),
+		...resolvedClasses.map((c) => ({ talent_trees: c.rules.talent_trees }))
+	]);
+	const getMinLevelReq = (rules: ClassRules): number => {
+		if (rules.class_tier !== 'advanced') return 0;
+		const rawMin = rules.requirements?.min_level;
+		return typeof rawMin === 'number' && Number.isFinite(rawMin)
+			? Math.max(0, Math.trunc(rawMin))
+			: 0;
+	};
+
+	for (const clsEntry of resolvedClasses) {
+		if (clsEntry.rules.class_tier !== 'advanced') continue;
+		const cLabel = clsEntry.class_name ?? clsEntry.rules.name ?? 'Advanced Class';
+		const cMaxLvl = clsEntry.rules.max_level || 10;
+		if (clsEntry.level > cMaxLvl) {
+			warnings.push(
+				`${cLabel} level (${clsEntry.level}) exceeds maximum Advanced Class level of ${cMaxLvl}.`
+			);
+		}
+		const reqMinLevel = getMinLevelReq(clsEntry.rules);
+		const priorLevel =
+			reqMinLevel > 0
+				? resolvedClasses
+						.filter((other) => other !== clsEntry && getMinLevelReq(other.rules) < reqMinLevel)
+						.reduce((sum, other) => sum + other.level, 0)
+				: level;
+		const advEval = evaluateAdvancedClassRequirements(clsEntry.rules, {
+			level: priorLevel,
+			trainedSkills,
+			activeTechnicks: allTechnicks,
+			selectedTalents,
+			talentTreesByName: talentTreesLookup,
+			focusedSkills
+		});
+		for (const reqItem of advEval.items) {
+			if (reqItem.kind !== 'special' && !reqItem.met) {
+				if (reqItem.kind === 'level') {
+					warnings.push(
+						`${cLabel} prerequisite not met: ${reqItem.text} (have ${priorLevel} prior base/lower-tier levels before taking ${cLabel}).`
+					);
+				} else {
+					warnings.push(`${cLabel} prerequisite not met: ${reqItem.text}.`);
+				}
+			}
+		}
+	}
+
 	const arcaneStudyCount = allTechCounts['arcane study'] ?? 0;
 	const bardicStudyCount = allTechCounts['bardic study'] ?? 0;
 	const maxSpellsKnown = arcaneStudyCount * Math.max(1, 1 + intMod);
@@ -2414,21 +3212,30 @@ export function calculateCharacterSheet(
 		);
 	}
 
+	const computedStartingGold = calculateStartingGold(classRules.starting_gold, level);
 	const startingGold =
 		buildData.starting_gold_override != null
 			? Math.max(0, Math.trunc(buildData.starting_gold_override))
-			: classRules.starting_gold;
+			: computedStartingGold;
 	const goldSpent = inventoryItems.reduce((acc, item) => acc + item.cost_value * item.quantity, 0);
 	const goldRemaining = startingGold - goldSpent;
-	if (level === 1 && goldRemaining < 0) {
+	if (goldRemaining < 0) {
 		warnings.push(`Equipment cost (${goldSpent} gp) exceeds starting gold (${startingGold} gp).`);
 	}
-	if (level === 1 && !buildData.allow_uncommon_gear) {
+	if (!buildData.allow_uncommon_gear) {
 		const nonCommon = inventoryItems
 			.filter((i) => i.availability && i.availability.trim().toLowerCase() !== 'common')
 			.map((i) => i.name);
 		if (nonCommon.length > 0) {
-			warnings.push(`Level 1 characters are restricted to Common gear (${nonCommon.join(', ')}).`);
+			if (level === 1) {
+				warnings.push(
+					`Level 1 characters are restricted to Common gear (${nonCommon.join(', ')}).`
+				);
+			} else {
+				warnings.push(
+					`Higher-availability gear (${nonCommon.join(', ')}) requires GM discretion when starting above 1st level.`
+				);
+			}
 		}
 	}
 
@@ -2490,13 +3297,72 @@ export function calculateCharacterSheet(
 			: 0;
 	const progression = calculateXpProgress(level, rawPlay.xp_current);
 
+	const boundAeons = (buildData.aeons ?? []).map((a) => a.trim()).filter(Boolean);
+	let summonerLevel = 0;
+	let hasAeonFeature = false;
+	for (const c of resolvedClasses) {
+		if ((c.class_name ?? '').trim().toLowerCase() === 'summoner') {
+			summonerLevel = Math.max(summonerLevel, c.level);
+			hasAeonFeature = true;
+		}
+		for (const feat of c.rules.class_features ?? []) {
+			if ((feat.name ?? '').toLowerCase().includes('aeon')) {
+				hasAeonFeature = true;
+				summonerLevel = Math.max(summonerLevel, c.level);
+			}
+		}
+	}
+	const canSummonAeons = hasAeonFeature || boundAeons.length > 0;
+
+	const rawFeatureUses = rawPlay.feature_uses ?? {};
+	const normalizedFeatureUses: NonNullable<CharacterPlayState['feature_uses']> = {};
+	for (const [key, val] of Object.entries(rawFeatureUses)) {
+		if (Object.keys(normalizedFeatureUses).length >= 100) break;
+		const cleanKey = key.trim().slice(0, 200);
+		if (!cleanKey || !val || typeof val !== 'object') continue;
+		const fMax = Math.min(12, Math.max(1, Math.trunc(Number(val.max || 1))));
+		const fUsed = Math.min(fMax, Math.max(0, Math.trunc(Number(val.used || 0))));
+		const fReset =
+			val.reset === 'encounter' || val.reset === 'day' || val.reset === 'custom'
+				? val.reset
+				: 'day';
+		normalizedFeatureUses[cleanKey] = { used: fUsed, max: fMax, reset: fReset };
+	}
+
+	const normalizedPinnedFeatures: string[] = [];
+	for (const pf of rawPlay.pinned_features ?? []) {
+		const cleaned = String(pf).trim().slice(0, 200);
+		if (cleaned && !normalizedPinnedFeatures.includes(cleaned)) {
+			normalizedPinnedFeatures.push(cleaned);
+			if (normalizedPinnedFeatures.length >= 100) break;
+		}
+	}
+
+	const rawActiveAeon = rawPlay.active_aeon;
+	const normalizedActiveAeon =
+		rawActiveAeon && typeof rawActiveAeon === 'object' && rawActiveAeon.name?.trim()
+			? {
+					name: rawActiveAeon.name.trim().slice(0, 120),
+					hp_current: Math.max(0, Math.trunc(Number(rawActiveAeon.hp_current || 0))),
+					mp_current: Math.max(0, Math.trunc(Number(rawActiveAeon.mp_current || 0))),
+					turns_remaining:
+						rawActiveAeon.turns_remaining != null
+							? Math.max(0, Math.trunc(Number(rawActiveAeon.turns_remaining)))
+							: null,
+					summoned: Boolean(rawActiveAeon.summoned ?? true)
+				}
+			: null;
+
 	const classesSummaryList: ComputedClassSummary[] = resolvedClasses.map((c) => ({
 		class_id: c.class_id,
 		class_name: c.class_name,
+		class_tier: c.rules.class_tier,
+		max_level: c.rules.max_level,
 		level: c.level,
 		is_starting: c.is_starting,
 		talent_slots: c.talent_slots,
 		talents_selected: c.talents_selected,
+		selected_talent_tree: c.selected_talent_tree,
 		bonus_technick_slots: c.bonus_technick_slots,
 		starting_technick_choice: c.starting_technick_choice,
 		available_starting_technicks: c.available_starting_technicks,
@@ -2609,7 +3475,10 @@ export function calculateCharacterSheet(
 			spells: buildData.spells ?? [],
 			bardic_study_count: bardicStudyCount,
 			max_performances_known: maxPerformancesKnown,
-			performances: buildData.performances ?? []
+			performances: buildData.performances ?? [],
+			aeons: boundAeons,
+			can_summon_aeons: canSummonAeons,
+			summoner_level: summonerLevel
 		},
 		equipment: {
 			starting_gold: startingGold,
@@ -2641,7 +3510,11 @@ export function calculateCharacterSheet(
 			second_wind_used: secondWindUsed,
 			gold_current: goldCurrent,
 			xp_current: progression.xp_current,
-			active_effect_ids: rawActiveEffectIds
+			active_effect_ids: rawActiveEffectIds,
+			dual_wielding: Boolean(buildData.play_state?.dual_wielding),
+			feature_uses: normalizedFeatureUses,
+			pinned_features: normalizedPinnedFeatures,
+			active_aeon: normalizedActiveAeon
 		},
 		warnings
 	};
@@ -2652,7 +3525,8 @@ export function createDefaultBuildData(options?: {
 	classes?: ClassOption[];
 }): CharacterBuildData {
 	const firstRace = options?.races?.[0] ?? null;
-	const firstClass = options?.classes?.[0] ?? null;
+	const firstClass =
+		options?.classes?.find((c) => c.class_tier !== 'advanced') ?? options?.classes?.[0] ?? null;
 	return {
 		name: '',
 		level: 1,
@@ -2698,6 +3572,7 @@ export function createDefaultBuildData(options?: {
 		allow_uncommon_gear: false,
 		spells: [],
 		performances: [],
+		aeons: [],
 		bonus_languages: [],
 		bio: {
 			ethos: '',
@@ -2792,7 +3667,8 @@ export function extractBuildDataFromRecord(
 					level: Math.max(1, Math.trunc(Number(c.level || 1))),
 					starting_technick_choice: c.starting_technick_choice
 						? String(c.starting_technick_choice).trim()
-						: null
+						: null,
+					talent_tree: c.talent_tree ? String(c.talent_tree).trim() : null
 				}))
 		: [];
 	const resolvedClasses: CharacterClassEntry[] =
@@ -2804,7 +3680,8 @@ export function extractBuildDataFromRecord(
 							class_id: record.class_id,
 							class_name: record.class_name,
 							level: record.level || 1,
-							starting_technick_choice: null
+							starting_technick_choice: null,
+							talent_tree: null
 						}
 					]
 				: [];
@@ -2864,6 +3741,7 @@ export function extractBuildDataFromRecord(
 		allow_uncommon_gear: Boolean(raw.allow_uncommon_gear),
 		spells: Array.isArray(raw.spells) ? (raw.spells as string[]) : [],
 		performances: Array.isArray(raw.performances) ? (raw.performances as string[]) : [],
+		aeons: Array.isArray(raw.aeons) ? (raw.aeons as string[]) : [],
 		bonus_languages: Array.isArray(raw.bonus_languages) ? (raw.bonus_languages as string[]) : [],
 		bio: {
 			ethos: String(rawBio.ethos ?? raw.ethos ?? ''),
@@ -2951,7 +3829,8 @@ export function serializeBuildDataToPayload(
 		class_id: c.class_id,
 		class_name: c.class_name,
 		level: c.level,
-		starting_technick_choice: c.is_starting ? null : c.starting_technick_choice
+		starting_technick_choice: c.is_starting ? null : c.starting_technick_choice,
+		talent_tree: c.selected_talent_tree ?? null
 	}));
 	return {
 		name: build.name.trim() || 'Unnamed Adventurer',
@@ -2981,6 +3860,7 @@ export function serializeBuildDataToPayload(
 			allow_uncommon_gear: build.allow_uncommon_gear,
 			spells: build.spells,
 			performances: build.performances,
+			...(build.aeons && build.aeons.length > 0 ? { aeons: build.aeons } : {}),
 			bonus_languages: build.bonus_languages,
 			bio: sheet.bio,
 			misc_modifiers: build.misc_modifiers,

@@ -17,7 +17,8 @@ def _utc_now() -> datetime:
 
 if TYPE_CHECKING:
     from ..web_models.campaigns import Campaign, CampaignSource
-    from .classes import BaseClass
+    from .aeons import Aeon
+    from .classes import BaseClass, SupplementalTalentTree
     from .equipage import Equipage
     from .magick import HighArcana, Magick, MagickSchool
     from .monsters import Ability, Behavior, Monster
@@ -54,6 +55,11 @@ class Book(Base):
         passive_deletes=True,
     )
     base_classes: Mapped[list[BaseClass]] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    supplemental_talent_trees: Mapped[list[SupplementalTalentTree]] = relationship(
         back_populates="source",
         cascade="all, delete-orphan",
         passive_deletes=True,
@@ -109,6 +115,11 @@ class Book(Base):
         passive_deletes=True,
     )
     equipage: Mapped[list[Equipage]] = relationship(
+        back_populates="source",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    aeons: Mapped[list[Aeon]] = relationship(
         back_populates="source",
         cascade="all, delete-orphan",
         passive_deletes=True,

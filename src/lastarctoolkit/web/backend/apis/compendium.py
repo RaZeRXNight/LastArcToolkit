@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Path, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Path, Query, Request
 
 from lastarctoolkit.database.query.compendium_item import (
     get_compendium_item_detail,
@@ -26,14 +26,25 @@ from lastarctoolkit.shared.database_query import (
     get_element_query_registry,
     query_elements,
     resolve_element_type,
+    resolve_pagination,
+    validate_element_query_params,
 )
 from lastarctoolkit.web.backend.apis.auth import DbSessionDep
 from lastarctoolkit.web.backend.apis.caching import (
     PUBLIC_SCHEMA_CACHE_CONTROL,
+    build_query_cache_key,
     build_weak_etag,
     check_not_modified,
     get_catalog_fingerprint,
-    set_public_cache_headers,
+    get_engine_cache_key,
+    is_request_debug,
+    make_cached_json_response,
+    store_and_build_json_response,
+)
+from lastarctoolkit.web.backend.apis.query_cache import (
+    CachedHttpResponse,
+    query_response_cache,
+    serialize_json_bytes,
 )
 
 router = APIRouter(prefix="/v1/api", tags=["compendium"])
@@ -112,12 +123,43 @@ def _coerce_filter_value(key: str, raw_value: str | None) -> Any:
     return raw_value.strip()
 
 
+def _canonicalize_query_filters(filters: dict[str, Any]) -> dict[str, Any]:
+    canonical: dict[str, Any] = {}
+    for key, value in filters.items():
+        if key == "source_id":
+            if isinstance(value, list):
+                canonical[key] = sorted(str(item) for item in value)
+            else:
+                canonical[key] = str(value)
+        elif isinstance(value, str):
+            canonical[key] = value.casefold()
+        else:
+            canonical[key] = value
+    return canonical
+
+
 @router.get("/query/schema")
 def get_query_schema(
     request: Request,
-    response: Response,
 ) -> Any:
     """Return available element types and their supported filters and sort fields."""
+
+    debug = is_request_debug(request)
+    cache_key = build_query_cache_key("static", "schema", "query-schema")
+    cached = query_response_cache.get(cache_key)
+    if cached is not None:
+        not_modified = check_not_modified(
+            request,
+            etag=cached.etag,
+            cache_control=cached.cache_control,
+        )
+        if not_modified is not None:
+            return not_modified
+        return make_cached_json_response(
+            cached,
+            debug=debug,
+            cache_status="HIT",
+        )
 
     registry = get_element_query_registry()
     payload = {
@@ -136,6 +178,13 @@ def get_query_schema(
         },
     }
     etag = build_weak_etag("schema", "query-schema", payload)
+    entry = CachedHttpResponse(
+        body=serialize_json_bytes(payload),
+        etag=etag,
+        cache_control=PUBLIC_SCHEMA_CACHE_CONTROL,
+    )
+    query_response_cache.put(cache_key, entry)
+
     not_modified = check_not_modified(
         request,
         etag=etag,
@@ -143,18 +192,16 @@ def get_query_schema(
     )
     if not_modified is not None:
         return not_modified
-    set_public_cache_headers(
-        response,
-        etag=etag,
-        cache_control=PUBLIC_SCHEMA_CACHE_CONTROL,
+    return make_cached_json_response(
+        entry,
+        debug=debug,
+        cache_status="MISS",
     )
-    return payload
 
 
 @router.get("/query")
 def query_endpoint(
     request: Request,
-    response: Response,
     session: DbSessionDep,
     element_type: Annotated[
         str | None,
@@ -198,6 +245,12 @@ def query_endpoint(
     level: Annotated[
         str | None,
         Query(description="Case-insensitive exact match on monster level."),
+    ] = None,
+    class_tier: Annotated[
+        str | None,
+        Query(
+            description="Case-insensitive exact match on class tier ('base' or 'advanced')."
+        ),
     ] = None,
     hit_points: Annotated[
         str | None,
@@ -259,6 +312,14 @@ def query_endpoint(
         str | None,
         Query(description="Case-insensitive substring match on performance check."),
     ] = None,
+    affinity: Annotated[
+        str | None,
+        Query(description="Case-insensitive exact match on Aeon elemental affinity."),
+    ] = None,
+    idol_availability: Annotated[
+        str | None,
+        Query(description="Case-insensitive exact match on Aeon idol availability."),
+    ] = None,
     sort_by: Annotated[
         str | None,
         Query(description="Column to sort results by."),
@@ -298,6 +359,7 @@ def query_endpoint(
             "size": size,
             "alignment": alignment,
             "level": level,
+            "class_tier": class_tier,
             "hit_points": hit_points,
             "mana_points": mana_points,
             "category": category,
@@ -312,6 +374,8 @@ def query_endpoint(
             "trained_only": trained_only,
             "armour_check_penalty": armour_check_penalty,
             "check": check,
+            "affinity": affinity,
+            "idol_availability": idol_availability,
         }
 
         filters: dict[str, Any] = {}
@@ -335,34 +399,56 @@ def query_endpoint(
             if coerced is not None:
                 filters[key] = coerced
 
+        resolved_limit, resolved_offset = resolve_pagination(
+            parsed_limit, parsed_offset
+        )
         resolved_sort_by = sort_by.strip() if sort_by and sort_by.strip() else "id"
         resolved_sort_order = (
             sort_order.strip().lower() if sort_order and sort_order.strip() else "asc"
         )
-
-        etag = build_weak_etag(
-            get_catalog_fingerprint(session),
-            "query",
-            {
-                "type": resolved_type.value,
-                "filters": filters,
-                "sort_by": resolved_sort_by,
-                "sort_order": resolved_sort_order,
-                "limit": parsed_limit,
-                "offset": parsed_offset,
-            },
+        # Validate filters, sort_by, and sort_order before touching ETag or cache
+        # so malformed requests never pollute the frequency sketch or cache.
+        validate_element_query_params(
+            resolved_type,
+            filters=filters,
+            sort_by=resolved_sort_by,
+            sort_order=resolved_sort_order,
         )
+
+        debug = is_request_debug(request)
+        fingerprint = get_catalog_fingerprint(session)
+        engine_key = get_engine_cache_key(session)
+        canonical_params = {
+            "type": resolved_type.value,
+            "filters": _canonicalize_query_filters(filters),
+            "sort_by": resolved_sort_by,
+            "sort_order": resolved_sort_order,
+            "limit": resolved_limit,
+            "offset": resolved_offset,
+        }
+        etag = build_weak_etag(fingerprint, "query", canonical_params)
         not_modified = check_not_modified(request, etag=etag)
         if not_modified is not None:
             return not_modified
+
+        cache_key = build_query_cache_key(
+            engine_key, fingerprint, "query", canonical_params
+        )
+        cached = query_response_cache.get(cache_key)
+        if cached is not None:
+            return make_cached_json_response(
+                cached,
+                debug=debug,
+                cache_status="HIT",
+            )
 
         results = query_elements(
             resolved_type,
             filters=filters,
             sort_by=resolved_sort_by,
             sort_order=resolved_sort_order,
-            limit=parsed_limit,
-            offset=parsed_offset,
+            limit=resolved_limit,
+            offset=resolved_offset,
             session=session,
             include_metadata=True,
         )
@@ -370,18 +456,21 @@ def query_endpoint(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    set_public_cache_headers(response, etag=etag)
-    return {
-        "type": resolved_type.value,
-        "count": len(results),
-        "results": results,
-    }
+    return store_and_build_json_response(
+        cache_key,
+        {
+            "type": resolved_type.value,
+            "count": len(results),
+            "results": results,
+        },
+        etag=etag,
+        debug=debug,
+    )
 
 
 @router.get("/compendium/high-arcana/compatibility")
 def high_arcana_compatibility_endpoint(
     request: Request,
-    response: Response,
     session: DbSessionDep,
     spell_id: Annotated[
         int | None,
@@ -399,19 +488,42 @@ def high_arcana_compatibility_endpoint(
     """Calculate compatibility between High Arcana and Magick spells."""
 
     try:
+        if spell_id is None and high_arcana_id is None:
+            raise ValueError(
+                "Provide at least one of 'spell_id' or 'high_arcana_id'."
+            )
         parsed_source = _parse_uuid_param("source_id", source_id)
+        debug = is_request_debug(request)
+        fingerprint = get_catalog_fingerprint(session)
+        engine_key = get_engine_cache_key(session)
+        canonical_params = {
+            "spell_id": spell_id,
+            "high_arcana_id": high_arcana_id,
+            "source_id": parsed_source,
+        }
         etag = build_weak_etag(
-            get_catalog_fingerprint(session),
+            fingerprint,
             "high-arcana-compat",
-            {
-                "spell_id": spell_id,
-                "high_arcana_id": high_arcana_id,
-                "source_id": parsed_source,
-            },
+            canonical_params,
         )
         not_modified = check_not_modified(request, etag=etag)
         if not_modified is not None:
             return not_modified
+
+        cache_key = build_query_cache_key(
+            engine_key,
+            fingerprint,
+            "high-arcana-compat",
+            canonical_params,
+        )
+        cached = query_response_cache.get(cache_key)
+        if cached is not None:
+            return make_cached_json_response(
+                cached,
+                debug=debug,
+                cache_status="HIT",
+            )
+
         payload = get_high_arcana_compatibility_payload(
             session,
             spell_id=spell_id,
@@ -423,14 +535,17 @@ def high_arcana_compatibility_endpoint(
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    set_public_cache_headers(response, etag=etag)
-    return payload
+    return store_and_build_json_response(
+        cache_key,
+        payload,
+        etag=etag,
+        debug=debug,
+    )
 
 
 @router.get("/compendium/{element_type}/{identifier}")
 def compendium_item_endpoint(
     request: Request,
-    response: Response,
     session: DbSessionDep,
     element_type: Annotated[
         str,
@@ -450,18 +565,37 @@ def compendium_item_endpoint(
     try:
         resolved_type = resolve_element_type(element_type)
         parsed_source = _parse_uuid_param("source_id", source_id)
+        debug = is_request_debug(request)
+        fingerprint = get_catalog_fingerprint(session)
+        engine_key = get_engine_cache_key(session)
+        canonical_params = {
+            "type": resolved_type.value,
+            "identifier": identifier.strip(),
+            "source_id": parsed_source,
+        }
         etag = build_weak_etag(
-            get_catalog_fingerprint(session),
+            fingerprint,
             "compendium-item",
-            {
-                "type": resolved_type.value,
-                "identifier": identifier.strip(),
-                "source_id": parsed_source,
-            },
+            canonical_params,
         )
         not_modified = check_not_modified(request, etag=etag)
         if not_modified is not None:
             return not_modified
+
+        cache_key = build_query_cache_key(
+            engine_key,
+            fingerprint,
+            "compendium-item",
+            canonical_params,
+        )
+        cached = query_response_cache.get(cache_key)
+        if cached is not None:
+            return make_cached_json_response(
+                cached,
+                debug=debug,
+                cache_status="HIT",
+            )
+
         detail = get_compendium_item_detail(
             session,
             resolved_type.value,
@@ -474,8 +608,12 @@ def compendium_item_endpoint(
     if detail is None:
         raise HTTPException(status_code=404, detail="Compendium entry not found.")
 
-    set_public_cache_headers(response, etag=etag)
-    return detail
+    return store_and_build_json_response(
+        cache_key,
+        detail,
+        etag=etag,
+        debug=debug,
+    )
 
 
 __all__ = [

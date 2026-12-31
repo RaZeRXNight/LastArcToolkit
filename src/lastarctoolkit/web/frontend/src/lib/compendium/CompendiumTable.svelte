@@ -19,6 +19,7 @@
 	import type { Snippet } from 'svelte';
 	import {
 		getEntryKey,
+		type AeonEntry,
 		type ClassEntry,
 		type CompendiumEntry,
 		type ElementType,
@@ -157,10 +158,18 @@
 						{@render sortHeader('level', 'Level', 'hidden w-20 sm:table-cell')}
 						{@render sortHeader('size', 'Size & Type', 'hidden md:table-cell')}
 						{@render sortHeader('hp', 'HP / MP', 'hidden sm:table-cell')}
+					{:else if activeType === 'aeons'}
+						{@render sortHeader('category', 'Type', 'w-32')}
+						{@render sortHeader('affinity', 'Affinity', 'w-28')}
+						{@render sortHeader('idol_availability', 'Idol', 'hidden sm:table-cell')}
+						<Table.Head class="hidden text-start font-semibold text-muted-foreground md:table-cell">
+							Title
+						</Table.Head>
 					{:else if activeType === 'classes'}
+						{@render sortHeader('class_tier', 'Type', 'w-28')}
 						{@render sortHeader('hit_points', 'Hit Points')}
-						{@render sortHeader('mana_points', 'Mana Points')}
-						{@render sortHeader('initiative', 'Initiative', 'hidden w-24 sm:table-cell')}
+						{@render sortHeader('mana_points', 'Mana Points', 'hidden sm:table-cell')}
+						{@render sortHeader('initiative', 'Initiative', 'hidden w-24 md:table-cell')}
 					{:else if activeType === 'races'}
 						<Table.Head class="text-start font-semibold text-muted-foreground">
 							Adjustments
@@ -275,15 +284,42 @@
 							<Table.Cell class="hidden font-mono text-xs whitespace-nowrap sm:table-cell">
 								{m.header?.hp ?? '—'}{m.header?.mp ? ` / ${m.header.mp} MP` : ''}
 							</Table.Cell>
+						{:else if activeType === 'aeons'}
+							{@const a = entry as AeonEntry}
+							<Table.Cell class="whitespace-nowrap">
+								<Badge variant={a.category === 'special_summon' ? 'secondary' : 'default'}>
+									{a.category === 'special_summon' ? 'Special' : 'Primal'}
+								</Badge>
+							</Table.Cell>
+							<Table.Cell class="whitespace-nowrap">
+								{#if a.affinity}
+									<Badge variant="outline">{a.affinity}</Badge>
+								{:else}
+									<span class="text-muted-foreground">—</span>
+								{/if}
+							</Table.Cell>
+							<Table.Cell class="hidden text-xs whitespace-nowrap sm:table-cell">
+								{a.idol_availability || a.idol_name || '—'}
+							</Table.Cell>
+							<Table.Cell
+								class="hidden text-xs break-words whitespace-normal text-muted-foreground italic md:table-cell"
+							>
+								{a.title || '—'}
+							</Table.Cell>
 						{:else if activeType === 'classes'}
 							{@const c = entry as ClassEntry}
+							<Table.Cell class="whitespace-nowrap">
+								<Badge variant={c.class_tier === 'advanced' ? 'default' : 'outline'}>
+									{c.class_tier === 'advanced' ? 'Advanced' : 'Base'}
+								</Badge>
+							</Table.Cell>
 							<Table.Cell class="text-xs break-words whitespace-normal">
 								{c.hit_points || '—'}
 							</Table.Cell>
-							<Table.Cell class="text-xs break-words whitespace-normal">
+							<Table.Cell class="hidden text-xs break-words whitespace-normal sm:table-cell">
 								{c.mana_points || '—'}
 							</Table.Cell>
-							<Table.Cell class="hidden font-mono text-xs whitespace-nowrap sm:table-cell">
+							<Table.Cell class="hidden font-mono text-xs whitespace-nowrap md:table-cell">
 								{c.initiative || '—'}
 							</Table.Cell>
 						{:else if activeType === 'races'}

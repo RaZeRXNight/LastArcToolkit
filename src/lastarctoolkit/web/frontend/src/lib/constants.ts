@@ -4,6 +4,7 @@ import {
 	CrownIcon,
 	MagicWand01Icon,
 	MusicNote01Icon,
+	Orbit01Icon,
 	Shield01Icon,
 	SkullIcon,
 	SparklesIcon,
@@ -29,6 +30,7 @@ export const EQUIPAGE_RESERVED_KEYS = new Set([
 	'availability',
 	'description',
 	'crafting',
+	'crafting_materials',
 	'cursed_item',
 	'bulk',
 	'magicks',
@@ -117,7 +119,8 @@ export const CATEGORY_ICONS: Record<ElementType, IconSvgElement> = {
 	magick: MagicWand01Icon,
 	high_arcana: SparklesIcon,
 	equipage: Shield01Icon,
-	monsters: SkullIcon
+	monsters: SkullIcon,
+	aeons: Orbit01Icon
 };
 
 export const DOMAIN_ICONS: Record<CategoryMeta['domain'], IconSvgElement> = {
@@ -140,27 +143,38 @@ export const COMPENDIUM_DOMAINS: DomainGroup[] = [
 	{
 		id: 'bestiary',
 		title: 'Allies & Adversaries',
-		subtitle: 'Monsters, NPCs, creatures, and encounter stat blocks'
+		subtitle: 'Monsters, Aeons, Primals, NPCs, and encounter stat blocks'
 	}
 ];
 
 export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 	{
 		type: 'classes',
-		label: 'Base Classes',
+		label: 'Classes',
 		singular: 'Class',
 		domain: 'character',
-		subtitle: '20-level progressions & talent trees',
+		subtitle: 'Base & advanced progressions & talent trees',
 		blurb:
-			'Core martial, magickal, and specialist callings with 20-level progressions and talent trees.',
+			'Base and advanced callings with level progressions, prerequisites, class features, and talent trees.',
 		sortFields: [
 			{ value: 'name', label: 'Name' },
+			{ value: 'class_tier', label: 'Class Tier' },
 			{ value: 'id', label: 'Book Order' },
 			{ value: 'hit_points', label: 'Hit Points' },
 			{ value: 'mana_points', label: 'Mana Points' },
 			{ value: 'initiative', label: 'Initiative' }
 		],
 		filters: [
+			{
+				key: 'class_tier',
+				label: 'Class Tier',
+				placeholder: 'All Classes',
+				kind: 'select',
+				options: [
+					{ value: 'base', label: 'Base Classes' },
+					{ value: 'advanced', label: 'Advanced Classes' }
+				]
+			},
 			{
 				key: 'hit_points',
 				label: 'Base Hit Points',
@@ -550,6 +564,65 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 					{ value: '9', label: 'Level 9' },
 					{ value: '10', label: 'Level 10' },
 					{ value: '11', label: 'Level 11' }
+				]
+			}
+		]
+	},
+	{
+		type: 'aeons',
+		label: 'Aeons & Primals',
+		singular: 'Aeon',
+		domain: 'bestiary',
+		subtitle: 'Summoned Primals & Special Summons',
+		blurb:
+			'Summonable Primals and Special Summons with affinities, relic idols, spells, ultimate abilities, and level scaling tables.',
+		sortFields: [
+			{ value: 'name', label: 'Name' },
+			{ value: 'category', label: 'Summon Type' },
+			{ value: 'affinity', label: 'Affinity' },
+			{ value: 'idol_availability', label: 'Idol Availability' },
+			{ value: 'id', label: 'Book Order' }
+		],
+		filters: [
+			{
+				key: 'category',
+				label: 'Summon Type',
+				placeholder: 'All Summons',
+				kind: 'select',
+				options: [
+					{ value: 'primal', label: 'Primal' },
+					{ value: 'special_summon', label: 'Special Summon' }
+				]
+			},
+			{
+				key: 'affinity',
+				label: 'Affinity',
+				placeholder: 'All Affinities',
+				kind: 'select',
+				options: [
+					{ value: 'Fire', label: 'Fire' },
+					{ value: 'Electric', label: 'Electric' },
+					{ value: 'Cold', label: 'Cold' },
+					{ value: 'Piercing', label: 'Piercing' },
+					{ value: 'Slashing', label: 'Slashing' },
+					{ value: 'Blunt', label: 'Blunt' },
+					{ value: 'Dark', label: 'Dark' },
+					{ value: 'Holy', label: 'Holy' }
+				]
+			},
+			{
+				key: 'idol_availability',
+				label: 'Idol Availability',
+				placeholder: 'All Availabilities',
+				kind: 'select',
+				options: [
+					{ value: 'Common', label: 'Common' },
+					{ value: 'Uncommon', label: 'Uncommon' },
+					{ value: 'Rare', label: 'Rare' },
+					{ value: 'Exotic', label: 'Exotic' },
+					{ value: 'Epic', label: 'Epic' },
+					{ value: 'Legendary', label: 'Legendary' },
+					{ value: 'Mythic', label: 'Mythic' }
 				]
 			}
 		]

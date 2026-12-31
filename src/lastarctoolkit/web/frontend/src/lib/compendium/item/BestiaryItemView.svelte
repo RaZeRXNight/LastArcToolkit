@@ -14,6 +14,7 @@
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 	import CompendiumItemLink from '../CompendiumItemLink.svelte';
+	import MonsterLootSection from '../detail/MonsterLootSection.svelte';
 	import {
 		expandCompendiumEntityLinks,
 		formatCommaSpacing,
@@ -124,6 +125,15 @@
 		)
 	);
 
+	let hasItems = $derived(
+		Boolean(
+			monster.items &&
+			((monster.items.equipped?.length ?? 0) > 0 ||
+				(monster.items.loot?.length ?? 0) > 0 ||
+				(monster.items.steal?.length ?? 0) > 0)
+		)
+	);
+
 	const COMMA_SEP = ', ';
 
 	function handlePrint() {
@@ -183,6 +193,9 @@
 		{/if}
 		<a href="#bestiary-offence" class="filter-pill shrink-0"> Offence &amp; Affinities </a>
 		<a href="#bestiary-abilities" class="filter-pill shrink-0"> Abilities &amp; Skills </a>
+		{#if hasItems}
+			<a href="#bestiary-items" class="filter-pill shrink-0"> Items &amp; Loot </a>
+		{/if}
 	</nav>
 
 	<!-- 12-Column Sticky Stat Rail + Wide Combat Stage -->
@@ -740,6 +753,19 @@
 					<p class="text-sm text-muted-foreground">No special abilities or skills recorded.</p>
 				{/if}
 			</section>
+
+			<!-- Items: Equipped, Loot & Steal -->
+			{#if hasItems}
+				<section
+					id="bestiary-items"
+					class="flex flex-col gap-4 rounded-md border border-border bg-card p-4 sm:p-5"
+				>
+					<header class="border-b border-border pb-3">
+						<h2 class="section-eyebrow">Items: Equipped, Loot &amp; Steal</h2>
+					</header>
+					<MonsterLootSection items={monster.items} variant="dossier" />
+				</section>
+			{/if}
 
 			<!-- Related Bestiary Entries -->
 			{#if related.length > 0}

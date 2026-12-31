@@ -164,6 +164,18 @@ class ElementQuerySpec:
     sort_fields: tuple[str, ...]
 
 
+def _extract_pdf_classes(parser: Any) -> list[dict[str, Any]]:
+    base = list(parser.parseClasses())
+    adv_fn = getattr(parser, "parseAdvancedClasses", None)
+    advanced = list(adv_fn()) if callable(adv_fn) else []
+    return [*base, *advanced]
+
+
+def _extract_pdf_aeons(parser: Any) -> list[dict[str, Any]]:
+    fn = getattr(parser, "parseAeons", None)
+    return list(fn()) if callable(fn) else []
+
+
 def _extract_pdf_equipage(parser: Any) -> list[dict[str, Any]]:
     raw = parser.parseEquipage()
     if isinstance(raw, dict):
@@ -212,8 +224,10 @@ def get_element_query_registry() -> dict[ElementType, ElementQuerySpec]:
         return _ELEMENT_QUERY_REGISTRY
 
     from lastarctoolkit.database.query import (
+        aeon_to_dict,
         class_to_dict,
         equipage_to_dict,
+        get_aeons,
         get_classes,
         get_equipage,
         get_high_arcana,
@@ -255,7 +269,7 @@ def get_element_query_registry() -> dict[ElementType, ElementQuerySpec]:
             element_type=ElementType.classes,
             db_query=get_classes,
             serializer=class_to_dict,
-            pdf_extractor=lambda parser: list(parser.parseClasses()),
+            pdf_extractor=_extract_pdf_classes,
             allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.classes],
             sort_fields=ELEMENT_SORT_FIELDS[ElementType.classes],
         ),
@@ -315,6 +329,14 @@ def get_element_query_registry() -> dict[ElementType, ElementQuerySpec]:
             allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.performances],
             sort_fields=ELEMENT_SORT_FIELDS[ElementType.performances],
         ),
+        ElementType.aeons: ElementQuerySpec(
+            element_type=ElementType.aeons,
+            db_query=get_aeons,
+            serializer=aeon_to_dict,
+            pdf_extractor=_extract_pdf_aeons,
+            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.aeons],
+            sort_fields=ELEMENT_SORT_FIELDS[ElementType.aeons],
+        ),
     }
     return _ELEMENT_QUERY_REGISTRY
 
@@ -360,7 +382,163 @@ def _serialize_record(
     record_source_id = getattr(record, "source_id", None)
     if record_source_id is not None:
         serialized["source_id"] = str(record_source_id)
+    if spec.element_type == ElementType.classes:
+        serialized.setdefault(
+            "class_tier", getattr(record, "class_tier", None) or "base"
+        )
     return serialized
+
+
+def _attach_supplemental_trees_to_class_results(
+    session: Session,
+    serialized_rows: list[dict[str, Any]],
+    *,
+    source_id: Any = None,
+) -> None:
+    """Attach matching supplemental talent trees to serialized class query rows."""
+
+    if not serialized_rows:
+        return
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import joinedload, selectinload
+
+    from lastarctoolkit.database.models.book_models import SupplementalTalentTree
+
+    class_names_lower = {
+        str(row.get("name") or "").strip().casefold()
+        for row in serialized_rows
+        if str(row.get("name") or "").strip()
+    }
+    if not class_names_lower:
+        return
+
+    stmt = (
+        select(SupplementalTalentTree)
+        .options(
+            selectinload(SupplementalTalentTree.talents),
+            joinedload(SupplementalTalentTree.source),
+        )
+        .where(func.lower(SupplementalTalentTree.target_class_name).in_(class_names_lower))
+        .order_by(
+            SupplementalTalentTree.sort_order.asc(),
+            SupplementalTalentTree.id.asc(),
+        )
+    )
+    if source_id is not None:
+        if isinstance(source_id, (UUID, str)):
+            stmt = stmt.where(
+                SupplementalTalentTree.source_id == resolve_uuid(source_id)
+            )
+        else:
+            uids = tuple(dict.fromkeys(resolve_uuid(sid) for sid in source_id))
+            if uids:
+                stmt = stmt.where(SupplementalTalentTree.source_id.in_(uids))
+
+    trees = list(session.scalars(stmt).all())
+    by_class: dict[str, list[dict[str, Any]]] = {}
+    for tree in trees:
+        key = tree.target_class_name.strip().casefold()
+        by_class.setdefault(key, []).append(
+            {
+                "id": tree.id,
+                "name": tree.name,
+                "target_class": tree.target_class_name,
+                "target_class_tier": tree.target_class_tier or "base",
+                "description": tree.description or "",
+                "talents": [
+                    {
+                        "name": t.name,
+                        "description": t.description or "",
+                        "prerequisites": list(t.prerequisites or []),
+                    }
+                    for t in tree.talents
+                ],
+                "source": (
+                    {"uuid": str(tree.source.uuid), "name": tree.source.name}
+                    if tree.source is not None
+                    else None
+                ),
+            }
+        )
+
+    for row in serialized_rows:
+        key = str(row.get("name") or "").strip().casefold()
+        row["supplemental_talent_trees"] = list(by_class.get(key) or [])
+
+
+def _run_db_query_and_serialize(
+    session: Session,
+    spec: ElementQuerySpec,
+    *,
+    active_filters: Mapping[str, Any],
+    sort_by: str,
+    sort_order: str,
+    limit: int,
+    offset: int,
+    include_metadata: bool,
+) -> list[dict[str, Any]]:
+    records = spec.db_query(
+        session,
+        **active_filters,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
+    serialized = [
+        _serialize_record(spec, record, include_metadata=include_metadata)
+        for record in records
+    ]
+    if include_metadata and spec.element_type == ElementType.classes:
+        _attach_supplemental_trees_to_class_results(
+            session,
+            serialized,
+            source_id=active_filters.get("source_id"),
+        )
+    return serialized
+
+
+def validate_element_query_params(
+    element_type: ElementType | str,
+    *,
+    filters: Mapping[str, Any] | None = None,
+    sort_by: str = DEFAULT_SORT_BY,
+    sort_order: str = DEFAULT_SORT_ORDER,
+) -> tuple[ElementQuerySpec, dict[str, Any]]:
+    """Validate *filters*, *sort_by*, and *sort_order* for *element_type* without running a DB query."""
+
+    spec = get_element_query_spec(element_type)
+    active_filters = {
+        key: value
+        for key, value in (filters or {}).items()
+        if value is not None
+    }
+
+    unsupported_filters = [
+        key for key in active_filters if key not in spec.allowed_filters
+    ]
+    if unsupported_filters:
+        unsupported_str = ", ".join(sorted(unsupported_filters))
+        allowed_str = ", ".join(spec.allowed_filters)
+        raise ValueError(
+            f"Unsupported filter(s) for '{spec.element_type.value}': "
+            f"{unsupported_str}. Allowed filters: {allowed_str}."
+        )
+
+    if sort_order not in ALLOWED_SORT_ORDERS:
+        raise ValueError(
+            f"Unsupported sort_order '{sort_order}'. Expected 'asc' or 'desc'."
+        )
+
+    if sort_by not in spec.sort_fields:
+        valid_sort = ", ".join(spec.sort_fields)
+        raise ValueError(
+            f"Unsupported sort_by '{sort_by}' for '{spec.element_type.value}'. "
+            f"Allowed sort fields: {valid_sort}."
+        )
+
+    return spec, active_filters
 
 
 def query_elements(
@@ -419,12 +597,12 @@ def query_elements(
         parser = pdf_parser_cls(str(path))
         return spec.pdf_extractor(parser)
 
-    if sort_by not in spec.sort_fields:
-        valid_sort = ", ".join(spec.sort_fields)
-        raise ValueError(
-            f"Unsupported sort_by '{sort_by}' for '{spec.element_type.value}'. "
-            f"Allowed sort fields: {valid_sort}."
-        )
+    spec, active_filters = validate_element_query_params(
+        spec.element_type,
+        filters=active_filters,
+        sort_by=sort_by,
+        sort_order=sort_order,
+    )
 
     resolved_limit, resolved_offset = resolve_pagination(
         limit=limit,
@@ -432,35 +610,31 @@ def query_elements(
     )
 
     if session is not None:
-        records = spec.db_query(
+        return _run_db_query_and_serialize(
             session,
-            **active_filters,
+            spec,
+            active_filters=active_filters,
             sort_by=sort_by,
             sort_order=sort_order,
             limit=resolved_limit,
             offset=resolved_offset,
+            include_metadata=include_metadata,
         )
-        return [
-            _serialize_record(spec, record, include_metadata=include_metadata)
-            for record in records
-        ]
 
     from lastarctoolkit.database import get_session, init_db
 
     init_db()
     with get_session() as managed_session:
-        records = spec.db_query(
+        return _run_db_query_and_serialize(
             managed_session,
-            **active_filters,
+            spec,
+            active_filters=active_filters,
             sort_by=sort_by,
             sort_order=sort_order,
             limit=resolved_limit,
             offset=resolved_offset,
+            include_metadata=include_metadata,
         )
-        return [
-            _serialize_record(spec, record, include_metadata=include_metadata)
-            for record in records
-        ]
 
 
 __all__ = [
@@ -473,4 +647,5 @@ __all__ = [
     "resolve_element_type",
     "resolve_pagination",
     "resolve_uuid",
+    "validate_element_query_params",
 ]

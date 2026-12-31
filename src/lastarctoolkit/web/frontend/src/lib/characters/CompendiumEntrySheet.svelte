@@ -151,6 +151,87 @@
 		return { name, slug: slugifyEntryName(normalizedLow || name) };
 	}
 
+	export function resolveClassCompendiumEntry(cls: ClassOption): ClassEntry {
+		const ownTrees = (cls.talent_trees ?? []).filter((t) => !t.is_inherited);
+		const tier: 'base' | 'advanced' = cls.class_tier === 'advanced' ? 'advanced' : 'base';
+		const coreTrees = ownTrees.filter((t) => !t.is_supplemental);
+		const supplementalTrees = ownTrees
+			.filter((t) => Boolean(t.is_supplemental))
+			.map((t, idx) => ({
+				id: -(idx + 1),
+				name: t.name,
+				target_class: cls.name,
+				target_class_tier: tier,
+				description: t.description,
+				talents: t.talents,
+				source: t.source_name ? { uuid: t.source_id ?? '', name: t.source_name } : null
+			}));
+		return {
+			id: cls.id,
+			source_id: cls.source_id,
+			slug: `${cls.id}-${slugifyEntryName(cls.name)}`,
+			name: cls.name,
+			class_tier: tier,
+			description: cls.description,
+			progression: cls.progression,
+			class_skills: cls.class_skills,
+			hit_points: cls.hit_points,
+			mana_points: cls.mana_points,
+			defence_bonuses: cls.defence_bonuses,
+			initiative: cls.initiative,
+			starting_technicks: cls.starting_technicks,
+			bonus_technicks: cls.bonus_technicks,
+			talent_trees: coreTrees,
+			supplemental_talent_trees: supplementalTrees,
+			starting_gold: cls.starting_gold,
+			requirements: cls.requirements,
+			class_features: cls.class_features,
+			available_talent_trees: cls.available_talent_trees
+		};
+	}
+
+	export function resolveAeonCompendiumEntry(
+		aeonOrName: AeonOption | { name: string; description?: string } | string,
+		options: CharacterBuilderOptions
+	): AeonEntry {
+		const name = typeof aeonOrName === 'string' ? aeonOrName : aeonOrName.name;
+		const low = name.trim().toLowerCase();
+		const matched = (options.aeons ?? []).find((a) => a.name.trim().toLowerCase() === low);
+		if (matched) {
+			return {
+				id: matched.id,
+				source_id: matched.source_id,
+				slug: `${matched.id}-${slugifyEntryName(matched.name)}`,
+				name: matched.name,
+				title: matched.title ?? undefined,
+				category: (matched.category === 'special_summon' ? 'special_summon' : 'primal') as
+					'primal' | 'special_summon',
+				affinity: matched.affinity ?? undefined,
+				idol_name: matched.idol_name ?? undefined,
+				idol_availability: matched.idol_availability ?? undefined,
+				idol_description: matched.idol_description ?? undefined,
+				summon_cost: matched.summon_cost ?? undefined,
+				description: matched.description,
+				speed: matched.speed,
+				size: matched.size,
+				spells: matched.spells,
+				technicks: matched.technicks,
+				abilities: matched.abilities,
+				stat_progression: matched.stat_progression,
+				table_notes: matched.table_notes
+			};
+		}
+		if (typeof aeonOrName !== 'string') {
+			return {
+				name: aeonOrName.name,
+				slug: slugifyEntryName(aeonOrName.name),
+				category: 'primal',
+				description: aeonOrName.description
+			};
+		}
+		return { name, slug: slugifyEntryName(name), category: 'primal' };
+	}
+
 	export function resolvePerformanceCompendiumEntry(
 		perfOrName: PerformanceOption | { name: string; description?: string } | string,
 		options: CharacterBuilderOptions
@@ -182,8 +263,10 @@
 
 <script lang="ts">
 	import type {
+		AeonOption,
 		CharacterBuilderOptions,
 		CharacterEquipmentItem,
+		ClassOption,
 		ComputedSkillEntry,
 		EquipageOption,
 		MagickOption,
@@ -193,6 +276,8 @@
 	} from '#lib/characters/types.js';
 	import CompendiumDetail from '#lib/compendium/CompendiumDetail.svelte';
 	import type {
+		AeonEntry,
+		ClassEntry,
 		CompendiumEntry,
 		ElementType,
 		EquipageEntry,

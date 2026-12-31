@@ -45,10 +45,18 @@ def populate(
     pdf_path = str(path)
     try:
         parser = pdfParserV1(pdf_path)
+        adv_fn = getattr(parser, "parseAdvancedClasses", None)
+        supp_talents_fn = getattr(parser, "parseSupplementalTalents", None)
+        aeons_fn = getattr(parser, "parseAeons", None)
         parsed_data = {
             "monsters": parser.parseMonsters(),
             "races": parser.parseRaces(),
             "classes": parser.parseClasses(),
+            "advanced_classes": adv_fn() if callable(adv_fn) else [],
+            "supplemental_talents": (
+                supp_talents_fn() if callable(supp_talents_fn) else []
+            ),
+            "aeons": aeons_fn() if callable(aeons_fn) else [],
             "equipage": parser.parseEquipage(),
             "technicks": parser.parseTechnicks(),
             "skills": parser.parseSkills(),

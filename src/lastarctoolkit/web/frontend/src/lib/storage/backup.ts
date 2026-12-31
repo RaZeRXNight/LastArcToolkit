@@ -251,12 +251,17 @@ export function mergeImportedCharacters(
 			const prevTime = Date.parse(prev.localUpdatedAt) || 0;
 			const incTime = Date.parse(inc.localUpdatedAt) || 0;
 			if (incTime >= prevTime) {
+				const nextCloudId = inc.cloudId ?? prev.cloudId;
 				byLocalId.set(matchedLocalId, {
 					...inc,
 					localId: matchedLocalId,
-					cloudId: inc.cloudId ?? prev.cloudId,
+					cloudId: nextCloudId,
 					cloudUpdatedAt: inc.cloudUpdatedAt ?? prev.cloudUpdatedAt,
-					syncStatus: (inc.cloudId ?? prev.cloudId) ? 'local_modified' : 'local_only'
+					syncStatus: nextCloudId ? 'local_modified' : 'local_only',
+					record: {
+						...inc.record,
+						id: nextCloudId ?? matchedLocalId
+					}
 				});
 				updatedCount += 1;
 			}

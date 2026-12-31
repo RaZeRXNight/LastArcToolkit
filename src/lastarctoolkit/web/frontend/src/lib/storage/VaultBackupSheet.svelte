@@ -21,7 +21,9 @@
 		BookmarkCheck01Icon,
 		BookOpen01Icon,
 		CloudIcon,
+		CloudOffIcon,
 		CloudUploadIcon,
+		Delete02Icon,
 		Download01Icon,
 		FileExportIcon,
 		HardDriveIcon,
@@ -36,31 +38,49 @@
 
 	interface Props {
 		open: boolean;
+		title?: string;
+		description?: string;
 		activeLocalId?: string | null;
 		activeCharacterName?: string | null;
 		campaignId?: string | null;
 		showSources?: boolean;
+		canEditSources?: boolean;
 		books?: CompendiumBook[];
 		selectedSourceIds?: string[] | null;
+		sourceScopeLabel?: string | null;
+		enabledSourceNames?: string[];
 		savedSourcesPreference?: SavedSourcesPreference;
 		campaignSourcesNote?: string | null;
+		syncLabel?: string | null;
+		isOffline?: boolean;
+		isCloudSynced?: boolean;
 		onSourcesChange?: (nextSourceIds: string[] | null) => void;
 		onToggleRememberSources?: (remember: boolean) => void;
+		onExportSingle?: () => void | Promise<void>;
 		onVaultChanged?: () => void;
 	}
 
 	let {
 		open = $bindable(false),
+		title,
+		description,
 		activeLocalId = null,
 		activeCharacterName = null,
 		campaignId = null,
 		showSources = false,
+		canEditSources = true,
 		books = [],
 		selectedSourceIds = null,
+		sourceScopeLabel = null,
+		enabledSourceNames = [],
 		savedSourcesPreference = { remember: true, sourceIds: null },
 		campaignSourcesNote = null,
+		syncLabel = null,
+		isOffline = false,
+		isCloudSynced = false,
 		onSourcesChange,
 		onToggleRememberSources,
+		onExportSingle,
 		onVaultChanged
 	}: Props = $props();
 
@@ -70,19 +90,30 @@
 	let fileInputRef = $state<HTMLInputElement | null>(null);
 	let replaceConfirmOpen = $state(false);
 	let pendingReplaceImport = $state<{ filename: string; text: string } | null>(null);
+	let clearOfflineConfirmOpen = $state(false);
 
 	let activeSourceIds = $derived(resolveEffectiveSourceIds(selectedSourceIds, books));
-	let activeSourceSet = $derived(new Set(activeSourceIds));
+	let activeSourceLookup = $derived.by(() => {
+		const map: Record<string, true> = Object.create(null);
+		for (const id of activeSourceIds) {
+			map[id] = true;
+		}
+		return map;
+	});
 	let isAllSources = $derived(
 		selectedSourceIds === null || (books.length > 0 && activeSourceIds.length === books.length)
 	);
 	let isNoSources = $derived(selectedSourceIds !== null && activeSourceIds.length === 0);
-
+	let canModifySources = $derived(Boolean(canEditSources && onSourcesChange));
+	let effectiveTitle = $derived(
+		title ?? (showSources ? 'Character Settings' : 'Local Vault & Cloud Backup')
+	);
 	let activeEnvelope = $derived(
 		activeLocalId
 			? (characterVault.visibleEnvelopes.find((e) => e.localId === activeLocalId) ?? null)
 			: null
 	);
+	let canExportSingle = $derived(Boolean((activeLocalId && activeEnvelope) || onExportSingle));
 
 	function formatTimestamp(iso: string | null): string {
 		if (!iso) return 'Never';
@@ -98,15 +129,15 @@
 	}
 
 	function handleToggleBook(uuid: string) {
-		if (!onSourcesChange) return;
-		const next = activeSourceSet.has(uuid)
+		if (!canModifySources || !onSourcesChange) return;
+		const next = activeSourceLookup[uuid]
 			? activeSourceIds.filter((id) => id !== uuid)
 			: [...activeSourceIds, uuid];
 		onSourcesChange(collapseAllSourcesSelection(next, books));
 	}
 
 	function handleOnlyBook(uuid: string) {
-		if (!onSourcesChange) return;
+		if (!canModifySources || !onSourcesChange) return;
 		onSourcesChange(collapseAllSourcesSelection([uuid], books));
 	}
 
@@ -125,11 +156,15 @@
 	}
 
 	async function handleExportSingle() {
-		if (!activeLocalId) return;
+		if (!canExportSingle) return;
 		busy = true;
 		try {
-			const res = await characterVault.exportSingleCharacterFile(activeLocalId);
-			toast.success(`Exported ${res.filename}.`);
+			if (activeLocalId && activeEnvelope) {
+				const res = await characterVault.exportSingleCharacterFile(activeLocalId);
+				toast.success(`Exported ${res.filename}.`);
+			} else if (onExportSingle) {
+				await onExportSingle();
+			}
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : 'Failed to export character JSON.');
 		} finally {
@@ -235,6 +270,24 @@
 		}
 	}
 
+	async function handleClearOfflineCloudCopies() {
+		busy = true;
+		try {
+			const removed = await characterVault.clearCachedCloudCopies({ includeLocalModified: true });
+			clearOfflineConfirmOpen = false;
+			toast.success(
+				removed > 0
+					? `Cleared ${removed} offline cloud ${removed === 1 ? 'copy' : 'copies'} from this browser.`
+					: 'Cleared cached cloud session from this browser.'
+			);
+			onVaultChanged?.();
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : 'Failed to clear offline cloud copies.');
+		} finally {
+			busy = false;
+		}
+	}
+
 	onMount(() => {
 		const mq = window.matchMedia('(max-width: 767px)');
 		isMobile = mq.matches;
@@ -256,49 +309,110 @@
 	>
 		<Sheet.Header class="border-b border-border/80 px-5 py-4">
 			<Sheet.Title class="font-serif text-lg font-bold">
-				{showSources ? 'Sources & Vault Backup' : 'Local Vault & Cloud Backup'}
+				{effectiveTitle}
 			</Sheet.Title>
 			<Sheet.Description class="text-xs">
-				Characters save automatically in this browser with zero login required. Download a
-				<code class="font-mono">.lastarc.json</code> backup or sync with an online account anytime.
+				{#if description}
+					{description}
+				{:else if showSources}
+					Choose active source books for this character, export <code class="font-mono">.json</code>
+					or <code class="font-mono">.lastarc.json</code> backups, or sync with an online account.
+				{:else}
+					Characters save automatically in this browser with zero login required. Download a
+					<code class="font-mono">.lastarc.json</code> backup or sync with an online account anytime.
+				{/if}
 			</Sheet.Description>
 		</Sheet.Header>
 
 		<div class="vault-sheet-body">
-			{#if showSources && onSourcesChange}
+			{#if syncLabel}
+				<div
+					class={cn(
+						'flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium',
+						isOffline
+							? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+							: isCloudSynced
+								? 'border-teal-500/40 bg-teal-500/10 text-teal-800 dark:text-teal-300'
+								: 'border-border bg-muted/40 text-muted-foreground'
+					)}
+				>
+					<HugeiconsIcon
+						icon={isOffline ? CloudOffIcon : HardDriveIcon}
+						strokeWidth={2}
+						class="size-4 shrink-0"
+					/>
+					<span class="min-w-0 flex-1 break-words">{syncLabel}</span>
+				</div>
+			{/if}
+
+			{#if showSources}
 				<section class="flex flex-col gap-3 rounded-2xl border border-border/80 bg-card/60 p-3.5">
-					<div class="flex items-center justify-between gap-2">
-						<div class="flex flex-col gap-0.5">
+					<div class="flex items-start justify-between gap-2">
+						<div class="flex min-w-0 flex-col gap-0.5">
 							<span class="flex items-center gap-1.5 text-sm font-bold text-foreground">
 								<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={2} class="size-4 text-primary" />
 								<span>Source Books</span>
 							</span>
 							<span class="font-mono text-[11px] text-muted-foreground">
-								{activeSourceIds.length} of {books.length} enabled
+								{#if books.length > 0}
+									{activeSourceIds.length} of {books.length} enabled
+								{:else}
+									No source books loaded
+								{/if}
 							</span>
 						</div>
 
-						<div class="flex items-center gap-1">
-							<Button
-								type="button"
-								variant="outline"
-								size="xs"
-								disabled={isAllSources}
-								onclick={() => onSourcesChange(null)}
-							>
-								All
-							</Button>
-							<Button
-								type="button"
-								variant="outline"
-								size="xs"
-								disabled={isNoSources}
-								onclick={() => onSourcesChange([])}
-							>
-								None
-							</Button>
-						</div>
+						{#if canModifySources && onSourcesChange}
+							<div class="flex shrink-0 items-center gap-1.5">
+								<Button
+									type="button"
+									variant="outline"
+									size="xs"
+									class="h-7 px-2.5"
+									disabled={isAllSources}
+									onclick={() => onSourcesChange(null)}
+								>
+									All
+								</Button>
+								<Button
+									type="button"
+									variant="outline"
+									size="xs"
+									class="h-7 px-2.5"
+									disabled={isNoSources}
+									onclick={() => onSourcesChange([])}
+								>
+									None
+								</Button>
+							</div>
+						{:else}
+							<Badge variant="outline" class="shrink-0 text-[10px]">Read-Only</Badge>
+						{/if}
 					</div>
+
+					{#if sourceScopeLabel || books.length > 0}
+						<div
+							class="flex flex-wrap items-center gap-1.5 rounded-xl border border-border/70 bg-muted/35 px-2.5 py-2"
+						>
+							<Badge
+								variant={isNoSources || sourceScopeLabel === 'Sources: 0 books'
+									? 'destructive'
+									: sourceScopeLabel
+										? 'secondary'
+										: 'outline'}
+								class="max-w-full font-mono text-[11px]"
+							>
+								<span class="min-w-0 break-words">{sourceScopeLabel ?? 'All Sources Enabled'}</span>
+							</Badge>
+							{#if enabledSourceNames.length > 0 && sourceScopeLabel}
+								<span
+									class="min-w-0 flex-1 text-[11px] leading-snug break-words text-muted-foreground"
+								>
+									Active: {enabledSourceNames.join(', ')}
+								</span>
+							{/if}
+						</div>
+					{/if}
 
 					{#if campaignSourcesNote}
 						<p class="rounded-lg bg-muted/50 px-2.5 py-1.5 text-[11px] text-muted-foreground">
@@ -311,19 +425,24 @@
 							<p class="py-3 text-center text-xs text-muted-foreground">No source books loaded.</p>
 						{:else}
 							{#each books as book (book.uuid)}
-								{@const enabled = activeSourceSet.has(book.uuid)}
+								{@const enabled = Boolean(activeSourceLookup[book.uuid])}
 								<div
 									class={cn(
-										'flex min-h-11 items-center justify-between gap-2 rounded-xl px-2.5 py-1.5 transition-colors hover:bg-muted/60',
-										enabled && 'bg-muted/35'
+										'flex shrink-0 items-center justify-between gap-1.5 rounded-xl border border-transparent p-1 transition-colors',
+										canModifySources && 'hover:bg-muted/60',
+										enabled && 'border-border/60 bg-muted/35'
 									)}
 								>
 									<button
 										type="button"
 										role="checkbox"
 										aria-checked={enabled}
+										disabled={!canModifySources}
 										onclick={() => handleToggleBook(book.uuid)}
-										class="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+										class={cn(
+											'flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/60',
+											!canModifySources && 'cursor-default opacity-80'
+										)}
 									>
 										<span
 											aria-hidden="true"
@@ -340,7 +459,7 @@
 										</span>
 										<span
 											class={cn(
-												'min-w-0 flex-1 text-sm leading-snug',
+												'min-w-0 flex-1 text-sm leading-snug break-words',
 												enabled ? 'font-medium text-foreground' : 'text-muted-foreground'
 											)}
 										>
@@ -348,13 +467,14 @@
 										</span>
 									</button>
 
-									{#if books.length > 1}
+									{#if canModifySources && books.length > 1}
 										<Button
 											type="button"
 											variant="ghost"
 											size="xs"
 											onclick={() => handleOnlyBook(book.uuid)}
-											class="h-8 shrink-0 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+											aria-label={`Select only ${book.name}`}
+											class="h-7 shrink-0 px-2.5 text-xs text-muted-foreground hover:text-foreground"
 										>
 											Only
 										</Button>
@@ -364,7 +484,7 @@
 						{/if}
 					</div>
 
-					{#if onToggleRememberSources}
+					{#if canModifySources && onToggleRememberSources}
 						<Separator />
 						<div class="flex items-center justify-between gap-3 pt-0.5">
 							<label
@@ -445,7 +565,7 @@
 						<span>Download Vault Backup (.lastarc.json)</span>
 					</Button>
 
-					{#if activeLocalId && activeEnvelope}
+					{#if canExportSingle}
 						<Button
 							type="button"
 							variant="outline"
@@ -455,7 +575,7 @@
 						>
 							<HugeiconsIcon icon={FileExportIcon} strokeWidth={2} data-icon="inline-start" />
 							<span>
-								Export {activeCharacterName?.trim() || activeEnvelope.record.name} (.json)
+								Export {activeCharacterName?.trim() || activeEnvelope?.record.name || 'Character'} (.json)
 							</span>
 						</Button>
 					{/if}
@@ -585,6 +705,24 @@
 							aria-label="Auto-backup when signed in"
 						/>
 					</div>
+
+					<div class="flex items-center justify-between gap-3">
+						<label for="vault-clear-on-signout" class="flex min-w-0 cursor-pointer flex-col">
+							<span class="text-xs font-medium text-foreground">
+								Clear local copies on sign-out
+							</span>
+							<span class="text-[11px] text-muted-foreground">
+								Remove synced cloud copies from this browser when you sign out (shared devices)
+							</span>
+						</label>
+						<Switch
+							id="vault-clear-on-signout"
+							checked={characterVault.meta.clearCloudCopiesOnSignOut}
+							onCheckedChange={(checked) =>
+								void characterVault.setClearCloudCopiesOnSignOut(checked)}
+							aria-label="Clear local copies of cloud characters on sign-out"
+						/>
+					</div>
 				{:else}
 					<Button
 						type="button"
@@ -598,6 +736,45 @@
 						<HugeiconsIcon icon={Login01Icon} strokeWidth={2} data-icon="inline-start" />
 						<span>Sign In for Cloud Backup</span>
 					</Button>
+
+					{#if characterVault.cachedCloudCopyCount > 0 || characterVault.meta.lastAuthenticatedUserId !== null}
+						<Separator />
+						<div class="flex flex-col gap-2">
+							<div class="flex items-center justify-between gap-3">
+								<label
+									for="vault-clear-on-signout-guest"
+									class="flex min-w-0 cursor-pointer flex-col"
+								>
+									<span class="text-xs font-medium text-foreground">
+										Clear local copies on sign-out
+									</span>
+									<span class="text-[11px] text-muted-foreground">
+										Keep off to access cloud heroes while signed out or offline
+									</span>
+								</label>
+								<Switch
+									id="vault-clear-on-signout-guest"
+									checked={characterVault.meta.clearCloudCopiesOnSignOut}
+									onCheckedChange={(checked) =>
+										void characterVault.setClearCloudCopiesOnSignOut(checked)}
+									aria-label="Clear local copies of cloud characters on sign-out"
+								/>
+							</div>
+
+							<Button
+								type="button"
+								variant="outline"
+								class="min-h-10 w-full justify-center gap-2 text-destructive hover:text-destructive"
+								disabled={busy}
+								onclick={() => (clearOfflineConfirmOpen = true)}
+							>
+								<HugeiconsIcon icon={Delete02Icon} strokeWidth={2} data-icon="inline-start" />
+								<span>
+									Clear Offline Cloud Copies ({characterVault.cachedCloudCopyCount})
+								</span>
+							</Button>
+						</div>
+					{/if}
 				{/if}
 
 				{#if authState.isAuthenticated && characterVault.conflicts.length > 0}
@@ -678,4 +855,18 @@
 	onCancel={() => {
 		pendingReplaceImport = null;
 	}}
+/>
+
+<ConfirmActionDialog
+	bind:open={clearOfflineConfirmOpen}
+	title="Clear offline cloud copies?"
+	description={`Remove ${characterVault.cachedCloudCopyCount} cached cloud ${characterVault.cachedCloudCopyCount === 1 ? 'character' : 'characters'} from this browser's local vault. Your heroes stay safe in your cloud account.`}
+	details={[
+		'Local-only heroes created without an account will not be affected.',
+		'Any unsynced offline edits made to cached cloud copies on this device will be discarded.'
+	]}
+	confirmLabel="Clear Offline Copies"
+	confirmingLabel="Clearing..."
+	{busy}
+	onConfirm={handleClearOfflineCloudCopies}
 />

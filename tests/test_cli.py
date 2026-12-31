@@ -27,6 +27,36 @@ class _StubParser:
     def parseClasses(self) -> list[dict[str, str]]:
         return [{"name": "Squire"}]
 
+    def parseAdvancedClasses(self) -> list[dict[str, str]]:
+        return [{"name": "Archmage", "class_tier": "advanced"}]
+
+    def parseSupplementalTalents(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": "Stargazer",
+                "target_class": "Mage",
+                "target_class_tier": "base",
+                "description": "Celestial scholars.",
+                "talents": [
+                    {
+                        "name": "Antapex",
+                        "description": "Bend reality.",
+                        "prerequisites": [],
+                    }
+                ],
+            }
+        ]
+
+    def parseAeons(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "name": "Sirius",
+                "title": "The Raging Flame",
+                "category": "primal",
+                "affinity": "Fire",
+            }
+        ]
+
     def parseEquipage(self) -> dict[str, list[Any]]:
         return {"weapons": [{"name": "Broadsword"}]}
 
@@ -130,6 +160,30 @@ def test_parse_populate_direct_function_returns_parsed_data(
         "monsters": [{"name": "Goblin"}],
         "races": [{"name": "Hume"}],
         "classes": [{"name": "Squire"}],
+        "advanced_classes": [{"name": "Archmage", "class_tier": "advanced"}],
+        "supplemental_talents": [
+            {
+                "name": "Stargazer",
+                "target_class": "Mage",
+                "target_class_tier": "base",
+                "description": "Celestial scholars.",
+                "talents": [
+                    {
+                        "name": "Antapex",
+                        "description": "Bend reality.",
+                        "prerequisites": [],
+                    }
+                ],
+            }
+        ],
+        "aeons": [
+            {
+                "name": "Sirius",
+                "title": "The Raging Flame",
+                "category": "primal",
+                "affinity": "Fire",
+            }
+        ],
         "equipage": {"weapons": [{"name": "Broadsword"}]},
         "technicks": [{"name": "First Aid"}],
         "skills": [{"name": "Athletics"}],

@@ -6,9 +6,11 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import (
+    CheckConstraint,
     Column,
     ForeignKey,
     Index,
+    Integer,
     String,
     Table,
     Text,
@@ -22,6 +24,7 @@ from .books import Book
 
 if TYPE_CHECKING:
     from ..web_models.encounters import Encounter, EncounterMonster
+    from .equipage import Equipage
     from .magick import Magick
     from .performances import Performance
     from .skills import MonsterSkill
@@ -131,6 +134,11 @@ class Monster(Base):
     skill_links: Mapped[list[MonsterSkill]] = relationship(
         back_populates="monster", cascade="all, delete-orphan"
     )
+    loot_entries: Mapped[list[MonsterLoot]] = relationship(
+        back_populates="monster",
+        cascade="all, delete-orphan",
+        order_by="MonsterLoot.sort_order",
+    )
     encounter_monsters: Mapped[list[EncounterMonster]] = relationship(
         back_populates="monster", cascade="all, delete-orphan"
     )
@@ -177,12 +185,55 @@ class Behavior(Base):
     )
 
 
+class MonsterLoot(Base):
+    """An equipped, lootable, or stealable item entry belonging to a :class:`Monster`."""
+
+    __tablename__ = "monster_loot"
+    __table_args__ = (
+        CheckConstraint(
+            "drop_type IN ('equipped', 'loot', 'steal')",
+            name="ck_monster_loot_drop_type",
+        ),
+        Index(
+            "ix_monster_loot_monster_drop_sort",
+            "monster_id",
+            "drop_type",
+            "sort_order",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    monster_id: Mapped[int] = mapped_column(
+        ForeignKey("monsters.id", ondelete="CASCADE")
+    )
+    equipage_id: Mapped[int | None] = mapped_column(
+        ForeignKey("equipage.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    drop_type: Mapped[str] = mapped_column(String(32))
+    raw_name: Mapped[str] = mapped_column(String(255))
+    quantity: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    drop_rate: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+
+    monster: Mapped[Monster] = relationship(back_populates="loot_entries")
+    equipage: Mapped[Equipage | None] = relationship(
+        back_populates="monster_loot_links"
+    )
+
+
 Index(
     "ix_monsters_source_lower_name",
     Monster.source_id,
     func.lower(Monster.name),
 )
 Index("ix_monsters_lower_name", func.lower(Monster.name))
+Index(
+    "ix_monster_loot_lower_raw_name",
+    func.lower(MonsterLoot.raw_name),
+)
 Index(
     "ix_abilities_source_lower_name",
     Ability.source_id,
@@ -197,6 +248,7 @@ Index(
 
 # Import these models when this module is imported as well.  This keeps all
 # relationship targets registered for callers that import ``Monster`` directly.
+from .equipage import Equipage  # noqa: E402, F401
 from .magick import Magick, monster_magicks  # noqa: E402, F401
 from .performances import Performance, monster_performances  # noqa: E402, F401
 from .skills import MonsterSkill, Skill  # noqa: E402, F401

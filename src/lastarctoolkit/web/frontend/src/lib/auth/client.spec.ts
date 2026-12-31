@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { serverStatus } from '#lib/api/status.svelte.js';
-import { AuthClient, onAuthStateCleared, type AuthUser } from './client.svelte.js';
+import {
+	AuthClient,
+	onAuthStateAuthenticated,
+	onAuthStateCleared,
+	onAuthStateSignedOut,
+	type AuthUser
+} from './client.svelte.js';
 
 function makeUser(id: string, name = 'Adventurer'): AuthUser {
 	return {
@@ -49,10 +55,13 @@ describe('AuthClient', () => {
 			});
 		}) as unknown as typeof fetch;
 
-		// 1. Initial load while offline must NOT permanently lock initialized = true
+		// 1. Initial load while offline must NOT permanently lock initialized = true,
+		//    but marks sessionChecked & ready = true so offline local views do not hang on a spinner
 		const first = await client.ensureSession(customFetch);
 		expect(first).toBeNull();
 		expect(client.initialized).toBe(false);
+		expect(client.sessionChecked).toBe(true);
+		expect(client.ready).toBe(true);
 		expect(serverStatus.offline).toBe(true);
 
 		// 2. Once server comes back online, ensureSession() retries and hydrates the user
@@ -242,6 +251,76 @@ describe('AuthClient', () => {
 			expect(clearedCount).toBe(3);
 		} finally {
 			unsubscribe();
+		}
+	});
+
+	it('fires onAuthStateAuthenticated on login/restore and onAuthStateSignedOut only on sign-out/expiry', async () => {
+		const client = new AuthClient();
+		const alice = makeUser('user-a', 'Alice');
+		const bob = makeUser('user-b', 'Bob');
+		const authedUsers: string[] = [];
+		const signedOutUsers: string[] = [];
+
+		const unsubAuth = onAuthStateAuthenticated((u) => authedUsers.push(u.id));
+		const unsubSignOut = onAuthStateSignedOut((prevId) => signedOutUsers.push(prevId));
+
+		try {
+			// Initial cookie hydration via refreshSession
+			await client.refreshSession(
+				vi.fn(
+					async () =>
+						new Response(JSON.stringify({ user: alice, session: makeSession(alice.id) }), {
+							status: 200,
+							headers: { 'content-type': 'application/json' }
+						})
+				) as unknown as typeof fetch
+			);
+			expect(authedUsers).toEqual(['user-a']);
+			expect(signedOutUsers).toEqual([]);
+
+			// Repeat refresh for same user does not re-fire authenticated
+			await client.refreshSession(
+				vi.fn(
+					async () =>
+						new Response(JSON.stringify({ user: alice, session: makeSession(alice.id) }), {
+							status: 200,
+							headers: { 'content-type': 'application/json' }
+						})
+				) as unknown as typeof fetch
+			);
+			expect(authedUsers).toEqual(['user-a']);
+
+			// Switching account via signInEmail fires authenticated for bob, NOT signed-out
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(
+					async () =>
+						new Response(JSON.stringify({ user: bob, session: makeSession(bob.id) }), {
+							status: 200,
+							headers: { 'content-type': 'application/json' }
+						})
+				)
+			);
+			await client.signInEmail({ email: 'b@example.com', password: 'secret' });
+			expect(authedUsers).toEqual(['user-a', 'user-b']);
+			expect(signedOutUsers).toEqual([]);
+
+			// Explicit sign-out fires signed-out with bob's user ID
+			vi.stubGlobal(
+				'fetch',
+				vi.fn(
+					async () =>
+						new Response(JSON.stringify({ success: true }), {
+							status: 200,
+							headers: { 'content-type': 'application/json' }
+						})
+				)
+			);
+			await client.signOut();
+			expect(signedOutUsers).toEqual(['user-b']);
+		} finally {
+			unsubAuth();
+			unsubSignOut();
 		}
 	});
 });

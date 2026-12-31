@@ -8,6 +8,7 @@ from collections.abc import Collection
 from typing import Any
 
 from lastarctoolkit.dataExtractors.labels.monster import (
+    ItemSubsections,
     MonsterDefenseData,
     MonsterMetaData,
     MonsterSizes,
@@ -100,6 +101,32 @@ _STATISTICS_BARE_LABEL = re.compile(
     r"^(?:Attributes|Class\s+Features|Talents|Technicks|Skills)$",
     re.IGNORECASE,
 )
+_ITEM_SUBSECTION_START = re.compile(
+    r"^(?P<label>Equipped|Equipment|Equip|Loot|Steal)(?:\s*:\s*|\s+|$)(?P<rest>.*)$",
+    re.IGNORECASE,
+)
+_ITEMS_STOP_HEADINGS = frozenset(
+    {
+        "bestiary",
+        "notable characters",
+        "controlling companions",
+        "legendary creatures",
+        "allies and adversaries",
+        "allies & adversaries",
+        "npc codex",
+    }
+)
+_DROP_RATE_SUFFIX = re.compile(
+    r"^(?P<item>.+?)\s*(?:\(\s*(?P<rate>\d{1,3})\s*(?:%|[*†]|\)\s*%)\s*\)|(?P<bare_rate>\d{1,3})%)\s*$"
+)
+_CURRENCY_VALUE = re.compile(
+    r"^(?P<amount>\d{1,3}(?:[,.]\d{3})*|\d+)\s*(?P<unit>gp|gil)?$",
+    re.IGNORECASE,
+)
+_LEADING_QUANTITY = re.compile(
+    r"^(?P<qty>\d+d\d+(?:\s*[+-]\s*\d+)?|\d+)\s+(?P<name>[A-Za-z].+)$"
+)
+_TRAILING_FOOTNOTE_MARKERS = re.compile(r"([*†]+)\s*$")
 
 
 class BaseMonsterParser(ABC):
@@ -495,6 +522,194 @@ class BaseMonsterParser(ABC):
                 part for part in (description, line) if part
             )
 
+    @staticmethod
+    def _is_items_continuation_line(
+        bucket: str, accumulated: str, candidate: str
+    ) -> bool:
+        """Decide whether *candidate* continues the active Items sub-line or begins footer prose."""
+
+        stripped = candidate.strip()
+        if not stripped:
+            return False
+        if stripped.startswith(("*", "†")) or re.match(
+            r"^\(Note\s*:", stripped, re.IGNORECASE
+        ):
+            return False
+        if stripped.casefold() in _ITEMS_STOP_HEADINGS:
+            return False
+
+        acc = accumulated.strip()
+        if acc.casefold() in {"none", "none."}:
+            return False
+
+        # Trailing comma / conjunction always expects a continuation unless it is
+        # clearly a full sentence of lore prose.
+        ends_open = bool(
+            re.search(r"(?:,|\band|\&)\s*$", acc, re.IGNORECASE)
+        )
+        # Missing closing paren or percentage right after a wrapped item name.
+        candidate_starts_rate = bool(re.match(r"^\(\d{1,3}", stripped))
+        candidate_has_rate_or_gp = bool(
+            re.search(r"\(\d{1,3}\s*(?:%|[*†]|\)%)|\b\d[\d,.]*\s*gp\b", stripped, re.IGNORECASE)
+        )
+
+        if bucket == "steal":
+            if ends_open or candidate_starts_rate or candidate_has_rate_or_gp:
+                return True
+            # If the accumulated Steal text already ends cleanly with a rate
+            # (e.g. ``(95%)``) and the next line has no rate/gp, it is trailing
+            # lore/category header (e.g. ``Undead``, ``Celestials``).
+            if re.search(r"\)\s*$", acc):
+                return False
+            # Otherwise allow short wrapped item names (no sentence periods).
+            return "." not in stripped and len(stripped.split()) <= 5
+
+        if bucket == "loot":
+            if ends_open or candidate_starts_rate or candidate_has_rate_or_gp:
+                return True
+            # Completed currency terminator (e.g. ``and 500gp``) ends the Loot line.
+            if re.search(r"(?:\b\d[\d,.]*\s*gp|\)\s*)$", acc, re.IGNORECASE):
+                return False
+            return "." not in stripped and len(stripped.split()) <= 6
+
+        # Equipped / Equipment / Equip
+        if ends_open:
+            return "." not in stripped and len(stripped.split()) <= 8
+        if "." in stripped and not re.search(r"\b\d+\.\d{3}\s*gp\b", stripped, re.IGNORECASE):
+            return False
+        return len(stripped.split()) <= 6
+
+    @classmethod
+    def _normalize_drop_rate(cls, raw_digits: str) -> str:
+        """Normalize known PDF drop-rate typos (e.g. ``505`` -> ``50%``)."""
+
+        digits = raw_digits.strip()
+        if digits == "505":
+            digits = "50"
+        return f"{digits}%"
+
+    @classmethod
+    def _parse_item_token(cls, token: str, bucket: str) -> dict[str, Any] | None:
+        """Parse a single item entry from an Equipped, Loot, or Steal list."""
+
+        cleaned = cls._clean_text(token).strip(" ,;")
+        cleaned = re.sub(r"^(?:and|&)\s+", "", cleaned, flags=re.IGNORECASE).strip()
+        if not cleaned or cleaned.casefold() in {"none", "none."}:
+            return None
+
+        drop_rate: str | None = None
+        rate_match = _DROP_RATE_SUFFIX.match(cleaned)
+        if rate_match:
+            cleaned = rate_match.group("item").strip(" ,")
+            rate_digits = rate_match.group("rate") or rate_match.group("bare_rate")
+            drop_rate = cls._normalize_drop_rate(rate_digits)
+
+        notes: str | None = None
+        fn_match = _TRAILING_FOOTNOTE_MARKERS.search(cleaned)
+        if fn_match:
+            notes = fn_match.group(1)
+            cleaned = cleaned[: fn_match.start()].strip(" ,")
+
+        if not cleaned or cleaned.casefold() in {"none", "none."}:
+            return None
+
+        # Detect gold / gil amounts (including bare numbers in Loot/Steal such as
+        # ``and 6,700`` or ``2,000 (50%)``, and PDF typo ``4.700gp``).
+        currency_match = _CURRENCY_VALUE.fullmatch(cleaned)
+        if currency_match and (
+            currency_match.group("unit") is not None or bucket in {"loot", "steal"}
+        ):
+            raw_amount = currency_match.group("amount")
+            # Normalize European-dot thousands typo ``4.700gp`` -> ``4,700gp``.
+            normalized_amount = re.sub(r"^(\d{1,3})\.(\d{3})$", r"\1,\2", raw_amount)
+            unit = (currency_match.group("unit") or "gp").lower()
+            label = f"{normalized_amount}{unit}"
+            entry: dict[str, Any] = {
+                "name": label,
+                "quantity": label,
+            }
+            if drop_rate is not None:
+                entry["drop_rate"] = drop_rate
+            if notes is not None:
+                entry["notes"] = notes
+            return entry
+
+        quantity: str | None = None
+        qty_match = _LEADING_QUANTITY.match(cleaned)
+        if qty_match:
+            quantity = re.sub(r"\s+", "", qty_match.group("qty"))
+            cleaned = qty_match.group("name").strip()
+
+        entry = {"name": cleaned}
+        if quantity is not None:
+            entry["quantity"] = quantity
+        if drop_rate is not None:
+            entry["drop_rate"] = drop_rate
+        if notes is not None:
+            entry["notes"] = notes
+        return entry
+
+    @classmethod
+    def _parse_items_bucket(cls, raw_text: str, bucket: str) -> list[dict[str, Any]]:
+        """Split a joined Equipped/Loot/Steal value into structured item dicts."""
+
+        text = cls._clean_text(raw_text)
+        if not text or text.casefold() in {"none", "none."}:
+            return []
+
+        # Fix missing closing paren on drop rate: ``Beast Horn (50%, Beast Mane``
+        text = re.sub(
+            r"\(\s*(\d{1,3})\s*%\s*(?=,)",
+            r"(\1%)",
+            text,
+        )
+        # Fix stray comma right before drop-rate parens: ``Alchemy Kit, (20%)``.
+        text = re.sub(
+            r",\s*(\(\s*\d{1,3}\s*(?:%|[*†]|\)\s*%)\s*\))",
+            r" \1",
+            text,
+        )
+        # Insert missing comma after a drop-rate paren when followed directly by
+        # another item (e.g. ``Remedy (50%) 2d4 Sapping Bolts (95%)``).
+        text = re.sub(
+            r"(\(\s*\d{1,3}\s*(?:%|[*†]|\)\s*%)\s*\))\s+(?!(?:and|&)\b)(?=[A-Za-z0-9])",
+            r"\1, ",
+            text,
+            flags=re.IGNORECASE,
+        )
+        # Protect thousands commas in currency amounts (e.g. ``4,700gp``, ``10,900gp``, ``2,000``).
+        protected = re.sub(r"(\d),(\d{3})(?!\d)", r"\1__COMMA__\2", text)
+
+        raw_parts = [
+            part.replace("__COMMA__", ",").strip()
+            for part in split_comma_values(protected)
+            if part.strip()
+        ]
+
+        # Expand trailing ``A and B`` (without a comma) in Loot lists, such as
+        # ``Tyrfing and Cursed Soulstone``.
+        expanded_parts: list[str] = []
+        for part in raw_parts:
+            stripped = re.sub(r"^(?:and|&)\s+", "", part, flags=re.IGNORECASE).strip()
+            if (
+                bucket == "loot"
+                and "(" not in stripped
+                and re.search(r"\s+and\s+", stripped)
+            ):
+                left, _, right = re.split(r"\s+(and)\s+", stripped, maxsplit=1)
+                if left.strip() and right.strip() and right.strip()[:1].isupper():
+                    expanded_parts.append(left.strip())
+                    expanded_parts.append(right.strip())
+                    continue
+            expanded_parts.append(part)
+
+        parsed: list[dict[str, Any]] = []
+        for part in expanded_parts:
+            item = cls._parse_item_token(part, bucket)
+            if item is not None:
+                parsed.append(item)
+        return parsed
+
     def _new_monster(self, name: str) -> dict[str, Any]:
         """Create the stable output shape used by :class:`monsterParser`."""
 
@@ -547,6 +762,9 @@ class monsterParser(BaseMonsterParser):
         offence_entries: list[str] = []
         last_statistics_key: str | None = None
         statistics_values: list[str] = []
+        items_buckets: dict[str, list[str]] = {}
+        current_item_bucket: str | None = None
+        saw_items_section = False
 
         def finish_offence() -> None:
             nonlocal offence_entries
@@ -579,11 +797,38 @@ class monsterParser(BaseMonsterParser):
             last_statistics_key = None
             statistics_values = []
 
+        def finish_items() -> None:
+            nonlocal items_buckets, current_item_bucket, saw_items_section
+            if monster is None or not saw_items_section:
+                items_buckets = {}
+                current_item_bucket = None
+                saw_items_section = False
+                return
+
+            parsed_items: dict[str, list[dict[str, Any]]] = {}
+            for bucket_name in ("equipped", "loot", "steal"):
+                lines_for_bucket = items_buckets.get(bucket_name)
+                if not lines_for_bucket:
+                    continue
+                entries = self._parse_items_bucket(
+                    " ".join(lines_for_bucket), bucket_name
+                )
+                if entries:
+                    parsed_items[bucket_name] = entries
+
+            if parsed_items:
+                monster["items"] = parsed_items
+
+            items_buckets = {}
+            current_item_bucket = None
+            saw_items_section = False
+
         def finish_monster() -> None:
             if monster is None:
                 return
             finish_offence()
             finish_statistics_value()
+            finish_items()
             header = monster["header"]
             if header_description:
                 header["description"] = " ".join(header_description)
@@ -628,6 +873,9 @@ class monsterParser(BaseMonsterParser):
                 offence_entries = []
                 last_statistics_key = None
                 statistics_values = []
+                items_buckets = {}
+                current_item_bucket = None
+                saw_items_section = False
                 index += 1
                 continue
 
@@ -699,6 +947,9 @@ class monsterParser(BaseMonsterParser):
                 finish_statistics_value()
                 last_defence_list_key = None
                 current_section = SectionNames[line.casefold()]
+                if current_section == "Items":
+                    saw_items_section = True
+                    current_item_bucket = None
 
             elif current_section == "Defence":
                 while (
@@ -814,6 +1065,31 @@ class monsterParser(BaseMonsterParser):
                     current_section = "Footer"
                 else:
                     self._parse_ability_line(line, monster["abilities"])
+
+            elif current_section == "Items":
+                sub_match = _ITEM_SUBSECTION_START.match(line)
+                if sub_match:
+                    bucket_key = ItemSubsections[
+                        sub_match.group("label").casefold()
+                    ]
+                    current_item_bucket = bucket_key
+                    rest = sub_match.group("rest").strip()
+                    bucket_lines = items_buckets.setdefault(bucket_key, [])
+                    if rest:
+                        bucket_lines.append(rest)
+                elif current_item_bucket is not None:
+                    accumulated = " ".join(
+                        items_buckets.get(current_item_bucket, [])
+                    )
+                    if self._is_items_continuation_line(
+                        current_item_bucket, accumulated, line
+                    ):
+                        items_buckets[current_item_bucket].append(line)
+                    else:
+                        current_section = "Footer"
+                        current_item_bucket = None
+                else:
+                    current_section = "Footer"
 
             index += 1
 

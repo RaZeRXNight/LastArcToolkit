@@ -15,6 +15,78 @@ const META_RECORD_KEY = 'vault_meta';
 
 export const LS_CHARACTERS_KEY = 'lastarc.vault.characters.v1';
 export const LS_META_KEY = 'lastarc.vault.meta.v1';
+const TOMBSTONE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+function sanitizeTombstones(value: unknown, nowMs = Date.now()): Record<string, string> {
+	if (!value || typeof value !== 'object' || Array.isArray(value)) {
+		return {};
+	}
+	const result: Record<string, string> = {};
+	for (const [id, ts] of Object.entries(value as Record<string, unknown>)) {
+		const cleanId = id.trim();
+		if (!cleanId || typeof ts !== 'string' || !ts.trim()) continue;
+		const parsed = Date.parse(ts);
+		if (!Number.isFinite(parsed)) continue;
+		if (nowMs - parsed > TOMBSTONE_TTL_MS) continue;
+		result[cleanId] = ts;
+	}
+	return result;
+}
+
+function mergeTombstoneMaps(
+	...maps: Array<Record<string, string> | undefined>
+): Record<string, string> {
+	const nowMs = Date.now();
+	const merged: Record<string, string> = {};
+	for (const map of maps) {
+		if (!map) continue;
+		for (const [id, ts] of Object.entries(sanitizeTombstones(map, nowMs))) {
+			const prev = merged[id];
+			if (!prev || (Date.parse(ts) || 0) >= (Date.parse(prev) || 0)) {
+				merged[id] = ts;
+			}
+		}
+	}
+	return merged;
+}
+
+function tombstonesEqual(a: Record<string, string>, b: Record<string, string>): boolean {
+	const aKeys = Object.keys(a);
+	const bKeys = Object.keys(b);
+	if (aKeys.length !== bKeys.length) return false;
+	for (const key of aKeys) {
+		if (a[key] !== b[key]) return false;
+	}
+	return true;
+}
+
+function normalizeVaultMeta(raw?: Partial<VaultMeta> | null): VaultMeta {
+	const base = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+	const lastAuthenticatedUserId =
+		typeof base.lastAuthenticatedUserId === 'string' && base.lastAuthenticatedUserId.trim()
+			? base.lastAuthenticatedUserId.trim()
+			: null;
+	return {
+		lastFileBackupAt:
+			typeof base.lastFileBackupAt === 'string' && base.lastFileBackupAt.trim()
+				? base.lastFileBackupAt
+				: null,
+		lastCloudSyncAt:
+			typeof base.lastCloudSyncAt === 'string' && base.lastCloudSyncAt.trim()
+				? base.lastCloudSyncAt
+				: null,
+		autoCloudBackup:
+			typeof base.autoCloudBackup === 'boolean'
+				? base.autoCloudBackup
+				: DEFAULT_VAULT_META.autoCloudBackup,
+		lastAuthenticatedUserId,
+		clearCloudCopiesOnSignOut:
+			typeof base.clearCloudCopiesOnSignOut === 'boolean'
+				? base.clearCloudCopiesOnSignOut
+				: DEFAULT_VAULT_META.clearCloudCopiesOnSignOut,
+		deletedLocalIds: sanitizeTombstones(base.deletedLocalIds)
+	};
+}
 
 function isValidEnvelope(value: unknown): value is LocalCharacterEnvelope {
 	if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -31,7 +103,21 @@ function isValidEnvelope(value: unknown): value is LocalCharacterEnvelope {
 }
 
 function sortEnvelopes(list: LocalCharacterEnvelope[]): LocalCharacterEnvelope[] {
-	return list.filter(isValidEnvelope).sort((a, b) => {
+	const byId = new Map<string, LocalCharacterEnvelope>();
+	for (const env of list) {
+		if (!isValidEnvelope(env)) continue;
+		const existing = byId.get(env.localId);
+		if (!existing) {
+			byId.set(env.localId, env);
+		} else {
+			const existingTime = Date.parse(existing.localUpdatedAt ?? '') || 0;
+			const nextTime = Date.parse(env.localUpdatedAt ?? '') || 0;
+			if (nextTime >= existingTime) {
+				byId.set(env.localId, env);
+			}
+		}
+	}
+	return [...byId.values()].sort((a, b) => {
 		const aTime = Date.parse(a.localUpdatedAt ?? '') || 0;
 		const bTime = Date.parse(b.localUpdatedAt ?? '') || 0;
 		if (bTime !== aTime) return bTime - aTime;
@@ -67,7 +153,7 @@ export function createMemoryVaultAdapter(
 	for (const env of initial) {
 		store.set(env.localId, cloneEnvelope(env));
 	}
-	let meta: VaultMeta = { ...DEFAULT_VAULT_META, ...initialMeta };
+	let meta: VaultMeta = normalizeVaultMeta(initialMeta);
 
 	return {
 		getBackend: () => 'memory',
@@ -99,11 +185,11 @@ export function createMemoryVaultAdapter(
 			store.clear();
 		},
 		async getMeta() {
-			return { ...meta };
+			return normalizeVaultMeta(meta);
 		},
 		async setMeta(patch) {
-			meta = { ...meta, ...patch };
-			return { ...meta };
+			meta = normalizeVaultMeta({ ...meta, ...patch });
+			return normalizeVaultMeta(meta);
 		}
 	};
 }
@@ -134,14 +220,14 @@ export function createLocalStorageAdapter(
 	function readMeta(): VaultMeta {
 		try {
 			const raw = storage.getItem(LS_META_KEY);
-			if (!raw) return { ...DEFAULT_VAULT_META };
+			if (!raw) return normalizeVaultMeta();
 			const parsed = JSON.parse(raw) as unknown;
 			if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-				return { ...DEFAULT_VAULT_META };
+				return normalizeVaultMeta();
 			}
-			return { ...DEFAULT_VAULT_META, ...(parsed as Partial<VaultMeta>) };
+			return normalizeVaultMeta(parsed as Partial<VaultMeta>);
 		} catch {
-			return { ...DEFAULT_VAULT_META };
+			return normalizeVaultMeta();
 		}
 	}
 
@@ -186,7 +272,7 @@ export function createLocalStorageAdapter(
 			return readMeta();
 		},
 		async setMeta(patch) {
-			const next: VaultMeta = { ...readMeta(), ...patch };
+			const next = normalizeVaultMeta({ ...readMeta(), ...patch });
 			storage.setItem(LS_META_KEY, JSON.stringify(next));
 			return next;
 		}
@@ -416,11 +502,11 @@ export function createIndexedDbAdapter(): VaultStorageAdapter {
 				}
 				const store = tx.objectStore(META_STORE);
 				const getReq = store.get(META_RECORD_KEY);
-				let nextMeta: VaultMeta = { ...DEFAULT_VAULT_META, ...patch };
+				let nextMeta: VaultMeta = normalizeVaultMeta(patch);
 
 				getReq.onsuccess = () => {
 					const row = getReq.result as { key: string; value?: Partial<VaultMeta> } | undefined;
-					nextMeta = { ...DEFAULT_VAULT_META, ...(row?.value ?? {}), ...patch };
+					nextMeta = normalizeVaultMeta({ ...(row?.value ?? {}), ...patch });
 					try {
 						const putReq = store.put({ key: META_RECORD_KEY, value: nextMeta });
 						putReq.onerror = () =>
@@ -484,7 +570,7 @@ export function createIndexedDbAdapter(): VaultStorageAdapter {
 				'readonly',
 				(store) => store.get(META_RECORD_KEY)
 			);
-			return { ...DEFAULT_VAULT_META, ...(row?.value ?? {}) };
+			return normalizeVaultMeta(row?.value);
 		},
 		async setMeta(patch) {
 			return runMetaUpdate(patch);
@@ -593,6 +679,81 @@ export function createResilientVaultAdapter(params: {
 		return rows.filter((env) => isValidEnvelope(env) && pendingMemoryIds.has(env.localId));
 	}
 
+	async function readMergedTombstones(): Promise<{
+		tombstones: Record<string, string>;
+		primaryTombstones: Record<string, string> | null;
+		mirrorTombstones: Record<string, string> | null;
+	}> {
+		let primaryTombstones: Record<string, string> | null = null;
+		let mirrorTombstones: Record<string, string> | null = null;
+		let memoryTombstones: Record<string, string>;
+
+		if (primary) {
+			try {
+				primaryTombstones = sanitizeTombstones((await primary.getMeta()).deletedLocalIds);
+			} catch {
+				primaryTombstones = null;
+			}
+		}
+		if (mirror) {
+			try {
+				mirrorTombstones = sanitizeTombstones((await mirror.getMeta()).deletedLocalIds);
+			} catch {
+				mirrorTombstones = null;
+			}
+		}
+		try {
+			memoryTombstones = sanitizeTombstones((await memory.getMeta()).deletedLocalIds);
+		} catch {
+			memoryTombstones = {};
+		}
+
+		const tombstones = mergeTombstoneMaps(
+			primaryTombstones ?? undefined,
+			mirrorTombstones ?? undefined,
+			memoryTombstones
+		);
+		return { tombstones, primaryTombstones, mirrorTombstones };
+	}
+
+	async function writeTombstonesToStores(tombstones: Record<string, string>): Promise<void> {
+		if (primary) {
+			try {
+				await primary.setMeta({ deletedLocalIds: tombstones });
+			} catch {
+				// Best-effort tombstone sync to primary
+			}
+		}
+		if (mirror) {
+			try {
+				await mirror.setMeta({ deletedLocalIds: tombstones });
+			} catch {
+				// Best-effort tombstone sync to mirror
+			}
+		}
+		try {
+			await memory.setMeta({ deletedLocalIds: tombstones });
+		} catch {
+			// Best-effort tombstone sync to memory
+		}
+	}
+
+	async function clearTombstonesForIds(localIds: readonly string[]): Promise<void> {
+		if (localIds.length === 0) return;
+		const { tombstones } = await readMergedTombstones();
+		let changed = false;
+		const next = { ...tombstones };
+		for (const id of localIds) {
+			if (id in next) {
+				delete next[id];
+				changed = true;
+			}
+		}
+		if (changed) {
+			await writeTombstonesToStores(next);
+		}
+	}
+
 	return {
 		getBackend: () => activeBackend,
 
@@ -616,20 +777,69 @@ export function createResilientVaultAdapter(params: {
 				}
 			}
 
-			const pendingMemRows = await getPendingMemoryRows();
+			const { tombstones, primaryTombstones, mirrorTombstones } = await readMergedTombstones();
+			const hasTombstones = Object.keys(tombstones).length > 0;
+			const isDeleted = (env: LocalCharacterEnvelope) => Boolean(tombstones[env.localId]);
+
+			if (hasTombstones) {
+				// Propagate tombstones across stores if one backend missed a delete meta write
+				if (
+					primary &&
+					primaryTombstones !== null &&
+					!tombstonesEqual(primaryTombstones, tombstones)
+				) {
+					try {
+						await primary.setMeta({ deletedLocalIds: tombstones });
+					} catch {
+						// Ignore transient meta write failure
+					}
+				}
+				if (mirror && mirrorTombstones !== null && !tombstonesEqual(mirrorTombstones, tombstones)) {
+					try {
+						await mirror.setMeta({ deletedLocalIds: tombstones });
+					} catch {
+						// Ignore transient meta write failure
+					}
+				}
+			}
+
+			const pendingMemRows = (await getPendingMemoryRows()).filter((env) => !isDeleted(env));
 
 			if (primaryRows !== null) {
 				activeBackend = 'indexeddb';
-				const mirrorValid = mirrorRows ?? [];
-				let workingPrimary = primaryRows.filter(isValidEnvelope);
-				let mirrorNeedsSync = false;
+				const stalePrimaryIds: string[] = [];
+				let workingPrimary: LocalCharacterEnvelope[] = [];
+				for (const env of primaryRows) {
+					if (!isValidEnvelope(env)) continue;
+					if (isDeleted(env)) {
+						stalePrimaryIds.push(env.localId);
+						continue;
+					}
+					workingPrimary.push(env);
+				}
+
+				// Actively purge any tombstoned records that survived a failed primary delete
+				if (stalePrimaryIds.length > 0) {
+					for (const staleId of stalePrimaryIds) {
+						try {
+							await primary!.deleteCharacter(staleId);
+						} catch {
+							// Keep tombstone so it remains filtered out until primary accepts the delete
+						}
+					}
+				}
+
+				const rawMirrorValid = (mirrorRows ?? []).filter(isValidEnvelope);
+				const mirrorHadStale = rawMirrorValid.some((env) => isDeleted(env));
+				const mirrorValid = rawMirrorValid.filter((env) => !isDeleted(env));
+				let mirrorNeedsSync = mirrorHadStale;
 				const toBackfillPrimary: LocalCharacterEnvelope[] = [];
 
 				if (mirrorValid.length > 0 || (mirrorRows !== null && mirrorRows.length > 0)) {
 					const reconciled = mergePrimaryAndMirror(workingPrimary, mirrorValid);
 					workingPrimary = reconciled.merged;
 					toBackfillPrimary.push(...reconciled.recoveredFromMirror);
-					mirrorNeedsSync = reconciled.mirrorNeedsSync;
+					mirrorNeedsSync = mirrorNeedsSync || reconciled.mirrorNeedsSync;
 				} else if (workingPrimary.length > 0 && mirror) {
 					mirrorNeedsSync = true;
 				}
@@ -678,8 +888,14 @@ export function createResilientVaultAdapter(params: {
 
 			if (mirrorRows !== null) {
 				activeBackend = 'localstorage';
+				const rawMirrorValid = mirrorRows.filter(isValidEnvelope);
+				const mirrorHadStale = rawMirrorValid.some((env) => isDeleted(env));
+				const cleanMirrorRows = rawMirrorValid.filter((env) => !isDeleted(env));
+				if (mirrorHadStale) {
+					await syncMirrorAtomic(cleanMirrorRows);
+				}
 				if (pendingMemRows.length > 0) {
-					const reconciled = mergePrimaryAndMirror(mirrorRows, pendingMemRows);
+					const reconciled = mergePrimaryAndMirror(cleanMirrorRows, pendingMemRows);
 					if (reconciled.recoveredFromMirror.length > 0) {
 						const ok = await syncMirrorAtomic(reconciled.merged);
 						if (ok) {
@@ -694,11 +910,12 @@ export function createResilientVaultAdapter(params: {
 					}
 					return reconciled.merged;
 				}
-				return sortEnvelopes(mirrorRows);
+				return sortEnvelopes(cleanMirrorRows);
 			}
 
 			activeBackend = 'memory';
-			return memory.listCharacters();
+			const memRows = await memory.listCharacters();
+			return sortEnvelopes(memRows.filter((env) => !isDeleted(env)));
 		},
 
 		async getCharacter(localId) {
@@ -707,6 +924,7 @@ export function createResilientVaultAdapter(params: {
 		},
 
 		async putCharacter(envelope) {
+			await clearTombstonesForIds([envelope.localId]);
 			let primaryOk = false;
 			if (primary) {
 				try {
@@ -732,6 +950,7 @@ export function createResilientVaultAdapter(params: {
 		},
 
 		async putCharacters(envelopes) {
+			await clearTombstonesForIds(envelopes.map((e) => e.localId));
 			let primaryOk = false;
 			if (primary) {
 				try {
@@ -757,6 +976,7 @@ export function createResilientVaultAdapter(params: {
 		},
 
 		async replaceCharacters(envelopes) {
+			await clearTombstonesForIds(envelopes.map((e) => e.localId));
 			let primaryOk = false;
 			if (primary) {
 				try {
@@ -791,18 +1011,27 @@ export function createResilientVaultAdapter(params: {
 		},
 
 		async deleteCharacter(localId) {
+			const cleanId = localId.trim();
+			if (!cleanId) return;
+			const { tombstones } = await readMergedTombstones();
+			const nextTombstones = {
+				...tombstones,
+				[cleanId]: new Date().toISOString()
+			};
+			await writeTombstonesToStores(nextTombstones);
+
 			let primaryOk = false;
 			if (primary) {
 				try {
-					await primary.deleteCharacter(localId);
+					await primary.deleteCharacter(cleanId);
 					primaryOk = true;
 				} catch {
 					primaryOk = false;
 				}
 			}
-			const mirrorOk = await safeMirrorWrite((m) => m.deleteCharacter(localId));
-			await memory.deleteCharacter(localId);
-			pendingMemoryIds.delete(localId);
+			const mirrorOk = await safeMirrorWrite((m) => m.deleteCharacter(cleanId));
+			await memory.deleteCharacter(cleanId);
+			pendingMemoryIds.delete(cleanId);
 
 			if (primaryOk) activeBackend = 'indexeddb';
 			else if (mirrorOk) activeBackend = 'localstorage';
@@ -827,21 +1056,22 @@ export function createResilientVaultAdapter(params: {
 		},
 
 		async getMeta() {
+			const { tombstones } = await readMergedTombstones();
 			if (primary) {
 				try {
-					return await primary.getMeta();
+					return normalizeVaultMeta({ ...(await primary.getMeta()), deletedLocalIds: tombstones });
 				} catch {
 					// Fall through to mirror
 				}
 			}
 			if (mirror) {
 				try {
-					return await mirror.getMeta();
+					return normalizeVaultMeta({ ...(await mirror.getMeta()), deletedLocalIds: tombstones });
 				} catch {
 					// Fall through to memory
 				}
 			}
-			return memory.getMeta();
+			return normalizeVaultMeta({ ...(await memory.getMeta()), deletedLocalIds: tombstones });
 		},
 
 		async setMeta(patch) {
