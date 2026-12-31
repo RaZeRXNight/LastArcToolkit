@@ -76,6 +76,20 @@ def xp_threshold_for_level(level: int) -> int:
     return 1000 * lv * (lv - 1) // 2
 
 
+def calculate_starting_gold(class_starting_gold: int, level: int) -> int:
+    """Return Starting Gold under Last Arc rules.
+
+    At 1st level, characters receive their class's starting gold. Above 1st level,
+    characters receive half their total XP for their current level plus their class's
+    starting gold.
+    """
+
+    base_gold = max(0, int(class_starting_gold or 0))
+    lv = max(MIN_CHARACTER_LEVEL, int(level or 1))
+    xp_bonus_gold = xp_threshold_for_level(lv) // 2 if lv > 1 else 0
+    return base_gold + xp_bonus_gold
+
+
 def calculate_xp_progress(
     level: int,
     xp_current: Any = None,
@@ -707,6 +721,7 @@ def _parse_base_and_per_level_stat(
     *,
     default_base: int,
     default_per_level: int,
+    is_advanced: bool = False,
 ) -> tuple[int, int]:
     """Parse `(base_at_lv1, gain_per_level)` from class hit_points or mana_points prose."""
 
@@ -717,24 +732,28 @@ def _parse_base_and_per_level_stat(
     if len(plus_matches) >= 2:
         return int(plus_matches[0]), int(plus_matches[1])
     if len(plus_matches) == 1:
-        base_val = int(plus_matches[0])
+        val = int(plus_matches[0])
+        if is_advanced or "each level" in text.casefold():
+            return val, val
         # Infer standard Last Arc per-level scaling when fixture only states 1st-level formula
-        if base_val >= 30:
-            return base_val, 6
-        if base_val >= 24:
-            return base_val, 5
-        if base_val >= 18:
-            return base_val, 4
-        if base_val >= 12:
-            return base_val, 3
-        if base_val >= 6:
-            return base_val, 2
-        return base_val, default_per_level
+        if val >= 30:
+            return val, 6
+        if val >= 24:
+            return val, 5
+        if val >= 18:
+            return val, 4
+        if val >= 12:
+            return val, 3
+        if val >= 6:
+            return val, 2
+        return val, default_per_level
 
     nums = [int(n) for n in re.findall(r"\b(\d+)\b", text) if int(n) > 1]
     if len(nums) >= 2:
         return nums[0], nums[1]
     if len(nums) == 1:
+        if is_advanced or "each level" in text.casefold():
+            return nums[0], nums[0]
         return nums[0], default_per_level
     return default_base, default_per_level
 
@@ -745,7 +764,7 @@ def _parse_class_defence_bonuses(text: str, class_name: str = "") -> dict[str, i
     bonuses = {"ref": 0, "fort": 0, "will": 0}
     if text:
         for match in re.finditer(
-            r"\+(\d+)\s*(?:bonus\s+to\s+(?:their\s+)?)?(Ref|Reflex|Fort|Fortitude|Will)",
+            r"\+(\d+)\s*(?:(?:bonus\s+)?to\s+(?:their\s+)?)?(Ref|Reflex|Fort|Fortitude|Will)",
             text,
             re.IGNORECASE,
         ):
@@ -811,6 +830,8 @@ def parse_class_rules(class_dict: Mapping[str, Any] | None) -> dict[str, Any]:
     if not class_dict:
         return {
             "name": None,
+            "class_tier": "base",
+            "max_level": MAX_BUILDER_LEVEL,
             "base_hp": 24,
             "hp_per_level": 5,
             "base_mp": 6,
@@ -824,9 +845,15 @@ def parse_class_rules(class_dict: Mapping[str, Any] | None) -> dict[str, Any]:
             "bonus_technicks": [],
             "talent_trees": [],
             "progression": [],
+            "requirements": None,
+            "class_features": [],
+            "available_talent_trees": [],
         }
 
     class_name = str(class_dict.get("name") or "")
+    raw_tier = str(class_dict.get("class_tier") or "base").strip().lower()
+    class_tier = "advanced" if raw_tier == "advanced" else "base"
+    is_advanced = class_tier == "advanced"
     hp_text = str(class_dict.get("hit_points") or "")
     mp_text = str(class_dict.get("mana_points") or "")
     def_text = str(class_dict.get("defence_bonuses") or "")
@@ -834,10 +861,10 @@ def parse_class_rules(class_dict: Mapping[str, Any] | None) -> dict[str, Any]:
     gold_text = str(class_dict.get("starting_gold") or "")
 
     base_hp, hp_per_level = _parse_base_and_per_level_stat(
-        hp_text, default_base=24, default_per_level=5
+        hp_text, default_base=24, default_per_level=5, is_advanced=is_advanced
     )
     base_mp, mp_per_level = _parse_base_and_per_level_stat(
-        mp_text, default_base=6, default_per_level=2
+        mp_text, default_base=6, default_per_level=2, is_advanced=is_advanced
     )
     defence_bonuses = _parse_class_defence_bonuses(
         def_text, class_name=class_name)
@@ -890,8 +917,32 @@ def parse_class_rules(class_dict: Mapping[str, Any] | None) -> dict[str, Any]:
         str(t).rstrip("*").strip() for t in raw_bonus_techs if str(t).strip()
     ]
 
+    progression = list(class_dict.get("progression") or [])
+    max_level = 10 if is_advanced else MAX_BUILDER_LEVEL
+    if is_advanced and progression:
+        prog_levels = [
+            int(p.get("level") or 0)
+            for p in progression
+            if isinstance(p, Mapping)
+        ]
+        if prog_levels:
+            max_level = max(1, min(MAX_BUILDER_LEVEL, max(prog_levels)))
+
+    raw_reqs = class_dict.get("requirements")
+    requirements = dict(raw_reqs) if isinstance(raw_reqs, Mapping) else None
+    raw_features = class_dict.get("class_features") or []
+    class_features = [
+        dict(f) for f in raw_features if isinstance(f, Mapping) and f.get("name")
+    ]
+    raw_avail_trees = class_dict.get("available_talent_trees") or []
+    available_talent_trees = [
+        str(t).strip() for t in raw_avail_trees if str(t).strip()
+    ]
+
     return {
         "name": class_name,
+        "class_tier": class_tier,
+        "max_level": max_level,
         "base_hp": base_hp,
         "hp_per_level": hp_per_level,
         "base_mp": base_mp,
@@ -904,7 +955,453 @@ def parse_class_rules(class_dict: Mapping[str, Any] | None) -> dict[str, Any]:
         "starting_technicks": starting_technicks,
         "bonus_technicks": bonus_technicks,
         "talent_trees": list(class_dict.get("talent_trees") or []),
-        "progression": list(class_dict.get("progression") or []),
+        "progression": progression,
+        "requirements": requirements,
+        "class_features": class_features,
+        "available_talent_trees": available_talent_trees,
+    }
+
+
+_WORD_TO_COUNT: dict[str, int] = {
+    "a": 1,
+    "an": 1,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "4": 4,
+    "5": 5,
+}
+
+_ROMAN_TIER_ORDER: dict[str, int] = {
+    "i": 1,
+    "ii": 2,
+    "iii": 3,
+    "iv": 4,
+    "v": 5,
+}
+
+
+def _normalize_prereq_text(value: str | None) -> str:
+    """Normalize punctuation/whitespace and lowercase for prerequisite comparison."""
+
+    text = str(value or "").replace("\u2019", "'").replace("\u2018", "'")
+    return re.sub(r"\s+", " ", text).strip().casefold()
+
+
+def _compact_prereq_key(value: str | None) -> str:
+    """Return an alphanumeric-only lowercase key (e.g. 'Lore Master' == 'Loremaster')."""
+
+    return re.sub(r"[^a-z0-9]+", "", _normalize_prereq_text(value))
+
+
+def _extract_talent_tree_names(tree_part: str) -> list[str]:
+    """Extract normalized talent tree names from prose like 'the Defender talent tree or Fighter talent tree'
+    or 'the Fighter or Defender talent tree' or 'either the Charlatan, Footpad, or the Thief talent trees'."""
+
+    cleaned_part = str(tree_part or "").strip().rstrip(".")
+    if not cleaned_part:
+        return []
+
+    raw_chunks = re.split(r"[,;]|\b(?:or|and)\b", cleaned_part, flags=re.IGNORECASE)
+    trees: list[str] = []
+    for raw in raw_chunks:
+        chunk = raw.strip()
+        while chunk:
+            next_chunk = re.sub(
+                r"^(?:from|either|any|the|a|an|of)\s+",
+                "",
+                chunk,
+                flags=re.IGNORECASE,
+            ).strip()
+            if next_chunk == chunk:
+                break
+            chunk = next_chunk
+        chunk = re.sub(r"\s+talent\s+trees?$", "", chunk, flags=re.IGNORECASE).strip()
+        chunk = _normalize_prereq_text(chunk)
+        if chunk and chunk not in trees:
+            trees.append(chunk)
+    return trees
+
+
+def _clean_requirement_display_label(raw_text: str) -> str:
+    """Remove awkward leading conjunctions from parsed requirement entries for UI display."""
+
+    cleaned = re.sub(r"^and\s+(?=either\b)", "", str(raw_text or "").strip(), flags=re.IGNORECASE)
+    cleaned = cleaned.rstrip(".").strip()
+    if cleaned.casefold().startswith("either "):
+        cleaned = cleaned[0].upper() + cleaned[1:]
+    return cleaned
+
+
+def _skill_entry_matches(req_skill: str, trained_lows: set[str], trained_compacts: set[str]) -> bool:
+    """Match a trained-skill requirement (supporting OR alternatives and '(any)' subskills)."""
+
+    cleaned = re.sub(r"^(?:and\s+)?either\s+", "", str(req_skill or "").strip(), flags=re.IGNORECASE)
+    cleaned = cleaned.rstrip(".").strip()
+    if not cleaned:
+        return True
+    alternatives = [
+        part.strip()
+        for part in re.split(r"\bor\b", cleaned, flags=re.IGNORECASE)
+        if part.strip()
+    ]
+    for alt in alternatives:
+        alt_norm = _normalize_prereq_text(alt)
+        alt_compact = _compact_prereq_key(alt)
+        if alt_norm in trained_lows or (alt_compact and alt_compact in trained_compacts):
+            return True
+        any_sub = re.match(r"^(lore|perform)\s*\(\s*any\s*\)$", alt_norm)
+        if any_sub:
+            prefix = any_sub.group(1)
+            if any(sk.startswith(prefix) for sk in trained_lows):
+                return True
+    return False
+
+
+def _technick_entry_matches(
+    req_token: str,
+    active_tech_lows: set[str],
+    active_tech_compacts: set[str],
+    focused_skill_compacts: set[str] | None = None,
+) -> bool:
+    cleaned = re.sub(r"^(?:and\s+)?either\s+", "", req_token.strip(), flags=re.IGNORECASE)
+    cleaned = cleaned.rstrip(".").strip()
+    if not cleaned:
+        return True
+    # Split OR alternatives like "Dual Wield I or Pole Fighter"
+    alternatives = [
+        part.strip()
+        for part in re.split(r"\bor\b", cleaned, flags=re.IGNORECASE)
+        if part.strip()
+    ]
+    for alt in alternatives:
+        alt_norm = _normalize_prereq_text(alt)
+        alt_compact = _compact_prereq_key(alt)
+        if alt_norm in active_tech_lows or (alt_compact and alt_compact in active_tech_compacts):
+            return True
+
+        # Specific Skill Focus requirement, e.g. "Skill Focus (persuasion)" or "Skill Focus (perform instrument)"
+        sf_match = re.match(r"^skill\s+focus\s*\(([^)]+)\)$", alt_norm)
+        if sf_match:
+            has_skill_focus = "skill focus" in active_tech_lows or any(
+                t.startswith("skill focus (") for t in active_tech_lows
+            )
+            target_skill_compact = _compact_prereq_key(sf_match.group(1))
+            if focused_skill_compacts is not None:
+                if has_skill_focus and target_skill_compact in focused_skill_compacts:
+                    return True
+            elif "skill focus" in active_tech_lows:
+                return True
+            continue
+
+        # Parenthetical specialization (e.g. "Weapon Proficiency (polearms)"):
+        # allow generic unspecialized technick ("Weapon Proficiency"), NEVER a different specialization
+        # (so "Armour Proficiency (light)" never falsely satisfies "Armour Proficiency (heavy)").
+        spec_match = re.match(r"^(.+?)\s*\(([^)]+)\)$", alt_norm)
+        if spec_match:
+            base_alt = spec_match.group(1).strip()
+            if base_alt and base_alt in active_tech_lows:
+                return True
+            continue
+
+        # Tiered Roman-numeral technick (e.g. "Dual Wield I" satisfied by "Dual Wield II" / "Dual Wield III")
+        roman_match = re.match(r"^(.+?)\s+(i{1,3}|iv|v)$", alt_norm)
+        if roman_match:
+            base_name = roman_match.group(1).strip()
+            req_tier = _ROMAN_TIER_ORDER.get(roman_match.group(2), 1)
+            for active_t in active_tech_lows:
+                active_roman = re.match(r"^(.+?)\s+(i{1,3}|iv|v)$", active_t)
+                if (
+                    active_roman
+                    and active_roman.group(1).strip() == base_name
+                    and _ROMAN_TIER_ORDER.get(active_roman.group(2), 0) >= req_tier
+                ):
+                    return True
+    return False
+
+
+def _evaluate_talent_requirement_prose(
+    talents_text: str,
+    selected_talents: Iterable[str],
+    talent_trees_by_name: Mapping[str, set[str]],
+) -> bool:
+    text = str(talents_text or "").strip().rstrip(".")
+    if not text:
+        return True
+
+    selected_compacts = {
+        _compact_prereq_key(t)
+        for t in selected_talents
+        if _compact_prereq_key(t)
+    }
+
+    normalized_trees: dict[str, set[str]] = {}
+    for raw_tree_name, raw_talents in (talent_trees_by_name or {}).items():
+        t_key = _normalize_prereq_text(raw_tree_name)
+        if not t_key:
+            continue
+        bucket = normalized_trees.setdefault(t_key, set())
+        for tal_name in raw_talents:
+            c_key = _compact_prereq_key(tal_name)
+            if c_key:
+                bucket.add(c_key)
+
+    def _pool_for_trees(tree_names: Sequence[str]) -> set[str]:
+        pool: set[str] = set()
+        for tn in tree_names:
+            pool.update(normalized_trees.get(tn, set()))
+        return pool
+
+    # Pattern A: "Any <M> talent(s) from <Trees A>, and at least <N> other talent(s) from <Trees B>"
+    # (e.g. Troubadour: "Any one talent from the Minstrel talent tree, and at least one other talent from the Academic talent tree or Minstrel talent tree")
+    m_any_plus_other = re.match(
+        r"^(?:any|at\s+least)?\s*(a|an|one|two|three|four|five|\d+)\s+talents?\s+from\s+(.+?)(?:,\s*|\s+)and\s+(?:at\s+least\s+)?(a|an|one|two|three|four|five|\d+)\s+other\s+talents?\s+from\s+(.+)$",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if m_any_plus_other:
+        need_a = _WORD_TO_COUNT.get(m_any_plus_other.group(1).casefold(), 1)
+        trees_a = _extract_talent_tree_names(m_any_plus_other.group(2))
+        need_b = _WORD_TO_COUNT.get(m_any_plus_other.group(3).casefold(), 1)
+        trees_b = _extract_talent_tree_names(m_any_plus_other.group(4))
+        if (trees_a or trees_b) and normalized_trees:
+            pool_a = _pool_for_trees(trees_a)
+            pool_b = _pool_for_trees(trees_b)
+            return (
+                len(selected_compacts & pool_a) >= need_a
+                and len(selected_compacts & pool_b) >= need_b
+                and len(selected_compacts & (pool_a | pool_b)) >= (need_a + need_b)
+            )
+        return len(selected_compacts) >= (need_a + need_b)
+
+    # Split compound clauses like "Any one talent from X or Y, and any one talent from A or B"
+    # Note: do NOT split on "and at least ... other" so Pattern 1 ("<Named>, and at least N other...") stays intact.
+    compound_parts = re.split(
+        r",?\s+and\s+(?=any\s+)",
+        text,
+        flags=re.IGNORECASE,
+    )
+    any_clause_pools: list[tuple[int, set[str]]] = []
+
+    for part in compound_parts:
+        clause = part.strip().rstrip(".")
+        if not clause:
+            continue
+
+        # Pattern 1: "<Named Talent>, and at least <N> other talent(s) from <Trees>"
+        m_named_plus = re.match(
+            r"^(.+?)(?:,\s*|\s+)and\s+at\s+least\s+(a|an|one|two|three|four|five|\d+)\s+other\s+talents?\s+from\s+(.+)$",
+            clause,
+            flags=re.IGNORECASE,
+        )
+        if m_named_plus:
+            named_part = m_named_plus.group(1).strip()
+            extra_needed = _WORD_TO_COUNT.get(m_named_plus.group(2).casefold(), 1)
+            tree_part = m_named_plus.group(3)
+            required_keys = [
+                _compact_prereq_key(n)
+                for n in re.split(r",|\band\b", named_part, flags=re.IGNORECASE)
+                if _compact_prereq_key(n)
+            ]
+            if not all(rk in selected_compacts for rk in required_keys):
+                return False
+            tree_names = _extract_talent_tree_names(tree_part)
+            if tree_names and normalized_trees:
+                pool = _pool_for_trees(tree_names)
+                other_count = len((selected_compacts & pool) - set(required_keys))
+                if other_count < extra_needed:
+                    return False
+            elif len(selected_compacts - set(required_keys)) < extra_needed:
+                return False
+            continue
+
+        # Pattern 2: "[Any | At least] <count> talent(s) from <Trees>"
+        m_any = re.match(
+            r"^(?:(?:any|at\s+least)\s+)?(a|an|one|two|three|four|five|\d+)\s+(?:other\s+)?talents?\s+from\s+(.+)$",
+            clause,
+            flags=re.IGNORECASE,
+        )
+        if m_any:
+            needed = _WORD_TO_COUNT.get(m_any.group(1).casefold(), 1)
+            tree_part = m_any.group(2)
+            tree_names = _extract_talent_tree_names(tree_part)
+            if tree_names and normalized_trees:
+                pool = _pool_for_trees(tree_names)
+                if len(selected_compacts & pool) < needed:
+                    return False
+                any_clause_pools.append((needed, pool))
+            elif len(selected_compacts) < needed:
+                return False
+            continue
+
+        # Pattern 3: Explicit comma/and-separated talent names (e.g. "Backstab, Debilitating Injury", "Educated, Loremaster")
+        if "talent tree" not in clause.casefold():
+            required_keys = [
+                _compact_prereq_key(n)
+                for n in re.split(r",|\band\b", clause, flags=re.IGNORECASE)
+                if _compact_prereq_key(n)
+            ]
+            if required_keys and not all(rk in selected_compacts for rk in required_keys):
+                return False
+
+    # When multiple "Any N from ..." clauses appear together, ensure distinct talents cover total count
+    if len(any_clause_pools) >= 2:
+        total_needed = sum(n for n, _ in any_clause_pools)
+        union_pool: set[str] = set()
+        for _, pool in any_clause_pools:
+            union_pool.update(pool)
+        if len(selected_compacts & union_pool) < total_needed:
+            return False
+
+    return True
+
+
+def evaluate_advanced_class_requirements(
+    class_dict: Mapping[str, Any] | None,
+    *,
+    level: int,
+    trained_skills: Iterable[str],
+    active_technicks: Iterable[str],
+    selected_talents: Iterable[str],
+    talent_trees_by_name: Mapping[str, set[str]] | None = None,
+    focused_skills: Iterable[str] | None = None,
+) -> dict[str, Any]:
+    """Evaluate structured Advanced Class prerequisites without hard-blocking GM waivers."""
+
+    if not class_dict:
+        return {
+            "met": True,
+            "mechanical_met": True,
+            "mechanical_met_count": 0,
+            "mechanical_total_count": 0,
+            "completion_ratio": 1.0,
+            "items": [],
+        }
+
+    reqs = class_dict.get("requirements")
+    if not isinstance(reqs, Mapping):
+        return {
+            "met": True,
+            "mechanical_met": True,
+            "mechanical_met_count": 0,
+            "mechanical_total_count": 0,
+            "completion_ratio": 1.0,
+            "items": [],
+        }
+
+    items: list[dict[str, Any]] = []
+    trained_lows = {_normalize_prereq_text(s) for s in trained_skills if str(s).strip()}
+    trained_compacts = {_compact_prereq_key(s) for s in trained_skills if _compact_prereq_key(s)}
+    active_tech_lows = {
+        _normalize_prereq_text(str(t).rstrip("*"))
+        for t in active_technicks
+        if str(t).strip()
+    }
+    active_tech_compacts = {
+        _compact_prereq_key(str(t).rstrip("*"))
+        for t in active_technicks
+        if _compact_prereq_key(str(t).rstrip("*"))
+    }
+    focused_skill_compacts = (
+        {_compact_prereq_key(s) for s in focused_skills if _compact_prereq_key(s)}
+        if focused_skills is not None
+        else None
+    )
+    tree_map = talent_trees_by_name or {}
+
+    min_level = reqs.get("min_level")
+    if isinstance(min_level, int) and min_level > 0:
+        met_lvl = int(level) >= min_level
+        items.append(
+            {
+                "kind": "level",
+                "label": f"Character Level {min_level}+",
+                "text": f"Minimum Character Level: {min_level}",
+                "met": met_lvl,
+            }
+        )
+
+    for skill_name in reqs.get("trained_skills") or []:
+        cleaned_skill = _clean_requirement_display_label(str(skill_name))
+        if not cleaned_skill:
+            continue
+        met_skill = _skill_entry_matches(cleaned_skill, trained_lows, trained_compacts)
+        items.append(
+            {
+                "kind": "skill",
+                "label": f"Trained: {cleaned_skill}",
+                "text": f"Trained Skill: {cleaned_skill}",
+                "met": met_skill,
+            }
+        )
+
+    for tech_req in reqs.get("technicks") or []:
+        cleaned_tech = _clean_requirement_display_label(str(tech_req))
+        if not cleaned_tech:
+            continue
+        met_tech = _technick_entry_matches(
+            cleaned_tech,
+            active_tech_lows,
+            active_tech_compacts,
+            focused_skill_compacts=focused_skill_compacts,
+        )
+        items.append(
+            {
+                "kind": "technick",
+                "label": cleaned_tech,
+                "text": f"Technick: {cleaned_tech}",
+                "met": met_tech,
+            }
+        )
+
+    talents_req = str(reqs.get("talents") or "").strip()
+    if talents_req:
+        met_talents = _evaluate_talent_requirement_prose(
+            talents_req,
+            selected_talents,
+            tree_map,
+        )
+        items.append(
+            {
+                "kind": "talent",
+                "label": "Talents",
+                "text": talents_req,
+                "met": met_talents,
+            }
+        )
+
+    for special_entry in reqs.get("special") or []:
+        if isinstance(special_entry, Mapping):
+            s_name = str(special_entry.get("name") or "Special").strip()
+            s_desc = str(special_entry.get("description") or "").strip()
+            items.append(
+                {
+                    "kind": "special",
+                    "label": s_name,
+                    "text": f"{s_name}: {s_desc}" if s_desc else s_name,
+                    "met": True,
+                }
+            )
+
+    mechanical_items = [it for it in items if it["kind"] != "special"]
+    mechanical_total = len(mechanical_items)
+    mechanical_met_count = sum(1 for it in mechanical_items if it["met"])
+    mechanical_met = mechanical_met_count == mechanical_total
+    completion_ratio = (
+        1.0 if mechanical_total == 0 else mechanical_met_count / mechanical_total
+    )
+    return {
+        "met": mechanical_met,
+        "mechanical_met": mechanical_met,
+        "mechanical_met_count": mechanical_met_count,
+        "mechanical_total_count": mechanical_total,
+        "completion_ratio": completion_ratio,
+        "items": items,
     }
 
 
@@ -1831,11 +2328,19 @@ def calculate_character_sheet(
                 if raw_choice is not None and str(raw_choice).strip()
                 else None
             )
+            raw_tree_choice = item.get("talent_tree")
+            tree_choice_str = (
+                str(raw_tree_choice).strip()
+                if raw_tree_choice is not None and str(raw_tree_choice).strip()
+                else None
+            )
             if dedupe_key in seen_keys:
                 existing = resolved_classes[seen_keys[dedupe_key]]
                 existing["level"] += clv
                 if not existing["starting_technick_choice"] and choice_str:
                     existing["starting_technick_choice"] = choice_str
+                if not existing.get("talent_tree") and tree_choice_str:
+                    existing["talent_tree"] = tree_choice_str
             else:
                 seen_keys[dedupe_key] = len(resolved_classes)
                 resolved_classes.append(
@@ -1846,6 +2351,7 @@ def calculate_character_sheet(
                         "is_starting": len(resolved_classes) == 0,
                         "rules": parsed,
                         "starting_technick_choice": choice_str,
+                        "talent_tree": tree_choice_str,
                     }
                 )
 
@@ -1871,6 +2377,7 @@ def calculate_character_sheet(
                 "is_starting": True,
                 "rules": primary_rules,
                 "starting_technick_choice": None,
+                "talent_tree": None,
             }
         ]
 
@@ -2116,7 +2623,10 @@ def calculate_character_sheet(
     character_technick_slots = ((level + 1) // 2) + int(
         race_rules["bonus_character_technicks"]
     )
-    class_bonus_technick_slots = sum(int(c["level"]) // 2 for c in resolved_classes)
+    class_bonus_technick_slots = sum(
+        0 if c["rules"].get("class_tier") == "advanced" else int(c["level"]) // 2
+        for c in resolved_classes
+    )
 
     raw_talents = _pick("talents") or _pick("selected_talents") or []
     selected_talents = [
@@ -2133,24 +2643,113 @@ def calculate_character_sheet(
     talent_slots = sum((int(c["level"]) + 1) // 2 for c in resolved_classes)
 
     combined_talent_trees: list[dict[str, Any]] = []
-    talents_by_class: list[dict[str, Any]] = []
+    class_tree_maps: list[list[tuple[str, set[str]]]] = []
+    explicit_trees: list[str | None] = []
     for cls_entry in resolved_classes:
-        c_rules = cls_entry["rules"]
-        c_trees = list(c_rules["talent_trees"])
+        c_trees = list(cls_entry["rules"]["talent_trees"])
         combined_talent_trees.extend(c_trees)
-        c_talent_names = {
-            str(t.get("name") or "").strip().casefold()
-            for tree in c_trees
-            for t in (tree.get("talents") or [])
-            if str(t.get("name") or "").strip()
-        }
-        c_selected_count = sum(
-            1 for t_name in selected_talents if t_name.casefold() in c_talent_names
+        tree_pairs: list[tuple[str, set[str]]] = []
+        for tree in c_trees:
+            tree_name = str(tree.get("name") or "").strip()
+            if not tree_name:
+                continue
+            tree_talent_lows = {
+                str(t.get("name") or "").strip().casefold()
+                for t in (tree.get("talents") or [])
+                if str(t.get("name") or "").strip()
+            }
+            tree_pairs.append((tree_name, tree_talent_lows))
+        class_tree_maps.append(tree_pairs)
+
+        raw_explicit_tree = cls_entry.get("talent_tree")
+        resolved_explicit_tree: str | None = None
+        if raw_explicit_tree:
+            exp_low = str(raw_explicit_tree).strip().casefold()
+            for t_name, _ in tree_pairs:
+                if t_name.casefold() == exp_low:
+                    resolved_explicit_tree = t_name
+                    break
+        explicit_trees.append(resolved_explicit_tree)
+
+    # Attribute each selected talent to one owning class so shared trees (e.g. Fighter on
+    # Warrior + Gladiator/Berserker) do not double-count base class talents into advanced classes.
+    assigned_talents: list[list[str]] = [[] for _ in resolved_classes]
+    claimed_indices: set[int] = set()
+    primary_claimed_tree: list[str | None] = list(explicit_trees)
+
+    for idx_cls, cls_entry in enumerate(resolved_classes):
+        c_talent_slots = (int(cls_entry["level"]) + 1) // 2
+        tree_pairs = class_tree_maps[idx_cls]
+        exp_tree = explicit_trees[idx_cls]
+        target_tree_lows: set[str] | None = None
+        if exp_tree:
+            for t_name, t_lows in tree_pairs:
+                if t_name == exp_tree:
+                    target_tree_lows = t_lows
+                    break
+        else:
+            for t_name, t_lows in tree_pairs:
+                if any(
+                    i not in claimed_indices and selected_talents[i].casefold() in t_lows
+                    for i in range(len(selected_talents))
+                ):
+                    primary_claimed_tree[idx_cls] = t_name
+                    target_tree_lows = t_lows
+                    break
+
+        if target_tree_lows is not None:
+            for i, tal_name in enumerate(selected_talents):
+                if len(assigned_talents[idx_cls]) >= c_talent_slots:
+                    break
+                if i not in claimed_indices and tal_name.casefold() in target_tree_lows:
+                    assigned_talents[idx_cls].append(tal_name)
+                    claimed_indices.add(i)
+
+    # Pass 2: assign any leftover talents (over-budget or multi-tree conflicts)
+    for i, tal_name in enumerate(selected_talents):
+        if i in claimed_indices:
+            continue
+        tal_low = tal_name.casefold()
+        target_idx: int | None = None
+        for idx_cls in range(len(resolved_classes)):
+            pref_tree = primary_claimed_tree[idx_cls]
+            if pref_tree and any(
+                t_name == pref_tree and tal_low in t_lows
+                for t_name, t_lows in class_tree_maps[idx_cls]
+            ):
+                target_idx = idx_cls
+                break
+        if target_idx is None:
+            for idx_cls in range(len(resolved_classes)):
+                if any(tal_low in t_lows for _, t_lows in class_tree_maps[idx_cls]):
+                    target_idx = idx_cls
+                    break
+        if target_idx is not None:
+            assigned_talents[target_idx].append(tal_name)
+            claimed_indices.add(i)
+
+    talents_by_class: list[dict[str, Any]] = []
+    for idx_cls, cls_entry in enumerate(resolved_classes):
+        assigned_lows = {t.casefold() for t in assigned_talents[idx_cls]}
+        c_selected_count = len(assigned_talents[idx_cls])
+        used_trees: list[str] = []
+        for tree_name, tree_talent_lows in class_tree_maps[idx_cls]:
+            if any(t_low in tree_talent_lows for t_low in assigned_lows):
+                if tree_name not in used_trees:
+                    used_trees.append(tree_name)
+
+        selected_tree = explicit_trees[idx_cls] or (
+            used_trees[0] if used_trees else None
         )
         c_talent_slots = (int(cls_entry["level"]) + 1) // 2
+        c_is_advanced = cls_entry["rules"].get("class_tier") == "advanced"
         cls_entry["talent_slots"] = c_talent_slots
         cls_entry["talents_selected"] = c_selected_count
-        cls_entry["bonus_technick_slots"] = int(cls_entry["level"]) // 2
+        cls_entry["selected_talent_tree"] = selected_tree
+        cls_entry["used_talent_trees"] = used_trees
+        cls_entry["bonus_technick_slots"] = (
+            0 if c_is_advanced else int(cls_entry["level"]) // 2
+        )
         talents_by_class.append(
             {
                 "class_id": cls_entry["class_id"],
@@ -2158,6 +2757,9 @@ def calculate_character_sheet(
                 "level": int(cls_entry["level"]),
                 "slots_total": c_talent_slots,
                 "selected_count": c_selected_count,
+                "selected_talent_tree": selected_tree,
+                "used_talent_trees": used_trees,
+                "assigned_talents": list(assigned_talents[idx_cls]),
             }
         )
 
@@ -2670,6 +3272,24 @@ def calculate_character_sheet(
                 talent_slots
             }."
         )
+    for tc in talents_by_class:
+        c_label = tc["class_name"] or "Class"
+        used_trees = tc.get("used_talent_trees") or []
+        chosen_tree = tc.get("selected_talent_tree")
+        if len(used_trees) > 1:
+            warnings.append(
+                f"Selected talents from multiple {c_label} talent trees "
+                f"({', '.join(used_trees)}). Each class is restricted to 1 talent tree."
+            )
+        elif (
+            chosen_tree
+            and len(used_trees) == 1
+            and used_trees[0].casefold() != str(chosen_tree).casefold()
+        ):
+            warnings.append(
+                f"Selected {c_label} talents from '{used_trees[0]}', which conflicts "
+                f"with chosen talent tree '{chosen_tree}'. Each class is restricted to 1 talent tree."
+            )
     if is_multiclass:
         for tc in talents_by_class:
             if tc["selected_count"] > tc["slots_total"]:
@@ -2704,6 +3324,76 @@ def calculate_character_sheet(
                             f"Multiclass starting technick '{chosen_st}' ({mc['class_name']}) "
                             f"does not meet prerequisites."
                         )
+
+    # 5b. Advanced Class prerequisites & level-cap warnings (non-blocking for GM waivers)
+    talent_trees_lookup: dict[str, set[str]] = {}
+    for tree in combined_talent_trees:
+        if not isinstance(tree, Mapping):
+            continue
+        t_key = str(tree.get("name") or "").strip().casefold()
+        if not t_key:
+            continue
+        talent_trees_lookup.setdefault(t_key, set()).update(
+            str(t.get("name") or "").strip().casefold()
+            for t in (tree.get("talents") or [])
+            if isinstance(t, Mapping) and str(t.get("name") or "").strip()
+        )
+
+    def _get_min_level_req(c_rules_map: Mapping[str, Any]) -> int:
+        if c_rules_map.get("class_tier") != "advanced":
+            return 0
+        reqs_raw = c_rules_map.get("requirements")
+        if not isinstance(reqs_raw, Mapping):
+            return 0
+        raw_min = reqs_raw.get("min_level")
+        if isinstance(raw_min, bool) or raw_min is None:
+            return 0
+        try:
+            return max(0, int(raw_min))
+        except (TypeError, ValueError):
+            return 0
+
+    for cls_entry in resolved_classes:
+        c_rules = cls_entry["rules"]
+        if c_rules.get("class_tier") != "advanced":
+            continue
+        c_label = cls_entry["class_name"] or c_rules.get("name") or "Advanced Class"
+        c_max_lvl = int(c_rules.get("max_level") or 10)
+        if int(cls_entry["level"]) > c_max_lvl:
+            warnings.append(
+                f"{c_label} level ({cls_entry['level']}) exceeds maximum Advanced Class level of {c_max_lvl}."
+            )
+        req_min_level = _get_min_level_req(c_rules)
+        prior_level = (
+            sum(
+                int(other["level"])
+                for other in resolved_classes
+                if other is not cls_entry
+                and _get_min_level_req(other["rules"]) < req_min_level
+            )
+            if req_min_level > 0
+            else level
+        )
+        adv_eval = evaluate_advanced_class_requirements(
+            c_rules,
+            level=prior_level,
+            trained_skills=trained_skills_list,
+            active_technicks=all_technicks,
+            selected_talents=selected_talents,
+            talent_trees_by_name=talent_trees_lookup,
+            focused_skills=focused_skills_list,
+        )
+        for req_item in adv_eval["items"]:
+            if req_item["kind"] != "special" and not req_item["met"]:
+                if req_item["kind"] == "level":
+                    warnings.append(
+                        f"{c_label} prerequisite not met: {req_item['text']} "
+                        f"(have {prior_level} prior base/lower-tier levels before taking {c_label})."
+                    )
+                else:
+                    warnings.append(
+                        f"{c_label} prerequisite not met: {req_item['text']}."
+                    )
 
     # 6. Spellbook & Performance capacity (Arcane Study & Bardic Study)
     arcane_study_count = all_tech_counts.get("arcane study", 0)
@@ -2747,18 +3437,24 @@ def calculate_character_sheet(
         )
 
     # 7. Equipment Gold & Bulk
-    starting_gold = int(_pick("starting_gold_override")
-                        or class_rules["starting_gold"])
+    raw_gold_override = _pick("starting_gold_override")
+    computed_starting_gold = calculate_starting_gold(class_rules["starting_gold"], level)
+    starting_gold = computed_starting_gold
+    if raw_gold_override is not None and not isinstance(raw_gold_override, bool):
+        try:
+            starting_gold = max(0, int(raw_gold_override))
+        except (TypeError, ValueError):
+            starting_gold = computed_starting_gold
     gold_spent = sum(item["cost_value"] * item["quantity"]
                      for item in inventory_items)
     gold_remaining = starting_gold - gold_spent
-    if level == 1 and gold_remaining < 0:
+    if gold_remaining < 0:
         warnings.append(
             f"Equipment cost ({gold_spent} gp) exceeds starting gold ({
                 starting_gold
             } gp)."
         )
-    if level == 1 and not bool(_pick("allow_uncommon_gear")):
+    if not bool(_pick("allow_uncommon_gear")):
         non_common = [
             item["name"]
             for item in inventory_items
@@ -2766,11 +3462,18 @@ def calculate_character_sheet(
             and str(item["availability"]).strip().casefold() != "common"
         ]
         if non_common:
-            warnings.append(
-                f"Level 1 characters are restricted to Common gear ({
-                    ', '.join(non_common)
-                })."
-            )
+            if level == 1:
+                warnings.append(
+                    f"Level 1 characters are restricted to Common gear ({
+                        ', '.join(non_common)
+                    })."
+                )
+            else:
+                warnings.append(
+                    f"Higher-availability gear ({
+                        ', '.join(non_common)
+                    }) requires GM discretion when starting above 1st level."
+                )
 
     bulk_total = round(
         sum(item["bulk_value"] * item["quantity"] for item in inventory_items),
@@ -2861,14 +3564,106 @@ def calculate_character_sheet(
     raw_xp_curr = play_map.get("xp_current", _pick("xp_current"))
     progression = calculate_xp_progress(level, raw_xp_curr)
 
+    raw_aeons = _pick("aeons") or []
+    bound_aeons: list[str] = []
+    if isinstance(raw_aeons, Iterable) and not isinstance(raw_aeons, (str, bytes)):
+        for a in raw_aeons:
+            cleaned_a = str(a).strip()[:120]
+            if cleaned_a and cleaned_a not in bound_aeons:
+                bound_aeons.append(cleaned_a)
+                if len(bound_aeons) >= 50:
+                    break
+    summoner_level = 0
+    has_aeon_feature = False
+    for c in resolved_classes:
+        c_name_low = str(c["class_name"] or "").strip().casefold()
+        if c_name_low == "summoner":
+            summoner_level = max(summoner_level, int(c["level"]))
+            has_aeon_feature = True
+        for feat in c["rules"].get("class_features") or []:
+            if "aeon" in str(feat.get("name") or "").casefold():
+                has_aeon_feature = True
+                summoner_level = max(summoner_level, int(c["level"]))
+    can_summon_aeons = has_aeon_feature or len(bound_aeons) > 0
+
+    raw_feature_uses = play_map.get("feature_uses")
+    feature_uses: dict[str, dict[str, Any]] = {}
+    if isinstance(raw_feature_uses, Mapping):
+        for f_key, f_val in raw_feature_uses.items():
+            if len(feature_uses) >= 100:
+                break
+            key_str = str(f_key).strip()[:200]
+            if not key_str or not isinstance(f_val, Mapping):
+                continue
+            raw_max = f_val.get("max", 1)
+            raw_used = f_val.get("used", 0)
+            if isinstance(raw_max, bool) or isinstance(raw_used, bool):
+                continue
+            try:
+                f_max = min(12, max(1, int(raw_max or 1)))
+                f_used = min(f_max, max(0, int(raw_used or 0)))
+            except (TypeError, ValueError):
+                continue
+            f_reset = str(f_val.get("reset") or "day").strip().lower()
+            if f_reset not in {"encounter", "day", "custom"}:
+                f_reset = "day"
+            feature_uses[key_str] = {
+                "used": f_used,
+                "max": f_max,
+                "reset": f_reset,
+            }
+
+    raw_pinned_features = play_map.get("pinned_features") or []
+    pinned_features: list[str] = []
+    if isinstance(raw_pinned_features, Iterable) and not isinstance(
+        raw_pinned_features, (str, bytes)
+    ):
+        for pf in raw_pinned_features:
+            cleaned_pf = str(pf).strip()[:200]
+            if cleaned_pf and cleaned_pf not in pinned_features:
+                pinned_features.append(cleaned_pf)
+                if len(pinned_features) >= 100:
+                    break
+
+    raw_active_aeon = play_map.get("active_aeon")
+    active_aeon: dict[str, Any] | None = None
+    if isinstance(raw_active_aeon, Mapping) and str(raw_active_aeon.get("name") or "").strip():
+        raw_a_hp = raw_active_aeon.get("hp_current", 0)
+        raw_a_mp = raw_active_aeon.get("mp_current", 0)
+        try:
+            aeon_hp = 0 if isinstance(raw_a_hp, bool) else max(0, int(raw_a_hp or 0))
+        except (TypeError, ValueError):
+            aeon_hp = 0
+        try:
+            aeon_mp = 0 if isinstance(raw_a_mp, bool) else max(0, int(raw_a_mp or 0))
+        except (TypeError, ValueError):
+            aeon_mp = 0
+        raw_turns = raw_active_aeon.get("turns_remaining")
+        aeon_turns: int | None = None
+        if raw_turns is not None and not isinstance(raw_turns, bool):
+            try:
+                aeon_turns = max(0, int(raw_turns))
+            except (TypeError, ValueError):
+                aeon_turns = None
+        active_aeon = {
+            "name": str(raw_active_aeon["name"]).strip()[:120],
+            "hp_current": aeon_hp,
+            "mp_current": aeon_mp,
+            "turns_remaining": aeon_turns,
+            "summoned": bool(raw_active_aeon.get("summoned", True)),
+        }
+
     classes_summary_list = [
         {
             "class_id": c["class_id"],
             "class_name": c["class_name"],
+            "class_tier": c["rules"].get("class_tier", "base"),
+            "max_level": int(c["rules"].get("max_level", MAX_BUILDER_LEVEL)),
             "level": int(c["level"]),
             "is_starting": bool(c["is_starting"]),
             "talent_slots": int(c["talent_slots"]),
             "talents_selected": int(c["talents_selected"]),
+            "selected_talent_tree": c.get("selected_talent_tree"),
             "bonus_technick_slots": int(c["bonus_technick_slots"]),
             "starting_technick_choice": c["starting_technick_choice"],
             "available_starting_technicks": list(c["available_starting_technicks"]),
@@ -2996,6 +3791,9 @@ def calculate_character_sheet(
             "bardic_study_count": bardic_study_count,
             "max_performances_known": max_performances_known,
             "performances": known_performances,
+            "aeons": bound_aeons,
+            "can_summon_aeons": can_summon_aeons,
+            "summoner_level": summoner_level,
         },
         "equipment": {
             "starting_gold": starting_gold,
@@ -3037,6 +3835,9 @@ def calculate_character_sheet(
             "xp_current": progression["xp_current"],
             "active_effect_ids": active_effect_ids,
             "dual_wielding": bool(play_early_map.get("dual_wielding")),
+            "feature_uses": feature_uses,
+            "pinned_features": pinned_features,
+            "active_aeon": active_aeon,
         },
         "warnings": warnings,
     }
@@ -3076,10 +3877,12 @@ __all__ = [
     "calculate_character_sheet",
     "calculate_hero_points",
     "calculate_point_buy_cost",
+    "calculate_starting_gold",
     "calculate_xp_progress",
     "can_wield_oversized_one_handed",
     "classify_shield_for_wielder",
     "classify_weapon_for_wielder",
+    "evaluate_advanced_class_requirements",
     "evaluate_prerequisites",
     "expand_class_skill_names",
     "get_shield_block_summary",

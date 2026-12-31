@@ -3,11 +3,13 @@
 		classifyShieldForWielder,
 		classifyWeaponForWielder,
 		ETHOS_SUGGESTIONS,
-		KNOWN_WORLD_LANGUAGES
+		KNOWN_WORLD_LANGUAGES,
+		xpThresholdForLevel
 	} from '#lib/characters/calculator.js';
 	import { isShieldCategory } from '#lib/characters/equipSlots.js';
 	import { previewEntryEffects } from '#lib/characters/effects.js';
 	import type {
+		AeonOption,
 		CharacterBuildData,
 		CharacterEquipmentItem,
 		ClassOption,
@@ -35,6 +37,7 @@
 	import { cn } from '#lib/utils.js';
 	import {
 		AlertCircleIcon,
+		FireIcon,
 		MagicWand01Icon,
 		MinusSignIcon,
 		MusicNote01Icon,
@@ -58,15 +61,20 @@
 		filteredEquipage: EquipageOption[];
 		filteredSpells: MagickOption[];
 		filteredPerformances: PerformanceOption[];
+		filteredAeons?: AeonOption[];
+		totalAeonsCount?: number;
 		bookNameById?: Record<string, string>;
-		equipSectionTab: 'shop' | 'spells' | 'performances';
+		equipSectionTab: 'shop' | 'spells' | 'performances' | 'aeons';
 		equipSearch: string;
 		equipCategory: string;
 		spellSearch: string;
 		perfSearch: string;
+		aeonSearch?: string;
+		allowGmAeonPacts?: boolean;
 		onInspectEquipage: (item: CharacterEquipmentItem | EquipageOption) => void;
 		onInspectMagick: (spell: MagickOption) => void;
 		onInspectPerformance: (perf: PerformanceOption) => void;
+		onInspectAeon?: (aeon: AeonOption) => void;
 		onAddEquipmentItem: (item: EquipageOption) => void;
 		onUseScrollOrScore: (
 			item: CharacterEquipmentItem | EquipageOption,
@@ -76,6 +84,7 @@
 		onToggleEquipmentEquipped: (index: number) => void;
 		onToggleSpell: (name: string) => void;
 		onTogglePerformance: (name: string) => void;
+		onToggleAeon?: (name: string) => void;
 		onToggleBonusLanguage: (lang: string) => void;
 	}
 
@@ -92,21 +101,27 @@
 		filteredEquipage,
 		filteredSpells,
 		filteredPerformances,
+		filteredAeons = [],
+		totalAeonsCount = 0,
 		bookNameById = {},
-		equipSectionTab = $bindable<'shop' | 'spells' | 'performances'>('shop'),
+		equipSectionTab = $bindable<'shop' | 'spells' | 'performances' | 'aeons'>('shop'),
 		equipSearch = $bindable(''),
 		equipCategory = $bindable('all'),
 		spellSearch = $bindable(''),
 		perfSearch = $bindable(''),
+		aeonSearch = $bindable(''),
+		allowGmAeonPacts = $bindable(false),
 		onInspectEquipage,
 		onInspectMagick,
 		onInspectPerformance,
+		onInspectAeon,
 		onAddEquipmentItem,
 		onUseScrollOrScore,
 		onUpdateEquipmentQuantity,
 		onToggleEquipmentEquipped,
 		onToggleSpell,
 		onTogglePerformance,
+		onToggleAeon,
 		onToggleBonusLanguage
 	}: Props = $props();
 
@@ -125,12 +140,17 @@
 	let hasPerformancesTab = $derived(
 		sheet.spellbook.bardic_study_count > 0 || build.performances.length > 0
 	);
-	let effectiveEquipTab = $derived<'shop' | 'spells' | 'performances'>(
+	let hasAeonsTab = $derived(
+		Boolean(sheet.spellbook.can_summon_aeons) || (build.aeons?.length ?? 0) > 0 || allowGmAeonPacts
+	);
+	let effectiveEquipTab = $derived<'shop' | 'spells' | 'performances' | 'aeons'>(
 		equipSectionTab === 'spells' && !hasSpellsTab
 			? 'shop'
 			: equipSectionTab === 'performances' && !hasPerformancesTab
 				? 'shop'
-				: equipSectionTab
+				: equipSectionTab === 'aeons' && !hasAeonsTab
+					? 'shop'
+					: equipSectionTab
 	);
 	let nonRacialBonusLanguageCount = $derived(
 		build.bonus_languages.filter((lang) => !raceRules.known_languages.includes(lang)).length
@@ -217,6 +237,8 @@
 			equipSectionTab = effectiveEquipTab;
 		}
 	});
+	let levelXpThreshold = $derived(xpThresholdForLevel(sheet.level));
+	let halfLevelXpGold = $derived(sheet.level > 1 ? Math.floor(levelXpThreshold / 2) : 0);
 </script>
 
 {#if step === 9}
@@ -228,7 +250,8 @@
 				</Card.Title>
 				<div class="flex flex-wrap items-center gap-1.5 font-mono">
 					<Badge variant={sheet.equipment.gold_remaining >= 0 ? 'default' : 'destructive'}>
-						{sheet.equipment.gold_remaining} / {sheet.equipment.starting_gold} gp remaining
+						{sheet.equipment.gold_remaining.toLocaleString()} / {sheet.equipment.starting_gold.toLocaleString()}
+						gp remaining
 					</Badge>
 					<Badge variant="outline">
 						Bulk {sheet.equipment.bulk_total} / {sheet.equipment.bulk_limit}
@@ -236,8 +259,26 @@
 				</div>
 			</div>
 			<Card.Description class="text-xs">
-				Starting gold: {classRules.starting_gold} gp ({selectedClass?.name ?? 'Class'}). Level 1
-				characters are restricted to Common gear unless unlocked.
+				{#if sheet.level > 1}
+					Starting gold: <strong>{sheet.equipment.starting_gold.toLocaleString()} gp</strong>
+					{#if build.starting_gold_override != null}
+						(custom override; rulebook default:
+						{(classRules.starting_gold + halfLevelXpGold).toLocaleString()} gp =
+						{classRules.starting_gold.toLocaleString()} gp {selectedClass?.name ?? 'Class'} +
+						{halfLevelXpGold.toLocaleString()} gp from ½ of {levelXpThreshold.toLocaleString()} XP at
+						Lv {sheet.level}).
+					{:else}
+						({classRules.starting_gold.toLocaleString()} gp {selectedClass?.name ?? 'Class'} +
+						{halfLevelXpGold.toLocaleString()} gp from ½ of {levelXpThreshold.toLocaleString()} XP at
+						Lv {sheet.level}).
+					{/if}
+					Higher-availability gear may be purchased at the GM’s discretion.
+				{:else}
+					Starting gold: <strong>{sheet.equipment.starting_gold.toLocaleString()} gp</strong>
+					({selectedClass?.name ?? 'Class'}{build.starting_gold_override != null
+						? ' · custom override'
+						: ''}). At 1st level, characters may only purchase Common items.
+				{/if}
 			</Card.Description>
 		</Card.Header>
 
@@ -248,16 +289,40 @@
 					<span class="text-xs font-bold text-foreground">
 						Purchased Gear &amp; Loadout ({sheet.equipment.items.length} items)
 					</span>
-					<Toggle
-						variant="outline"
-						size="sm"
-						pressed={build.allow_uncommon_gear}
-						onPressedChange={(v) => (build.allow_uncommon_gear = v)}
-					>
-						<span class="text-xs">
-							{build.allow_uncommon_gear ? 'All Availabilities' : 'Lv 1 Common Only'}
-						</span>
-					</Toggle>
+					<div class="flex flex-wrap items-center gap-1.5">
+						{#if totalAeonsCount > 0 && !sheet.spellbook.can_summon_aeons}
+							<Toggle
+								variant="outline"
+								size="sm"
+								pressed={allowGmAeonPacts}
+								onPressedChange={(v) => {
+									allowGmAeonPacts = v;
+									if (v) equipSectionTab = 'aeons';
+								}}
+								title="Enable Aeon / Primal pacts granted by your GM"
+							>
+								<HugeiconsIcon icon={FireIcon} strokeWidth={2} class="size-3.5" />
+								<span class="text-xs">GM Aeon Pact</span>
+							</Toggle>
+						{/if}
+						<Toggle
+							variant="outline"
+							size="sm"
+							pressed={build.allow_uncommon_gear}
+							onPressedChange={(v) => (build.allow_uncommon_gear = v)}
+							title={sheet.level > 1
+								? 'Characters starting above 1st level may purchase higher-availability gear at the GM’s discretion'
+								: 'At 1st level, characters may only purchase Common items unless unlocked'}
+						>
+							<span class="text-xs">
+								{build.allow_uncommon_gear
+									? 'All Availabilities'
+									: sheet.level === 1
+										? 'Lv 1: Common Only'
+										: 'Common Only (GM Discretion)'}
+							</span>
+						</Toggle>
+					</div>
 				</div>
 
 				{#if sheet.equipment.items.length === 0}
@@ -355,12 +420,12 @@
 				{/if}
 			</div>
 
-			<!-- Section Tabs: Equipage Shop / Spells / Performances -->
+			<!-- Section Tabs: Equipage Shop / Spells / Performances / Aeons -->
 			<Tabs.Root
 				class="min-h-0 flex-1"
 				value={effectiveEquipTab}
 				onValueChange={(v) => {
-					if (v === 'shop' || v === 'spells' || v === 'performances') {
+					if (v === 'shop' || v === 'spells' || v === 'performances' || v === 'aeons') {
 						equipSectionTab = v;
 					}
 				}}
@@ -401,6 +466,17 @@
 							</span>
 							<span class="hidden sm:inline">
 								Performances ({build.performances.length}/{sheet.spellbook.max_performances_known})
+							</span>
+						</Tabs.Trigger>
+					{/if}
+					{#if hasAeonsTab}
+						<Tabs.Trigger
+							value="aeons"
+							class="min-w-0 flex-1 px-2.5 py-1.5 text-xs sm:flex-initial sm:px-3 sm:py-1 sm:text-sm"
+						>
+							<HugeiconsIcon icon={FireIcon} strokeWidth={2} class="size-3.5 shrink-0" />
+							<span class="truncate">
+								Aeons ({(build.aeons ?? []).length})
 							</span>
 						</Tabs.Trigger>
 					{/if}
@@ -793,6 +869,97 @@
 								{/each}
 							</div>
 						</ScrollArea.Root>
+					</Tabs.Content>
+				{/if}
+
+				{#if hasAeonsTab}
+					<Tabs.Content value="aeons" class="flex min-h-0 flex-1 flex-col gap-2.5 pt-2">
+						<div
+							class="flex shrink-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+						>
+							<p class="min-w-0 text-xs text-muted-foreground">
+								Bind Primals &amp; Special Summons for which your hero holds an idol or GM-granted
+								pact.
+							</p>
+							<InputGroup.Root class="w-full shrink-0 sm:w-64">
+								<InputGroup.Addon align="inline-start">
+									<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+								</InputGroup.Addon>
+								<InputGroup.Input
+									type="search"
+									placeholder="Search aeons, affinity, idol..."
+									bind:value={aeonSearch}
+								/>
+							</InputGroup.Root>
+						</div>
+
+						{#if filteredAeons.length === 0}
+							<div
+								class="rounded-xl border border-dashed border-border p-8 text-center text-xs text-muted-foreground"
+							>
+								No Aeons available in your currently enabled source books.
+							</div>
+						{:else}
+							<ScrollArea.Root type="auto" orientation="vertical" class="builder-step-scroll-list">
+								<div class="grid grid-cols-1 gap-2 p-0.5 sm:grid-cols-2">
+									{#each filteredAeons as aeon (aeon.id)}
+										{@const isBound = (build.aeons ?? []).some(
+											(a) => a.toLowerCase() === aeon.name.toLowerCase()
+										)}
+										<div
+											class={cn(
+												'flex items-start justify-between gap-2 rounded-xl border p-2.5',
+												isBound ? 'border-primary bg-primary/10' : 'border-border bg-card'
+											)}
+										>
+											<div class="flex min-w-0 flex-col gap-1">
+												<div class="flex flex-wrap items-center gap-1.5">
+													<button
+														type="button"
+														onclick={() => onInspectAeon?.(aeon)}
+														class="text-left text-xs font-bold text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
+													>
+														{aeon.name}
+													</button>
+													{#if aeon.affinity}
+														<Badge variant="secondary" class="h-4 px-1.5 text-[10px]">
+															{aeon.affinity}
+														</Badge>
+													{/if}
+													{#if aeon.summon_cost}
+														<Badge
+															variant="outline"
+															class="h-auto max-w-full px-1.5 py-0.5 font-mono text-[10px] leading-tight whitespace-normal"
+														>
+															{aeon.summon_cost}
+														</Badge>
+													{/if}
+												</div>
+												{#if aeon.idol_name}
+													<span class="text-[11px] font-medium text-muted-foreground">
+														Idol: {aeon.idol_name}
+														{aeon.idol_availability ? ` (${aeon.idol_availability})` : ''}
+													</span>
+												{/if}
+												{#if aeon.description}
+													<span class="line-clamp-2 text-[11px] text-muted-foreground">
+														{aeon.description}
+													</span>
+												{/if}
+											</div>
+											<Button
+												type="button"
+												variant={isBound ? 'default' : 'outline'}
+												size="xs"
+												onclick={() => onToggleAeon?.(aeon.name)}
+											>
+												{isBound ? 'Bound' : 'Bind'}
+											</Button>
+										</div>
+									{/each}
+								</div>
+							</ScrollArea.Root>
+						{/if}
 					</Tabs.Content>
 				{/if}
 			</Tabs.Root>

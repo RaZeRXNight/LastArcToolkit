@@ -494,7 +494,7 @@
 				</div>
 			</div>
 
-			<!-- Quick Tier Toggle Bar for Classes & Talents -->
+			<!-- Quick Tier Toggle Bar for Classes & Aeons -->
 			{#if activeType === 'classes'}
 				<div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
 					<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
@@ -513,25 +513,6 @@
 						<ToggleGroup.Item value="advanced" class="px-3 text-xs">
 							Advanced Classes
 						</ToggleGroup.Item>
-					</ToggleGroup.Root>
-				</div>
-			{:else if activeType === 'talents'}
-				<div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-					<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-						Target Class Tier
-					</span>
-					<ToggleGroup.Root
-						type="single"
-						variant="outline"
-						size="sm"
-						value={filters.target_class_tier ?? ''}
-						onValueChange={(val) => onUpdateFilter('target_class_tier', val ?? '', true)}
-						aria-label="Filter by target class tier"
-					>
-						<ToggleGroup.Item value="" class="px-2.5 text-xs">All</ToggleGroup.Item>
-						<ToggleGroup.Item value="base" class="px-2.5 text-xs">Base</ToggleGroup.Item>
-						<ToggleGroup.Item value="advanced" class="px-2.5 text-xs">Advanced</ToggleGroup.Item>
-						<ToggleGroup.Item value="general" class="px-2.5 text-xs">General</ToggleGroup.Item>
 					</ToggleGroup.Root>
 				</div>
 			{:else if activeType === 'aeons'}

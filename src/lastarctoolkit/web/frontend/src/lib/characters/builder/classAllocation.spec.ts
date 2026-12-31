@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import type { ClassOption } from '#lib/characters/types.js';
 import {
 	applyAddMulticlass,
 	applyAdjustClassLevel,
 	applyRemoveClass,
+	applySelectClassTalentTree,
 	applySelectStartingClass,
 	applySetMulticlassStartingTechnick,
+	applyToggleClassTalent,
 	applyTotalLevel,
 	normalizeBuildClasses
 } from './classAllocation.js';
@@ -188,5 +191,111 @@ describe('classAllocation', () => {
 			class_name: 'Mage',
 			level: 3
 		});
+	});
+
+	it('enforces 1 talent tree per class and allows switching trees without affecting multiclass trees', () => {
+		const catalog: ClassOption[] = [
+			{
+				id: 3,
+				source_id: 'core',
+				name: 'Mage',
+				talent_trees: [
+					{
+						name: 'Elementalist',
+						talents: [
+							{ name: 'Fire Mastery', description: '' },
+							{ name: 'Frost Nova', description: '' }
+						]
+					},
+					{
+						name: 'Stargazer',
+						is_supplemental: true,
+						source_name: 'Atlas & Gazetteer',
+						talents: [{ name: 'Astral Omen', description: '' }]
+					}
+				]
+			},
+			{
+				id: 2,
+				source_id: 'core',
+				name: 'Ranger',
+				talent_trees: [
+					{
+						name: 'Mariner',
+						is_supplemental: true,
+						talents: [{ name: 'Sea Legs', description: '' }]
+					}
+				]
+			}
+		];
+
+		const base = {
+			classes: [
+				{ class_id: 3, class_name: 'Mage', level: 3, starting_technick_choice: null },
+				{ class_id: 2, class_name: 'Ranger', level: 1, starting_technick_choice: null }
+			],
+			class_id: 3,
+			class_name: 'Mage',
+			level: 4,
+			talents: [] as string[]
+		};
+
+		// Picking first Mage talent locks Mage to Elementalist
+		const step1 = applyToggleClassTalent(
+			base,
+			catalog,
+			{ classId: 3 },
+			'Elementalist',
+			'Fire Mastery'
+		);
+		expect(step1).not.toBeNull();
+		expect(step1!.talents).toEqual(['Fire Mastery']);
+		expect(step1!.classes[0].talent_tree).toBe('Elementalist');
+
+		// Picking a talent from another Mage tree while locked is rejected
+		const blocked = applyToggleClassTalent(
+			{ ...base, classes: step1!.classes, talents: step1!.talents },
+			catalog,
+			{ classId: 3 },
+			'Stargazer',
+			'Astral Omen'
+		);
+		expect(blocked).toBeNull();
+
+		// Picking a Ranger talent independently works (1 tree per class)
+		const step2 = applyToggleClassTalent(
+			{ ...base, classes: step1!.classes, talents: step1!.talents },
+			catalog,
+			{ classId: 2 },
+			'Mariner',
+			'Sea Legs'
+		);
+		expect(step2).not.toBeNull();
+		expect(step2!.talents).toEqual(['Fire Mastery', 'Sea Legs']);
+		expect(step2!.classes[1].talent_tree).toBe('Mariner');
+
+		// Switching Mage's tree to Stargazer clears Fire Mastery but keeps Ranger's Sea Legs
+		const switched = applySelectClassTalentTree(
+			{ ...base, classes: step2!.classes, talents: step2!.talents },
+			catalog,
+			{ classId: 3 },
+			'Stargazer'
+		);
+		expect(switched).not.toBeNull();
+		expect(switched!.classes[0].talent_tree).toBe('Stargazer');
+		expect(switched!.classes[1].talent_tree).toBe('Mariner');
+		expect(switched!.talents).toEqual(['Sea Legs']);
+		expect(switched!.clearedTalents).toEqual(['Fire Mastery']);
+
+		// Removing the sole selected talent unlocks the class tree
+		const unlocked = applyToggleClassTalent(
+			{ ...base, classes: switched!.classes, talents: switched!.talents },
+			catalog,
+			{ classId: 2 },
+			'Mariner',
+			'Sea Legs'
+		);
+		expect(unlocked!.talents).toEqual([]);
+		expect(unlocked!.classes[1].talent_tree).toBeNull();
 	});
 });

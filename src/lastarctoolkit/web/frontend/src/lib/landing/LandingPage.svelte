@@ -34,7 +34,7 @@
 			eyebrow: `${COMPENDIUM_CATEGORIES.length} Categories`,
 			title: 'Compendium',
 			description:
-				'Instant lookup across Monsters, Aeons & Primals, Races, Classes, Talents, Equipage, Skills, Technicks, Performances, Magick, and High Arcana. Free without an account.',
+				'Instant lookup across Monsters, Aeons & Primals, Races, Classes, Equipage, Skills, Technicks, Performances, Magick, and High Arcana. Free without an account.',
 			cta: 'Browse Rules',
 			href: '/compendium' as const,
 			icon: BookOpen01Icon

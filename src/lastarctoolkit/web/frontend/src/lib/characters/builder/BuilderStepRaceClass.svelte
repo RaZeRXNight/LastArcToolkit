@@ -1,13 +1,18 @@
 <script lang="ts">
 	import ClassLevelControls from '#lib/characters/builder/ClassLevelControls.svelte';
+	import { resolveClassCompendiumEntry } from '#lib/characters/CompendiumEntrySheet.svelte';
 	import {
 		ATTRIBUTES,
 		ATTRIBUTE_ABBR,
 		ATTRIBUTE_NAMES,
+		buildTalentTreeLookup,
+		compareClassesForCatalog,
+		evaluateAdvancedClassRequirements,
 		evaluatePrerequisites,
 		matchesClassEntry,
 		parseClassRules,
-		parseRaceRules
+		parseRaceRules,
+		type ClassCatalogSortMode
 	} from '#lib/characters/calculator.js';
 	import type {
 		AttributeKey,
@@ -24,10 +29,11 @@
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as Field from '#lib/components/ui/field/index.js';
+	import * as InputGroup from '#lib/components/ui/input-group/index.js';
 	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import * as Select from '#lib/components/ui/select/index.js';
 	import { cn } from '#lib/utils.js';
-	import { PlusSignIcon } from '@hugeicons/core-free-icons';
+	import { PlusSignIcon, Search01Icon } from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 
 	interface Props {
@@ -79,6 +85,100 @@
 			.filter((entry) => entry.class_name && !classes.some((c) => matchesClassEntry(entry, c)))
 			.map((entry) => entry.class_name!)
 	);
+
+	let classTierFilter = $state<'all' | 'base' | 'advanced'>('all');
+	let classPrereqFilter = $state<'all' | 'met' | 'unmet'>('all');
+	let classSort = $state<ClassCatalogSortMode>('default');
+	let classSearch = $state('');
+	let allowGmWaiver = $state(false);
+
+	let baseClassCount = $derived(classes.filter((c) => c.class_tier !== 'advanced').length);
+	let advancedClassCount = $derived(classes.filter((c) => c.class_tier === 'advanced').length);
+
+	let talentTreesLookup = $derived(buildTalentTreeLookup(classes));
+
+	function getClassMinLevel(cls: ClassOption | null | undefined): number {
+		if (!cls || cls.class_tier !== 'advanced') return 0;
+		const rawMin = parseClassRules(cls).requirements?.min_level;
+		return typeof rawMin === 'number' && Number.isFinite(rawMin)
+			? Math.max(0, Math.trunc(rawMin))
+			: 0;
+	}
+
+	function getPriorLevelForClass(targetCls: ClassOption | null | undefined): number {
+		const reqMin = getClassMinLevel(targetCls);
+		if (reqMin <= 0) return sheet.level;
+		let total = 0;
+		for (const entry of sheet.classes) {
+			const matched = classes.find((c) => matchesClassEntry(entry, c)) ?? null;
+			if (targetCls && matched && matched.id === targetCls.id) continue;
+			if (getClassMinLevel(matched) < reqMin) {
+				total += entry.level;
+			}
+		}
+		return total;
+	}
+
+	function evaluateAdvReqs(cls: ClassOption) {
+		return evaluateAdvancedClassRequirements(cls, {
+			level: getPriorLevelForClass(cls),
+			trainedSkills: sheet.skills.trained_skills,
+			activeTechnicks: sheet.technicks.all,
+			selectedTalents: sheet.talents.selected,
+			talentTreesByName: talentTreesLookup,
+			focusedSkills: sheet.skills.focused_skills
+		});
+	}
+
+	const CLASS_SORT_LABELS: Record<ClassCatalogSortMode, string> = {
+		default: 'Default (Base First · Most Met)',
+		prereqs_desc: 'Prerequisites: Most Met → Least',
+		prereqs_asc: 'Prerequisites: Least → Most Met',
+		name_asc: 'Name (A–Z)'
+	};
+
+	let tierAndSearchClasses = $derived.by(() => {
+		const q = classSearch.trim().toLowerCase();
+		return classes
+			.filter((cls) => {
+				const isAdv = cls.class_tier === 'advanced';
+				if (classTierFilter === 'base' && isAdv) return false;
+				if (classTierFilter === 'advanced' && !isAdv) return false;
+				if (q) {
+					const hay = `${cls.name} ${cls.description ?? ''}`.toLowerCase();
+					if (!hay.includes(q)) return false;
+				}
+				return true;
+			})
+			.map((cls) => ({
+				cls,
+				evalResult: cls.class_tier === 'advanced' ? evaluateAdvReqs(cls) : null
+			}));
+	});
+
+	let prereqMetCount = $derived(
+		tierAndSearchClasses.filter(
+			(item) => item.cls.class_tier !== 'advanced' || (item.evalResult?.mechanical_met ?? true)
+		).length
+	);
+	let prereqUnmetCount = $derived(
+		tierAndSearchClasses.filter(
+			(item) => item.cls.class_tier === 'advanced' && !(item.evalResult?.mechanical_met ?? true)
+		).length
+	);
+
+	let filteredClasses = $derived.by(() => {
+		const matched = tierAndSearchClasses.filter((item) => {
+			if (classPrereqFilter === 'met') {
+				return item.cls.class_tier !== 'advanced' || (item.evalResult?.mechanical_met ?? true);
+			}
+			if (classPrereqFilter === 'unmet') {
+				return item.cls.class_tier === 'advanced' && !(item.evalResult?.mechanical_met ?? true);
+			}
+			return true;
+		});
+		return [...matched].sort((a, b) => compareClassesForCatalog(a, b, classSort));
+	});
 
 	function getRaceVisionTag(race: RaceOption, rules: RaceRules): string | null {
 		const senses = (rules.special_senses ?? '').trim();
@@ -417,6 +517,26 @@
 													<Badge variant={idx === 0 ? 'default' : 'secondary'} class="text-[10px]">
 														{idx === 0 ? 'Primary Class' : 'Multiclass'}
 													</Badge>
+													{#if clsEntry.class_tier === 'advanced'}
+														{@const matchedAdvCls =
+															classes.find((c) => matchesClassEntry(clsEntry, c)) ?? null}
+														{@const reqMinLvl = getClassMinLevel(matchedAdvCls)}
+														{@const priorLvl = getPriorLevelForClass(matchedAdvCls)}
+														<Badge
+															variant="outline"
+															class="border-primary/50 bg-primary/10 text-[10px] text-primary"
+														>
+															Advanced (Max {clsEntry.max_level ?? 10})
+														</Badge>
+														{#if reqMinLvl > 0 && priorLvl < reqMinLvl}
+															<Badge
+																variant="outline"
+																class="border-amber-500/60 bg-amber-500/10 font-mono text-[10px] text-amber-700 dark:text-amber-300"
+															>
+																Needs {reqMinLvl} prior lv (have {priorLvl})
+															</Badge>
+														{/if}
+													{/if}
 													{#if idx === 0}
 														<Badge variant="outline" class="font-mono text-[10px]">
 															Init 1{sheet.stats.init_die}
@@ -440,6 +560,7 @@
 												className={clsEntry.class_name ?? 'Class'}
 												level={clsEntry.level}
 												totalLevel={sheet.level}
+												maxClassLevel={clsEntry.max_level ?? 20}
 												onAdjustLevel={(delta) => onAdjustClassLevel(idx, delta)}
 												onRemove={() => onRemoveClass(idx)}
 											/>
@@ -489,26 +610,170 @@
 						</div>
 					{/if}
 
-					<div class="flex items-center justify-between gap-2 pt-1">
-						<span class="text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
-							Base Classes Catalog (Filtered by Sources)
-						</span>
-						<span class="font-mono text-[11px] text-muted-foreground">
-							{classes.length} Available
-						</span>
+					<div class="flex flex-col gap-2 pt-1">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<span class="text-[11px] font-bold tracking-wider text-muted-foreground uppercase">
+								Classes Catalog (Filtered by Sources)
+							</span>
+							<span class="font-mono text-[11px] text-muted-foreground">
+								{filteredClasses.length} / {classes.length} Shown
+							</span>
+						</div>
+
+						<div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+							<div class="flex flex-wrap items-center gap-1">
+								<Button
+									type="button"
+									variant={classTierFilter === 'all' ? 'default' : 'outline'}
+									size="xs"
+									onclick={() => (classTierFilter = 'all')}
+								>
+									All ({classes.length})
+								</Button>
+								<Button
+									type="button"
+									variant={classTierFilter === 'base' ? 'default' : 'outline'}
+									size="xs"
+									onclick={() => (classTierFilter = 'base')}
+								>
+									Base ({baseClassCount})
+								</Button>
+								{#if advancedClassCount > 0}
+									<Button
+										type="button"
+										variant={classTierFilter === 'advanced' ? 'default' : 'outline'}
+										size="xs"
+										onclick={() => (classTierFilter = 'advanced')}
+									>
+										Advanced ({advancedClassCount})
+									</Button>
+								{/if}
+							</div>
+
+							<InputGroup.Root class="w-full sm:max-w-xs">
+								<InputGroup.Addon align="inline-start">
+									<HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+								</InputGroup.Addon>
+								<InputGroup.Input
+									type="search"
+									placeholder="Filter classes..."
+									bind:value={classSearch}
+									aria-label="Filter classes"
+								/>
+							</InputGroup.Root>
+						</div>
+
+						{#if advancedClassCount > 0}
+							<div
+								class="flex flex-col gap-2 rounded-xl border border-border/60 bg-muted/20 p-2 sm:flex-row sm:items-center sm:justify-between"
+							>
+								<div class="flex flex-wrap items-center gap-1">
+									<span
+										class="mr-1 text-[10px] font-bold tracking-wider text-muted-foreground uppercase"
+									>
+										Prereqs:
+									</span>
+									<Button
+										type="button"
+										variant={classPrereqFilter === 'all' ? 'default' : 'outline'}
+										size="xs"
+										onclick={() => (classPrereqFilter = 'all')}
+									>
+										All
+									</Button>
+									<Button
+										type="button"
+										variant={classPrereqFilter === 'met' ? 'default' : 'outline'}
+										size="xs"
+										onclick={() => (classPrereqFilter = 'met')}
+									>
+										Met ({prereqMetCount})
+									</Button>
+									<Button
+										type="button"
+										variant={classPrereqFilter === 'unmet' ? 'default' : 'outline'}
+										size="xs"
+										onclick={() => (classPrereqFilter = 'unmet')}
+									>
+										Missing ({prereqUnmetCount})
+									</Button>
+									<Button
+										type="button"
+										variant={allowGmWaiver ? 'secondary' : 'outline'}
+										size="xs"
+										aria-pressed={allowGmWaiver}
+										class={cn(
+											'ms-1',
+											allowGmWaiver &&
+												'border-amber-500/60 bg-amber-500/15 text-amber-800 dark:text-amber-200'
+										)}
+										onclick={() => (allowGmWaiver = !allowGmWaiver)}
+										title="Allow adding Advanced Classes before meeting minimum level or other prerequisites"
+									>
+										GM Waiver: {allowGmWaiver ? 'On' : 'Off'}
+									</Button>
+								</div>
+
+								<div class="flex items-center gap-1.5 sm:min-w-56">
+									<span
+										class="shrink-0 text-[10px] font-bold tracking-wider text-muted-foreground uppercase"
+									>
+										Sort:
+									</span>
+									<Select.Root
+										type="single"
+										value={classSort}
+										onValueChange={(v) => {
+											if (
+												v === 'default' ||
+												v === 'prereqs_desc' ||
+												v === 'prereqs_asc' ||
+												v === 'name_asc'
+											) {
+												classSort = v;
+											}
+										}}
+									>
+										<Select.Trigger
+											aria-label="Sort classes"
+											class="min-h-8 w-full bg-background text-xs"
+										>
+											<span class="truncate">{CLASS_SORT_LABELS[classSort]}</span>
+										</Select.Trigger>
+										<Select.Content>
+											<Select.Group>
+												<Select.Item value="default" label={CLASS_SORT_LABELS.default}>
+													{CLASS_SORT_LABELS.default}
+												</Select.Item>
+												<Select.Item value="prereqs_desc" label={CLASS_SORT_LABELS.prereqs_desc}>
+													{CLASS_SORT_LABELS.prereqs_desc}
+												</Select.Item>
+												<Select.Item value="prereqs_asc" label={CLASS_SORT_LABELS.prereqs_asc}>
+													{CLASS_SORT_LABELS.prereqs_asc}
+												</Select.Item>
+												<Select.Item value="name_asc" label={CLASS_SORT_LABELS.name_asc}>
+													{CLASS_SORT_LABELS.name_asc}
+												</Select.Item>
+											</Select.Group>
+										</Select.Content>
+									</Select.Root>
+								</div>
+							</div>
+						{/if}
 					</div>
 
-					{#if classes.length === 0}
+					{#if filteredClasses.length === 0}
 						<div
 							class="rounded-xl border border-dashed border-border p-8 text-center text-xs text-muted-foreground"
 						>
-							No base classes available in your currently enabled source books. Enable a rulebook in
-							<strong>Sources</strong> above to browse classes.
+							No matching classes in your currently enabled source books.
 						</div>
 					{:else}
 						<div class="grid grid-cols-1 gap-2.5">
-							{#each classes as cls (cls.id)}
+							{#each filteredClasses as { cls, evalResult } (cls.id)}
 								{@const cRules = parseClassRules(cls)}
+								{@const isAdvanced = cRules.class_tier === 'advanced'}
+								{@const advReqs = isAdvanced ? evalResult : null}
 								{@const classIdx = sheet.classes.findIndex((c) => matchesClassEntry(c, cls))}
 								{@const isStarting =
 									classIdx === 0 || (classIdx === -1 && selectedClass?.id === cls.id)}
@@ -516,6 +781,10 @@
 								{@const resolvedIdx = classIdx >= 0 ? classIdx : isStarting ? 0 : -1}
 								{@const activeEntry = classIdx >= 0 ? sheet.classes[classIdx] : null}
 								{@const sourceLabel = bookNameById[cls.source_id]}
+								{@const ownTrees = (cls.talent_trees ?? []).filter((t) => !t.is_inherited)}
+								{@const inheritedTrees = (cls.talent_trees ?? []).filter((t) =>
+									Boolean(t.is_inherited)
+								)}
 								<div
 									class={cn(
 										'flex min-w-0 flex-col justify-between gap-2.5 rounded-2xl border p-3.5 text-left transition-colors',
@@ -531,32 +800,23 @@
 											<button
 												type="button"
 												onclick={() =>
-													onOpenCompendiumEntry('classes', {
-														id: cls.id,
-														source_id: cls.source_id,
-														name: cls.name,
-														description: cls.description,
-														progression: cls.progression,
-														class_skills: cls.class_skills,
-														hit_points: cls.hit_points,
-														mana_points: cls.mana_points,
-														defence_bonuses: cls.defence_bonuses,
-														initiative: cls.initiative,
-														starting_technicks: cls.starting_technicks,
-														bonus_technicks: cls.bonus_technicks,
-														talent_trees: cls.talent_trees,
-														starting_gold: cls.starting_gold
-													})}
+													onOpenCompendiumEntry('classes', resolveClassCompendiumEntry(cls))}
 												class="text-left font-serif text-base font-bold break-words text-foreground underline decoration-primary/40 underline-offset-4 transition-colors hover:text-primary hover:decoration-primary"
 											>
 												{cls.name}
 											</button>
-											<Badge variant="secondary" class="font-mono text-[10px]">
-												Init 1d{cRules.init_die}
-											</Badge>
-											<Badge variant="outline" class="font-mono text-[10px]">
-												{cRules.starting_gold} gp
-											</Badge>
+											{#if isAdvanced}
+												<Badge variant="default" class="bg-primary/90 font-mono text-[10px]">
+													Advanced · Max Lv {cRules.max_level}
+												</Badge>
+											{:else}
+												<Badge variant="secondary" class="font-mono text-[10px]">
+													Init 1d{cRules.init_die}
+												</Badge>
+												<Badge variant="outline" class="font-mono text-[10px]">
+													{cRules.starting_gold} gp
+												</Badge>
+											{/if}
 											{#if sourceLabel}
 												<Badge variant="outline" class="text-[10px] text-muted-foreground">
 													{sourceLabel}
@@ -571,18 +831,29 @@
 										{/if}
 
 										<div
-											class="grid grid-cols-2 gap-1.5 rounded-xl bg-muted/35 p-2.5 text-[11px] sm:grid-cols-4"
+											class={cn(
+												'grid gap-1.5 rounded-xl bg-muted/35 p-2.5 text-[11px]',
+												isAdvanced ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'
+											)}
 										>
 											<div>
 												<span class="font-semibold text-foreground">HP:</span>
 												<span class="font-mono text-muted-foreground">
-													{cRules.base_hp}+Vit (+{cRules.hp_per_level}/Lv)
+													{#if isAdvanced}
+														+{cRules.hp_per_level}+Vit / Lv
+													{:else}
+														{cRules.base_hp}+Vit (+{cRules.hp_per_level}/Lv)
+													{/if}
 												</span>
 											</div>
 											<div>
 												<span class="font-semibold text-foreground">MP:</span>
 												<span class="font-mono text-muted-foreground">
-													{cRules.base_mp}+Mnd (+{cRules.mp_per_level}/Lv)
+													{#if isAdvanced}
+														+{cRules.mp_per_level}+Mnd / Lv
+													{:else}
+														{cRules.base_mp}+Mnd (+{cRules.mp_per_level}/Lv)
+													{/if}
 												</span>
 											</div>
 											<div>
@@ -601,35 +872,124 @@
 														.join(', ')}
 												</span>
 											</div>
-											<div>
-												<span class="font-semibold text-foreground">Skills:</span>
-												<span class="font-mono text-muted-foreground">
-													{cRules.base_trained_skills} + Int
-												</span>
+											{#if !isAdvanced}
+												<div>
+													<span class="font-semibold text-foreground">Skills:</span>
+													<span class="font-mono text-muted-foreground">
+														{cRules.base_trained_skills} + Int
+													</span>
+												</div>
+											{/if}
+										</div>
+
+										{#if isAdvanced && advReqs && advReqs.items.length > 0}
+											<div
+												class="flex flex-col gap-1 rounded-xl border border-border/70 bg-background/60 p-2"
+											>
+												<div class="flex items-center justify-between gap-2">
+													<span
+														class="text-[10px] font-bold tracking-wider text-muted-foreground uppercase"
+													>
+														Prerequisites
+													</span>
+													<Badge
+														variant={advReqs.mechanical_met ? 'secondary' : 'outline'}
+														class={cn(
+															'h-4 px-1.5 font-mono text-[10px]',
+															advReqs.mechanical_met
+																? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+																: 'border-amber-500/60 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+														)}
+													>
+														{advReqs.mechanical_met
+															? `Prerequisites Met (${advReqs.mechanical_met_count}/${advReqs.mechanical_total_count})`
+															: allowGmWaiver
+																? `${advReqs.mechanical_met_count}/${advReqs.mechanical_total_count} Met · GM Waiver Enabled`
+																: `${advReqs.mechanical_met_count}/${advReqs.mechanical_total_count} Met · GM Waiver Required`}
+													</Badge>
+												</div>
+												<div class="flex flex-wrap gap-1">
+													{#each advReqs.items as reqItem (`${cls.id}-${reqItem.kind}-${reqItem.text}`)}
+														<Badge
+															variant={reqItem.kind === 'special'
+																? 'outline'
+																: reqItem.met
+																	? 'secondary'
+																	: 'outline'}
+															class={cn(
+																'h-auto max-w-full px-1.5 py-0.5 text-left text-[10px] whitespace-normal',
+																reqItem.kind !== 'special' &&
+																	!reqItem.met &&
+																	'border-amber-500/60 text-amber-700 dark:text-amber-300'
+															)}
+															title={reqItem.text}
+														>
+															{reqItem.kind === 'special' ? '★' : reqItem.met ? '✓' : '✗'}
+															{reqItem.kind === 'talent' ? reqItem.text : reqItem.label}
+														</Badge>
+													{/each}
+												</div>
 											</div>
-										</div>
+										{/if}
 
-										<div class="flex flex-wrap items-center gap-1 text-[10px]">
-											<span class="font-semibold text-foreground">Technicks:</span>
-											{#each cRules.starting_technicks as st (st)}
-												<button
-													type="button"
-													onclick={() => onInspectTechnick(st)}
-													class="rounded-md border border-border bg-background/60 px-2 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
-												>
-													{st}
-												</button>
-											{/each}
-										</div>
-
-										<div class="flex flex-wrap items-end justify-between gap-2 pt-0.5">
+										{#if cRules.starting_technicks.length > 0}
 											<div class="flex flex-wrap items-center gap-1 text-[10px]">
-												<span class="font-semibold text-foreground">Trees:</span>
-												{#each cls.talent_trees ?? [] as tree (tree.name)}
-													<Badge variant="secondary" class="h-4 px-1.5 text-[10px]">
-														{tree.name} ({tree.talents.length})
+												<span class="font-semibold text-foreground">Technicks:</span>
+												{#each cRules.starting_technicks as st (st)}
+													<button
+														type="button"
+														onclick={() => onInspectTechnick(st)}
+														class="rounded-md border border-border bg-background/60 px-2 py-0.5 text-[10px] font-medium text-foreground transition-colors hover:border-primary hover:text-primary"
+													>
+														{st}
+													</button>
+												{/each}
+											</div>
+										{/if}
+
+										{#if (cRules.class_features ?? []).length > 0}
+											<div class="flex flex-wrap items-center gap-1 text-[10px]">
+												<span class="font-semibold text-foreground">Features:</span>
+												{#each cRules.class_features ?? [] as feat (feat.name)}
+													<Badge variant="outline" class="h-4 px-1.5 text-[10px]">
+														{feat.name}
 													</Badge>
 												{/each}
+											</div>
+										{/if}
+
+										<div class="flex flex-wrap items-end justify-between gap-2 pt-0.5">
+											<div class="flex flex-col gap-1 text-[10px]">
+												<div class="flex flex-wrap items-center gap-1">
+													<span class="font-semibold text-foreground">Trees:</span>
+													{#each ownTrees as tree (tree.name)}
+														<Badge
+															variant={tree.is_supplemental ? 'outline' : 'secondary'}
+															class="h-4 px-1.5 text-[10px]"
+															title={tree.source_name
+																? `${tree.name} (${tree.source_name})`
+																: tree.name}
+														>
+															{tree.name} ({tree.talents.length})
+														</Badge>
+													{/each}
+												</div>
+												{#if inheritedTrees.length > 0}
+													<div class="flex flex-wrap items-center gap-1 text-muted-foreground">
+														<span class="font-semibold">Shared Base:</span>
+														{#each inheritedTrees as tree (tree.name)}
+															<Badge
+																variant="outline"
+																class="h-4 px-1.5 text-[10px] text-muted-foreground"
+																title={tree.origin_class_name
+																	? `Shared from ${tree.origin_class_name}`
+																	: 'Shared base-class talent tree'}
+															>
+																{tree.name}
+															</Badge>
+														{/each}
+													</div>
+												{/if}
 											</div>
 
 											<Card.Root
@@ -644,6 +1004,7 @@
 														className={cls.name}
 														level={activeEntry?.level ?? sheet.level}
 														totalLevel={sheet.level}
+														maxClassLevel={cRules.max_level}
 														compact={true}
 														onAdjustLevel={(delta) => onAdjustClassLevel(resolvedIdx, delta)}
 														onRemove={() => onRemoveClass(resolvedIdx)}
@@ -651,22 +1012,25 @@
 												{:else if isMulticlassed && resolvedIdx >= 0}
 													<div class="flex flex-wrap items-center gap-1.5">
 														<Badge variant="secondary" class="h-7 px-2.5 font-mono text-[11px]">
-															Multiclass
+															{isAdvanced ? 'Advanced' : 'Multiclass'}
 														</Badge>
-														<Button
-															type="button"
-															variant="outline"
-															size="xs"
-															class="min-h-8 sm:min-h-7"
-															onclick={() => onSelectStartingClass(cls)}
-														>
-															Make Primary
-														</Button>
+														{#if !isAdvanced}
+															<Button
+																type="button"
+																variant="outline"
+																size="xs"
+																class="min-h-8 sm:min-h-7"
+																onclick={() => onSelectStartingClass(cls)}
+															>
+																Make Primary
+															</Button>
+														{/if}
 													</div>
 													<ClassLevelControls
 														className={cls.name}
 														level={activeEntry?.level ?? 1}
 														totalLevel={sheet.level}
+														maxClassLevel={cRules.max_level}
 														compact={true}
 														onAdjustLevel={(delta) => onAdjustClassLevel(resolvedIdx, delta)}
 														onRemove={() => onRemoveClass(resolvedIdx)}
@@ -675,21 +1039,37 @@
 													<div
 														class="flex w-full flex-wrap items-center justify-end gap-1.5 sm:w-auto"
 													>
-														<Button
-															type="button"
-															variant="outline"
-															size="sm"
-															class="min-h-9"
-															onclick={() => onSelectStartingClass(cls)}
-														>
-															Set Primary
-														</Button>
-														{#if selectedClass}
+														{#if !isAdvanced}
 															<Button
 																type="button"
-																variant="secondary"
+																variant="outline"
 																size="sm"
 																class="min-h-9"
+																onclick={() => onSelectStartingClass(cls)}
+															>
+																Set Primary
+															</Button>
+														{/if}
+														{#if selectedClass}
+															{@const unmetLevelReq =
+																isAdvanced && advReqs
+																	? advReqs.items.find((it) => it.kind === 'level' && !it.met)
+																	: undefined}
+															{@const addBlocked =
+																isAdvanced &&
+																Boolean(advReqs && !advReqs.mechanical_met) &&
+																!allowGmWaiver}
+															<Button
+																type="button"
+																variant={isAdvanced && advReqs && !advReqs.mechanical_met
+																	? 'outline'
+																	: 'secondary'}
+																size="sm"
+																class="min-h-9"
+																disabled={addBlocked}
+																title={addBlocked
+																	? `Prerequisites not met${unmetLevelReq ? ` (${unmetLevelReq.text})` : ''}. Enable GM Waiver above to bypass.`
+																	: undefined}
 																onclick={() => onAddMulticlass(cls)}
 															>
 																<HugeiconsIcon
@@ -697,7 +1077,17 @@
 																	strokeWidth={2}
 																	data-icon="inline-start"
 																/>
-																<span>Add</span>
+																<span>
+																	{isAdvanced
+																		? advReqs && !advReqs.mechanical_met
+																			? allowGmWaiver
+																				? 'Add (GM Waiver)'
+																				: unmetLevelReq
+																					? `Requires Lv ${getClassMinLevel(cls)}+`
+																					: 'Prereqs Unmet'
+																			: 'Add Advanced'
+																		: 'Add'}
+																</span>
 															</Button>
 														{/if}
 													</div>

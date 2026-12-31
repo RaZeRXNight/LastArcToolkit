@@ -54,8 +54,6 @@
 		type RaceEntry,
 		type SkillEntry,
 		type SupplementalTalentTreeDetail,
-		type SupplementalTalentTreeEntry,
-		type TalentTargetClassEntry,
 		type TechnickEntry
 	} from '../types.js';
 
@@ -69,7 +67,6 @@
 		compatibleSpells: CompatibleSpellItem[];
 		linkedEntry?: CompendiumLinkedEntry | null;
 		supplementalTalentTrees?: SupplementalTalentTreeDetail[];
-		targetClassEntry?: TalentTargetClassEntry | null;
 		craftingRecipe?: EquipageCraftingRecipe | null;
 		usedToCraft?: EquipageCraftedUsageEntry[];
 		droppedByMonsters?: EquipageDroppedByMonsterEntry[];
@@ -87,7 +84,6 @@
 		compatibleSpells,
 		linkedEntry = null,
 		supplementalTalentTrees = [],
-		targetClassEntry = null,
 		craftingRecipe = null,
 		usedToCraft = [],
 		droppedByMonsters = [],
@@ -217,27 +213,6 @@
 							: `${totalTrees}`
 				});
 			}
-		} else if (type === 'talents') {
-			const tr = entry as SupplementalTalentTreeEntry;
-			rows.push({
-				label: 'Target Class',
-				value: tr.target_class,
-				emphasis: 'primary'
-			});
-			rows.push({
-				label: 'Class Tier',
-				value:
-					tr.target_class_tier === 'advanced'
-						? 'Advanced Class'
-						: tr.target_class_tier === 'general'
-							? 'General'
-							: 'Base Class',
-				emphasis: 'secondary'
-			});
-			rows.push({
-				label: 'Talents',
-				value: `${tr.talents?.length ?? 0}`
-			});
 		} else if (type === 'races') {
 			const r = entry as RaceEntry;
 			if (r.metadata) {
@@ -439,7 +414,6 @@
 	});
 	let aeonItem = $derived(type === 'aeons' ? (entry as AeonEntry) : null);
 	let classItem = $derived(type === 'classes' ? (entry as ClassEntry) : null);
-	let talentItem = $derived(type === 'talents' ? (entry as SupplementalTalentTreeEntry) : null);
 	let raceItem = $derived(type === 'races' ? (entry as RaceEntry) : null);
 	let skillItem = $derived(type === 'skills' ? (entry as SkillEntry) : null);
 	let technickItem = $derived(type === 'technicks' ? (entry as TechnickEntry) : null);
@@ -548,13 +522,6 @@
 				classReqTechnickLinks.length > 0 ||
 				classItem.requirements.talents ||
 				(classItem.requirements.special && classItem.requirements.special.length > 0))
-		)
-	);
-	let talentIsGeneral = $derived(
-		Boolean(
-			talentItem &&
-			(talentItem.target_class_tier === 'general' ||
-				talentItem.target_class.trim().toLowerCase() === 'general')
 		)
 	);
 	let classStartingTechnickLinks = $derived(
@@ -666,15 +633,6 @@
 								Lv. {classItem.requirements.min_level}+
 							</Badge>
 						{/if}
-					{:else if talentItem}
-						<Badge variant="secondary">{talentItem.target_class}</Badge>
-						<Badge variant={talentItem.target_class_tier === 'advanced' ? 'default' : 'outline'}>
-							{talentItem.target_class_tier === 'advanced'
-								? 'Advanced Class'
-								: talentItem.target_class_tier === 'general'
-									? 'General'
-									: 'Base Class'}
-						</Badge>
 					{:else if skillItem}
 						{#if skillItem.attribute}
 							<Badge variant="secondary">{skillItem.attribute}</Badge>
@@ -1448,21 +1406,11 @@
 						{#each supplementalTalentTrees as tree (tree.id)}
 							<Card.Root class="py-4">
 								<Card.Header class="px-4 py-0">
-									<div class="flex flex-wrap items-start justify-between gap-2">
-										<div class="flex min-w-0 flex-wrap items-center gap-2">
-											<Card.Title class="font-serif text-base font-bold">{tree.name}</Card.Title>
-											{#if tree.source?.name}
-												<Badge variant="secondary" class="text-[11px]">{tree.source.name}</Badge>
-											{/if}
-										</div>
-										<CompendiumItemLink
-											type="talents"
-											target={tree}
-											class="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary hover:underline"
-										>
-											<span>View Standalone</span>
-											<HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} class="size-3.5" />
-										</CompendiumItemLink>
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<Card.Title class="font-serif text-base font-bold">{tree.name}</Card.Title>
+										{#if tree.source?.name}
+											<Badge variant="secondary" class="text-[11px]">{tree.source.name}</Badge>
+										{/if}
 									</div>
 									{#if tree.description}
 										<Card.Description class="pt-1">{tree.description}</Card.Description>
@@ -1508,91 +1456,6 @@
 								{/if}
 							</div>
 						{/each}
-					</section>
-				{/if}
-
-				<!-- SUPPLEMENTAL TALENT TREE CONTENT -->
-			{:else if talentItem}
-				{#if !talentIsGeneral}
-					<section class="flex flex-col gap-2">
-						<h2 class="section-eyebrow">Target Class</h2>
-						<CompendiumItemLink
-							type="classes"
-							target={targetClassEntry ?? talentItem.target_class}
-							sourceId={targetClassEntry?.source_id}
-							class="group flex items-center justify-between gap-3 rounded-md border border-border bg-card p-4 transition-colors hover:border-primary"
-						>
-							<div class="flex min-w-0 flex-col gap-1">
-								<span
-									class="font-serif text-base font-bold text-foreground group-hover:text-primary"
-								>
-									{targetClassEntry?.name ?? talentItem.target_class}
-								</span>
-								<div class="flex flex-wrap items-center gap-1.5">
-									<Badge
-										variant={(targetClassEntry?.class_tier ?? talentItem.target_class_tier) ===
-										'advanced'
-											? 'default'
-											: 'outline'}
-										class="text-[11px]"
-									>
-										{(targetClassEntry?.class_tier ?? talentItem.target_class_tier) === 'advanced'
-											? 'Advanced Class'
-											: 'Base Class'}
-									</Badge>
-									<span class="text-xs text-muted-foreground">
-										Open full class progression and talent trees
-									</span>
-								</div>
-							</div>
-							<HugeiconsIcon
-								icon={ArrowUpRight01Icon}
-								strokeWidth={2}
-								class="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
-							/>
-						</CompendiumItemLink>
-					</section>
-				{/if}
-
-				{#if talentItem.description}
-					<section
-						class={cn('flex flex-col gap-2', !talentIsGeneral && 'border-t border-border pt-5')}
-					>
-						<h2 class="section-eyebrow">Overview</h2>
-						<p
-							class="max-w-prose text-sm leading-relaxed text-pretty whitespace-pre-line text-foreground sm:text-base"
-						>
-							{talentItem.description}
-						</p>
-					</section>
-				{/if}
-
-				{#if talentItem.talents && talentItem.talents.length > 0}
-					<section class="flex flex-col gap-3 border-t border-border pt-5">
-						<h2 class="section-eyebrow">
-							Talents ({talentItem.talents.length})
-						</h2>
-						<div class="flex flex-col gap-3">
-							{#each talentItem.talents as talent, idx (`t-${talent.name}-${idx}`)}
-								<div class="flex flex-col gap-1.5 rounded-md border border-border bg-card p-4">
-									<div class="flex flex-wrap items-center justify-between gap-2">
-										<h3 class="font-serif text-base font-bold text-foreground">{talent.name}</h3>
-										{#if talent.prerequisites && talent.prerequisites.length > 0}
-											<Badge variant="outline">
-												Requires: {talent.prerequisites.join(', ')}
-											</Badge>
-										{/if}
-									</div>
-									{#if talent.description}
-										<p
-											class="text-sm leading-relaxed text-pretty whitespace-pre-line text-muted-foreground"
-										>
-											{talent.description}
-										</p>
-									{/if}
-								</div>
-							{/each}
-						</div>
 					</section>
 				{/if}
 

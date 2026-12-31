@@ -14,6 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload, object_session, selectinload
 
 from lastarctoolkit.database.models.book_models import (
+    Aeon,
     BaseClass,
     Book,
     ClassSkill,
@@ -25,6 +26,7 @@ from lastarctoolkit.database.models.book_models import (
     Performance,
     Race,
     Skill,
+    SupplementalTalentTree,
     Technick,
 )
 from lastarctoolkit.database.models.web_models import (
@@ -32,6 +34,7 @@ from lastarctoolkit.database.models.web_models import (
     Character,
     User,
 )
+from lastarctoolkit.database.query.aeon import aeon_to_dict
 from lastarctoolkit.database.query.class_ import (
     class_to_dict,
     get_class_by_id,
@@ -70,6 +73,7 @@ _BUILDER_DATA_KEYS = frozenset(
         "talents",
         "spells",
         "performances",
+        "aeons",
         "misc_modifiers",
     }
 )
@@ -82,6 +86,7 @@ CHARACTER_BUILDER_OPTION_SECTIONS: tuple[str, ...] = (
     "magick",
     "performances",
     "equipage",
+    "aeons",
 )
 CHARACTER_BUILDER_CORE_SECTIONS: tuple[str, ...] = (
     "races",
@@ -93,6 +98,7 @@ CHARACTER_BUILDER_DEFERRED_SECTIONS: tuple[str, ...] = (
     "magick",
     "performances",
     "equipage",
+    "aeons",
 )
 
 _OPTIONS_CACHE_TTL_SECONDS = 300.0
@@ -376,6 +382,240 @@ def _sync_multiclass_fields(
     return level, class_id
 
 
+def _merge_supplemental_talent_trees(
+    session: Session,
+    class_dicts: Sequence[dict[str, Any]],
+    *,
+    source_ids: Sequence[UUID] | None = None,
+) -> None:
+    """Append matching :class:`SupplementalTalentTree` entries onto each class dict's ``talent_trees``."""
+
+    if not class_dicts:
+        return
+
+    class_names_lower = {
+        str(cd.get("name") or "").strip().casefold()
+        for cd in class_dicts
+        if str(cd.get("name") or "").strip()
+    }
+    if not class_names_lower:
+        return
+
+    stmt = (
+        select(SupplementalTalentTree)
+        .options(
+            selectinload(SupplementalTalentTree.talents),
+            joinedload(SupplementalTalentTree.source),
+        )
+        .where(func.lower(SupplementalTalentTree.target_class_name).in_(class_names_lower))
+        .order_by(
+            SupplementalTalentTree.sort_order.asc(),
+            SupplementalTalentTree.id.asc(),
+        )
+    )
+    if source_ids is not None:
+        if len(source_ids) == 0:
+            return
+        stmt = stmt.where(SupplementalTalentTree.source_id.in_(source_ids))
+
+    supp_trees = list(session.scalars(stmt).all())
+    if not supp_trees:
+        return
+
+    by_class: dict[str, list[dict[str, Any]]] = {}
+    for tree in supp_trees:
+        key = tree.target_class_name.strip().casefold()
+        by_class.setdefault(key, []).append(
+            {
+                "name": tree.name,
+                "description": tree.description or "",
+                "talents": [
+                    {
+                        "name": t.name,
+                        "description": t.description or "",
+                        "prerequisites": list(t.prerequisites or []),
+                    }
+                    for t in tree.talents
+                ],
+                "source_id": str(tree.source_id),
+                "source_name": tree.source.name if tree.source is not None else None,
+                "is_supplemental": True,
+            }
+        )
+
+    for cd in class_dicts:
+        key = str(cd.get("name") or "").strip().casefold()
+        extras = by_class.get(key)
+        if not extras:
+            continue
+        existing = list(cd.get("talent_trees") or [])
+        seen_tree_names = {
+            str(t.get("name") or "").strip().casefold() for t in existing if isinstance(t, dict)
+        }
+        for extra in extras:
+            extra_key = str(extra.get("name") or "").strip().casefold()
+            if extra_key and extra_key not in seen_tree_names:
+                existing.append(extra)
+                seen_tree_names.add(extra_key)
+        cd["talent_trees"] = existing
+
+
+def _resolve_advanced_available_talent_trees(
+    session: Session,
+    class_dicts: Sequence[dict[str, Any]],
+    *,
+    source_ids: Sequence[UUID] | None = None,
+) -> None:
+    """Resolve ``available_talent_trees`` references on Advanced Classes from Base & Supplemental trees."""
+
+    needed_names: set[str] = set()
+    for cd in class_dicts:
+        for ref in cd.get("available_talent_trees") or []:
+            cleaned = str(ref).strip().casefold()
+            if cleaned:
+                needed_names.add(cleaned)
+    if not needed_names:
+        return
+
+    tree_by_lower: dict[str, dict[str, Any]] = {}
+    origin_by_lower: dict[str, str | None] = {}
+    for cd in class_dicts:
+        origin_name = str(cd.get("name") or "").strip() or None
+        for tree in cd.get("talent_trees") or []:
+            if not isinstance(tree, dict):
+                continue
+            key = str(tree.get("name") or "").strip().casefold()
+            if key and key not in tree_by_lower:
+                tree_by_lower[key] = tree
+                origin_by_lower[key] = origin_name
+
+    missing_names = needed_names - set(tree_by_lower.keys())
+    if missing_names:
+        base_tree_stmt = (
+            select(ClassTalentTree)
+            .join(BaseClass, ClassTalentTree.class_id == BaseClass.id)
+            .options(
+                selectinload(ClassTalentTree.talents),
+                joinedload(ClassTalentTree.base_class).joinedload(BaseClass.source),
+            )
+            .where(func.lower(ClassTalentTree.name).in_(missing_names))
+        )
+        if source_ids is not None:
+            if len(source_ids) > 0:
+                base_tree_stmt = base_tree_stmt.where(
+                    BaseClass.source_id.in_(source_ids)
+                )
+            else:
+                base_tree_stmt = None
+        if base_tree_stmt is not None:
+            for tr in session.scalars(base_tree_stmt).all():
+                key = tr.name.strip().casefold()
+                if key not in tree_by_lower:
+                    tree_by_lower[key] = {
+                        "name": tr.name,
+                        "description": tr.description or "",
+                        "talents": [
+                            {
+                                "name": t.name,
+                                "description": t.description or "",
+                                "prerequisites": list(t.prerequisites or []),
+                            }
+                            for t in tr.talents
+                        ],
+                        "source_id": (
+                            str(tr.base_class.source_id)
+                            if tr.base_class is not None
+                            else None
+                        ),
+                        "source_name": (
+                            tr.base_class.source.name
+                            if tr.base_class is not None
+                            and tr.base_class.source is not None
+                            else None
+                        ),
+                    }
+                    origin_by_lower[key] = (
+                        tr.base_class.name if tr.base_class is not None else None
+                    )
+
+    still_missing = needed_names - set(tree_by_lower.keys())
+    if still_missing:
+        supp_stmt = (
+            select(SupplementalTalentTree)
+            .options(
+                selectinload(SupplementalTalentTree.talents),
+                joinedload(SupplementalTalentTree.source),
+            )
+            .where(func.lower(SupplementalTalentTree.name).in_(still_missing))
+        )
+        if source_ids is not None:
+            if len(source_ids) > 0:
+                supp_stmt = supp_stmt.where(
+                    SupplementalTalentTree.source_id.in_(source_ids)
+                )
+            else:
+                supp_stmt = None
+        if supp_stmt is not None:
+            for tr in session.scalars(supp_stmt).all():
+                key = tr.name.strip().casefold()
+                if key not in tree_by_lower:
+                    tree_by_lower[key] = {
+                        "name": tr.name,
+                        "description": tr.description or "",
+                        "talents": [
+                            {
+                                "name": t.name,
+                                "description": t.description or "",
+                                "prerequisites": list(t.prerequisites or []),
+                            }
+                            for t in tr.talents
+                        ],
+                        "source_id": str(tr.source_id),
+                        "source_name": (
+                            tr.source.name if tr.source is not None else None
+                        ),
+                        "is_supplemental": True,
+                    }
+                    origin_by_lower[key] = tr.target_class_name or None
+
+    for cd in class_dicts:
+        refs = cd.get("available_talent_trees") or []
+        if not refs:
+            continue
+        existing = list(cd.get("talent_trees") or [])
+        seen_names = {
+            str(t.get("name") or "").strip().casefold()
+            for t in existing
+            if isinstance(t, dict)
+        }
+        for ref in refs:
+            ref_key = str(ref).strip().casefold()
+            matched = tree_by_lower.get(ref_key)
+            if matched is not None and ref_key not in seen_names:
+                existing.append(
+                    {
+                        **copy.deepcopy(matched),
+                        "is_inherited": True,
+                        "origin_class_name": origin_by_lower.get(ref_key),
+                    }
+                )
+                seen_names.add(ref_key)
+        cd["talent_trees"] = existing
+
+
+def _extract_enabled_source_uuids(extra_data: dict[str, Any]) -> tuple[UUID, ...] | None:
+    raw = extra_data.get("enabled_source_ids")
+    if raw is None or not isinstance(raw, list):
+        return None
+    resolved: list[UUID] = []
+    for item in raw:
+        try:
+            resolved.append(_resolve_uuid(item))
+        except ValueError:
+            continue
+    return tuple(resolved)
+
+
 def _compute_sheet_for_character(
     session: Session,
     *,
@@ -391,6 +631,28 @@ def _compute_sheet_for_character(
     race_dict = race_to_dict(race_obj) if race_obj is not None else None
     class_dict = class_to_rule_dict(class_obj) if class_obj is not None else None
     class_dicts = _resolve_class_dicts_from_data(session, extra_data, class_dict)
+    enabled_sources = _extract_enabled_source_uuids(extra_data)
+    _merge_supplemental_talent_trees(
+        session,
+        class_dicts,
+        source_ids=enabled_sources,
+    )
+    _resolve_advanced_available_talent_trees(
+        session,
+        class_dicts,
+        source_ids=enabled_sources,
+    )
+    if class_dict is not None and class_dict not in class_dicts:
+        _merge_supplemental_talent_trees(
+            session,
+            [class_dict],
+            source_ids=enabled_sources,
+        )
+        _resolve_advanced_available_talent_trees(
+            session,
+            [class_dict],
+            source_ids=enabled_sources,
+        )
     deferred_opts = get_character_builder_options(session, sections=["deferred"])
 
     return calculate_character_sheet(
@@ -653,9 +915,33 @@ def character_to_dict(
             return fallback
 
     raw_data = dict(character.data) if character.data else {}
+    char_session = object_session(character)
     class_dicts = _resolve_class_dicts_from_data(
-        object_session(character), raw_data, class_dict
+        char_session, raw_data, class_dict
     )
+    if char_session is not None:
+        enabled_sources = _extract_enabled_source_uuids(raw_data)
+        _merge_supplemental_talent_trees(
+            char_session,
+            class_dicts,
+            source_ids=enabled_sources,
+        )
+        _resolve_advanced_available_talent_trees(
+            char_session,
+            class_dicts,
+            source_ids=enabled_sources,
+        )
+        if class_dict is not None and class_dict not in class_dicts:
+            _merge_supplemental_talent_trees(
+                char_session,
+                [class_dict],
+                source_ids=enabled_sources,
+            )
+            _resolve_advanced_available_talent_trees(
+                char_session,
+                [class_dict],
+                source_ids=enabled_sources,
+            )
     try:
         computed = calculate_character_sheet(
             {"level": character.level, **raw_data},
@@ -856,9 +1142,7 @@ def get_character_builder_options(
         class_rows = list(
             session.scalars(
                 _scope(
-                    select(BaseClass)
-                    .where(func.coalesce(BaseClass.class_tier, "base") == "base")
-                    .options(
+                    select(BaseClass).options(
                         selectinload(BaseClass.level_perks),
                         selectinload(BaseClass.class_skills).joinedload(
                             ClassSkill.skill
@@ -874,9 +1158,35 @@ def get_character_builder_options(
                 ).order_by(BaseClass.id.asc())
             ).all()
         )
+        # Keep base classes ahead of advanced classes for predictable default selection
+        class_rows.sort(
+            key=lambda c: (
+                1 if (c.class_tier or "base") == "advanced" else 0,
+                c.id,
+            )
+        )
+        raw_class_dicts: list[tuple[BaseClass, dict[str, Any]]] = [
+            (
+                c,
+                {
+                    **class_to_dict(c),
+                    "class_tier": c.class_tier or "base",
+                },
+            )
+            for c in class_rows
+        ]
+        _merge_supplemental_talent_trees(
+            session,
+            [cd for _, cd in raw_class_dicts],
+            source_ids=effective_source_ids,
+        )
+        _resolve_advanced_available_talent_trees(
+            session,
+            [cd for _, cd in raw_class_dicts],
+            source_ids=effective_source_ids,
+        )
         classes_payload: list[dict[str, Any]] = []
-        for c in class_rows:
-            c_dict = class_to_dict(c)
+        for c, c_dict in raw_class_dicts:
             classes_payload.append(
                 {
                     "id": c.id,
@@ -1027,6 +1337,24 @@ def get_character_builder_options(
                 }
             )
         payload["equipage"] = equipage_payload
+
+    if "aeons" in requested_set:
+        aeon_rows = list(
+            session.scalars(
+                _scope(
+                    select(Aeon).options(selectinload(Aeon.abilities)),
+                    Aeon,
+                ).order_by(Aeon.category.asc(), Aeon.name.asc())
+            ).all()
+        )
+        payload["aeons"] = [
+            {
+                "id": a.id,
+                "source_id": str(a.source_id),
+                **aeon_to_dict(a),
+            }
+            for a in aeon_rows
+        ]
 
     if cache_key is not None:
         now = time.monotonic()

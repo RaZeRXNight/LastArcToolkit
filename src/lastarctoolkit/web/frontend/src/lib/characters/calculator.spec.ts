@@ -7,6 +7,7 @@ import {
 	calculateCharacterSheet,
 	calculateHeroPoints,
 	calculatePointBuyCost,
+	calculateStartingGold,
 	calculateXpProgress,
 	canDualWieldEquippedWeapons,
 	classifyShieldForWielder,
@@ -541,12 +542,19 @@ describe('Last Arc Character Calculator', () => {
 		expect(restored.name).toBe('Lyra Vance');
 		expect(restored.level).toBe(4);
 		expect(restored.classes).toEqual([
-			{ class_id: 3, class_name: 'Mage', level: 3, starting_technick_choice: null },
+			{
+				class_id: 3,
+				class_name: 'Mage',
+				level: 3,
+				starting_technick_choice: null,
+				talent_tree: null
+			},
 			{
 				class_id: 1,
 				class_name: 'Warrior',
 				level: 1,
-				starting_technick_choice: 'Armour Proficiency (Heavy)'
+				starting_technick_choice: 'Armour Proficiency (Heavy)',
+				talent_tree: null
 			}
 		]);
 		expect(restored.attribute_method).toBe('point_buy');
@@ -2086,5 +2094,234 @@ describe('Last Arc Character Calculator', () => {
 			]
 		});
 		expect(canDualWieldEquippedWeapons(swordAndShieldSheet)).toBe(false);
+	});
+
+	it('enforces the 1 talent tree per class restriction across single-class and multiclass sheets', () => {
+		const mageOpt: ClassOption = {
+			id: 31,
+			source_id: 'core',
+			name: 'Mage',
+			talent_trees: [
+				{
+					name: 'Elementalist',
+					talents: [{ name: 'Arcane Surge', description: '' }]
+				},
+				{
+					name: 'Stargazer',
+					is_supplemental: true,
+					source_name: 'Atlas & Gazetteer',
+					talents: [{ name: 'Astral Omen', description: '' }]
+				}
+			]
+		};
+		const rangerOpt: ClassOption = {
+			id: 32,
+			source_id: 'core',
+			name: 'Ranger',
+			talent_trees: [
+				{
+					name: 'Mariner',
+					is_supplemental: true,
+					talents: [{ name: 'Sea Legs', description: '' }]
+				}
+			]
+		};
+
+		// Single-class with talents from two different Mage trees produces a restriction warning
+		const conflict = calculateCharacterSheet(
+			{
+				level: 3,
+				classes: [{ class_id: 31, class_name: 'Mage', level: 3 }],
+				talents: ['Arcane Surge', 'Astral Omen']
+			},
+			{ cls: mageOpt, classesCatalog: [mageOpt] }
+		);
+		expect(conflict.talents.by_class[0].used_talent_trees).toEqual(['Elementalist', 'Stargazer']);
+		expect(conflict.warnings.some((w) => w.includes('restricted to 1 talent tree'))).toBe(true);
+
+		// Multiclass with 1 tree per class is valid and preserves selected_talent_tree on serialization
+		const validMulti = calculateCharacterSheet(
+			{
+				level: 4,
+				classes: [
+					{ class_id: 31, class_name: 'Mage', level: 3, talent_tree: 'Stargazer' },
+					{ class_id: 32, class_name: 'Ranger', level: 1, talent_tree: 'Mariner' }
+				],
+				talents: ['Astral Omen', 'Sea Legs']
+			},
+			{ cls: mageOpt, classesCatalog: [mageOpt, rangerOpt] }
+		);
+		expect(validMulti.warnings.some((w) => w.includes('restricted to 1 talent tree'))).toBe(false);
+		expect(validMulti.classes[0].selected_talent_tree).toBe('Stargazer');
+		expect(validMulti.classes[1].selected_talent_tree).toBe('Mariner');
+	});
+
+	it('calculates Starting Gold as class base + half level XP above Lv 1 and enforces availability rules', () => {
+		expect(calculateStartingGold(1000, 1)).toBe(1000);
+		expect(calculateStartingGold(1000, 2)).toBe(1500);
+		expect(calculateStartingGold(1000, 3)).toBe(2500);
+		expect(calculateStartingGold(1000, 7)).toBe(11500);
+		expect(calculateStartingGold(500, 10)).toBe(23000);
+
+		const warrior: ClassOption = {
+			id: 4,
+			source_id: 'core',
+			name: 'Warrior',
+			starting_gold: '1,000 gp',
+			hit_points: '30+Vit (+6/lv)',
+			mana_points: '6+Mnd (+2/lv)',
+			defence_bonuses: '+2 Fort, +1 Will',
+			initiative: 'd10'
+		};
+
+		const lv1 = calculateCharacterSheet(
+			{
+				level: 1,
+				classes: [{ class_id: 4, class_name: 'Warrior', level: 1 }],
+				equipment: [
+					{
+						name: 'Mythril Blade',
+						category: 'Swords',
+						cost: '1200',
+						cost_value: 1200,
+						availability: 'Rare',
+						bulk_value: 1,
+						quantity: 1,
+						equipped: true
+					}
+				]
+			},
+			{ cls: warrior }
+		);
+		expect(lv1.equipment.starting_gold).toBe(1000);
+		expect(lv1.equipment.gold_remaining).toBe(-200);
+		expect(lv1.warnings.some((w) => w.includes('exceeds starting gold (1000 gp)'))).toBe(true);
+		expect(
+			lv1.warnings.some((w) => w.includes('Level 1 characters are restricted to Common gear'))
+		).toBe(true);
+
+		const lv7 = calculateCharacterSheet(
+			{
+				level: 7,
+				classes: [{ class_id: 4, class_name: 'Warrior', level: 7 }],
+				equipment: [
+					{
+						name: 'Mythril Blade',
+						category: 'Swords',
+						cost: '1200',
+						cost_value: 1200,
+						availability: 'Rare',
+						bulk_value: 1,
+						quantity: 1,
+						equipped: true
+					}
+				]
+			},
+			{ cls: warrior }
+		);
+		expect(lv7.equipment.starting_gold).toBe(11500);
+		expect(lv7.equipment.gold_remaining).toBe(10300);
+		expect(lv7.warnings.some((w) => w.includes('exceeds starting gold'))).toBe(false);
+		expect(lv7.warnings.some((w) => w.includes('requires GM discretion'))).toBe(true);
+
+		const lv7Approved = calculateCharacterSheet(
+			{
+				level: 7,
+				classes: [{ class_id: 4, class_name: 'Warrior', level: 7 }],
+				allow_uncommon_gear: true,
+				starting_gold_override: 2500,
+				equipment: [
+					{
+						name: 'Mythril Blade',
+						category: 'Swords',
+						cost: '1200',
+						cost_value: 1200,
+						availability: 'Rare',
+						bulk_value: 1,
+						quantity: 1,
+						equipped: true
+					}
+				]
+			},
+			{ cls: warrior }
+		);
+		expect(lv7Approved.equipment.starting_gold).toBe(2500);
+		expect(lv7Approved.warnings.some((w) => w.includes('GM discretion'))).toBe(false);
+	});
+
+	it('enforces advanced class min_level using only prior lower-tier class levels', () => {
+		const bard: ClassOption = {
+			id: 1,
+			source_id: 'book-1',
+			name: 'Bard',
+			class_tier: 'base',
+			hit_points: '24+Vit (+5/lv)',
+			mana_points: '8+Mnd (+3/lv)',
+			defence_bonuses: '+2 Ref, +1 Will',
+			initiative: 'd8',
+			starting_gold: '750 gold',
+			talent_trees: []
+		};
+		const summoner: ClassOption = {
+			id: 20,
+			source_id: 'book-1',
+			name: 'Summoner',
+			class_tier: 'advanced',
+			hit_points: '5+Vit at each level.',
+			mana_points: '3+Mnd at each level.',
+			defence_bonuses: '+2 Ref, +4 Will',
+			requirements: { min_level: 7 },
+			talent_trees: []
+		};
+		const bladeDancer: ClassOption = {
+			id: 21,
+			source_id: 'book-1',
+			name: 'Blade Dancer',
+			class_tier: 'advanced',
+			hit_points: '5+Vit at each level.',
+			mana_points: '2+Mnd at each level.',
+			defence_bonuses: '+2 Ref',
+			requirements: { min_level: 7 },
+			talent_trees: []
+		};
+
+		const underBase = calculateCharacterSheet(
+			{
+				level: 7,
+				classes: [
+					{ class_id: 1, class_name: 'Bard', level: 5 },
+					{ class_id: 20, class_name: 'Summoner', level: 1 },
+					{ class_id: 21, class_name: 'Blade Dancer', level: 1 }
+				]
+			},
+			{ cls: bard, classesCatalog: [bard, summoner, bladeDancer] }
+		);
+		expect(
+			underBase.warnings.some((w) =>
+				w.includes(
+					'Summoner prerequisite not met: Minimum Character Level: 7 (have 5 prior base/lower-tier levels'
+				)
+			)
+		).toBe(true);
+		expect(
+			underBase.warnings.some((w) =>
+				w.includes(
+					'Blade Dancer prerequisite not met: Minimum Character Level: 7 (have 5 prior base/lower-tier levels'
+				)
+			)
+		).toBe(true);
+
+		const valid = calculateCharacterSheet(
+			{
+				level: 9,
+				classes: [
+					{ class_id: 1, class_name: 'Bard', level: 7 },
+					{ class_id: 20, class_name: 'Summoner', level: 1 },
+					{ class_id: 21, class_name: 'Blade Dancer', level: 1 }
+				]
+			},
+			{ cls: bard, classesCatalog: [bard, summoner, bladeDancer] }
+		);
+		expect(valid.warnings.some((w) => w.includes('Minimum Character Level'))).toBe(false);
 	});
 });

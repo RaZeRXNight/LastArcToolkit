@@ -171,11 +171,6 @@ def _extract_pdf_classes(parser: Any) -> list[dict[str, Any]]:
     return [*base, *advanced]
 
 
-def _extract_pdf_supplemental_talents(parser: Any) -> list[dict[str, Any]]:
-    fn = getattr(parser, "parseSupplementalTalents", None)
-    return list(fn()) if callable(fn) else []
-
-
 def _extract_pdf_aeons(parser: Any) -> list[dict[str, Any]]:
     fn = getattr(parser, "parseAeons", None)
     return list(fn()) if callable(fn) else []
@@ -242,7 +237,6 @@ def get_element_query_registry() -> dict[ElementType, ElementQuerySpec]:
         get_performances,
         get_races,
         get_skills,
-        get_supplemental_talents,
         get_technicks,
         high_arcana_to_dict,
         magick_school_to_dict,
@@ -251,7 +245,6 @@ def get_element_query_registry() -> dict[ElementType, ElementQuerySpec]:
         performance_to_dict,
         race_to_dict,
         skill_to_dict,
-        supplemental_talent_tree_to_dict,
         technick_to_dict,
     )
 
@@ -279,14 +272,6 @@ def get_element_query_registry() -> dict[ElementType, ElementQuerySpec]:
             pdf_extractor=_extract_pdf_classes,
             allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.classes],
             sort_fields=ELEMENT_SORT_FIELDS[ElementType.classes],
-        ),
-        ElementType.talents: ElementQuerySpec(
-            element_type=ElementType.talents,
-            db_query=get_supplemental_talents,
-            serializer=supplemental_talent_tree_to_dict,
-            pdf_extractor=_extract_pdf_supplemental_talents,
-            allowed_filters=ELEMENT_ALLOWED_FILTERS[ElementType.talents],
-            sort_fields=ELEMENT_SORT_FIELDS[ElementType.talents],
         ),
         ElementType.equipage: ElementQuerySpec(
             element_type=ElementType.equipage,
@@ -404,6 +389,116 @@ def _serialize_record(
     return serialized
 
 
+def _attach_supplemental_trees_to_class_results(
+    session: Session,
+    serialized_rows: list[dict[str, Any]],
+    *,
+    source_id: Any = None,
+) -> None:
+    """Attach matching supplemental talent trees to serialized class query rows."""
+
+    if not serialized_rows:
+        return
+
+    from sqlalchemy import select
+    from sqlalchemy.orm import joinedload, selectinload
+
+    from lastarctoolkit.database.models.book_models import SupplementalTalentTree
+
+    class_names_lower = {
+        str(row.get("name") or "").strip().casefold()
+        for row in serialized_rows
+        if str(row.get("name") or "").strip()
+    }
+    if not class_names_lower:
+        return
+
+    stmt = (
+        select(SupplementalTalentTree)
+        .options(
+            selectinload(SupplementalTalentTree.talents),
+            joinedload(SupplementalTalentTree.source),
+        )
+        .where(func.lower(SupplementalTalentTree.target_class_name).in_(class_names_lower))
+        .order_by(
+            SupplementalTalentTree.sort_order.asc(),
+            SupplementalTalentTree.id.asc(),
+        )
+    )
+    if source_id is not None:
+        if isinstance(source_id, (UUID, str)):
+            stmt = stmt.where(
+                SupplementalTalentTree.source_id == resolve_uuid(source_id)
+            )
+        else:
+            uids = tuple(dict.fromkeys(resolve_uuid(sid) for sid in source_id))
+            if uids:
+                stmt = stmt.where(SupplementalTalentTree.source_id.in_(uids))
+
+    trees = list(session.scalars(stmt).all())
+    by_class: dict[str, list[dict[str, Any]]] = {}
+    for tree in trees:
+        key = tree.target_class_name.strip().casefold()
+        by_class.setdefault(key, []).append(
+            {
+                "id": tree.id,
+                "name": tree.name,
+                "target_class": tree.target_class_name,
+                "target_class_tier": tree.target_class_tier or "base",
+                "description": tree.description or "",
+                "talents": [
+                    {
+                        "name": t.name,
+                        "description": t.description or "",
+                        "prerequisites": list(t.prerequisites or []),
+                    }
+                    for t in tree.talents
+                ],
+                "source": (
+                    {"uuid": str(tree.source.uuid), "name": tree.source.name}
+                    if tree.source is not None
+                    else None
+                ),
+            }
+        )
+
+    for row in serialized_rows:
+        key = str(row.get("name") or "").strip().casefold()
+        row["supplemental_talent_trees"] = list(by_class.get(key) or [])
+
+
+def _run_db_query_and_serialize(
+    session: Session,
+    spec: ElementQuerySpec,
+    *,
+    active_filters: Mapping[str, Any],
+    sort_by: str,
+    sort_order: str,
+    limit: int,
+    offset: int,
+    include_metadata: bool,
+) -> list[dict[str, Any]]:
+    records = spec.db_query(
+        session,
+        **active_filters,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        limit=limit,
+        offset=offset,
+    )
+    serialized = [
+        _serialize_record(spec, record, include_metadata=include_metadata)
+        for record in records
+    ]
+    if include_metadata and spec.element_type == ElementType.classes:
+        _attach_supplemental_trees_to_class_results(
+            session,
+            serialized,
+            source_id=active_filters.get("source_id"),
+        )
+    return serialized
+
+
 def query_elements(
     element_type: ElementType | str,
     *,
@@ -473,35 +568,31 @@ def query_elements(
     )
 
     if session is not None:
-        records = spec.db_query(
+        return _run_db_query_and_serialize(
             session,
-            **active_filters,
+            spec,
+            active_filters=active_filters,
             sort_by=sort_by,
             sort_order=sort_order,
             limit=resolved_limit,
             offset=resolved_offset,
+            include_metadata=include_metadata,
         )
-        return [
-            _serialize_record(spec, record, include_metadata=include_metadata)
-            for record in records
-        ]
 
     from lastarctoolkit.database import get_session, init_db
 
     init_db()
     with get_session() as managed_session:
-        records = spec.db_query(
+        return _run_db_query_and_serialize(
             managed_session,
-            **active_filters,
+            spec,
+            active_filters=active_filters,
             sort_by=sort_by,
             sort_order=sort_order,
             limit=resolved_limit,
             offset=resolved_offset,
+            include_metadata=include_metadata,
         )
-        return [
-            _serialize_record(spec, record, include_metadata=include_metadata)
-            for record in records
-        ]
 
 
 __all__ = [

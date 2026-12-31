@@ -21,7 +21,11 @@
 		if (activeSection === 'actions') {
 			return 'combat';
 		}
-		if (activeSection === 'talents_technicks' || activeSection === 'magick') {
+		if (
+			activeSection === 'talents_technicks' ||
+			activeSection === 'magick' ||
+			activeSection === 'aeons'
+		) {
 			return 'abilities';
 		}
 		return activeSection;
@@ -53,7 +57,11 @@
 				aria-current={isActive ? 'page' : undefined}
 				onclick={() => {
 					if (tab.id === 'abilities') {
-						if (activeSection !== 'talents_technicks' && activeSection !== 'magick') {
+						if (
+							activeSection !== 'talents_technicks' &&
+							activeSection !== 'magick' &&
+							activeSection !== 'aeons'
+						) {
 							onSelectSection('talents_technicks');
 						}
 					} else if (tab.id === 'combat') {

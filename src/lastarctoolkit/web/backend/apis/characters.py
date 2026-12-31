@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from lastarctoolkit.database.query.campaign import (
@@ -21,6 +21,7 @@ from lastarctoolkit.database.query.character import (
     get_character_builder_options,
     get_character_by_id,
     get_user_characters,
+    resolve_character_builder_sections,
     update_character,
     user_can_edit_character,
     user_can_view_character,
@@ -46,12 +47,16 @@ from lastarctoolkit.web.backend.apis.auth import (
     OptionalUserDep,
 )
 from lastarctoolkit.web.backend.apis.caching import (
+    build_query_cache_key,
     build_weak_etag,
     check_not_modified,
     get_catalog_fingerprint,
-    set_private_no_cache,
-    set_public_cache_headers,
+    get_engine_cache_key,
+    is_request_debug,
+    make_cached_json_response,
+    store_and_build_json_response,
 )
+from lastarctoolkit.web.backend.apis.query_cache import query_response_cache
 
 router = APIRouter(prefix="/v1/api/characters", tags=["characters"])
 characters_router = router
@@ -109,6 +114,7 @@ class CharacterCalculateRequest(BaseModel):
     equipment: list[dict[str, Any]] | None = None
     spells: list[str] | None = None
     performances: list[str] | None = None
+    aeons: list[str] | None = None
     bio: dict[str, Any] | None = None
     play_state: dict[str, Any] | None = None
     xp_current: int | None = None
@@ -150,7 +156,6 @@ def _parse_source_id_list(values: list[str] | None) -> list[UUID] | None:
 @router.get("/options")
 def get_character_options_endpoint(
     request: Request,
-    response: Response,
     user: OptionalUserDep,
     session: DbSessionDep,
     campaign_id: Annotated[
@@ -176,7 +181,7 @@ def get_character_options_endpoint(
         Query(
             description=(
                 "Comma-separated subset of option sections to load "
-                "(races, classes, skills, technicks, magick, performances, equipage, core, deferred, all)."
+                "(races, classes, skills, technicks, magick, performances, equipage, aeons, core, deferred, all)."
             )
         ),
     ] = None,
@@ -228,39 +233,65 @@ def get_character_options_endpoint(
         if sections
         else None
     )
+    try:
+        resolved_sections = resolve_character_builder_sections(parsed_sections)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    public_etag: str | None = None
-    if campaign_id is None:
-        public_etag = build_weak_etag(
-            get_catalog_fingerprint(session),
-            "character-options",
-            {
-                "source_ids": (
-                    sorted(str(sid) for sid in source_ids)
-                    if source_ids is not None
-                    else None
-                ),
-                "sections": sorted(parsed_sections) if parsed_sections else None,
-            },
-        )
-        not_modified = check_not_modified(request, etag=public_etag)
+    canonical_params = {
+        "source_ids": (
+            sorted(str(sid) for sid in source_ids)
+            if source_ids is not None
+            else None
+        ),
+        "sections": sorted(resolved_sections),
+    }
+    debug = is_request_debug(request)
+    is_private = campaign_id is not None
+    fingerprint = get_catalog_fingerprint(session)
+    engine_key = get_engine_cache_key(session)
+    etag = build_weak_etag(
+        fingerprint,
+        "character-options",
+        canonical_params,
+    )
+
+    if not is_private:
+        not_modified = check_not_modified(request, etag=etag)
         if not_modified is not None:
             return not_modified
+
+    cache_key = build_query_cache_key(
+        engine_key,
+        fingerprint,
+        "character-options",
+        canonical_params,
+    )
+    cached = query_response_cache.get(cache_key)
+    if cached is not None:
+        return make_cached_json_response(
+            cached,
+            debug=debug,
+            cache_status="HIT",
+            private=is_private,
+        )
 
     try:
         payload = get_character_builder_options(
             session,
             source_ids=source_ids,
-            sections=parsed_sections,
+            sections=resolved_sections,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    if campaign_id is not None:
-        set_private_no_cache(response)
-    elif public_etag is not None:
-        set_public_cache_headers(response, etag=public_etag)
-    return payload
+    return store_and_build_json_response(
+        cache_key,
+        payload,
+        etag=etag,
+        debug=debug,
+        private=is_private,
+    )
 
 
 @router.post("/calculate")

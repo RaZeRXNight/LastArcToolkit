@@ -155,6 +155,7 @@ def test_character_options_sections_and_caching() -> None:
         "magick",
         "performances",
         "equipage",
+        "aeons",
     }
 
     bad_resp = client.get("/v1/api/characters/options?sections=invalid_section")
@@ -1602,6 +1603,84 @@ def test_dual_wield_penalties_and_technick_progression():
     assert dw3_sword["dual_wield_applied"] is True
     assert dw3_sword["dual_wield_penalty"] == 0
     assert dw3_sword["attack_mod"] == sword_off["attack_mod"]
+
+
+def test_starting_gold_scales_with_half_xp_above_level_one_and_checks_availability() -> None:
+    from lastarctoolkit.shared.character_logic import calculate_starting_gold
+
+    warrior_class = {
+        "name": "Warrior",
+        "hit_points": "30+Vit (+6/lv)",
+        "mana_points": "6+Mnd (+2/lv)",
+        "defence_bonuses": "+2 Fort, +1 Will",
+        "initiative": "d10",
+        "starting_gold": "1,000 gp",
+    }
+
+    assert calculate_starting_gold(1000, 1) == 1000
+    assert calculate_starting_gold(1000, 2) == 1500  # 1000 + (1000 // 2)
+    assert calculate_starting_gold(1000, 7) == 11500  # 1000 + (21000 // 2)
+
+    lv1 = calculate_character_sheet(
+        {
+            "level": 1,
+            "equipment": [
+                {
+                    "name": "Mythril Blade",
+                    "category": "Swords",
+                    "cost": "1200",
+                    "availability": "Rare",
+                    "quantity": 1,
+                }
+            ],
+        },
+        class_dict=warrior_class,
+    )
+    assert lv1["equipment"]["starting_gold"] == 1000
+    assert lv1["equipment"]["gold_remaining"] == -200
+    assert any("exceeds starting gold (1000 gp)" in w for w in lv1["warnings"])
+    assert any("Level 1 characters are restricted to Common gear" in w for w in lv1["warnings"])
+
+    lv7 = calculate_character_sheet(
+        {
+            "level": 7,
+            "equipment": [
+                {
+                    "name": "Mythril Blade",
+                    "category": "Swords",
+                    "cost": "1200",
+                    "availability": "Rare",
+                    "quantity": 1,
+                }
+            ],
+        },
+        class_dict=warrior_class,
+    )
+    assert lv7["equipment"]["starting_gold"] == 11500
+    assert lv7["equipment"]["gold_remaining"] == 10300
+    assert not any("exceeds starting gold" in w for w in lv7["warnings"])
+    assert any("requires GM discretion" in w for w in lv7["warnings"])
+
+    lv7_gm_approved = calculate_character_sheet(
+        {
+            "level": 7,
+            "allow_uncommon_gear": True,
+            "starting_gold_override": 2500,
+            "equipment": [
+                {
+                    "name": "Mythril Blade",
+                    "category": "Swords",
+                    "cost": "1200",
+                    "availability": "Rare",
+                    "quantity": 1,
+                }
+            ],
+        },
+        class_dict=warrior_class,
+    )
+    assert lv7_gm_approved["equipment"]["starting_gold"] == 2500
+    assert not any("GM discretion" in w for w in lv7_gm_approved["warnings"])
+
 
 
 

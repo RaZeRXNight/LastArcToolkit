@@ -27,32 +27,25 @@ describe('compendium helpers and query builder', () => {
 	beforeEach(() => {
 		clearCompendiumCache();
 	});
-	it('validates all 11 compendium element types including talents and aeons', () => {
-		expect(COMPENDIUM_CATEGORIES).toHaveLength(11);
+	it('validates all 10 compendium element types including classes and aeons', () => {
+		expect(COMPENDIUM_CATEGORIES).toHaveLength(10);
 		for (const cat of COMPENDIUM_CATEGORIES) {
 			expect(isElementType(cat.type)).toBe(true);
 			expect(CATEGORY_MAP[cat.type].label).toBe(cat.label);
 		}
 		expect(CATEGORY_MAP.classes.label).toBe('Classes');
 		expect(CATEGORY_MAP.classes.filters.some((f) => f.key === 'class_tier')).toBe(true);
-		expect(isElementType('talents')).toBe(true);
+		expect(isElementType('talents')).toBe(false);
 		expect(isElementType('aeons')).toBe(true);
 		expect(isElementType('dragons')).toBe(false);
 		expect(isElementType(null)).toBe(false);
 	});
 
-	it('generates distinct entry keys using id, source_id, equipage category, and talent target_class fallbacks', () => {
+	it('generates distinct entry keys using id, source_id, and equipage category fallbacks', () => {
 		expect(getEntryKey('monsters', { name: 'Owlbear' })).toBe('monsters:Owlbear');
 		expect(getEntryKey('equipage', { name: 'Battleaxe', category: 'Axes' })).toBe(
 			'equipage:Axes:Battleaxe'
 		);
-		expect(
-			getEntryKey('talents', {
-				name: 'Tactical Command',
-				target_class: 'Warrior',
-				talents: []
-			})
-		).toBe('talents:Warrior:Tactical Command');
 
 		// Same-named entries from different books must produce distinct keys
 		expect(getEntryKey('technicks', { id: 2, source_id: 'book-a', name: 'Agile Manoeuvres' })).toBe(
