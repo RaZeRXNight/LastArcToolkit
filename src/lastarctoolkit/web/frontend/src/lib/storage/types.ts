@@ -21,12 +21,18 @@ export interface VaultMeta {
 	lastFileBackupAt: string | null;
 	lastCloudSyncAt: string | null;
 	autoCloudBackup: boolean;
+	lastAuthenticatedUserId: string | null;
+	clearCloudCopiesOnSignOut: boolean;
+	deletedLocalIds: Record<string, string>;
 }
 
 export const DEFAULT_VAULT_META: VaultMeta = {
 	lastFileBackupAt: null,
 	lastCloudSyncAt: null,
-	autoCloudBackup: true
+	autoCloudBackup: true,
+	lastAuthenticatedUserId: null,
+	clearCloudCopiesOnSignOut: false,
+	deletedLocalIds: {}
 };
 
 export interface VaultBackupBundle {

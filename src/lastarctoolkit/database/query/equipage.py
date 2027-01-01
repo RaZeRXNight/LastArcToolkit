@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from lastarctoolkit.database.models.book_models import (
     Book,
     Equipage,
+    EquipageCraftingMaterial,
     Magick,
     MagickEquipage,
 )
@@ -22,6 +23,7 @@ from lastarctoolkit.database.query.magick import (
     get_magick_by_name,
 )
 from lastarctoolkit.shared.database_query import apply_query_options
+from lastarctoolkit.shared.parser import parse_crafting_recipe
 
 _COMMON_EQUIPAGE_KEYS = frozenset(
     {
@@ -37,8 +39,150 @@ _COMMON_EQUIPAGE_KEYS = frozenset(
         "magicks",
         "magick_links",
         "performances",
+        "crafting_materials",
     }
 )
+
+_MATERIAL_TYPO_ALIASES: dict[str, str] = {
+    "fae wood": "faewood",
+    "corrupted fae wood": "corrupted faewood",
+    "flame crystal": "fire crystal",
+    "venomous fang": "poison fang",
+}
+
+
+def _normalize_material_key(name: str) -> str:
+    cleaned = (
+        name.replace("\u2019", "'")
+        .replace("\u2018", "'")
+        .replace("\xa0", " ")
+        .strip()
+    )
+    cleaned = re.sub(r"\s+", " ", cleaned).casefold()
+    return _MATERIAL_TYPO_ALIASES.get(cleaned, cleaned)
+
+
+def _normalize_material_fuzzy_key(name: str) -> str:
+    exact = _normalize_material_key(name)
+    folded = re.sub(r"['’-]+", " ", exact)
+    folded = re.sub(r"[^a-z0-9\s]", "", folded)
+    return re.sub(r"\s+", " ", folded).strip()
+
+
+def _material_name_variants(eq_name: str) -> list[str]:
+    """Generate natural-order, inverted-comma, and pack-stripped lookup variants."""
+
+    variants = [eq_name]
+    if "," in eq_name:
+        left, _, right = eq_name.partition(",")
+        if left.strip() and right.strip() and "," not in right:
+            variants.append(f"{right.strip()} {left.strip()}")
+    stripped_pack = re.sub(r"\s*\(\d+\)\s*$", "", eq_name).strip()
+    if stripped_pack and stripped_pack != eq_name:
+        variants.append(stripped_pack)
+    return variants
+
+
+def link_equipage_crafting_materials(session: Session) -> int:
+    """Resolve ``material_equipage_id`` on :class:`EquipageCraftingMaterial` rows.
+
+    Prioritises ``Resources`` category items in the same source book, then
+    ``Resources`` across all books, then any matching Equipage item in the same
+    book or across books. Safe to re-run after importing additional books.
+    """
+
+    rows = session.execute(
+        select(
+            Equipage.id,
+            Equipage.source_id,
+            Equipage.category,
+            Equipage.name,
+        ).order_by(Equipage.id.asc())
+    ).all()
+
+    # Build tiered lookup tables: resources first, then general equipage.
+    res_source_exact: dict[tuple[UUID, str], int] = {}
+    res_any_exact: dict[str, int] = {}
+    any_source_exact: dict[tuple[UUID, str], int] = {}
+    any_exact: dict[str, int] = {}
+    res_source_fuzzy: dict[tuple[UUID, str], int] = {}
+    res_any_fuzzy: dict[str, int] = {}
+    any_source_fuzzy: dict[tuple[UUID, str], int] = {}
+    any_fuzzy: dict[str, int] = {}
+
+    for eq_id, src_id, cat, eq_name in rows:
+        is_resource = (cat or "").strip().casefold() == "resources"
+        for variant in _material_name_variants(str(eq_name)):
+            exact = _normalize_material_key(variant)
+            fuzzy = _normalize_material_fuzzy_key(variant)
+            # Also fold spaces out so "Fae Wood" matches "Faewood" and vice versa.
+            compact = exact.replace(" ", "")
+            for key in (exact, compact):
+                if not key:
+                    continue
+                if is_resource:
+                    res_source_exact.setdefault((src_id, key), int(eq_id))
+                    res_any_exact.setdefault(key, int(eq_id))
+                any_source_exact.setdefault((src_id, key), int(eq_id))
+                any_exact.setdefault(key, int(eq_id))
+            if fuzzy:
+                if is_resource:
+                    res_source_fuzzy.setdefault((src_id, fuzzy), int(eq_id))
+                    res_any_fuzzy.setdefault(fuzzy, int(eq_id))
+                any_source_fuzzy.setdefault((src_id, fuzzy), int(eq_id))
+                any_fuzzy.setdefault(fuzzy, int(eq_id))
+
+    def _resolve(mat_name: str, src_id: UUID) -> int | None:
+        cleaned = mat_name.strip()
+        if not cleaned:
+            return None
+        candidates = [cleaned]
+        if cleaned.endswith("s") and not cleaned.endswith("ss") and len(cleaned) > 3:
+            candidates.append(cleaned[:-1])
+
+        for cand in candidates:
+            exact = _normalize_material_key(cand)
+            compact = exact.replace(" ", "")
+            for key in (exact, compact):
+                for table in (
+                    res_source_exact.get((src_id, key)),
+                    res_any_exact.get(key),
+                    any_source_exact.get((src_id, key)),
+                    any_exact.get(key),
+                ):
+                    if table is not None:
+                        return table
+
+        for cand in candidates:
+            fuzzy = _normalize_material_fuzzy_key(cand)
+            if not fuzzy:
+                continue
+            for table in (
+                res_source_fuzzy.get((src_id, fuzzy)),
+                res_any_fuzzy.get(fuzzy),
+                any_source_fuzzy.get((src_id, fuzzy)),
+                any_fuzzy.get(fuzzy),
+            ):
+                if table is not None:
+                    return table
+        return None
+
+    unlinked = session.execute(
+        select(EquipageCraftingMaterial, Equipage.source_id)
+        .join(Equipage, EquipageCraftingMaterial.equipage_id == Equipage.id)
+        .where(EquipageCraftingMaterial.material_equipage_id.is_(None))
+    ).all()
+
+    linked_count = 0
+    for mat_row, eq_source_id in unlinked:
+        matched_id = _resolve(mat_row.material_name, eq_source_id)
+        if matched_id is not None and matched_id != mat_row.equipage_id:
+            mat_row.material_equipage_id = matched_id
+            linked_count += 1
+
+    if linked_count:
+        session.flush()
+    return linked_count
 
 _LEARN_EFFECT_PATTERN = re.compile(r"^\s*learn\s+([^.\n]+?)\.?\s*$", re.IGNORECASE)
 _SCROLL_PREFIX_PATTERN = re.compile(r"^(?:magick\s+|spell\s+)?scroll\s+of\s+", re.IGNORECASE)
@@ -219,6 +363,30 @@ def create_equipage_item(
                 )
             )
 
+    item.crafting_materials.clear()
+    session.flush()
+    recipe = parse_crafting_recipe(item.crafting)
+    if recipe is not None:
+        craft_skill = str(recipe.get("skill") or "").strip() or None
+        raw_dc = recipe.get("dc")
+        craft_dc = int(raw_dc) if isinstance(raw_dc, int) else None
+        for idx, mat in enumerate(recipe.get("materials") or []):
+            if not isinstance(mat, dict):
+                continue
+            mat_name = str(mat.get("name") or "").strip()
+            if not mat_name:
+                continue
+            mat_qty = int(mat.get("quantity") or 1)
+            item.crafting_materials.append(
+                EquipageCraftingMaterial(
+                    material_name=mat_name,
+                    quantity=max(1, mat_qty),
+                    craft_skill=craft_skill,
+                    craft_dc=craft_dc,
+                    sort_order=idx,
+                )
+            )
+
     session.flush()
     return item
 
@@ -315,7 +483,10 @@ def get_equipage(
         select(Equipage).options(
             selectinload(Equipage.magick_links).joinedload(
                 MagickEquipage.magick
-            )
+            ),
+            selectinload(Equipage.crafting_materials).joinedload(
+                EquipageCraftingMaterial.material_equipage
+            ),
         ),
         Equipage,
         source_id=source_id,
@@ -364,6 +535,30 @@ def equipage_to_dict(item: Equipage) -> dict[str, Any]:
         result["magicks"] = [
             link.magick.name for link in item.magick_links if link.magick
         ]
+    if item.crafting_materials:
+        materials_payload: list[dict[str, Any]] = []
+        for mat in item.crafting_materials:
+            mat_dict: dict[str, Any] = {
+                "name": mat.material_name,
+                "quantity": mat.quantity,
+            }
+            if mat.craft_skill is not None:
+                mat_dict["craft_skill"] = mat.craft_skill
+            if mat.craft_dc is not None:
+                mat_dict["craft_dc"] = mat.craft_dc
+            if (
+                mat.material_equipage_id is not None
+                and mat.material_equipage is not None
+            ):
+                mat_dict["equipage_id"] = mat.material_equipage_id
+                mat_dict["equipage_name"] = mat.material_equipage.name
+                mat_dict["equipage_category"] = mat.material_equipage.category
+                mat_dict["equipage_source_id"] = str(
+                    mat.material_equipage.source_id
+                )
+            materials_payload.append(mat_dict)
+        if materials_payload:
+            result["crafting_materials"] = materials_payload
     target = extract_scroll_or_score_target(
         item.name,
         item.category,
@@ -390,4 +585,5 @@ __all__ = [
     "get_equipage_by_name",
     "is_magick_scroll_category",
     "is_orchestral_score_category",
+    "link_equipage_crafting_materials",
 ]

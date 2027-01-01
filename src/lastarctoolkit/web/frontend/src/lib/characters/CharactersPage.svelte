@@ -101,20 +101,35 @@
 
 	let rosterItems = $derived.by<RosterItem[]>(() => {
 		if (campaignFilter !== 'all' && authState.isAuthenticated) {
-			return cloudCharacters.map((rec) => ({
-				key: rec.id,
-				record: rec,
-				envelope: envelopesByCloudId[rec.id] ?? null
-			}));
+			const seenCloud: Record<string, true> = Object.create(null);
+			const items: RosterItem[] = [];
+			for (const rec of cloudCharacters) {
+				if (seenCloud[rec.id]) continue;
+				seenCloud[rec.id] = true;
+				items.push({
+					key: `cloud:${rec.id}`,
+					record: rec,
+					envelope: envelopesByCloudId[rec.id] ?? null
+				});
+			}
+			return items;
 		}
-		const items: RosterItem[] = visibleVaultEnvelopes.map((env) => ({
-			key: env.localId,
-			record: env.record,
-			envelope: env
-		}));
+		const seenLocal: Record<string, true> = Object.create(null);
+		const items: RosterItem[] = [];
+		for (const env of visibleVaultEnvelopes) {
+			if (seenLocal[env.localId]) continue;
+			seenLocal[env.localId] = true;
+			items.push({
+				key: `local:${env.localId}`,
+				record: env.record,
+				envelope: env
+			});
+		}
+		const seenCloud: Record<string, true> = Object.create(null);
 		for (const rec of cloudCharacters) {
-			if (!envelopesByCloudId[rec.id]) {
-				items.push({ key: rec.id, record: rec, envelope: null });
+			if (!envelopesByCloudId[rec.id] && !seenCloud[rec.id]) {
+				seenCloud[rec.id] = true;
+				items.push({ key: `cloud:${rec.id}`, record: rec, envelope: null });
 			}
 		}
 		return items;
@@ -255,7 +270,7 @@
 
 	async function handleAssignCampaign(item: RosterItem) {
 		if (!authState.isAuthenticated) return;
-		const targetCampaignId = assignTargetByChar[item.record.id];
+		const targetCampaignId = assignTargetByChar[item.key];
 		if (!targetCampaignId) return;
 		busy = true;
 		try {
@@ -269,7 +284,7 @@
 				await upsertCampaignCharacterApi(targetCampaignId, cloudCharId, true);
 			}
 			await loadCharactersAndCampaigns();
-			assignTargetByChar = { ...assignTargetByChar, [item.record.id]: '' };
+			assignTargetByChar = { ...assignTargetByChar, [item.key]: '' };
 			const campName =
 				campaigns.find((c) => c.campaign_id === targetCampaignId)?.name ?? 'campaign';
 			toast.success(`Assigned "${item.record.name}" to ${campName}.`);
@@ -280,13 +295,18 @@
 		}
 	}
 
-	let pendingDeleteStorageScope = $derived.by<'local' | 'cloud' | 'both'>(() => {
-		if (!pendingDeleteItem) return 'local';
-		if (pendingDeleteItem.envelope) {
-			return authState.isAuthenticated && pendingDeleteItem.envelope.cloudId ? 'both' : 'local';
+	let pendingDeleteStorageScope = $derived.by<'local' | 'local_cloud_copy' | 'cloud' | 'both'>(
+		() => {
+			if (!pendingDeleteItem) return 'local';
+			if (pendingDeleteItem.envelope) {
+				if (pendingDeleteItem.envelope.cloudId) {
+					return authState.isAuthenticated ? 'both' : 'local_cloud_copy';
+				}
+				return 'local';
+			}
+			return 'cloud';
 		}
-		return 'cloud';
-	});
+	);
 
 	function openDeleteCharacterDialog(item: RosterItem) {
 		pendingDeleteItem = item;
@@ -341,22 +361,36 @@
 				}
 			}
 
+			let deleted = false;
 			if (item.envelope) {
-				await characterVault.deleteLocalCharacter(item.envelope.localId, {
+				deleted = await characterVault.deleteLocalCharacter(item.envelope.localId, {
 					alsoDeleteCloud: authState.isAuthenticated && Boolean(item.envelope.cloudId)
 				});
-				if (item.envelope.cloudId) {
+				if (!deleted) {
+					await characterVault.init(true);
+					toast.error(`Could not delete "${item.record.name}". Refresh and try again.`);
+					return;
+				}
+				if (item.envelope.cloudId && authState.isAuthenticated) {
 					cloudCharacters = cloudCharacters.filter((c) => c.id !== item.envelope?.cloudId);
 				}
 			} else if (authState.isAuthenticated) {
 				await deleteCharacterFullApi(item.record.id);
 				cloudCharacters = cloudCharacters.filter((c) => c.id !== item.record.id);
+				deleted = true;
+			} else {
+				toast.error('Sign in to delete cloud-only characters.');
+				return;
 			}
+
+			if (!deleted) return;
 
 			deleteDialogOpen = false;
 			pendingDeleteItem = null;
 			if (exportedFilename) {
 				toast.success(`Backed up ${exportedFilename} and deleted "${item.record.name}".`);
+			} else if (item.envelope?.cloudId && !authState.isAuthenticated) {
+				toast.success(`Removed local offline copy of "${item.record.name}".`);
 			} else {
 				toast.success(`Deleted character "${item.record.name}".`);
 			}
@@ -370,7 +404,7 @@
 	let lastAuthKey: string | null = null;
 
 	$effect(() => {
-		if (!authState.initialized) return;
+		if (!authState.ready) return;
 		const authKey = authState.user?.id ?? '__local__';
 		if (authKey !== lastAuthKey) {
 			lastAuthKey = authKey;
@@ -637,7 +671,7 @@
 	{/if}
 
 	<!-- Main Content -->
-	{#if !authState.initialized || loading}
+	{#if !authState.ready || loading}
 		<Card.Root class="flex items-center justify-center py-16">
 			<Spinner class="size-8 text-primary" />
 		</Card.Root>
@@ -709,15 +743,21 @@
 									<Badge variant="default" class="font-mono">Lv {char.level}</Badge>
 									{#if item.envelope}
 										<Badge variant="outline" class="font-mono text-[10px]">
-											{!authState.isAuthenticated
-												? 'Local'
-												: item.envelope.syncStatus === 'synced'
-													? 'Backed Up'
-													: item.envelope.syncStatus === 'local_modified'
-														? 'Unsynced'
-														: item.envelope.syncStatus === 'cloud_conflict'
-															? 'Conflict'
-															: 'Local'}
+											{#if !authState.isAuthenticated}
+												{item.envelope.cloudId
+													? item.envelope.syncStatus === 'local_modified'
+														? 'Offline Copy · Edited'
+														: 'Offline Copy'
+													: 'Local'}
+											{:else if item.envelope.syncStatus === 'synced'}
+												Backed Up
+											{:else if item.envelope.syncStatus === 'local_modified'}
+												Unsynced
+											{:else if item.envelope.syncStatus === 'cloud_conflict'}
+												Conflict
+											{:else}
+												Local
+											{/if}
 										</Badge>
 									{/if}
 									{#if sheet.progression.can_level_up}
@@ -843,14 +883,14 @@
 								<div class="flex items-center gap-1.5">
 									<Select.Root
 										type="single"
-										value={assignTargetByChar[char.id] ?? ''}
+										value={assignTargetByChar[item.key] ?? ''}
 										onValueChange={(v) =>
-											(assignTargetByChar = { ...assignTargetByChar, [char.id]: v ?? '' })}
+											(assignTargetByChar = { ...assignTargetByChar, [item.key]: v ?? '' })}
 									>
 										<Select.Trigger class="h-7 w-40 text-xs" aria-label="Assign to campaign">
 											<span class="truncate">
 												{campaigns.find(
-													(c) => c.campaign_id === (assignTargetByChar[char.id] ?? '')
+													(c) => c.campaign_id === (assignTargetByChar[item.key] ?? '')
 												)?.name ?? 'Join campaign...'}
 											</span>
 										</Select.Trigger>
@@ -864,7 +904,7 @@
 											</Select.Group>
 										</Select.Content>
 									</Select.Root>
-									{#if assignTargetByChar[char.id]}
+									{#if assignTargetByChar[item.key]}
 										<Button
 											variant="secondary"
 											size="xs"

@@ -494,6 +494,49 @@
 				</div>
 			</div>
 
+			<!-- Quick Tier Toggle Bar for Classes & Aeons -->
+			{#if activeType === 'classes'}
+				<div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+					<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+						Class Type
+					</span>
+					<ToggleGroup.Root
+						type="single"
+						variant="outline"
+						size="sm"
+						value={filters.class_tier ?? ''}
+						onValueChange={(val) => onUpdateFilter('class_tier', val ?? '', true)}
+						aria-label="Filter by class type"
+					>
+						<ToggleGroup.Item value="" class="px-3 text-xs">All Classes</ToggleGroup.Item>
+						<ToggleGroup.Item value="base" class="px-3 text-xs">Base Classes</ToggleGroup.Item>
+						<ToggleGroup.Item value="advanced" class="px-3 text-xs">
+							Advanced Classes
+						</ToggleGroup.Item>
+					</ToggleGroup.Root>
+				</div>
+			{:else if activeType === 'aeons'}
+				<div class="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+					<span class="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+						Summon Type
+					</span>
+					<ToggleGroup.Root
+						type="single"
+						variant="outline"
+						size="sm"
+						value={filters.category ?? ''}
+						onValueChange={(val) => onUpdateFilter('category', val ?? '', true)}
+						aria-label="Filter by summon type"
+					>
+						<ToggleGroup.Item value="" class="px-3 text-xs">All Summons</ToggleGroup.Item>
+						<ToggleGroup.Item value="primal" class="px-3 text-xs">Primals</ToggleGroup.Item>
+						<ToggleGroup.Item value="special_summon" class="px-3 text-xs">
+							Special Summons
+						</ToggleGroup.Item>
+					</ToggleGroup.Root>
+				</div>
+			{/if}
+
 			<!-- Expandable Category-Specific Filters (only when not delegated to the Split Rail Sheet) -->
 			{#if activeCategory.filters.length > 0 && filtersOpen && !(facetsInRail && onOpenMobileRail)}
 				<div class={cn('border-t border-border pt-3.5', facetsInRail && 'lg:hidden')}>

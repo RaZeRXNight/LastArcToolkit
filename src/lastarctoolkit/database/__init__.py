@@ -197,6 +197,32 @@ _initialized_engines: WeakSet[Engine] = WeakSet()
 _init_lock = Lock()
 
 
+def _is_in_memory_sqlite_url(url: str) -> bool:
+    normalized = url.strip().lower()
+    if not normalized.startswith("sqlite"):
+        return False
+    return ":memory:" in normalized or normalized.rstrip("/") in {
+        "sqlite:",
+        "sqlite://",
+    }
+
+
+def _is_in_memory_sqlite_engine(target: Any) -> bool:
+    active_engine = getattr(target, "engine", target)
+    url = getattr(active_engine, "url", None)
+    if url is None:
+        return False
+    return _is_in_memory_sqlite_url(url.render_as_string(hide_password=False))
+
+
+def _invalidate_catalog_caches(*, clear_remote: bool = True) -> None:
+    """Clear rulebook/catalog caches (fingerprint, HTTP query cache, options)."""
+
+    from lastarctoolkit.web.backend.apis.caching import invalidate_catalog_caches
+
+    invalidate_catalog_caches(clear_remote=clear_remote)
+
+
 def configure_database(url: str = DEFAULT_DATABASE_URL, **engine_kwargs: Any) -> Engine:
     """Configure the module-level SQLAlchemy engine and session factory."""
 
@@ -208,11 +234,7 @@ def configure_database(url: str = DEFAULT_DATABASE_URL, **engine_kwargs: Any) ->
         SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
         _initialized_engines.discard(previous_engine)
     previous_engine.dispose()
-    from lastarctoolkit.database.query.character import (
-        clear_character_builder_options_cache,
-    )
-
-    clear_character_builder_options_cache()
+    _invalidate_catalog_caches(clear_remote=not _is_in_memory_sqlite_url(url))
     return engine
 
 
@@ -220,6 +242,9 @@ def _apply_schema_upgrades(active_engine: Engine) -> None:
     """Apply lightweight additive column upgrades for pre-existing tables."""
 
     inspector = inspect(active_engine)
+    json_col_type = (
+        "JSONB" if active_engine.dialect.name == "postgresql" else "JSON"
+    )
     if inspector.has_table("encounter_states"):
         existing_cols = {
             col["name"] for col in inspector.get_columns("encounter_states")
@@ -232,6 +257,31 @@ def _apply_schema_upgrades(active_engine: Engine) -> None:
                         "ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"
                     )
                 )
+
+    if inspector.has_table("base_classes"):
+        existing_cols = {
+            col["name"] for col in inspector.get_columns("base_classes")
+        }
+        additions: list[tuple[str, str]] = [
+            ("class_tier", "VARCHAR(32) NOT NULL DEFAULT 'base'"),
+            ("requirements", json_col_type),
+            ("class_features", json_col_type),
+            ("available_talent_trees", json_col_type),
+            ("extra_sections", json_col_type),
+        ]
+        missing = [
+            (col_name, col_ddl)
+            for col_name, col_ddl in additions
+            if col_name not in existing_cols
+        ]
+        if missing:
+            with active_engine.begin() as conn:
+                for col_name, col_ddl in missing:
+                    conn.execute(
+                        text(
+                            f"ALTER TABLE base_classes ADD COLUMN {col_name} {col_ddl}"
+                        )
+                    )
 
 
 def init_db(target_engine: Engine | None = None, *, force: bool = False) -> Engine:
@@ -256,11 +306,7 @@ def reset_database(target_engine: Engine | None = None) -> Engine:
         Base.metadata.drop_all(active_engine)
         Base.metadata.create_all(active_engine)
         _initialized_engines.add(active_engine)
-    from lastarctoolkit.database.query.character import (
-        clear_character_builder_options_cache,
-    )
-
-    clear_character_builder_options_cache()
+    _invalidate_catalog_caches(clear_remote=not _is_in_memory_sqlite_engine(active_engine))
     return active_engine
 
 
@@ -299,6 +345,7 @@ def populate_database(
     """Persist extracted PDF sections under a :class:`Book` source."""
 
     from lastarctoolkit.database.query import (
+        create_aeons,
         create_classes,
         create_equipage,
         create_magicks,
@@ -306,8 +353,11 @@ def populate_database(
         create_performances,
         create_races,
         create_skills,
+        create_supplemental_talents,
         create_technicks,
         get_or_create_book,
+        link_equipage_crafting_materials,
+        link_monster_loot_to_equipage,
     )
 
     def _populate(active_session: Session) -> Book:
@@ -339,31 +389,55 @@ def populate_database(
         if classes:
             create_classes(active_session, book, classes)
 
+        advanced_classes = parsed_data.get("advanced_classes") or []
+        if advanced_classes:
+            normalized_advanced = [
+                {**item, "class_tier": item.get("class_tier") or "advanced"}
+                for item in advanced_classes
+                if isinstance(item, dict)
+            ]
+            if normalized_advanced:
+                create_classes(active_session, book, normalized_advanced)
+
+        supplemental_talents = parsed_data.get("supplemental_talents") or []
+        if supplemental_talents:
+            create_supplemental_talents(
+                active_session, book, supplemental_talents
+            )
+
         equipage = parsed_data.get("equipage")
         if equipage:
             create_equipage(active_session, book, equipage)
+            link_equipage_crafting_materials(active_session)
+
+        aeons = parsed_data.get("aeons") or []
+        if aeons:
+            create_aeons(active_session, book, aeons)
 
         monsters = parsed_data.get("monsters") or []
         if monsters:
             create_monsters(active_session, book, monsters)
 
+        if equipage or monsters:
+            link_monster_loot_to_equipage(active_session)
+
         book.last_updated = _next_book_timestamp(book.last_updated)
         active_session.flush()
-        from lastarctoolkit.database.query.character import (
-            clear_character_builder_options_cache,
-        )
-
-        clear_character_builder_options_cache()
         return book
 
     if session is not None:
-        return _populate(session)
+        book = _populate(session)
+        _invalidate_catalog_caches(
+            clear_remote=not _is_in_memory_sqlite_engine(session.get_bind())
+        )
+        return book
 
     init_db()
     with get_session() as managed_session:
         book = _populate(managed_session)
         managed_session.commit()
-        return book
+    _invalidate_catalog_caches(clear_remote=not _is_in_memory_sqlite_engine(engine))
+    return book
 
 
 _POSTGRES_TRGM_SEARCH_TARGETS: tuple[tuple[str, str], ...] = (
@@ -371,6 +445,9 @@ _POSTGRES_TRGM_SEARCH_TARGETS: tuple[tuple[str, str], ...] = (
     ("monsters", "description"),
     ("races", "name"),
     ("base_classes", "name"),
+    ("supplemental_talent_trees", "name"),
+    ("supplemental_talent_trees", "target_class_name"),
+    ("supplemental_talents", "name"),
     ("skills", "name"),
     ("technicks", "name"),
     ("magicks", "name"),
@@ -379,6 +456,8 @@ _POSTGRES_TRGM_SEARCH_TARGETS: tuple[tuple[str, str], ...] = (
     ("performances", "name"),
     ("equipage", "name"),
     ("equipage", "description"),
+    ("aeons", "name"),
+    ("aeons", "description"),
 )
 
 

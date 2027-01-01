@@ -11,8 +11,10 @@
 		applyAddMulticlass,
 		applyAdjustClassLevel,
 		applyRemoveClass,
+		applySelectClassTalentTree,
 		applySelectStartingClass,
 		applySetMulticlassStartingTechnick,
+		applyToggleClassTalent,
 		applyTotalLevel,
 		type ClassAllocationState
 	} from '#lib/characters/builder/classAllocation.js';
@@ -40,6 +42,7 @@
 		xpThresholdForLevel
 	} from '#lib/characters/calculator.js';
 	import CompendiumEntrySheet, {
+		resolveAeonCompendiumEntry,
 		resolveEquipageCompendiumEntry,
 		resolveMagickCompendiumEntry,
 		resolvePerformanceCompendiumEntry,
@@ -62,6 +65,7 @@
 	import {
 		fetchCharacterById,
 		fetchCharacterOptionsSection,
+		type AeonOption,
 		type AttributeKey,
 		type CharacterBuildData,
 		type CharacterBuilderOptions,
@@ -73,7 +77,11 @@
 		type PerformanceOption,
 		type TechnickOption
 	} from '#lib/characters/types.js';
-	import CompendiumSourcesPopover from '#lib/compendium/CompendiumSourcesPopover.svelte';
+	import {
+		formatSourceScopeLabel,
+		getEnabledSourceNames,
+		resolveSheetSourceIds
+	} from '#lib/characters/sourceScope.js';
 	import {
 		fetchCompendiumBooks,
 		type CompendiumBook,
@@ -100,7 +108,7 @@
 		resolveScrollOrScoreTarget,
 		type LearnableRepertoireKind
 	} from '#lib/shared/scrollLinks.js';
-	import { characterVault, isEnvelopeVisibleForUser } from '#lib/storage/characterVault.svelte.js';
+	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import type { CharacterSyncStatus } from '#lib/storage/types.js';
 	import VaultBackupSheet from '#lib/storage/VaultBackupSheet.svelte';
 	import { cn } from '#lib/utils.js';
@@ -111,8 +119,8 @@
 		CloudIcon,
 		CloudOffIcon,
 		CloudUploadIcon,
-		HardDriveIcon,
 		RefreshIcon,
+		Settings02Icon,
 		SparklesIcon,
 		Tick02Icon
 	} from '@hugeicons/core-free-icons';
@@ -139,7 +147,8 @@
 		technicks: [],
 		magick: [],
 		performances: [],
-		equipage: []
+		equipage: [],
+		aeons: []
 	});
 	let books = $state.raw<CompendiumBook[]>([]);
 	let campaigns = $state.raw<CampaignRecord[]>([]);
@@ -182,9 +191,11 @@
 	let technickTab = $state<'character' | 'class_bonus'>('character');
 	let equipSearch = $state('');
 	let equipCategory = $state('all');
-	let equipSectionTab = $state<'shop' | 'spells' | 'performances'>('shop');
+	let equipSectionTab = $state<'shop' | 'spells' | 'performances' | 'aeons'>('shop');
 	let spellSearch = $state('');
 	let perfSearch = $state('');
+	let aeonSearch = $state('');
+	let allowGmAeonPacts = $state(false);
 	let customRollInputs = $state<[number, number, number]>([10, 8, 6]);
 
 	// Drawers
@@ -192,7 +203,6 @@
 	let compendiumSheetType = $state<ElementType | null>(null);
 	let compendiumSheetEntry = $state.raw<CompendiumEntry | null>(null);
 	let vaultBackupOpen = $state(false);
-	let vaultBackupShowSources = $state(false);
 	let equipReplaceDialogOpen = $state(false);
 	let equipReplaceSession = $state(0);
 	let pendingEquipConflict = $state.raw<EquipSlotConflict | null>(null);
@@ -200,11 +210,35 @@
 	let learnDialogSession = $state(0);
 	let pendingLearnRequest = $state.raw<LearnSpellRequest | null>(null);
 
+	function formatBookDisplayName(raw: string): string {
+		return raw
+			.replace(/\.pdf$/i, '')
+			.replace(/[_]+/g, ' ')
+			.replace(/\s+/g, ' ')
+			.trim();
+	}
+
 	let bookNameById = $derived(
-		Object.fromEntries(books.map((b) => [b.uuid, b.name])) as Record<string, string>
+		Object.fromEntries(books.map((b) => [b.uuid, formatBookDisplayName(b.name)])) as Record<
+			string,
+			string
+		>
 	);
 
 	let activeSourceIdsList = $derived(resolveEffectiveSourceIds(selectedSourceIds, books));
+
+	let selectedCampaignSourceIds = $derived.by(() => {
+		if (!selectedCampaignId) return null;
+		const camp = campaigns.find((c) => c.campaign_id === selectedCampaignId);
+		if (!camp || camp.sources.length === 0) return null;
+		return camp.sources.filter((s) => s.enabled).map((s) => s.book_id);
+	});
+
+	let effectiveSourceIds = $derived(
+		resolveSheetSourceIds(selectedSourceIds, selectedCampaignSourceIds)
+	);
+	let enabledSourceNames = $derived(getEnabledSourceNames(effectiveSourceIds, books));
+	let sourceScopeLabel = $derived(formatSourceScopeLabel(effectiveSourceIds, books));
 
 	let activeEnvelope = $derived(
 		activeLocalId
@@ -320,7 +354,7 @@
 
 	let filteredEquipage = $derived.by(() => {
 		const q = equipSearch.trim().toLowerCase();
-		const restrictCommon = sheet.level === 1 && !build.allow_uncommon_gear;
+		const restrictCommon = !build.allow_uncommon_gear;
 		return options.equipage.filter((item) => {
 			if (restrictCommon && item.availability && item.availability.toLowerCase() !== 'common') {
 				return false;
@@ -352,6 +386,16 @@
 		});
 	});
 
+	let filteredAeons = $derived.by(() => {
+		const q = aeonSearch.trim().toLowerCase();
+		return (options.aeons ?? []).filter((a) => {
+			if (!q) return true;
+			return `${a.name} ${a.title ?? ''} ${a.affinity ?? ''} ${a.idol_name ?? ''} ${a.description ?? ''}`
+				.toLowerCase()
+				.includes(q);
+		});
+	});
+
 	function openCompendiumEntry(type: ElementType, entry: CompendiumEntry) {
 		compendiumSheetType = type;
 		compendiumSheetEntry = entry;
@@ -376,6 +420,10 @@
 
 	function inspectPerformance(perfOrName: PerformanceOption | string) {
 		openCompendiumEntry('performances', resolvePerformanceCompendiumEntry(perfOrName, options));
+	}
+
+	function inspectAeon(aeonOrName: AeonOption | string) {
+		openCompendiumEntry('aeons', resolveAeonCompendiumEntry(aeonOrName, options));
 	}
 
 	function selectMethod(method: CharacterBuildData['attribute_method']) {
@@ -558,12 +606,37 @@
 		}
 	}
 
-	function toggleTalent(talentName: string) {
-		if (build.talents.includes(talentName)) {
-			build.talents = build.talents.filter((t) => t !== talentName);
-		} else {
-			build.talents = [...build.talents, talentName];
+	function selectTalentTree(
+		classKey: { classId?: number | null; className?: string | null },
+		treeName: string | null
+	) {
+		const next = applySelectClassTalentTree(build, options.classes, classKey, treeName);
+		if (!next) return;
+		build.classes = next.classes;
+		build.talents = next.talents;
+		if (next.clearedTalents.length > 0) {
+			toast.info(
+				treeName
+					? `Switched ${classKey.className ?? 'class'} talent tree to ${treeName} (cleared ${next.clearedTalents.join(', ')}).`
+					: `Cleared ${classKey.className ?? 'class'} talent tree lock (${next.clearedTalents.join(', ')} removed).`
+			);
 		}
+	}
+
+	function toggleTalent(
+		classKey: { classId?: number | null; className?: string | null },
+		treeName: string,
+		talentName: string
+	) {
+		const next = applyToggleClassTalent(build, options.classes, classKey, treeName, talentName);
+		if (!next) {
+			toast.warning(
+				`Each class is restricted to 1 talent tree. Switch ${classKey.className ?? 'this class'} to ${treeName} first.`
+			);
+			return;
+		}
+		build.classes = next.classes;
+		build.talents = next.talents;
 	}
 
 	function addEquipmentItem(item: EquipageOption) {
@@ -793,6 +866,16 @@
 		openLearnDialog('performances', perfName);
 	}
 
+	function toggleAeon(aeonName: string) {
+		const current = build.aeons ?? [];
+		const low = aeonName.trim().toLowerCase();
+		if (current.some((a) => a.trim().toLowerCase() === low)) {
+			build.aeons = current.filter((a) => a.trim().toLowerCase() !== low);
+		} else {
+			build.aeons = [...current, aeonName.trim()];
+		}
+	}
+
 	function toggleBonusLanguage(lang: string) {
 		if (raceRules.known_languages.includes(lang)) return;
 		build.bonus_languages = build.bonus_languages.includes(lang)
@@ -825,6 +908,17 @@
 			)
 		);
 		build.talents = build.talents.filter((t) => validTalents.has(t.toLowerCase()));
+		build.classes = nextClasses.map((entry) => {
+			if (!entry.talent_tree) return entry;
+			const matched = options.classes.find((o) => matchesClassEntry(entry, o)) ?? null;
+			const validTrees = new Set(
+				(matched?.talent_trees ?? []).map((tr) => tr.name.trim().toLowerCase())
+			);
+			if (validTrees.size > 0 && !validTrees.has(entry.talent_tree.trim().toLowerCase())) {
+				return { ...entry, talent_tree: null };
+			}
+			return entry;
+		});
 
 		const bonusList = activeOpts.flatMap((opt, i) => {
 			const rules = parseClassRules(opt);
@@ -851,7 +945,9 @@
 	}
 
 	function adjustClassLevel(index: number, delta: number) {
-		const next = applyAdjustClassLevel(build, index, delta);
+		const entry = sheet.classes[index];
+		const maxClassLevel = entry?.max_level ?? 20;
+		const next = applyAdjustClassLevel(build, index, delta, maxClassLevel);
 		if (next) applyClassAllocation(next);
 	}
 
@@ -937,7 +1033,8 @@
 				technicks: deferred.technicks ?? [],
 				magick: deferred.magick ?? [],
 				performances: deferred.performances ?? [],
-				equipage: deferred.equipage ?? []
+				equipage: deferred.equipage ?? [],
+				aeons: deferred.aeons ?? []
 			};
 		} catch (err) {
 			if (version !== optionsLoadVersion) return;
@@ -1000,18 +1097,6 @@
 			? { remember: true, sourceIds: selectedSourceIds }
 			: { remember: false, sourceIds: null };
 		saveSourcesPreference(savedSourcesPreference);
-	}
-
-	function handleSaveCurrentSourcesAsDefault() {
-		savedSourcesPreference = { remember: true, sourceIds: selectedSourceIds };
-		saveSourcesPreference(savedSourcesPreference);
-	}
-
-	function handleRestoreSavedSourcesDefault() {
-		const restored = savedSourcesPreference.sourceIds;
-		selectedSourceIds = restored;
-		build.enabled_source_ids = restored;
-		void reloadOptions(selectedCampaignId || null, restored);
 	}
 
 	function handleSelectCampaign(campId: string) {
@@ -1244,10 +1329,7 @@
 			let resolvedLocalEnv =
 				(params.localId ? characterVault.getByLocalId(params.localId) : null) ??
 				(params.cloudId ? characterVault.getByAnyId(params.cloudId) : null);
-			if (
-				resolvedLocalEnv &&
-				!isEnvelopeVisibleForUser(resolvedLocalEnv, authState.user?.id ?? null)
-			) {
+			if (resolvedLocalEnv && !characterVault.isVisibleEnvelope(resolvedLocalEnv)) {
 				resolvedLocalEnv = null;
 			}
 
@@ -1392,7 +1474,7 @@
 	let lastLoadedUserId: string | null = null;
 
 	$effect(() => {
-		if (!authState.initialized) return;
+		if (!authState.ready) return;
 		const currentUserId = authState.user?.id ?? null;
 		if (initializedForUrl && currentUserId === lastLoadedUserId) return;
 		const preserveInProgress = initializedForUrl;
@@ -1449,7 +1531,6 @@
 		{saving}
 		onSelectStep={selectStep}
 		onOpenSourcesBackup={() => {
-			vaultBackupShowSources = true;
 			vaultBackupOpen = true;
 		}}
 		onFinishAndOpenSheet={() => void handleFinishAndOpenSheet()}
@@ -1468,7 +1549,6 @@
 		{loading}
 		onApplyLevelUp={applyLevelUp}
 		onOpenSourcesBackup={() => {
-			vaultBackupShowSources = true;
 			vaultBackupOpen = true;
 		}}
 		onFinishAndOpenSheet={() => void handleFinishAndOpenSheet()}
@@ -1519,29 +1599,16 @@
 					<span>Level Up → Lv {sheet.progression.eligible_level}</span>
 				</button>
 			{/if}
-
-			{#if books.length > 0}
-				<CompendiumSourcesPopover
-					{books}
-					{selectedSourceIds}
-					savedPreference={savedSourcesPreference}
-					onSourcesChange={handleSourcesChange}
-					onToggleRemember={handleToggleRememberSources}
-					onSaveCurrentAsDefault={handleSaveCurrentSourcesAsDefault}
-					onRestoreSavedDefault={handleRestoreSavedSourcesDefault}
-				/>
-			{/if}
 		</div>
 
 		<div class="flex shrink-0 items-center gap-2">
 			<button
 				type="button"
 				onclick={() => {
-					vaultBackupShowSources = false;
 					vaultBackupOpen = true;
 				}}
 				class="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background/70 px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
-				title="Manage browser storage, file backups, and cloud sync"
+				title="Open Character Settings (source books, export, and cloud backup)"
 			>
 				<span
 					class={cn(
@@ -1561,12 +1628,11 @@
 				variant="outline"
 				size="sm"
 				onclick={() => {
-					vaultBackupShowSources = false;
 					vaultBackupOpen = true;
 				}}
 			>
-				<HugeiconsIcon icon={HardDriveIcon} strokeWidth={2} data-icon="inline-start" />
-				<span>Backup</span>
+				<HugeiconsIcon icon={Settings02Icon} strokeWidth={2} data-icon="inline-start" />
+				<span>Character Settings</span>
 			</Button>
 
 			{#if authState.isAuthenticated}
@@ -1729,7 +1795,9 @@
 						onInspectTechnick={inspectTechnick}
 						onAddTechnick={addTechnick}
 						onRemoveTechnickAt={removeTechnickAt}
+						onSelectTalentTree={selectTalentTree}
 						onToggleTalent={toggleTalent}
+						onJumpToStep={selectStep}
 					/>
 				{:else if currentStep === 9 || currentStep === 10}
 					<BuilderStepEquipmentBio
@@ -1745,21 +1813,27 @@
 						{filteredEquipage}
 						{filteredSpells}
 						{filteredPerformances}
+						{filteredAeons}
+						totalAeonsCount={(options.aeons ?? []).length}
 						{bookNameById}
 						bind:equipSectionTab
 						bind:equipSearch
 						bind:equipCategory
 						bind:spellSearch
 						bind:perfSearch
+						bind:aeonSearch
+						bind:allowGmAeonPacts
 						onInspectEquipage={inspectEquipage}
 						onInspectMagick={inspectMagick}
 						onInspectPerformance={inspectPerformance}
+						onInspectAeon={inspectAeon}
 						onAddEquipmentItem={addEquipmentItem}
 						onUseScrollOrScore={requestUseScrollOrScore}
 						onUpdateEquipmentQuantity={updateEquipmentQuantity}
 						onToggleEquipmentEquipped={toggleEquipmentEquipped}
 						onToggleSpell={toggleSpell}
 						onTogglePerformance={togglePerformance}
+						onToggleAeon={toggleAeon}
 						onToggleBonusLanguage={toggleBonusLanguage}
 					/>
 				{/if}
@@ -1823,13 +1897,19 @@
 
 	<VaultBackupSheet
 		bind:open={vaultBackupOpen}
+		title="Character Settings"
 		{activeLocalId}
 		activeCharacterName={build.name}
 		campaignId={selectedCampaignId || null}
-		showSources={vaultBackupShowSources}
+		showSources={true}
 		{books}
 		{selectedSourceIds}
+		{sourceScopeLabel}
+		{enabledSourceNames}
 		{savedSourcesPreference}
+		syncLabel={autosaveLabel}
+		isOffline={catalogsOffline || serverStatus.offline}
+		isCloudSynced={syncStatus === 'synced'}
 		campaignSourcesNote={selectedCampaignId
 			? 'Campaign is assigned — source selection is intersected with campaign-enabled rulebooks.'
 			: null}

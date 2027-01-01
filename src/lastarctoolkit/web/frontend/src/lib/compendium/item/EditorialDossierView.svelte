@@ -38,17 +38,22 @@
 		filterCompatibleSpells,
 		resolveEffectiveSpellSchoolFilter,
 		resolveNextVisibleSpellCount,
+		type AeonEntry,
 		type ClassEntry,
 		type CompendiumEntry,
 		type CompendiumLinkedEntry,
 		type CompendiumNavEntry,
 		type CompatibleSpellItem,
 		type ElementType,
+		type EquipageCraftedUsageEntry,
+		type EquipageCraftingRecipe,
+		type EquipageDroppedByMonsterEntry,
 		type EquipageEntry,
 		type HighArcanaEntry,
 		type PerformanceEntry,
 		type RaceEntry,
 		type SkillEntry,
+		type SupplementalTalentTreeDetail,
 		type TechnickEntry
 	} from '../types.js';
 
@@ -61,6 +66,10 @@
 		related: CompendiumNavEntry[];
 		compatibleSpells: CompatibleSpellItem[];
 		linkedEntry?: CompendiumLinkedEntry | null;
+		supplementalTalentTrees?: SupplementalTalentTreeDetail[];
+		craftingRecipe?: EquipageCraftingRecipe | null;
+		usedToCraft?: EquipageCraftedUsageEntry[];
+		droppedByMonsters?: EquipageDroppedByMonsterEntry[];
 		copied: boolean;
 		onCopyLink: () => void;
 	}
@@ -74,6 +83,10 @@
 		related,
 		compatibleSpells,
 		linkedEntry = null,
+		supplementalTalentTrees = [],
+		craftingRecipe = null,
+		usedToCraft = [],
+		droppedByMonsters = [],
 		copied,
 		onCopyLink
 	}: Props = $props();
@@ -86,6 +99,9 @@
 	let visibleSpellCount = $state(COMPATIBLE_SPELLS_BATCH_SIZE);
 	let spellScrollContainer = $state<HTMLDivElement | null>(null);
 	let spellSentinelEl = $state<HTMLDivElement | null>(null);
+	let craftUsageSearch = $state('');
+	let dropSearch = $state('');
+	let dropTypeFilter = $state<string>('all');
 
 	$effect(() => {
 		void type;
@@ -93,6 +109,9 @@
 		spellSearchQuery = '';
 		spellSchoolFilter = 'all';
 		showAllMobileSpecs = false;
+		craftUsageSearch = '';
+		dropSearch = '';
+		dropTypeFilter = 'all';
 		visibleSpellCount = COMPATIBLE_SPELLS_BATCH_SIZE;
 		if (spellScrollContainer) {
 			spellScrollContainer.scrollTop = 0;
@@ -146,8 +165,35 @@
 				rows.push({ label: 'Availability', value: eq.availability, emphasis: 'secondary' });
 			}
 			if (eq.crafting) rows.push({ label: 'Crafting', value: eq.crafting });
+			if (usedToCraft.length > 0) {
+				rows.push({
+					label: 'Used to Craft',
+					value: `${usedToCraft.length} ${usedToCraft.length === 1 ? 'item' : 'items'}`,
+					emphasis: 'secondary'
+				});
+			}
+			if (droppedByMonsters.length > 0) {
+				rows.push({
+					label: 'Dropped By',
+					value: `${droppedByMonsters.length} ${droppedByMonsters.length === 1 ? 'source' : 'sources'}`,
+					emphasis: 'secondary'
+				});
+			}
 		} else if (type === 'classes') {
 			const c = entry as ClassEntry;
+			const isAdv = c.class_tier === 'advanced';
+			rows.push({
+				label: 'Class Tier',
+				value: isAdv ? 'Advanced Class' : 'Base Class',
+				emphasis: isAdv ? 'primary' : 'secondary'
+			});
+			if (c.requirements?.min_level != null) {
+				rows.push({
+					label: 'Minimum Level',
+					value: `Level ${c.requirements.min_level}+`,
+					emphasis: 'secondary'
+				});
+			}
 			if (c.hit_points)
 				rows.push({ label: 'Hit Points', value: c.hit_points, emphasis: 'primary' });
 			if (c.mana_points)
@@ -157,6 +203,16 @@
 			if (c.starting_gold) rows.push({ label: 'Starting Gold', value: c.starting_gold });
 			if (c.class_skills?.trained)
 				rows.push({ label: 'Trained Skills', value: c.class_skills.trained });
+			const totalTrees = (c.talent_trees?.length ?? 0) + supplementalTalentTrees.length;
+			if (totalTrees > 0) {
+				rows.push({
+					label: 'Talent Trees',
+					value:
+						supplementalTalentTrees.length > 0
+							? `${c.talent_trees?.length ?? 0} core + ${supplementalTalentTrees.length} supplemental`
+							: `${totalTrees}`
+				});
+			}
 		} else if (type === 'races') {
 			const r = entry as RaceEntry;
 			if (r.metadata) {
@@ -187,6 +243,30 @@
 			if (p.check) rows.push({ label: 'Perform Check', value: p.check, emphasis: 'secondary' });
 			if (p.dc_effects?.length) {
 				rows.push({ label: 'DC Tiers', value: `${p.dc_effects.length} tiers` });
+			}
+		} else if (type === 'aeons') {
+			const a = entry as AeonEntry;
+			rows.push({
+				label: 'Summon Type',
+				value: a.category === 'special_summon' ? 'Special Summon' : 'Primal',
+				emphasis: 'primary'
+			});
+			if (a.affinity) {
+				rows.push({ label: 'Affinity', value: a.affinity, emphasis: 'secondary' });
+			}
+			if (a.summon_cost) {
+				rows.push({ label: 'Summon Cost', value: a.summon_cost, emphasis: 'secondary' });
+			}
+			if (a.idol_name) rows.push({ label: 'Idol / Relic', value: a.idol_name });
+			if (a.idol_availability) {
+				rows.push({ label: 'Idol Availability', value: a.idol_availability });
+			}
+			if (a.speed) rows.push({ label: 'Speed', value: a.speed });
+			if (a.size) rows.push({ label: 'Size & Reach', value: a.size });
+			if (a.stat_progression && a.stat_progression.length > 0) {
+				const firstLv = a.stat_progression[0].level;
+				const lastLv = a.stat_progression[a.stat_progression.length - 1].level;
+				rows.push({ label: 'Level Range', value: `Lv. ${firstLv}–${lastLv}` });
 			}
 		} else if (type === 'high_arcana') {
 			rows.push({
@@ -309,6 +389,30 @@
 				})
 			: null
 	);
+	let equipageCraftingMaterials = $derived(
+		craftingRecipe?.materials ?? equipageItem?.crafting_materials ?? []
+	);
+	let filteredUsedToCraft = $derived.by(() => {
+		const q = craftUsageSearch.trim().toLowerCase();
+		if (!q) return usedToCraft;
+		return usedToCraft.filter((item) =>
+			`${item.name} ${item.category} ${item.craft_skill ?? ''}`.toLowerCase().includes(q)
+		);
+	});
+	let availableDropTypes = $derived(
+		Array.from(new Set(droppedByMonsters.map((d) => d.drop_type))).sort()
+	);
+	let filteredDroppedBy = $derived.by(() => {
+		const q = dropSearch.trim().toLowerCase();
+		return droppedByMonsters.filter((d) => {
+			if (dropTypeFilter !== 'all' && d.drop_type !== dropTypeFilter) return false;
+			if (q && !`${d.name} ${d.monster_type ?? ''} ${d.cr ?? ''}`.toLowerCase().includes(q)) {
+				return false;
+			}
+			return true;
+		});
+	});
+	let aeonItem = $derived(type === 'aeons' ? (entry as AeonEntry) : null);
 	let classItem = $derived(type === 'classes' ? (entry as ClassEntry) : null);
 	let raceItem = $derived(type === 'races' ? (entry as RaceEntry) : null);
 	let skillItem = $derived(type === 'skills' ? (entry as SkillEntry) : null);
@@ -387,6 +491,37 @@
 	let classSkillLinks = $derived(
 		(classItem?.class_skills?.skills ?? []).flatMap((name) =>
 			expandCompendiumEntityLinks('skills', name)
+		)
+	);
+	let classReqSkillLinks = $derived(
+		(classItem?.requirements?.trained_skills ?? []).flatMap((name) =>
+			expandCompendiumEntityLinks('skills', name)
+		)
+	);
+	let classReqTechnickLinks = $derived(
+		(classItem?.requirements?.technicks ?? []).flatMap((name) =>
+			expandCompendiumEntityLinks('technicks', name)
+		)
+	);
+	let classHasRequirements = $derived(
+		Boolean(
+			classItem?.requirements &&
+			(classItem.requirements.min_level != null ||
+				classReqSkillLinks.length > 0 ||
+				classReqTechnickLinks.length > 0 ||
+				classItem.requirements.talents ||
+				(classItem.requirements.special && classItem.requirements.special.length > 0) ||
+				(classItem.requirements.raw && classItem.requirements.raw.length > 0))
+		)
+	);
+	let classHasStructuredRequirements = $derived(
+		Boolean(
+			classItem?.requirements &&
+			(classItem.requirements.min_level != null ||
+				classReqSkillLinks.length > 0 ||
+				classReqTechnickLinks.length > 0 ||
+				classItem.requirements.talents ||
+				(classItem.requirements.special && classItem.requirements.special.length > 0))
 		)
 	);
 	let classStartingTechnickLinks = $derived(
@@ -479,6 +614,25 @@
 						{#if equipageItem.cursed_item}
 							<Badge variant="destructive">Cursed Item</Badge>
 						{/if}
+					{:else if aeonItem}
+						<Badge variant={aeonItem.category === 'special_summon' ? 'secondary' : 'default'}>
+							{aeonItem.category === 'special_summon' ? 'Special Summon' : 'Primal'}
+						</Badge>
+						{#if aeonItem.affinity}
+							<Badge variant="outline">{aeonItem.affinity}</Badge>
+						{/if}
+						{#if aeonItem.idol_availability}
+							<Badge variant="outline">{aeonItem.idol_availability}</Badge>
+						{/if}
+					{:else if classItem}
+						<Badge variant={classItem.class_tier === 'advanced' ? 'default' : 'secondary'}>
+							{classItem.class_tier === 'advanced' ? 'Advanced Class' : 'Base Class'}
+						</Badge>
+						{#if classItem.requirements?.min_level != null}
+							<Badge variant="outline" class="font-mono">
+								Lv. {classItem.requirements.min_level}+
+							</Badge>
+						{/if}
 					{:else if skillItem}
 						{#if skillItem.attribute}
 							<Badge variant="secondary">{skillItem.attribute}</Badge>
@@ -494,6 +648,10 @@
 				>
 					{entry.name}
 				</h1>
+
+				{#if aeonItem?.title}
+					<p class="font-serif text-sm text-muted-foreground italic">{aeonItem.title}</p>
+				{/if}
 
 				{#if sourceName}
 					<span class="font-mono text-xs text-muted-foreground">Source: {sourceName}</span>
@@ -627,11 +785,252 @@
 					</section>
 				{/if}
 
-				{#if equipageItem.crafting}
-					<section class="flex flex-col gap-2 border-t border-border pt-5">
-						<h2 class="section-eyebrow">Crafting &amp; Reagents</h2>
-						<div class="rounded-md border border-border bg-card p-4">
-							<p class="font-mono text-sm text-foreground">{equipageItem.crafting}</p>
+				{#if equipageItem.crafting || equipageCraftingMaterials.length > 0}
+					<section class="flex flex-col gap-3 border-t border-border pt-5">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<h2 class="section-eyebrow">Crafting &amp; Reagents</h2>
+							{#if craftingRecipe && (craftingRecipe.skill || craftingRecipe.dc != null)}
+								<Badge variant="secondary" class="font-mono text-xs">
+									{[
+										craftingRecipe.skill,
+										craftingRecipe.dc != null ? `DC ${craftingRecipe.dc}` : null
+									]
+										.filter(Boolean)
+										.join(' · ')}
+								</Badge>
+							{/if}
+						</div>
+						<div class="flex flex-col gap-3 rounded-md border border-border bg-card p-4">
+							{#if equipageCraftingMaterials.length > 0}
+								<div class="flex flex-wrap gap-2">
+									{#each equipageCraftingMaterials as mat, idx (`dossier-mat-${mat.name}-${idx}`)}
+										{#if mat.equipage_id != null}
+											<CompendiumItemLink
+												type="equipage"
+												target={{
+													id: mat.equipage_id,
+													name: mat.equipage_name ?? mat.name,
+													slug: mat.equipage_slug
+												}}
+												sourceId={mat.equipage_source_id}
+												title={`View Crafting Material: ${mat.equipage_name ?? mat.name}`}
+												class="group inline-flex max-w-full items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:border-primary hover:bg-primary/5 hover:text-primary"
+											>
+												<span class="truncate">{mat.name}</span>
+												<Badge
+													variant="secondary"
+													class="h-5 px-1.5 py-0 font-mono text-[11px] tabular-nums"
+												>
+													×{mat.quantity}
+												</Badge>
+												<HugeiconsIcon
+													icon={ArrowUpRight01Icon}
+													strokeWidth={2}
+													class="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
+												/>
+											</CompendiumItemLink>
+										{:else}
+											<span
+												class="inline-flex max-w-full items-center gap-2 rounded-md border border-border bg-muted/30 px-3 py-1.5 text-sm text-foreground"
+											>
+												<span class="truncate">{mat.name}</span>
+												<Badge
+													variant="outline"
+													class="h-5 px-1.5 py-0 font-mono text-[11px] tabular-nums"
+												>
+													×{mat.quantity}
+												</Badge>
+											</span>
+										{/if}
+									{/each}
+								</div>
+							{/if}
+							{#if equipageItem.crafting}
+								<p class="font-mono text-xs text-muted-foreground">{equipageItem.crafting}</p>
+							{/if}
+						</div>
+					</section>
+				{/if}
+
+				{#if usedToCraft.length > 0}
+					<section class="flex flex-col gap-3 border-t border-border pt-5">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<h2 class="section-eyebrow">
+								Used to Craft ({filteredUsedToCraft.length}
+								{filteredUsedToCraft.length !== usedToCraft.length
+									? `of ${usedToCraft.length}`
+									: usedToCraft.length === 1
+										? 'item'
+										: 'items'})
+							</h2>
+							{#if usedToCraft.length > 6}
+								<label class="search-field max-w-xs">
+									<HugeiconsIcon
+										icon={Search01Icon}
+										strokeWidth={2}
+										class="search-field-icon size-3.5"
+									/>
+									<input
+										type="search"
+										bind:value={craftUsageSearch}
+										placeholder="Filter crafted items..."
+										aria-label="Filter crafted items"
+										class="search-field-input"
+									/>
+								</label>
+							{/if}
+						</div>
+						<div class="grid max-h-96 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+							{#each filteredUsedToCraft as crafted (crafted.id)}
+								<CompendiumItemLink
+									type="equipage"
+									target={crafted}
+									sourceId={crafted.source_id}
+									class="group flex items-center justify-between gap-2.5 rounded-md border border-border bg-card p-3 transition-colors hover:border-primary"
+								>
+									<div class="flex min-w-0 flex-col gap-1">
+										<span
+											class="truncate font-serif text-sm font-bold text-foreground group-hover:text-primary"
+										>
+											{crafted.name}
+										</span>
+										<div class="flex flex-wrap items-center gap-1.5">
+											<Badge variant="outline" class="text-[10px]">{crafted.category}</Badge>
+											<Badge variant="secondary" class="font-mono text-[10px] tabular-nums">
+												×{crafted.quantity}
+											</Badge>
+											{#if crafted.craft_skill || crafted.craft_dc != null}
+												<span class="font-mono text-[10px] text-muted-foreground">
+													{[
+														crafted.craft_skill,
+														crafted.craft_dc != null ? `DC ${crafted.craft_dc}` : null
+													]
+														.filter(Boolean)
+														.join(' ')}
+												</span>
+											{/if}
+										</div>
+									</div>
+									<HugeiconsIcon
+										icon={ArrowUpRight01Icon}
+										strokeWidth={2}
+										class="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
+									/>
+								</CompendiumItemLink>
+							{:else}
+								<p class="col-span-full py-3 text-center text-xs text-muted-foreground">
+									No crafted items match your filter.
+								</p>
+							{/each}
+						</div>
+					</section>
+				{/if}
+
+				{#if droppedByMonsters.length > 0}
+					<section class="flex flex-col gap-3 border-t border-border pt-5">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<h2 class="section-eyebrow">
+								Dropped By ({filteredDroppedBy.length}
+								{filteredDroppedBy.length !== droppedByMonsters.length
+									? `of ${droppedByMonsters.length}`
+									: droppedByMonsters.length === 1
+										? 'source'
+										: 'sources'})
+							</h2>
+							<div class="flex flex-wrap items-center gap-2">
+								{#if availableDropTypes.length > 1}
+									<div class="flex flex-wrap gap-1">
+										<button
+											type="button"
+											onclick={() => (dropTypeFilter = 'all')}
+											class={cn(
+												'filter-pill px-2.5 text-xs',
+												dropTypeFilter === 'all' && 'filter-pill--active'
+											)}
+										>
+											All
+										</button>
+										{#each availableDropTypes as dt (dt)}
+											<button
+												type="button"
+												onclick={() => (dropTypeFilter = dt)}
+												class={cn(
+													'filter-pill px-2.5 text-xs capitalize',
+													dropTypeFilter === dt && 'filter-pill--active'
+												)}
+											>
+												{dt}
+											</button>
+										{/each}
+									</div>
+								{/if}
+								{#if droppedByMonsters.length > 6}
+									<label class="search-field max-w-52">
+										<HugeiconsIcon
+											icon={Search01Icon}
+											strokeWidth={2}
+											class="search-field-icon size-3.5"
+										/>
+										<input
+											type="search"
+											bind:value={dropSearch}
+											placeholder="Filter monsters..."
+											aria-label="Filter monsters"
+											class="search-field-input"
+										/>
+									</label>
+								{/if}
+							</div>
+						</div>
+						<div class="grid max-h-96 grid-cols-1 gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+							{#each filteredDroppedBy as drop, idx (`drop-${drop.id}-${drop.drop_type}-${drop.drop_rate ?? ''}-${idx}`)}
+								<CompendiumItemLink
+									type="monsters"
+									target={drop}
+									sourceId={drop.source_id}
+									class="group flex items-center justify-between gap-2.5 rounded-md border border-border bg-card p-3 transition-colors hover:border-primary"
+								>
+									<div class="flex min-w-0 flex-col gap-1">
+										<span
+											class="truncate font-serif text-sm font-bold text-foreground group-hover:text-primary"
+										>
+											{drop.name}
+										</span>
+										<div class="flex flex-wrap items-center gap-1.5">
+											{#if drop.cr}
+												<Badge variant="outline" class="font-mono text-[10px]">
+													CR {drop.cr}
+												</Badge>
+											{/if}
+											<Badge
+												variant={drop.drop_type === 'steal' ? 'default' : 'secondary'}
+												class="text-[10px] capitalize"
+											>
+												{drop.drop_type}
+											</Badge>
+											{#if drop.drop_rate}
+												<Badge variant="outline" class="font-mono text-[10px] tabular-nums">
+													{drop.drop_rate}
+												</Badge>
+											{/if}
+											{#if drop.quantity}
+												<span class="font-mono text-[10px] text-muted-foreground tabular-nums">
+													×{drop.quantity}
+												</span>
+											{/if}
+										</div>
+									</div>
+									<HugeiconsIcon
+										icon={ArrowUpRight01Icon}
+										strokeWidth={2}
+										class="size-3.5 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
+									/>
+								</CompendiumItemLink>
+							{:else}
+								<p class="col-span-full py-3 text-center text-xs text-muted-foreground">
+									No monster sources match your filter.
+								</p>
+							{/each}
 						</div>
 					</section>
 				{/if}
@@ -727,7 +1126,7 @@
 					</section>
 				{/if}
 
-				<!-- BASE CLASS CONTENT -->
+				<!-- CLASS CONTENT (Base & Advanced) -->
 			{:else if classItem}
 				{#if classItem.description}
 					<section class="flex flex-col gap-2">
@@ -737,6 +1136,106 @@
 						>
 							{classItem.description}
 						</p>
+					</section>
+				{/if}
+
+				{#if classHasRequirements && classItem.requirements}
+					{@const req = classItem.requirements}
+					<section class="flex flex-col gap-3 rounded-md border border-border bg-card p-4 sm:p-5">
+						<h2 class="section-eyebrow">Entry Requirements</h2>
+						<div class="flex flex-col gap-3 text-sm">
+							{#if req.min_level != null}
+								<div class="flex flex-wrap items-center gap-2">
+									<span
+										class="text-xs font-semibold tracking-wider text-muted-foreground uppercase"
+									>
+										Minimum Level
+									</span>
+									<Badge variant="secondary" class="font-mono">Level {req.min_level}+</Badge>
+								</div>
+							{/if}
+
+							{#if classReqSkillLinks.length > 0}
+								<div class="flex flex-col gap-1.5">
+									<span
+										class="text-xs font-semibold tracking-wider text-muted-foreground uppercase"
+									>
+										Trained Skills
+									</span>
+									<div class="flex flex-wrap gap-1.5">
+										{#each classReqSkillLinks as link, idx (`req-sk-${link.target}-${idx}`)}
+											<CompendiumItemLink
+												type="skills"
+												target={link.target}
+												sourceId={entry.source_id}
+												class="rounded-full border border-border bg-muted/40 px-3 py-1 text-xs font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
+											>
+												{link.label}
+											</CompendiumItemLink>
+										{/each}
+									</div>
+								</div>
+							{/if}
+
+							{#if classReqTechnickLinks.length > 0}
+								<div class="flex flex-col gap-1.5">
+									<span
+										class="text-xs font-semibold tracking-wider text-muted-foreground uppercase"
+									>
+										Technicks
+									</span>
+									<div class="flex flex-wrap gap-1.5">
+										{#each classReqTechnickLinks as link, idx (`req-tk-${link.target}-${idx}`)}
+											<CompendiumItemLink
+												type="technicks"
+												target={link.target}
+												sourceId={entry.source_id}
+												class="rounded-full border border-border bg-muted/40 px-3 py-1 text-xs font-medium text-wrap wrap-break-word text-foreground transition-colors hover:border-primary hover:text-primary"
+											>
+												{link.label}
+											</CompendiumItemLink>
+										{/each}
+									</div>
+								</div>
+							{/if}
+
+							{#if req.talents}
+								<div class="flex flex-col gap-1">
+									<span
+										class="text-xs font-semibold tracking-wider text-muted-foreground uppercase"
+									>
+										Talents
+									</span>
+									<p class="text-sm leading-relaxed text-foreground">{req.talents}</p>
+								</div>
+							{/if}
+
+							{#if req.special && req.special.length > 0}
+								<div class="flex flex-col gap-2">
+									<span
+										class="text-xs font-semibold tracking-wider text-muted-foreground uppercase"
+									>
+										Special
+									</span>
+									{#each req.special as sp, idx (`req-sp-${sp.name}-${idx}`)}
+										<div class="rounded-md border border-border bg-muted/30 px-3.5 py-2.5">
+											{#if sp.name}
+												<span class="font-semibold text-foreground">{sp.name}: </span>
+											{/if}
+											<span class="leading-relaxed text-muted-foreground">{sp.description}</span>
+										</div>
+									{/each}
+								</div>
+							{/if}
+
+							{#if !classHasStructuredRequirements && req.raw && req.raw.length > 0}
+								<ul class="list-disc space-y-1 ps-5 text-sm text-foreground">
+									{#each req.raw as line, idx (`req-raw-${idx}`)}
+										<li>{line}</li>
+									{/each}
+								</ul>
+							{/if}
+						</div>
 					</section>
 				{/if}
 
@@ -799,7 +1298,9 @@
 
 				{#if classItem.progression && classItem.progression.length > 0}
 					<section class="flex flex-col gap-2.5 border-t border-border pt-5">
-						<h2 class="section-eyebrow">20-Level Progression</h2>
+						<h2 class="section-eyebrow">
+							{classItem.progression.length}-Level Progression
+						</h2>
 						<div class="overflow-x-auto rounded-md border border-border bg-card">
 							<Table.Root>
 								<Table.Header>
@@ -821,6 +1322,37 @@
 									{/each}
 								</Table.Body>
 							</Table.Root>
+						</div>
+					</section>
+				{/if}
+
+				{#if classItem.class_features && classItem.class_features.length > 0}
+					<section class="flex flex-col gap-3 border-t border-border pt-5">
+						<h2 class="section-eyebrow">Class Features</h2>
+						<div class="flex flex-col gap-3">
+							{#each classItem.class_features as feat, idx (`feat-${feat.name}-${idx}`)}
+								<div class="flex flex-col gap-1 rounded-md border border-border bg-card p-4">
+									<h3 class="font-serif text-base font-bold text-foreground">{feat.name}</h3>
+									{#if feat.description}
+										<p
+											class="text-sm leading-relaxed text-pretty whitespace-pre-line text-muted-foreground"
+										>
+											{feat.description}
+										</p>
+									{/if}
+								</div>
+							{/each}
+						</div>
+					</section>
+				{/if}
+
+				{#if classItem.available_talent_trees && classItem.available_talent_trees.length > 0}
+					<section class="flex flex-col gap-2 border-t border-border pt-5">
+						<h2 class="section-eyebrow">Available Shared Talent Trees</h2>
+						<div class="flex flex-wrap gap-1.5">
+							{#each classItem.available_talent_trees as treeName, idx (`avail-${treeName}-${idx}`)}
+								<Badge variant="outline" class="px-2.5 py-1 text-xs">{treeName}</Badge>
+							{/each}
 						</div>
 					</section>
 				{/if}
@@ -858,6 +1390,71 @@
 									{/each}
 								</Card.Content>
 							</Card.Root>
+						{/each}
+					</section>
+				{/if}
+
+				{#if supplementalTalentTrees.length > 0}
+					<section class="flex flex-col gap-4 border-t border-border pt-5">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<h2 class="section-eyebrow">Supplemental Talent Trees</h2>
+							<Badge variant="secondary" class="font-mono text-[11px]">
+								{supplementalTalentTrees.length}
+								{supplementalTalentTrees.length === 1 ? 'Tree' : 'Trees'}
+							</Badge>
+						</div>
+						{#each supplementalTalentTrees as tree (tree.id)}
+							<Card.Root class="py-4">
+								<Card.Header class="px-4 py-0">
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<Card.Title class="font-serif text-base font-bold">{tree.name}</Card.Title>
+										{#if tree.source?.name}
+											<Badge variant="secondary" class="text-[11px]">{tree.source.name}</Badge>
+										{/if}
+									</div>
+									{#if tree.description}
+										<Card.Description class="pt-1">{tree.description}</Card.Description>
+									{/if}
+								</Card.Header>
+								<Card.Content class="flex flex-col gap-2.5 px-4 pt-3 pb-0">
+									{#each tree.talents as talent, idx (`supp-${tree.id}-${talent.name}-${idx}`)}
+										<div
+											class="flex flex-col gap-1 rounded-md border border-border bg-muted/30 p-3"
+										>
+											<div class="flex flex-wrap items-center justify-between gap-2">
+												<span class="text-sm font-semibold text-foreground">{talent.name}</span>
+												{#if talent.prerequisites && talent.prerequisites.length > 0}
+													<Badge variant="outline">
+														Requires: {talent.prerequisites.join(', ')}
+													</Badge>
+												{/if}
+											</div>
+											{#if talent.description}
+												<p class="text-sm leading-relaxed text-muted-foreground">
+													{talent.description}
+												</p>
+											{/if}
+										</div>
+									{/each}
+								</Card.Content>
+							</Card.Root>
+						{/each}
+					</section>
+				{/if}
+
+				{#if classItem.extra_sections && classItem.extra_sections.length > 0}
+					<section class="flex flex-col gap-4 border-t border-border pt-5">
+						{#each classItem.extra_sections as sec, idx (`extra-${sec.title}-${idx}`)}
+							<div class="flex flex-col gap-2 rounded-md border border-border bg-card p-4">
+								<h2 class="section-eyebrow">{sec.title}</h2>
+								{#if sec.content}
+									<p
+										class="text-sm leading-relaxed text-pretty whitespace-pre-line text-foreground/90"
+									>
+										{sec.content}
+									</p>
+								{/if}
+							</div>
 						{/each}
 					</section>
 				{/if}
@@ -1024,6 +1621,207 @@
 					<section class="flex flex-col gap-1.5 rounded-md border border-border bg-muted/40 p-4">
 						<h2 class="section-eyebrow">Special Rules</h2>
 						<p class="text-sm leading-relaxed text-foreground/90">{performanceItem.special}</p>
+					</section>
+				{/if}
+
+				<!-- AEON / PRIMAL CONTENT -->
+			{:else if aeonItem}
+				{#if aeonItem.description}
+					<section class="flex flex-col gap-2">
+						<h2 class="section-eyebrow">Lore &amp; Overview</h2>
+						<p
+							class="max-w-prose text-sm leading-relaxed text-pretty whitespace-pre-line text-foreground sm:text-base"
+						>
+							{aeonItem.description}
+						</p>
+					</section>
+				{/if}
+
+				{#if aeonItem.idol_name || aeonItem.idol_availability || aeonItem.idol_description}
+					<section class="flex flex-col gap-2 rounded-md border border-border bg-card p-4 sm:p-5">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<h2 class="section-eyebrow">{aeonItem.idol_name || 'Summoning Idol'}</h2>
+							{#if aeonItem.idol_availability}
+								<Badge variant="secondary" class="text-xs">{aeonItem.idol_availability}</Badge>
+							{/if}
+						</div>
+						{#if aeonItem.idol_description}
+							<p class="text-sm leading-relaxed text-pretty whitespace-pre-line text-foreground/90">
+								{aeonItem.idol_description}
+							</p>
+						{/if}
+					</section>
+				{/if}
+
+				{#if (aeonItem.spells && aeonItem.spells.length > 0) || (aeonItem.technicks && aeonItem.technicks.length > 0)}
+					<section class="grid grid-cols-1 gap-5 border-t border-border pt-5 md:grid-cols-2">
+						{#if aeonItem.spells && aeonItem.spells.length > 0}
+							<div class="flex flex-col gap-2.5">
+								<h2 class="section-eyebrow">Spells Progression</h2>
+								<div class="flex flex-col gap-2">
+									{#each aeonItem.spells as tier, idx (`aeon-sp-${tier.level}-${idx}`)}
+										<div class="flex flex-col gap-1.5 rounded-md border border-border bg-card p-3">
+											<div class="flex flex-wrap items-center gap-2">
+												<Badge variant="outline" class="font-mono text-xs">
+													Lv. {tier.level}
+												</Badge>
+												{#if tier.spells && tier.spells.length > 0}
+													<div class="flex flex-wrap gap-1.5">
+														{#each tier.spells as spellName, sIdx (`aeon-sp-l-${tier.level}-${spellName}-${sIdx}`)}
+															<CompendiumItemLink
+																type="magick"
+																target={spellName}
+																sourceId={entry.source_id}
+																class="dossier-inline-link text-sm font-medium"
+															>
+																{spellName}
+															</CompendiumItemLink>
+														{/each}
+													</div>
+												{/if}
+											</div>
+											{#if tier.text}
+												<p class="text-xs leading-relaxed text-muted-foreground">{tier.text}</p>
+											{/if}
+										</div>
+									{/each}
+								</div>
+							</div>
+						{/if}
+
+						{#if aeonItem.technicks && aeonItem.technicks.length > 0}
+							<div class="flex flex-col gap-2.5">
+								<h2 class="section-eyebrow">Technicks Progression</h2>
+								<div class="flex flex-col gap-2">
+									{#each aeonItem.technicks as tier, idx (`aeon-tk-${tier.level}-${idx}`)}
+										<div class="flex flex-col gap-1.5 rounded-md border border-border bg-card p-3">
+											<div class="flex flex-wrap items-center gap-2">
+												<Badge variant="outline" class="font-mono text-xs">
+													Lv. {tier.level}
+												</Badge>
+												{#if tier.technicks && tier.technicks.length > 0}
+													<div class="flex flex-wrap gap-1.5">
+														{#each tier.technicks as techName, tIdx (`aeon-tk-l-${tier.level}-${techName}-${tIdx}`)}
+															<CompendiumItemLink
+																type="technicks"
+																target={techName}
+																sourceId={entry.source_id}
+																class="dossier-inline-link text-sm font-medium"
+															>
+																{techName}
+															</CompendiumItemLink>
+														{/each}
+													</div>
+												{/if}
+											</div>
+											{#if tier.text}
+												<p class="text-xs leading-relaxed text-muted-foreground">{tier.text}</p>
+											{/if}
+										</div>
+									{/each}
+								</div>
+							</div>
+						{/if}
+					</section>
+				{/if}
+
+				{#if aeonItem.abilities && aeonItem.abilities.length > 0}
+					<section class="flex flex-col gap-3 border-t border-border pt-5">
+						<h2 class="section-eyebrow">Abilities</h2>
+						<div class="flex flex-col gap-3">
+							{#each aeonItem.abilities as ability, idx (`aeon-ab-${ability.name}-${idx}`)}
+								<div
+									class={cn(
+										'flex flex-col gap-1.5 rounded-md border p-4',
+										ability.is_ultimate ? 'border-primary/60 bg-primary/5' : 'border-border bg-card'
+									)}
+								>
+									<div class="flex flex-wrap items-center justify-between gap-2">
+										<h3 class="font-serif text-base font-bold text-foreground">{ability.name}</h3>
+										{#if ability.is_ultimate}
+											<Badge variant="default" class="gap-1 text-xs">
+												<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} class="size-3.5" />
+												<span>Ultimate Ability</span>
+											</Badge>
+										{/if}
+									</div>
+									{#if ability.description}
+										<p
+											class="text-sm leading-relaxed text-pretty whitespace-pre-line text-muted-foreground"
+										>
+											{ability.description}
+										</p>
+									{/if}
+								</div>
+							{/each}
+						</div>
+					</section>
+				{/if}
+
+				{#if aeonItem.stat_progression && aeonItem.stat_progression.length > 0}
+					<section class="flex flex-col gap-2.5 border-t border-border pt-5">
+						<h2 class="section-eyebrow">Level Stat Progression</h2>
+						<div class="overflow-x-auto rounded-md border border-border bg-card">
+							<Table.Root>
+								<Table.Header>
+									<Table.Row class="bg-muted/40">
+										<Table.Head class="text-start font-semibold">Lv</Table.Head>
+										<Table.Head class="text-start font-semibold">HP</Table.Head>
+										<Table.Head class="text-start font-semibold">MP</Table.Head>
+										<Table.Head class="text-start font-semibold">Attack</Table.Head>
+										<Table.Head class="text-start font-semibold">Damage</Table.Head>
+										<Table.Head class="text-start font-semibold">Ref</Table.Head>
+										<Table.Head class="text-start font-semibold">Fort</Table.Head>
+										<Table.Head class="text-start font-semibold">Will</Table.Head>
+										<Table.Head class="text-start font-semibold">DR</Table.Head>
+										<Table.Head class="min-w-52 text-start font-semibold">Skills</Table.Head>
+									</Table.Row>
+								</Table.Header>
+								<Table.Body>
+									{#each aeonItem.stat_progression as row (row.level)}
+										<Table.Row>
+											<Table.Cell class="font-mono font-semibold tabular-nums">
+												Lv. {row.level}
+											</Table.Cell>
+											<Table.Cell class="font-mono text-xs tabular-nums">
+												{row.hp || '—'}
+											</Table.Cell>
+											<Table.Cell class="font-mono text-xs tabular-nums">
+												{row.mp || '—'}
+											</Table.Cell>
+											<Table.Cell class="font-mono text-xs tabular-nums">
+												{row.attack || '—'}
+											</Table.Cell>
+											<Table.Cell class="font-mono text-xs whitespace-nowrap">
+												{row.damage || '—'}
+											</Table.Cell>
+											<Table.Cell class="font-mono text-xs tabular-nums">
+												{row.ref || '—'}
+											</Table.Cell>
+											<Table.Cell class="font-mono text-xs tabular-nums">
+												{row.fort || '—'}
+											</Table.Cell>
+											<Table.Cell class="font-mono text-xs tabular-nums">
+												{row.will || '—'}
+											</Table.Cell>
+											<Table.Cell class="font-mono text-xs tabular-nums">
+												{row.dr || '—'}
+											</Table.Cell>
+											<Table.Cell class="text-xs whitespace-normal text-muted-foreground">
+												{row.skills || '—'}
+											</Table.Cell>
+										</Table.Row>
+									{/each}
+								</Table.Body>
+							</Table.Root>
+						</div>
+						{#if aeonItem.table_notes && aeonItem.table_notes.length > 0}
+							<div class="flex flex-col gap-0.5 text-xs text-muted-foreground">
+								{#each aeonItem.table_notes as note, idx (`dossier-note-${idx}`)}
+									<p>{note}</p>
+								{/each}
+							</div>
+						{/if}
 					</section>
 				{/if}
 

@@ -7,27 +7,48 @@
 		RaceOption
 	} from '#lib/characters/types.js';
 	import { Badge } from '#lib/components/ui/badge/index.js';
+	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
 	import * as ScrollArea from '#lib/components/ui/scroll-area/index.js';
 	import { cn } from '#lib/utils.js';
 	import { resolve } from '$app/paths';
-	import { FavouriteIcon, SparklesIcon } from '@hugeicons/core-free-icons';
+	import {
+		FavouriteIcon,
+		Moon02Icon,
+		PencilEdit02Icon,
+		Settings02Icon,
+		SparklesIcon
+	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
 
 	export type SheetSection =
-		'combat' | 'actions' | 'skills' | 'equipment' | 'talents_technicks' | 'magick' | 'bio';
+		| 'combat'
+		| 'actions'
+		| 'skills'
+		| 'equipment'
+		| 'talents_technicks'
+		| 'magick'
+		| 'aeons'
+		| 'bio';
 
 	interface Props {
 		character: CharacterFullRecord;
 		sheet: ComputedCharacterSheet;
 		selectedRace: RaceOption | null;
 		selectedClass: ClassOption | null;
+		builderQueryString: string;
 		canEdit: boolean;
+		saving: boolean;
+		syncLabel: string;
+		isOffline: boolean;
+		isCloudSynced: boolean;
 		breakPenalties: BreakGaugePenalties;
 		effectiveSpeed: number;
 		effectiveDefences: { ref: number; fort: number; will: number };
 		onInspectRace: () => void;
 		onInspectClass: (classId?: number | null, className?: string | null) => void;
+		onTriggerFullRest: () => void;
+		onOpenSettings: () => void;
 		onAdjustHp: (delta: number) => void;
 		onTriggerSecondWind: () => void;
 		onAdjustMp: (delta: number) => void;
@@ -45,12 +66,19 @@
 		sheet,
 		selectedRace,
 		selectedClass,
+		builderQueryString,
 		canEdit,
+		saving,
+		syncLabel,
+		isOffline,
+		isCloudSynced,
 		breakPenalties,
 		effectiveSpeed,
 		effectiveDefences,
 		onInspectRace,
 		onInspectClass,
+		onTriggerFullRest,
+		onOpenSettings,
 		onAdjustHp,
 		onTriggerSecondWind,
 		onAdjustMp,
@@ -185,6 +213,86 @@
 								{camp.name ?? 'Campaign'}
 							</a>
 						{/each}
+					</div>
+
+					<!-- Character Actions (below classes) -->
+					<div class="flex flex-col gap-2">
+						{#if canEdit && sheet.progression.can_level_up}
+							<Button
+								variant="default"
+								size="sm"
+								disabled={saving}
+								class={cn(
+									'w-full justify-center bg-amber-500 font-semibold text-amber-950 hover:bg-amber-500/90',
+									saving && 'pointer-events-none opacity-50'
+								)}
+								href={resolve(`/characters/builder?${builderQueryString}&level_up=1`)}
+							>
+								<HugeiconsIcon icon={SparklesIcon} strokeWidth={2} data-icon="inline-start" />
+								<span>Level Up (Lv {sheet.progression.eligible_level})</span>
+							</Button>
+						{/if}
+
+						{#if canEdit}
+							<div class="grid grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] gap-1.5">
+								<Button
+									variant={sheet.progression.can_level_up ? 'outline' : 'default'}
+									size="sm"
+									disabled={saving}
+									class={cn(
+										'w-full justify-center px-2.5 text-xs',
+										saving && 'pointer-events-none opacity-50'
+									)}
+									href={resolve(`/characters/builder?${builderQueryString}`)}
+								>
+									<HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={2} data-icon="inline-start" />
+									<span class="truncate">Edit in Builder</span>
+								</Button>
+
+								<Button
+									type="button"
+									variant="secondary"
+									size="sm"
+									disabled={saving}
+									class="w-full justify-center px-2.5 text-xs"
+									onclick={onTriggerFullRest}
+								>
+									<HugeiconsIcon icon={Moon02Icon} strokeWidth={2} data-icon="inline-start" />
+									<span class="truncate">Full Rest</span>
+								</Button>
+							</div>
+						{:else}
+							<Badge variant="outline" class="w-fit rounded-full text-[11px]">
+								Party View (Read-Only)
+							</Badge>
+						{/if}
+
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							class="w-full justify-between px-3 text-xs"
+							onclick={onOpenSettings}
+							title={saving ? 'Saving changes...' : syncLabel}
+						>
+							<span class="inline-flex min-w-0 items-center gap-1.5">
+								<HugeiconsIcon icon={Settings02Icon} strokeWidth={2} class="size-3.5 shrink-0" />
+								<span class="truncate">Character Settings</span>
+							</span>
+							<span
+								aria-hidden="true"
+								class={cn(
+									'size-2 shrink-0 rounded-full',
+									saving
+										? 'animate-pulse bg-amber-500'
+										: isOffline
+											? 'bg-amber-500'
+											: isCloudSynced
+												? 'bg-teal-500'
+												: 'bg-muted-foreground/60'
+								)}
+							></span>
+						</Button>
 					</div>
 
 					{#if breakPenalties.is_broken || breakPenalties.single_action_only || breakPenalties.half_speed}

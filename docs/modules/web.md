@@ -13,6 +13,7 @@ Mounts all `/v1/api` routers, configures CORS and GZip middleware, gates OpenAPI
   - [`src/lastarctoolkit/web/backend/app.py`](../../src/lastarctoolkit/web/backend/app.py)
   - [`src/lastarctoolkit/web/backend/apis/__init__.py`](../../src/lastarctoolkit/web/backend/apis/__init__.py)
   - [`src/lastarctoolkit/web/backend/apis/caching.py`](../../src/lastarctoolkit/web/backend/apis/caching.py)
+  - [`src/lastarctoolkit/web/backend/apis/query_cache.py`](../../src/lastarctoolkit/web/backend/apis/query_cache.py)
 
 ## Frontend Shell, Layouts & Landing
 
@@ -140,6 +141,7 @@ Hero directory (`/characters`), guided 10-step character builder (`/characters/b
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/effects.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/effects.ts)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/equipSlots.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/equipSlots.ts)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/extraActions.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/extraActions.ts)
+  - [`src/lastarctoolkit/web/frontend/src/lib/characters/features.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/features.ts)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sourceScope.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sourceScope.ts)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/types.ts`](../../src/lastarctoolkit/web/frontend/src/lib/characters/types.ts)
 - **Frontend Builder**:
@@ -158,7 +160,6 @@ Hero directory (`/characters`), guided 10-step character builder (`/characters/b
 - **Frontend Living Sheet**:
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/CharacterSheetPage.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/CharacterSheetPage.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetSidebar.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetSidebar.svelte)
-  - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetUtilityBar.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetUtilityBar.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetMobileHeader.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetMobileHeader.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetMobileBottomNav.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetMobileBottomNav.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetVitalsDrawers.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetVitalsDrawers.svelte)
@@ -166,6 +167,7 @@ Hero directory (`/characters`), guided 10-step character builder (`/characters/b
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetExtraActionsTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetExtraActionsTab.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetEquipageTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetEquipageTab.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetMagickTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetMagickTab.svelte)
+  - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetAeonsTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetAeonsTab.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetTalentsTechnicksTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetTalentsTechnicksTab.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetBioTab.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/SheetBioTab.svelte)
   - [`src/lastarctoolkit/web/frontend/src/lib/characters/sheet/BuyEquipmentSheet.svelte`](../../src/lastarctoolkit/web/frontend/src/lib/characters/sheet/BuyEquipmentSheet.svelte)

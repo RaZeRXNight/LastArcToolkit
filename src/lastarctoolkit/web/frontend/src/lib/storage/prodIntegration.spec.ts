@@ -309,8 +309,16 @@ describe('Main (v1.0.0) Prod -> Local-First Integration', () => {
 		expect(vault.localCount).toBe(1);
 		expect(vault.backedUpCount).toBe(1);
 
-		// Signing out hides both User A's and User B's cloud-synced characters from guests
+		// Signing out by default retains the last signed-in user's (User B's) cached offline copy
+		// while keeping User A's cloud hero strictly hidden
 		cloud.setActiveUser(null);
+		expect(vault.visibleEnvelopes.map((e) => e.record.name)).toEqual(['Lyra (User B)']);
+		expect(vault.localCount).toBe(1);
+		expect(vault.backedUpCount).toBe(1);
+
+		// Clearing offline cloud copies (or enabling clear-on-sign-out on shared devices) hides all cloud copies
+		const cleared = await vault.clearCachedCloudCopies();
+		expect(cleared).toBe(1);
 		expect(vault.visibleEnvelopes).toHaveLength(0);
 		expect(vault.localCount).toBe(0);
 		expect(vault.backedUpCount).toBe(0);

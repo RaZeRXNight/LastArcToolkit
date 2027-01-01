@@ -222,6 +222,10 @@
 					related={detail.related}
 					compatibleSpells={detail.compatible_spells ?? []}
 					linkedEntry={detail.linked_entry ?? null}
+					supplementalTalentTrees={detail.supplemental_talent_trees ?? []}
+					craftingRecipe={detail.crafting_recipe ?? null}
+					usedToCraft={detail.used_to_craft ?? []}
+					droppedByMonsters={detail.dropped_by_monsters ?? []}
 					{copied}
 					onCopyLink={handleCopyLink}
 				/>

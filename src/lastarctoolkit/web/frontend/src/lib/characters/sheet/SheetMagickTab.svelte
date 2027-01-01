@@ -22,6 +22,7 @@
 		resolvedPerformances: PerformanceOption[];
 		maxSpellsKnown?: number;
 		maxPerformancesKnown?: number;
+		mpCurrent?: number;
 		canEdit?: boolean;
 		availableSpells?: MagickOption[];
 		availablePerformances?: PerformanceOption[];
@@ -29,6 +30,7 @@
 		onInspectPerformance: (perf: PerformanceOption) => void;
 		onLearnSpell?: (name: string) => void;
 		onLearnPerformance?: (name: string) => void;
+		onSpendMp?: (label: string, mpCost: number) => void;
 	}
 
 	let {
@@ -36,13 +38,15 @@
 		resolvedPerformances,
 		maxSpellsKnown = 0,
 		maxPerformancesKnown = 0,
+		mpCurrent = 0,
 		canEdit = false,
 		availableSpells = [],
 		availablePerformances = [],
 		onInspectMagick,
 		onInspectPerformance,
 		onLearnSpell,
-		onLearnPerformance
+		onLearnPerformance,
+		onSpendMp
 	}: Props = $props();
 
 	let learnBrowserOpen = $state(false);
@@ -305,7 +309,7 @@
 												{/if}
 												{#if spell.mp_cost != null}
 													<Badge variant="default" class="font-mono text-[10px] tabular-nums">
-														{spell.mp_cost} MP
+														-{spell.mp_cost} MP
 													</Badge>
 												{/if}
 												{#if spell.time}
@@ -329,6 +333,22 @@
 														<span class="text-muted-foreground"> {eff.description}</span>
 													</div>
 												{/each}
+											</div>
+										{/if}
+										{#if spell.mp_cost != null && canEdit && onSpendMp}
+											<div class="mt-auto flex justify-end pt-1.5">
+												<Button
+													type="button"
+													variant="outline"
+													size="xs"
+													disabled={mpCurrent < spell.mp_cost}
+													onclick={() => onSpendMp(spell.name, spell.mp_cost!)}
+													title={mpCurrent < spell.mp_cost
+														? `Need ${spell.mp_cost} MP (have ${mpCurrent} MP)`
+														: `Cast ${spell.name} and spend ${spell.mp_cost} MP`}
+												>
+													Cast
+												</Button>
 											</div>
 										{/if}
 									</div>

@@ -13,14 +13,12 @@
 	import { cn } from '#lib/utils.js';
 	import { resolve } from '$app/paths';
 	import {
-		ArrowLeft01Icon,
-		BookOpen01Icon,
 		CloudOffIcon,
-		Download01Icon,
 		HardDriveIcon,
 		Moon02Icon,
 		MoreVerticalIcon,
 		PencilEdit02Icon,
+		Settings02Icon,
 		SparklesIcon
 	} from '@hugeicons/core-free-icons';
 	import { HugeiconsIcon } from '@hugeicons/svelte';
@@ -36,14 +34,12 @@
 		syncLabel: string;
 		isOffline: boolean;
 		isCloudSynced: boolean;
-		sourceScopeLabel: string | null;
-		enabledSourceNames: string[];
 		breakPenalties: BreakGaugePenalties;
 		effectiveSpeed: number;
 		effectiveDefences: { ref: number; fort: number; will: number };
 		onInspectRace: () => void;
 		onInspectClass: (classId?: number | null, className?: string | null) => void;
-		onExportJson: () => void;
+		onOpenSettings: () => void;
 		onTriggerFullRest: () => void;
 		onOpenHpSheet: () => void;
 		onOpenMpSheet: () => void;
@@ -63,14 +59,12 @@
 		syncLabel,
 		isOffline,
 		isCloudSynced,
-		sourceScopeLabel,
-		enabledSourceNames,
 		breakPenalties,
 		effectiveSpeed,
 		effectiveDefences,
 		onInspectRace,
 		onInspectClass,
-		onExportJson,
+		onOpenSettings,
 		onTriggerFullRest,
 		onOpenHpSheet,
 		onOpenMpSheet,
@@ -101,17 +95,9 @@
 <!-- Compact Sticky Mobile Header + Pinned Quick-Vitals Strip (< lg) -->
 <div class="sticky-subbar">
 	<div class="page-container flex flex-col gap-2 py-2.5">
-		<!-- Row 1: Back, Identity & Options -->
+		<!-- Row 1: Identity & Options -->
 		<div class="flex items-center justify-between gap-2">
 			<div class="flex min-w-0 flex-1 items-center gap-2.5">
-				<a
-					href={resolve('/characters')}
-					aria-label="All Characters"
-					class="flex size-10 shrink-0 items-center justify-center rounded-full border border-border bg-card text-foreground transition-colors hover:bg-muted"
-				>
-					<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} class="size-5" />
-				</a>
-
 				<div class="flex min-w-0 flex-1 flex-col">
 					<div class="flex min-w-0 items-center gap-1.5">
 						<h1 class="truncate font-serif text-lg leading-tight font-bold text-foreground">
@@ -279,29 +265,6 @@
 			<span class="min-w-0 flex-1 break-words">{syncLabel}</span>
 		</div>
 
-		{#if sourceScopeLabel}
-			<div
-				title={enabledSourceNames.length > 0
-					? `Enabled sources: ${enabledSourceNames.join(', ')}`
-					: 'No source books enabled for this character'}
-				class="flex items-start gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs font-medium text-muted-foreground"
-			>
-				<HugeiconsIcon
-					icon={BookOpen01Icon}
-					strokeWidth={2}
-					class="mt-0.5 size-4 shrink-0 text-secondary dark:text-accent"
-				/>
-				<div class="flex min-w-0 flex-1 flex-col gap-0.5">
-					<span class="text-foreground">{sourceScopeLabel}</span>
-					{#if enabledSourceNames.length > 1}
-						<span class="text-[11px] break-words text-muted-foreground">
-							{enabledSourceNames.join(', ')}
-						</span>
-					{/if}
-				</div>
-			</div>
-		{/if}
-
 		<!-- Race / Class / Campaign Badges -->
 		<div class="flex flex-wrap items-center gap-1.5">
 			{#if character.race_name || sheet.race_name}
@@ -447,16 +410,11 @@
 				class="w-full justify-center"
 				onclick={() => {
 					optionsDrawerOpen = false;
-					onExportJson();
+					onOpenSettings();
 				}}
 			>
-				<HugeiconsIcon icon={Download01Icon} strokeWidth={2} data-icon="inline-start" />
-				<span>Export JSON</span>
-			</Button>
-
-			<Button variant="ghost" size="sm" class="w-full justify-center" href={resolve('/characters')}>
-				<HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} data-icon="inline-start" />
-				<span>All Characters</span>
+				<HugeiconsIcon icon={Settings02Icon} strokeWidth={2} data-icon="inline-start" />
+				<span>Character Settings</span>
 			</Button>
 		</div>
 	</Sheet.Content>

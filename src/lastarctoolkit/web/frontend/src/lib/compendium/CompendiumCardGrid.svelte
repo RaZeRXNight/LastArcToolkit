@@ -8,6 +8,7 @@
 	import type { Snippet } from 'svelte';
 	import {
 		getEntryKey,
+		type AeonEntry,
 		type ClassEntry,
 		type CompendiumEntry,
 		type ElementType,
@@ -78,6 +79,9 @@
 		{@const m = entry as MonsterEntry}
 		{m.header?.description ||
 			`${m.header?.size ?? ''} ${m.header?.type ?? ''} (${m.header?.alignment ?? 'unaligned'})`.trim()}
+	{:else if activeType === 'aeons'}
+		{@const a = entry as AeonEntry}
+		{a.description || a.title || (a.category === 'special_summon' ? 'Special Summon' : 'Primal')}
 	{:else if activeType === 'classes'}
 		{@const c = entry as ClassEntry}
 		{c.description || `HP: ${c.hit_points ?? '—'} · MP: ${c.mana_points ?? '—'}`}
@@ -141,6 +145,16 @@
 								{#if m.header?.cr}
 									<Badge variant="secondary">CR {m.header.cr}</Badge>
 								{/if}
+							{:else if activeType === 'aeons'}
+								{@const a = entry as AeonEntry}
+								<Badge variant={a.category === 'special_summon' ? 'secondary' : 'default'}>
+									{a.category === 'special_summon' ? 'Special' : 'Primal'}
+								</Badge>
+							{:else if activeType === 'classes'}
+								{@const c = entry as ClassEntry}
+								<Badge variant={c.class_tier === 'advanced' ? 'default' : 'outline'}>
+									{c.class_tier === 'advanced' ? 'Advanced' : 'Base'}
+								</Badge>
 							{:else if activeType === 'magick'}
 								{@const sp = entry as MagickEntry}
 								<Badge variant="secondary">{sp.mp_cost ?? 0} MP</Badge>
@@ -178,9 +192,29 @@
 									</Badge>
 								{/if}
 							</div>
+						{:else if activeType === 'aeons'}
+							{@const a = entry as AeonEntry}
+							<div class="flex flex-wrap items-center gap-1.5">
+								{#if a.affinity}
+									<Badge variant="secondary" class="text-[11px]">{a.affinity}</Badge>
+								{/if}
+								{#if a.idol_availability}
+									<Badge variant="outline" class="text-[11px]">{a.idol_availability}</Badge>
+								{/if}
+								{#if a.title}
+									<span class="truncate text-xs text-muted-foreground italic">{a.title}</span>
+								{/if}
+							</div>
 						{:else if activeType === 'classes'}
 							{@const c = entry as ClassEntry}
+							{@const totalTreeCount =
+								(c.talent_trees?.length ?? 0) + (c.supplemental_talent_trees?.length ?? 0)}
 							<div class="flex flex-wrap items-center gap-1.5">
+								{#if c.requirements?.min_level != null}
+									<Badge variant="secondary" class="font-mono text-[11px]">
+										Lv. {c.requirements.min_level}+
+									</Badge>
+								{/if}
 								{#if c.hit_points}
 									<Badge variant="secondary" class="text-[11px]">HP: {c.hit_points}</Badge>
 								{/if}
@@ -189,6 +223,12 @@
 								{/if}
 								{#if c.initiative}
 									<Badge variant="outline" class="text-[11px]">Init: {c.initiative}</Badge>
+								{/if}
+								{#if totalTreeCount > 0}
+									<Badge variant="outline" class="text-[11px]">
+										{totalTreeCount}
+										{totalTreeCount === 1 ? 'tree' : 'trees'}
+									</Badge>
 								{/if}
 							</div>
 						{:else if activeType === 'races'}

@@ -4,6 +4,10 @@ from copy import Error
 
 import pymupdf
 
+from lastarctoolkit.dataExtractors.parsers.advancedClassParser import (
+    advancedClassParser,
+)
+from lastarctoolkit.dataExtractors.parsers.aeonParser import aeonParser
 from lastarctoolkit.dataExtractors.parsers.classParser import classParser
 from lastarctoolkit.dataExtractors.parsers.equipageParser import equipageParser
 from lastarctoolkit.dataExtractors.parsers.magickParser import magickParser
@@ -11,6 +15,7 @@ from lastarctoolkit.dataExtractors.parsers.monsterParser import monsterParser
 from lastarctoolkit.dataExtractors.parsers.performanceParser import performanceParser
 from lastarctoolkit.dataExtractors.parsers.raceParser import raceParser
 from lastarctoolkit.dataExtractors.parsers.skillParser import skillParser
+from lastarctoolkit.dataExtractors.parsers.talentParser import talentParser
 from lastarctoolkit.dataExtractors.parsers.technickParser import technickParser
 
 
@@ -132,25 +137,115 @@ class pdfparser(ABC):
                 sections.append(x[1])
         return sections
 
+    @staticmethod
+    def _extract_two_column_page_text(page: pymupdf.Page) -> str:
+        """Extract text blocks in natural top-to-bottom, left-to-right 2-column order."""
+
+        blocks = [
+            b
+            for b in page.get_text("blocks")
+            if b[6] == 0 and b[4].strip()
+        ]
+        if not blocks:
+            return ""
+        mid_x = page.rect.width / 2.0
+        full_width = sorted(
+            (b for b in blocks if b[0] < mid_x - 25 and b[2] > mid_x + 25),
+            key=lambda b: (b[1], b[0]),
+        )
+        column_blocks = [
+            b for b in blocks if not (b[0] < mid_x - 25 and b[2] > mid_x + 25)
+        ]
+
+        ordered: list[tuple] = []
+        used_ids: set[int] = set()
+        cursor_y = float("-inf")
+        for fw in full_width:
+            band_y = fw[1]
+            band_cols = [
+                b
+                for idx, b in enumerate(column_blocks)
+                if idx not in used_ids and cursor_y <= b[1] < band_y
+            ]
+            # Mark used indices for band blocks before emitting
+            for idx, b in enumerate(column_blocks):
+                if idx not in used_ids and cursor_y <= b[1] < band_y:
+                    used_ids.add(idx)
+            left = sorted(
+                (b for b in band_cols if (b[0] + b[2]) / 2.0 < mid_x),
+                key=lambda b: (b[1], b[0]),
+            )
+            right = sorted(
+                (b for b in band_cols if (b[0] + b[2]) / 2.0 >= mid_x),
+                key=lambda b: (b[1], b[0]),
+            )
+            ordered.extend(left)
+            ordered.extend(right)
+
+            # Emit any left-hand table cells vertically aligned with this full-width row
+            row_left: list[tuple] = []
+            for idx, b in enumerate(column_blocks):
+                if idx in used_ids:
+                    continue
+                b_mid_y = (b[1] + b[3]) / 2.0
+                if fw[1] - 4 <= b_mid_y <= fw[3] + 4 and b[2] <= fw[0] + 20:
+                    used_ids.add(idx)
+                    row_left.append(b)
+            row_left.sort(key=lambda b: (b[0], b[1]))
+            ordered.extend(row_left)
+
+            ordered.append(fw)
+            cursor_y = band_y
+
+        tail_cols = [
+            b for idx, b in enumerate(column_blocks) if idx not in used_ids
+        ]
+        left_tail = sorted(
+            (b for b in tail_cols if (b[0] + b[2]) / 2.0 < mid_x),
+            key=lambda b: (b[1], b[0]),
+        )
+        right_tail = sorted(
+            (b for b in tail_cols if (b[0] + b[2]) / 2.0 >= mid_x),
+            key=lambda b: (b[1], b[0]),
+        )
+        ordered.extend(left_tail)
+        ordered.extend(right_tail)
+        return "\n".join(b[4].rstrip() for b in ordered)
+
     def sanitize(
-        self, startPage: int, endPage: int, *, preserve_numbers: bool = False
+        self,
+        startPage: int,
+        endPage: int,
+        *,
+        preserve_numbers: bool = False,
+        column_order: bool = False,
+        page_separator: str = "\n",
     ) -> str:
         """Extract a page range without purchaser data or page furniture."""
 
-        text = "\n".join(page.get_text()
-                         for page in self.doc.pages(startPage, endPage))
         furniture = (
             self._page_furniture_lines[1:]
             if preserve_numbers
             else self._page_furniture_lines
         )
-        return "\n".join(
-            line
-            for line in text.splitlines()
-            if not any(
-                pattern.fullmatch(line) for pattern in (*self._pii_lines, *furniture)
+        filtered_pages: list[str] = []
+        for page in self.doc.pages(startPage, endPage):
+            raw_text = (
+                self._extract_two_column_page_text(page)
+                if column_order
+                else page.get_text()
             )
-        )
+            filtered_pages.append(
+                "\n".join(
+                    line
+                    for line in raw_text.splitlines()
+                    if not any(
+                        pattern.fullmatch(line)
+                        for pattern in (*self._pii_lines, *furniture)
+                    )
+                )
+            )
+        return page_separator.join(filtered_pages)
 
     def _getSection(self, section="") -> tuple[int, int]:
         """
@@ -231,11 +326,19 @@ class pdfparser(ABC):
         ranges: list[tuple[int, int]],
         *,
         preserve_numbers: bool = False,
+        column_order: bool = False,
+        page_separator: str = "\n",
     ) -> str:
         """Sanitize and concatenate one or more ``(start, end)`` page ranges."""
 
-        return "\n".join(
-            self.sanitize(start, end, preserve_numbers=preserve_numbers)
+        return page_separator.join(
+            self.sanitize(
+                start,
+                end,
+                preserve_numbers=preserve_numbers,
+                column_order=column_order,
+                page_separator=page_separator,
+            )
             for start, end in ranges
         )
 
@@ -280,6 +383,44 @@ class pdfParserV1(pdfparser):
         # meaningful lines containing only numbers.
         text = self._sanitize_sections(ranges, preserve_numbers=True)
         return classParser(text).parse()
+
+    def parseAdvancedClasses(self):
+        """Extract advanced-class entries from this source book."""
+
+        bookHash = self.createSectionHashMap()
+        ranges = self._find_sections(bookHash, "advanced classes")
+        if not ranges:
+            return []
+        text = self._sanitize_sections(
+            ranges,
+            preserve_numbers=True,
+            column_order=True,
+            page_separator="\f",
+        )
+        return advancedClassParser(text).parse()
+
+    def parseSupplementalTalents(self):
+        """Extract standalone supplemental talent trees (e.g. Atlas & Gazetteer)."""
+
+        bookHash = self.createSectionHashMap()
+        results: list[dict] = []
+        for section_title, default_tier in (
+            ("base classes", "base"),
+            ("advanced classes", "advanced"),
+        ):
+            ranges = self._find_sections(bookHash, section_title)
+            if not ranges:
+                continue
+            text = self._sanitize_sections(
+                ranges,
+                preserve_numbers=True,
+                column_order=True,
+                page_separator="\f",
+            )
+            results.extend(
+                talentParser(text, default_class_tier=default_tier).parse()
+            )
+        return results
 
     def parseSkills(self):
         """Extract skill entries from this source book."""
@@ -330,3 +471,18 @@ class pdfParserV1(pdfparser):
             return []
         text = self._sanitize_sections(ranges)
         return performanceParser(text).parse()
+
+    def parseAeons(self):
+        """Extract Aeon (Primal) and Special Summon entries from this source book."""
+
+        bookHash = self.createSectionHashMap()
+        ranges = self._find_sections(bookHash, "aeons")
+        if not ranges:
+            return []
+        text = self._sanitize_sections(
+            ranges,
+            preserve_numbers=True,
+            column_order=True,
+            page_separator="\f",
+        )
+        return aeonParser(text).parse()

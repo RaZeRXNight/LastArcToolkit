@@ -53,23 +53,18 @@ def test_options_cache_canonicalizes_random_source_ids_and_prevents_unbounded_gr
         source_name="Core Rulebook",
     )
 
-    client = TestClient(create_app(debug=False))
+    with get_session() as session:
+        for _ in range(100):
+            res = get_character_builder_options(
+                session, source_ids=[book.uuid, uuid4()], sections=["races"]
+            )
+            assert [r["name"] for r in res["races"]] == ["Human"]
 
-    for _ in range(100):
-        resp = client.get(
-            "/v1/api/characters/options",
-            params={"source_id": f"{book.uuid},{uuid4()}", "sections": "races"},
-        )
-        assert resp.status_code == 200
-        assert [r["name"] for r in resp.json()["races"]] == ["Human"]
-
-    for _ in range(20):
-        resp = client.get(
-            "/v1/api/characters/options",
-            params={"source_id": str(uuid4()), "sections": "races"},
-        )
-        assert resp.status_code == 200
-        assert resp.json()["races"] == []
+        for _ in range(20):
+            res = get_character_builder_options(
+                session, source_ids=[uuid4()], sections=["races"]
+            )
+            assert res["races"] == []
 
     # Valid book + random UUIDs canonicalize to a single cache entry;
     # random-only UUIDs return empty without inserting cache entries.
@@ -150,11 +145,15 @@ def test_reset_database_clears_character_builder_options_cache() -> None:
         source_name="Core Rulebook",
     )
 
+    with get_session() as session:
+        before_direct = get_character_builder_options(session, sections=["core"])
+        assert [r["name"] for r in before_direct["races"]] == ["Human"]
+    assert len(_OPTIONS_CACHE) >= 1
+
     client = TestClient(create_app(debug=False))
     before = client.get("/v1/api/characters/options", params={"sections": "core"})
     assert before.status_code == 200
     assert [r["name"] for r in before.json()["races"]] == ["Human"]
-    assert len(_OPTIONS_CACHE) >= 1
 
     reset_database()
     assert len(_OPTIONS_CACHE) == 0

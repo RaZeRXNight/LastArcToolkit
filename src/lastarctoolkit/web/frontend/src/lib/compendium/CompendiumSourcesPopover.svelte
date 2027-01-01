@@ -180,7 +180,7 @@
 						{@const enabled = activeSet.has(book.uuid)}
 						<div
 							class={cn(
-								'flex min-h-10 items-center justify-between gap-2 rounded-xl px-2 py-1.5 transition-colors hover:bg-muted/70',
+								'flex min-h-10 shrink-0 items-center justify-between gap-2 rounded-xl px-2 py-1.5 transition-colors hover:bg-muted/70',
 								enabled && 'bg-muted/40'
 							)}
 						>

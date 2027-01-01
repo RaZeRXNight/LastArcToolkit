@@ -1,5 +1,13 @@
 """Public query helpers for Last Arc Toolkit database models."""
 
+from .aeon import (
+    aeon_to_dict,
+    create_aeon,
+    create_aeons,
+    get_aeon_by_id,
+    get_aeon_by_name,
+    get_aeons,
+)
 from .auth import (
     DEFAULT_SESSION_TTL_DAYS,
     DEFAULT_VERIFICATION_TTL_HOURS,
@@ -99,6 +107,7 @@ from .equipage import (
     get_equipage,
     get_equipage_by_id,
     get_equipage_by_name,
+    link_equipage_crafting_materials,
 )
 from .magick import (
     create_high_arcana,
@@ -120,6 +129,7 @@ from .monster import (
     get_monster_by_id,
     get_monster_by_name,
     get_monsters,
+    link_monster_loot_to_equipage,
     monster_to_dict,
 )
 from .performance import (
@@ -146,6 +156,15 @@ from .skill import (
     get_skills,
     skill_to_dict,
 )
+from .talent import (
+    create_supplemental_talent_tree,
+    create_supplemental_talents,
+    get_supplemental_talent_tree_by_id,
+    get_supplemental_talent_tree_by_name,
+    get_supplemental_talent_trees_for_class,
+    get_supplemental_talents,
+    supplemental_talent_tree_to_dict,
+)
 from .technick import (
     create_technick,
     create_technicks,
@@ -159,6 +178,7 @@ __all__ = [
     "DEFAULT_SESSION_TTL_DAYS",
     "DEFAULT_VERIFICATION_TTL_HOURS",
     "EncounterStateConflictError",
+    "aeon_to_dict",
     "attach_campaign_encounter",
     "auth_session_to_dict",
     "authenticate_user",
@@ -168,6 +188,8 @@ __all__ = [
     "character_to_dict",
     "class_to_dict",
     "consume_verification_token",
+    "create_aeon",
+    "create_aeons",
     "create_auth_session",
     "create_book",
     "create_campaign",
@@ -189,6 +211,8 @@ __all__ = [
     "create_races",
     "create_skill",
     "create_skills",
+    "create_supplemental_talent_tree",
+    "create_supplemental_talents",
     "create_technick",
     "create_technicks",
     "create_user_with_password",
@@ -204,6 +228,9 @@ __all__ = [
     "extract_agi_score",
     "extract_init_die",
     "format_init_die",
+    "get_aeon_by_id",
+    "get_aeon_by_name",
+    "get_aeons",
     "get_book_by_id",
     "get_book_by_name",
     "get_books",
@@ -238,6 +265,10 @@ __all__ = [
     "get_skill_by_id",
     "get_skill_by_name",
     "get_skills",
+    "get_supplemental_talent_tree_by_id",
+    "get_supplemental_talent_tree_by_name",
+    "get_supplemental_talent_trees_for_class",
+    "get_supplemental_talents",
     "get_technick_by_id",
     "get_technick_by_name",
     "get_technicks",
@@ -248,6 +279,8 @@ __all__ = [
     "high_arcana_to_dict",
     "initialize_encounter_state_from_roster",
     "join_combat",
+    "link_equipage_crafting_materials",
+    "link_monster_loot_to_equipage",
     "list_campaigns",
     "list_encounters",
     "magick_school_to_dict",
@@ -269,6 +302,7 @@ __all__ = [
     "set_encounter_monsters",
     "skill_to_dict",
     "sort_combatants_by_initiative",
+    "supplemental_talent_tree_to_dict",
     "technick_to_dict",
     "update_campaign",
     "update_character",

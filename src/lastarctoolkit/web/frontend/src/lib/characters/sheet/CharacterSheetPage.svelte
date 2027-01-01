@@ -3,12 +3,18 @@
 	import { authState } from '#lib/auth/client.svelte.js';
 	import { fetchCampaignById } from '#lib/campaigns/types.js';
 	import {
+		applySelectClassTalentTree,
+		applyToggleClassTalent
+	} from '#lib/characters/builder/classAllocation.js';
+	import {
 		ATTRIBUTES,
 		applyEquipmentAcquisition,
 		calculateCharacterSheet,
 		calculateXpProgress,
+		canDualWieldEquippedWeapons,
 		extractBuildDataFromRecord,
 		getBreakGaugePenalties,
+		getDualWieldSummary,
 		getShieldBlockSummary,
 		getWeaponAttackSummary,
 		hydrateEquipmentFromCatalog,
@@ -17,6 +23,8 @@
 		serializeBuildDataToPayload
 	} from '#lib/characters/calculator.js';
 	import CompendiumEntrySheet, {
+		resolveAeonCompendiumEntry,
+		resolveClassCompendiumEntry,
 		resolveEquipageCompendiumEntry,
 		resolveMagickCompendiumEntry,
 		resolvePerformanceCompendiumEntry,
@@ -40,6 +48,12 @@
 		type ExtraActionsAttributeFilter
 	} from '#lib/characters/extraActions.js';
 	import {
+		buildUnifiedSheetFeatures,
+		resetFeatureUsesForRest,
+		resolveAeonStatsForLevel,
+		resolveUnlockedClassFeatures
+	} from '#lib/characters/features.js';
+	import {
 		extractCharacterSourceIds,
 		formatSourceScopeLabel,
 		getEnabledSourceNames,
@@ -47,6 +61,7 @@
 		resolveSheetSourceIds
 	} from '#lib/characters/sourceScope.js';
 	import BuyEquipmentSheet from '#lib/characters/sheet/BuyEquipmentSheet.svelte';
+	import SheetAeonsTab from '#lib/characters/sheet/SheetAeonsTab.svelte';
 	import SheetBioTab from '#lib/characters/sheet/SheetBioTab.svelte';
 	import SheetCombatTab from '#lib/characters/sheet/SheetCombatTab.svelte';
 	import SheetEquipageTab from '#lib/characters/sheet/SheetEquipageTab.svelte';
@@ -56,15 +71,17 @@
 	import SheetMobileHeader from '#lib/characters/sheet/SheetMobileHeader.svelte';
 	import SheetSidebar, { type SheetSection } from '#lib/characters/sheet/SheetSidebar.svelte';
 	import SheetTalentsTechnicksTab from '#lib/characters/sheet/SheetTalentsTechnicksTab.svelte';
-	import SheetUtilityBar from '#lib/characters/sheet/SheetUtilityBar.svelte';
 	import SheetVitalsDrawers from '#lib/characters/sheet/SheetVitalsDrawers.svelte';
 	import {
 		fetchCharacterById,
 		fetchCharacterOptionsSection,
 		updateCharacterFullApi,
+		type ActiveAeonState,
+		type AeonOption,
 		type CharacterBuildData,
 		type CharacterBuilderOptions,
 		type CharacterEquipmentItem,
+		type CharacterFeatureUseState,
 		type CharacterFullRecord,
 		type ComputedSkillEntry,
 		type MagickOption,
@@ -75,8 +92,9 @@
 		slugifyFilename,
 		triggerJsonDownload
 	} from '#lib/storage/backup.js';
-	import { characterVault, isEnvelopeVisibleForUser } from '#lib/storage/characterVault.svelte.js';
+	import { characterVault } from '#lib/storage/characterVault.svelte.js';
 	import { VAULT_SCHEMA_VERSION } from '#lib/storage/types.js';
+	import VaultBackupSheet from '#lib/storage/VaultBackupSheet.svelte';
 	import {
 		fetchCompendiumBooks,
 		type CompendiumBook,
@@ -84,6 +102,7 @@
 		type ElementType,
 		type EquipageEntry
 	} from '#lib/compendium/types.js';
+	import { collapseAllSourcesSelection } from '#lib/compendium/url-state.js';
 	import * as Alert from '#lib/components/ui/alert/index.js';
 	import { Button } from '#lib/components/ui/button/index.js';
 	import * as Card from '#lib/components/ui/card/index.js';
@@ -114,12 +133,14 @@
 		technicks: [],
 		magick: [],
 		performances: [],
-		equipage: []
+		equipage: [],
+		aeons: []
 	});
 	let books = $state.raw<CompendiumBook[]>([]);
 	let campaignSourceIds = $state.raw<string[] | null>(null);
 	let deferredLoaded = $state(false);
 	let loadVersion = 0;
+	let optionsReloadVersion = 0;
 
 	let build = $state<CharacterBuildData | null>(null);
 	let canEdit = $state(false);
@@ -185,6 +206,7 @@
 	let weaponSkillOverrides = $state<Record<string, string>>({});
 	let shieldSkillOverrides = $state<Record<string, string>>({});
 	let shieldBlocksThisTurn = $state(0);
+	let readOnlyDualWield = $state(false);
 
 	function openExtraActions(attribute: ExtraActionsAttributeFilter = 'all') {
 		extraActionsAttributeFilter = attribute;
@@ -205,6 +227,7 @@
 	let mpSheetOpen = $state(false);
 	let breakSheetOpen = $state(false);
 	let xpSheetOpen = $state(false);
+	let settingsSheetOpen = $state(false);
 	let buyEquipmentSheetOpen = $state(false);
 	let equipReplaceDialogOpen = $state(false);
 	let equipReplaceSession = $state(0);
@@ -247,6 +270,10 @@
 		perfOrName: PerformanceOption | { name: string; description?: string } | string
 	) {
 		openCompendiumEntry('performances', resolvePerformanceCompendiumEntry(perfOrName, options));
+	}
+
+	function inspectAeon(aeonOrName: AeonOption | { name: string; description?: string } | string) {
+		openCompendiumEntry('aeons', resolveAeonCompendiumEntry(aeonOrName, options));
 	}
 
 	let selectedRace = $derived(
@@ -301,6 +328,14 @@
 	});
 
 	let breakPenalties = $derived(getBreakGaugePenalties(sheet?.play_state.break_gauge ?? 0));
+
+	let dualWieldSummary = $derived(getDualWieldSummary(sheet?.technicks.all));
+
+	let canDualWield = $derived(sheet ? canDualWieldEquippedWeapons(sheet) : false);
+
+	let dualWieldActive = $derived(
+		canDualWield && (canEdit ? Boolean(sheet?.play_state.dual_wielding) : readOnlyDualWield)
+	);
 
 	let effectiveSpeed = $derived.by(() => {
 		if (!sheet) return 6;
@@ -413,6 +448,28 @@
 		});
 	});
 
+	let unlockedClassFeatures = $derived(
+		sheet ? resolveUnlockedClassFeatures(sheet, options.classes, selectedClass) : []
+	);
+
+	let pinnedCombatFeatures = $derived.by(() => {
+		if (!sheet) return [];
+		const pinnedIds = sheet.play_state.pinned_features ?? [];
+		if (pinnedIds.length === 0) return [];
+		const allFeatures = buildUnifiedSheetFeatures({
+			classFeatures: unlockedClassFeatures,
+			talents: resolvedTalents,
+			technicks: resolvedTechnicks,
+			race: selectedRace
+		});
+		const byId = new Map(allFeatures.map((f) => [f.id, f]));
+		return pinnedIds
+			.map((id) => byId.get(id))
+			.filter((f): f is NonNullable<typeof f> => Boolean(f));
+	});
+
+	let showAeonsTab = $derived(Boolean(sheet?.spellbook.can_summon_aeons));
+
 	let activeEnvelope = $derived(
 		activeLocalId
 			? (characterVault.visibleEnvelopes.find((e) => e.localId === activeLocalId) ?? null)
@@ -439,6 +496,10 @@
 				if (activeEnvelope.cloudId) {
 					return 'Saved Locally · Cloud Pending';
 				}
+			} else if (activeEnvelope.cloudId) {
+				return activeEnvelope.syncStatus === 'local_modified'
+					? 'Offline Copy · Unsynced Edits'
+					: 'Offline Copy (Cloud Character)';
 			}
 			return 'Saved Locally in Vault';
 		}
@@ -452,7 +513,18 @@
 		Object.fromEntries(books.map((b) => [b.uuid, b.name])) as Record<string, string>
 	);
 
-	let characterSourceIds = $derived(extractCharacterSourceIds(character?.data));
+	let activeCampaignId = $derived(
+		character?.campaigns?.find((c) => c.active)?.campaign_id ??
+			character?.campaigns?.[0]?.campaign_id ??
+			null
+	);
+
+	let characterSourceIds = $derived.by(() => {
+		if (build && build.enabled_source_ids !== undefined) {
+			return build.enabled_source_ids;
+		}
+		return extractCharacterSourceIds(character?.data);
+	});
 
 	let effectiveSourceIds = $derived(resolveSheetSourceIds(characterSourceIds, campaignSourceIds));
 
@@ -480,20 +552,27 @@
 
 	let desktopTabs = $derived.by(() => {
 		if (!sheet) return [];
-		return [
-			{ id: 'combat' as const, label: 'Combat & Skills' },
-			{ id: 'actions' as const, label: `Extra Actions (${availableSkillActionCount})` },
-			{ id: 'equipment' as const, label: `Equipage (${sheet.equipment.items.length})` },
+		const tabs: { id: Exclude<SheetSection, 'skills'>; label: string }[] = [
+			{ id: 'combat', label: 'Combat & Skills' },
+			{ id: 'actions', label: `Extra Actions (${availableSkillActionCount})` },
+			{ id: 'equipment', label: `Equipage (${sheet.equipment.items.length})` },
 			{
-				id: 'talents_technicks' as const,
-				label: `Talents & Technicks (${resolvedTalents.length + resolvedTechnicks.length})`
+				id: 'talents_technicks',
+				label: `Features & Talents (${unlockedClassFeatures.length + resolvedTalents.length + resolvedTechnicks.length + (selectedRace?.traits ?? []).length})`
 			},
 			{
-				id: 'magick' as const,
+				id: 'magick',
 				label: `Magick & Performances (${resolvedSpells.length + resolvedPerformances.length})`
-			},
-			{ id: 'bio' as const, label: 'Bio & Notes' }
+			}
 		];
+		if (showAeonsTab) {
+			tabs.push({
+				id: 'aeons',
+				label: `Aeons (${(sheet.spellbook.aeons ?? []).length})`
+			});
+		}
+		tabs.push({ id: 'bio', label: 'Bio & Notes' });
+		return tabs;
 	});
 
 	let activeDesktopTab = $derived<Exclude<SheetSection, 'skills'>>(
@@ -556,11 +635,17 @@
 				hands_required: 1 as const,
 				finesse_applied: false,
 				allowed_skills: ['1-Handed'],
-				skill_options: [{ skill_name: '1-Handed', attack_mod: 0, trained: false }]
+				skill_options: [{ skill_name: '1-Handed', attack_mod: 0, trained: false }],
+				dual_wield_applied: false,
+				dual_wield_penalty: 0,
+				dual_wield_tier: 0 as const,
+				dual_wield_technick: null
 			};
 		}
 		const key = `${weapon.category}:${weapon.name}`;
-		return getWeaponAttackSummary(weapon, sheet, weaponSkillOverrides[key]);
+		return getWeaponAttackSummary(weapon, sheet, weaponSkillOverrides[key], {
+			dualWielding: dualWieldActive
+		});
 	}
 
 	function resolveShieldBlock(shield: CharacterEquipmentItem) {
@@ -640,6 +725,9 @@
 									spells: build.spells,
 									performances: build.performances,
 									bio: sheet.bio,
+									...(build.enabled_source_ids !== undefined
+										? { enabled_source_ids: build.enabled_source_ids }
+										: {}),
 									play_state: sheet.play_state
 								}
 							}
@@ -781,10 +869,132 @@
 			break_gauge: 0,
 			hero_points_current: sheet.stats.hero_points_max,
 			second_wind_used: 0,
-			active_effect_ids: []
+			active_effect_ids: [],
+			feature_uses: resetFeatureUsesForRest(sheet.play_state.feature_uses, 'day'),
+			active_aeon: null
 		};
 		shieldBlocksThisTurn = 0;
-		toast.success('Completed a Full Rest: HP, MP, Break Gauge, and Hero Points restored.');
+		toast.success(
+			'Completed a Full Rest: HP, MP, Break Gauge, Hero Points, and ability uses restored.'
+		);
+		void persistSheetState();
+	}
+
+	function setFeatureUseState(featureId: string, nextState: CharacterFeatureUseState | null) {
+		if (!build || !sheet || !canEdit) return;
+		const current = { ...(sheet.play_state.feature_uses ?? {}) };
+		if (nextState === null) {
+			delete current[featureId];
+		} else {
+			current[featureId] = nextState;
+		}
+		build.play_state = { ...sheet.play_state, feature_uses: current };
+		void persistSheetState();
+	}
+
+	function resetFeatureUses(scope: 'encounter' | 'day') {
+		if (!build || !sheet || !canEdit) return;
+		build.play_state = {
+			...sheet.play_state,
+			feature_uses: resetFeatureUsesForRest(sheet.play_state.feature_uses, scope)
+		};
+		toast.success(
+			scope === 'encounter'
+				? 'Encounter ability uses restored.'
+				: 'Encounter and daily ability uses restored.'
+		);
+		void persistSheetState();
+	}
+
+	function togglePinFeature(featureId: string) {
+		if (!build || !sheet || !canEdit) return;
+		const current = sheet.play_state.pinned_features ?? [];
+		const next = current.includes(featureId)
+			? current.filter((id) => id !== featureId)
+			: [...current, featureId];
+		build.play_state = { ...sheet.play_state, pinned_features: next };
+		void persistSheetState();
+	}
+
+	function spendFeatureMp(label: string, mpCost: number) {
+		if (!build || !sheet || !canEdit || mpCost <= 0) return;
+		if (sheet.play_state.mp_current < mpCost) {
+			toast.error(`Not enough MP for ${label} (requires ${mpCost} MP).`);
+			return;
+		}
+		const nextMp = Math.max(0, sheet.play_state.mp_current - mpCost);
+		build.play_state = { ...sheet.play_state, mp_current: nextMp };
+		toast.success(`Spent ${mpCost} MP for ${label} (${nextMp}/${sheet.stats.max_mp} MP left).`);
+		void persistSheetState();
+	}
+
+	function toggleBoundAeon(aeonName: string) {
+		if (!build || !canEdit) return;
+		const current = build.aeons ?? [];
+		const low = aeonName.trim().toLowerCase();
+		const exists = current.some((a) => a.trim().toLowerCase() === low);
+		build.aeons = exists
+			? current.filter((a) => a.trim().toLowerCase() !== low)
+			: [...current, aeonName.trim()];
+		toast.success(exists ? `Unbound ${aeonName}.` : `Bound ${aeonName}.`);
+		void persistSheetState();
+	}
+
+	function summonAeon(aeon: AeonOption, deductMp: boolean) {
+		if (!build || !sheet || !canEdit) return;
+		const effectiveLevel =
+			sheet.spellbook.summoner_level && sheet.spellbook.summoner_level > 0
+				? sheet.spellbook.summoner_level
+				: Math.min(10, Math.max(1, sheet.level));
+		const stats = resolveAeonStatsForLevel(
+			aeon,
+			effectiveLevel,
+			sheet.attribute_modifiers.mnd ?? 0
+		);
+		let nextMp = sheet.play_state.mp_current;
+		if (deductMp && stats.summonMpCost != null) {
+			if (nextMp < stats.summonMpCost) {
+				toast.error(`Need ${stats.summonMpCost} MP to summon ${aeon.name}.`);
+				return;
+			}
+			nextMp = Math.max(0, nextMp - stats.summonMpCost);
+		}
+		build.play_state = {
+			...sheet.play_state,
+			mp_current: nextMp,
+			active_aeon: {
+				name: aeon.name,
+				hp_current: stats.maxHp,
+				mp_current: stats.maxMp,
+				turns_remaining: stats.durationTurns,
+				summoned: true
+			}
+		};
+		toast.success(
+			deductMp && stats.summonMpCost != null
+				? `Summoned ${aeon.name} (-${stats.summonMpCost} MP, ${stats.durationTurns} turns).`
+				: `Summoned ${aeon.name} (${stats.durationTurns} turns).`
+		);
+		void persistSheetState();
+	}
+
+	function dismissAeon() {
+		if (!build || !sheet || !canEdit) return;
+		const prevName = sheet.play_state.active_aeon?.name ?? 'Aeon';
+		build.play_state = { ...sheet.play_state, active_aeon: null };
+		toast.info(`Dismissed ${prevName}.`);
+		void persistSheetState();
+	}
+
+	function updateActiveAeon(patch: Partial<ActiveAeonState>) {
+		if (!build || !sheet || !canEdit || !sheet.play_state.active_aeon) return;
+		build.play_state = {
+			...sheet.play_state,
+			active_aeon: {
+				...sheet.play_state.active_aeon,
+				...patch
+			}
+		};
 		void persistSheetState();
 	}
 
@@ -795,6 +1005,54 @@
 			? current.filter((id) => id !== effectId)
 			: [...current, effectId];
 		build.play_state = { ...sheet.play_state, active_effect_ids: next };
+		void persistSheetState();
+	}
+
+	function selectSheetTalentTree(
+		classKey: { classId?: number | null; className?: string | null },
+		treeName: string | null
+	) {
+		if (!build || !canEdit) return;
+		const next = applySelectClassTalentTree(build, options.classes, classKey, treeName);
+		if (!next) return;
+		build.classes = next.classes;
+		build.talents = next.talents;
+		if (next.clearedTalents.length > 0) {
+			toast.info(
+				treeName
+					? `Switched ${classKey.className ?? 'class'} talent tree to ${treeName} (cleared ${next.clearedTalents.join(', ')}).`
+					: `Cleared ${classKey.className ?? 'class'} talent tree lock (${next.clearedTalents.join(', ')} removed).`
+			);
+		}
+		void persistSheetState();
+	}
+
+	function toggleSheetTalent(
+		classKey: { classId?: number | null; className?: string | null },
+		treeName: string,
+		talentName: string
+	) {
+		if (!build || !canEdit) return;
+		const next = applyToggleClassTalent(build, options.classes, classKey, treeName, talentName);
+		if (!next) {
+			toast.warning(
+				`Each class is restricted to 1 talent tree. Switch ${classKey.className ?? 'this class'} to ${treeName} first.`
+			);
+			return;
+		}
+		build.classes = next.classes;
+		build.talents = next.talents;
+		void persistSheetState();
+	}
+
+	function toggleDualWield() {
+		if (!sheet || !canDualWield) return;
+		if (!canEdit || !build) {
+			readOnlyDualWield = !readOnlyDualWield;
+			return;
+		}
+		const next = !sheet.play_state.dual_wielding;
+		build.play_state = { ...sheet.play_state, dual_wielding: next };
 		void persistSheetState();
 	}
 
@@ -1159,6 +1417,75 @@
 		acquireEquipmentItem(entry, 'give');
 	}
 
+	async function reloadSheetOptions(campId: string | null, srcIds: string[] | null) {
+		const version = ++optionsReloadVersion;
+		const capturedLoadVersion = loadVersion;
+		deferredLoaded = false;
+		let failedOffline = false;
+
+		const deferredPromise = fetchCharacterOptionsSection({
+			campaign_id: campId,
+			sections: 'deferred',
+			source_ids: srcIds,
+			bypassCache: catalogsOffline
+		})
+			.then((deferred) => {
+				if (version !== optionsReloadVersion || capturedLoadVersion !== loadVersion) return;
+				options = {
+					...options,
+					technicks: deferred.technicks ?? [],
+					magick: deferred.magick ?? [],
+					performances: deferred.performances ?? [],
+					equipage: deferred.equipage ?? [],
+					aeons: deferred.aeons ?? []
+				};
+				deferredLoaded = true;
+			})
+			.catch((err) => {
+				if (version !== optionsReloadVersion || capturedLoadVersion !== loadVersion) return;
+				if (isOfflineError(err) || serverStatus.offline) {
+					failedOffline = true;
+					catalogsOffline = true;
+				} else {
+					toast.error(err instanceof Error ? err.message : 'Failed to reload extended catalogs.');
+				}
+			});
+
+		try {
+			const coreOpts = await fetchCharacterOptionsSection({
+				campaign_id: campId,
+				sections: 'core',
+				source_ids: srcIds,
+				bypassCache: catalogsOffline
+			});
+			if (version !== optionsReloadVersion || capturedLoadVersion !== loadVersion) return;
+			catalogsOffline = failedOffline;
+			options = {
+				...options,
+				races: coreOpts.races ?? [],
+				classes: coreOpts.classes ?? [],
+				skills: coreOpts.skills ?? []
+			};
+		} catch (err) {
+			if (version !== optionsReloadVersion || capturedLoadVersion !== loadVersion) return;
+			if (isOfflineError(err) || serverStatus.offline) {
+				catalogsOffline = true;
+			} else {
+				toast.error(err instanceof Error ? err.message : 'Failed to reload source catalogs.');
+			}
+		}
+		void deferredPromise;
+	}
+
+	function handleSourcesChange(nextSourceIds: string[] | null) {
+		if (!build || !canEdit) return;
+		const collapsed =
+			nextSourceIds === null ? null : collapseAllSourcesSelection(nextSourceIds, books);
+		build.enabled_source_ids = collapsed;
+		void persistSheetState();
+		void reloadSheetOptions(activeCampaignId, collapsed);
+	}
+
 	async function loadCharacterSheet(localId: string | null, cloudId: string | null) {
 		const version = ++loadVersion;
 		loading = true;
@@ -1171,6 +1498,7 @@
 		buySheetInitialCategory = null;
 		shieldSkillOverrides = {};
 		shieldBlocksThisTurn = 0;
+		readOnlyDualWield = false;
 		options = {
 			races: [],
 			classes: [],
@@ -1178,7 +1506,8 @@
 			technicks: [],
 			magick: [],
 			performances: [],
-			equipage: []
+			equipage: [],
+			aeons: []
 		};
 		try {
 			await characterVault.init();
@@ -1187,7 +1516,7 @@
 			let localEnv =
 				(localId ? characterVault.getByLocalId(localId) : null) ??
 				(cloudId ? characterVault.getByAnyId(cloudId) : null);
-			if (localEnv && !isEnvelopeVisibleForUser(localEnv, authState.user?.id ?? null)) {
+			if (localEnv && !characterVault.isVisibleEnvelope(localEnv)) {
 				localEnv = null;
 			}
 
@@ -1248,7 +1577,7 @@
 			}
 
 			const enabledSources = extractCharacterSourceIds(loadedChar.data);
-			const activeCampaignId =
+			const loadedCampaignId =
 				loadedChar.campaigns?.find((c) => c.active)?.campaign_id ??
 				loadedChar.campaigns?.[0]?.campaign_id ??
 				null;
@@ -1263,11 +1592,14 @@
 					// Best-effort book names lookup
 				});
 
-			const campaignPromise = activeCampaignId
-				? fetchCampaignById(activeCampaignId)
+			const campaignPromise = loadedCampaignId
+				? fetchCampaignById(loadedCampaignId)
 						.then((campaign) => {
 							if (version === loadVersion) {
-								campaignSourceIds = campaign.sources.filter((s) => s.enabled).map((s) => s.book_id);
+								campaignSourceIds =
+									campaign.sources.length > 0
+										? campaign.sources.filter((s) => s.enabled).map((s) => s.book_id)
+										: null;
 							}
 						})
 						.catch(() => {
@@ -1277,7 +1609,7 @@
 
 			let optionsFailedOffline = false;
 			const deferredPromise = fetchCharacterOptionsSection({
-				campaign_id: activeCampaignId,
+				campaign_id: loadedCampaignId,
 				sections: 'deferred',
 				source_ids: enabledSources
 			})
@@ -1288,7 +1620,8 @@
 						technicks: deferred.technicks ?? [],
 						magick: deferred.magick ?? [],
 						performances: deferred.performances ?? [],
-						equipage: deferred.equipage ?? []
+						equipage: deferred.equipage ?? [],
+						aeons: deferred.aeons ?? []
 					};
 					deferredLoaded = true;
 				})
@@ -1301,7 +1634,7 @@
 				});
 
 			const coreOpts = await fetchCharacterOptionsSection({
-				campaign_id: activeCampaignId,
+				campaign_id: loadedCampaignId,
 				sections: 'core',
 				source_ids: enabledSources
 			}).catch((err) => {
@@ -1341,7 +1674,7 @@
 	let loadedKey: string | null = null;
 
 	$effect(() => {
-		if (!authState.initialized) return;
+		if (!authState.ready) return;
 		const params = new URLSearchParams(window.location.search);
 		const localId = params.get('local_id');
 		const cloudId = params.get('id');
@@ -1362,7 +1695,7 @@
 	<title>{character?.name ?? 'Character Sheet'} — Last Arc Toolkit</title>
 </svelte:head>
 
-{#if !authState.initialized || loading}
+{#if !authState.ready || loading}
 	<main class="page-container page-main gap-4">
 		<Card.Root class="flex items-center justify-center py-20">
 			<Spinner class="size-8 text-primary" />
@@ -1412,23 +1745,6 @@
 	</main>
 {:else}
 	<div class="viewport-shell">
-		<!-- Desktop Sheet Utility Bar -->
-		<div class="shrink-0">
-			<SheetUtilityBar
-				{sheet}
-				{builderQueryString}
-				{canEdit}
-				{saving}
-				{syncLabel}
-				isOffline={catalogsOffline || serverStatus.offline}
-				{isCloudSynced}
-				{sourceScopeLabel}
-				{enabledSourceNames}
-				onExportJson={() => void handleExportJson()}
-				onTriggerFullRest={triggerFullRest}
-			/>
-		</div>
-
 		<!-- Mobile Compact Sticky Header + Pinned Quick-Vitals Strip -->
 		<SheetMobileHeader
 			{character}
@@ -1441,8 +1757,6 @@
 			{syncLabel}
 			isOffline={catalogsOffline || serverStatus.offline}
 			{isCloudSynced}
-			{sourceScopeLabel}
-			{enabledSourceNames}
 			{breakPenalties}
 			{effectiveSpeed}
 			{effectiveDefences}
@@ -1464,25 +1778,10 @@
 					(className ? options.classes.find((c) => c.name === className) : undefined) ??
 					selectedClass;
 				if (targetClass) {
-					openCompendiumEntry('classes', {
-						id: targetClass.id,
-						source_id: targetClass.source_id,
-						name: targetClass.name,
-						description: targetClass.description,
-						progression: targetClass.progression,
-						class_skills: targetClass.class_skills,
-						hit_points: targetClass.hit_points,
-						mana_points: targetClass.mana_points,
-						defence_bonuses: targetClass.defence_bonuses,
-						initiative: targetClass.initiative,
-						starting_technicks: targetClass.starting_technicks,
-						bonus_technicks: targetClass.bonus_technicks,
-						talent_trees: targetClass.talent_trees,
-						starting_gold: targetClass.starting_gold
-					});
+					openCompendiumEntry('classes', resolveClassCompendiumEntry(targetClass));
 				}
 			}}
-			onExportJson={() => void handleExportJson()}
+			onOpenSettings={() => (settingsSheetOpen = true)}
 			onTriggerFullRest={triggerFullRest}
 			onOpenHpSheet={() => (hpSheetOpen = true)}
 			onOpenMpSheet={() => (mpSheetOpen = true)}
@@ -1492,7 +1791,7 @@
 		/>
 
 		<!-- 12-Column Split-Rail Living Character Sheet -->
-		<main class="page-container sheet-main">
+		<main class="page-container sheet-main min-w-0 overflow-x-clip">
 			{#if catalogsOffline}
 				<Alert.Root class="shrink-0">
 					<HugeiconsIcon icon={CloudOffIcon} strokeWidth={2} />
@@ -1511,7 +1810,12 @@
 					{sheet}
 					{selectedRace}
 					{selectedClass}
+					{builderQueryString}
 					{canEdit}
+					{saving}
+					{syncLabel}
+					isOffline={catalogsOffline || serverStatus.offline}
+					{isCloudSynced}
 					{breakPenalties}
 					{effectiveSpeed}
 					{effectiveDefences}
@@ -1533,24 +1837,11 @@
 							(className ? options.classes.find((c) => c.name === className) : undefined) ??
 							selectedClass;
 						if (targetClass) {
-							openCompendiumEntry('classes', {
-								id: targetClass.id,
-								source_id: targetClass.source_id,
-								name: targetClass.name,
-								description: targetClass.description,
-								progression: targetClass.progression,
-								class_skills: targetClass.class_skills,
-								hit_points: targetClass.hit_points,
-								mana_points: targetClass.mana_points,
-								defence_bonuses: targetClass.defence_bonuses,
-								initiative: targetClass.initiative,
-								starting_technicks: targetClass.starting_technicks,
-								bonus_technicks: targetClass.bonus_technicks,
-								talent_trees: targetClass.talent_trees,
-								starting_gold: targetClass.starting_gold
-							});
+							openCompendiumEntry('classes', resolveClassCompendiumEntry(targetClass));
 						}
 					}}
+					onTriggerFullRest={triggerFullRest}
+					onOpenSettings={() => (settingsSheetOpen = true)}
 					onAdjustHp={adjustHp}
 					onTriggerSecondWind={triggerSecondWind}
 					onAdjustMp={adjustMp}
@@ -1572,7 +1863,7 @@
 					<div
 						role="tablist"
 						aria-label="Sheet Sections"
-						class="hidden shrink-0 items-center gap-1.5 overflow-x-auto border-b border-border pb-2.5 lg:flex"
+						class="hidden shrink-0 flex-wrap items-center gap-1 border-b border-border pb-2.5 lg:flex"
 					>
 						{#each desktopTabs as tab, idx (tab.id)}
 							{@const isSelected = activeDesktopTab === tab.id}
@@ -1585,7 +1876,7 @@
 								onclick={() => (activeSection = tab.id)}
 								onkeydown={(e) => handleDesktopTabKeydown(e, idx)}
 								class={cn(
-									'relative shrink-0 rounded-full px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors',
+									'relative shrink-0 rounded-full px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors',
 									isSelected
 										? 'border border-secondary bg-secondary text-secondary-foreground dark:border-accent dark:bg-secondary'
 										: 'border border-transparent text-muted-foreground hover:bg-muted/60 hover:text-foreground'
@@ -1634,12 +1925,15 @@
 						</div>
 					{/if}
 
-					<!-- Mobile Abilities Sub-Switcher (Talents/Technicks vs Magick/Performances) -->
-					{#if activeSection === 'talents_technicks' || activeSection === 'magick'}
+					<!-- Mobile Abilities Sub-Switcher (Features/Talents vs Magick vs Aeons) -->
+					{#if activeSection === 'talents_technicks' || activeSection === 'magick' || activeSection === 'aeons'}
 						<div
 							role="tablist"
 							aria-label="Abilities Sections"
-							class="grid grid-cols-2 gap-1.5 rounded-xl border border-border bg-card p-1 lg:hidden"
+							class={cn(
+								'grid gap-1.5 rounded-xl border border-border bg-card p-1 lg:hidden',
+								showAeonsTab ? 'grid-cols-3' : 'grid-cols-2'
+							)}
 						>
 							<button
 								type="button"
@@ -1653,7 +1947,10 @@
 										: 'text-muted-foreground hover:text-foreground'
 								)}
 							>
-								Talents &amp; Tech ({resolvedTalents.length + resolvedTechnicks.length})
+								Features ({unlockedClassFeatures.length +
+									resolvedTalents.length +
+									resolvedTechnicks.length +
+									(selectedRace?.traits ?? []).length})
 							</button>
 							<button
 								type="button"
@@ -1667,8 +1964,24 @@
 										: 'text-muted-foreground hover:text-foreground'
 								)}
 							>
-								Magick &amp; Perf ({resolvedSpells.length + resolvedPerformances.length})
+								Magick ({resolvedSpells.length + resolvedPerformances.length})
 							</button>
+							{#if showAeonsTab}
+								<button
+									type="button"
+									role="tab"
+									aria-selected={activeSection === 'aeons'}
+									onclick={() => (activeSection = 'aeons')}
+									class={cn(
+										'min-h-10 min-w-0 truncate rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors',
+										activeSection === 'aeons'
+											? 'bg-secondary text-secondary-foreground'
+											: 'text-muted-foreground hover:text-foreground'
+									)}
+								>
+									Aeons ({(sheet.spellbook.aeons ?? []).length})
+								</button>
+							{/if}
 						</div>
 					{/if}
 
@@ -1686,13 +1999,18 @@
 								mobileTab={activeSection === 'skills' ? 'skills' : 'combat'}
 								{maxAttributeScore}
 								{breakPenalties}
+								{dualWieldSummary}
+								{canDualWield}
+								{dualWieldActive}
 								{effectsBySource}
 								{toggleableEffects}
+								pinnedFeatures={pinnedCombatFeatures}
 								{visibleSkills}
 								{skillsTrainedOnlyFilter}
 								{resolveWeaponAttack}
 								{resolveShieldBlock}
 								{shieldBlocksThisTurn}
+								onToggleDualWield={toggleDualWield}
 								onSelectWeaponSkill={(wpnKey, skillName) => {
 									weaponSkillOverrides = { ...weaponSkillOverrides, [wpnKey]: skillName };
 								}}
@@ -1706,6 +2024,9 @@
 									shieldBlocksThisTurn = 0;
 								}}
 								onToggleSituationalEffect={toggleSituationalEffect}
+								onSetFeatureUse={setFeatureUseState}
+								onTogglePinFeature={togglePinFeature}
+								onSpendFeatureMp={spendFeatureMp}
 								onToggleSkillsFilter={(v) => (skillsTrainedOnlyFilter = v)}
 								onTriggerSecondWind={triggerSecondWind}
 								onCycleHeroPoints={cycleHeroPoints}
@@ -1758,6 +2079,9 @@
 							/>
 						{:else if activeSection === 'talents_technicks'}
 							<SheetTalentsTechnicksTab
+								{sheet}
+								classesCatalog={options.classes}
+								{selectedClass}
 								{resolvedTalents}
 								{resolvedTechnicks}
 								{selectedRace}
@@ -1765,6 +2089,12 @@
 								{canEdit}
 								onInspectTechnick={inspectTechnick}
 								onToggleSituationalEffect={toggleSituationalEffect}
+								onSelectTalentTree={selectSheetTalentTree}
+								onToggleTalent={toggleSheetTalent}
+								onSetFeatureUse={setFeatureUseState}
+								onResetFeatureUses={resetFeatureUses}
+								onTogglePinFeature={togglePinFeature}
+								onSpendMp={spendFeatureMp}
 							/>
 						{:else if activeSection === 'magick'}
 							<SheetMagickTab
@@ -1772,6 +2102,7 @@
 								{resolvedPerformances}
 								maxSpellsKnown={sheet.spellbook.max_spells_known}
 								maxPerformancesKnown={sheet.spellbook.max_performances_known}
+								mpCurrent={sheet.play_state.mp_current}
 								{canEdit}
 								availableSpells={options.magick}
 								availablePerformances={options.performances}
@@ -1779,6 +2110,18 @@
 								onInspectPerformance={inspectPerformance}
 								onLearnSpell={(name) => openLearnDialog('magick', name)}
 								onLearnPerformance={(name) => openLearnDialog('performances', name)}
+								onSpendMp={spendFeatureMp}
+							/>
+						{:else if activeSection === 'aeons'}
+							<SheetAeonsTab
+								{sheet}
+								availableAeons={options.aeons ?? []}
+								{canEdit}
+								onInspectAeon={inspectAeon}
+								onToggleBindAeon={toggleBoundAeon}
+								onSummonAeon={summonAeon}
+								onDismissAeon={dismissAeon}
+								onUpdateActiveAeon={updateActiveAeon}
 							/>
 						{:else if activeSection === 'bio'}
 							<SheetBioTab
@@ -1866,6 +2209,31 @@
 				entry={compendiumSheetEntry}
 				sourceName={compendiumSheetSourceName}
 				openPageInNewTab={compendiumSheetType === 'equipage'}
+			/>
+
+			<VaultBackupSheet
+				bind:open={settingsSheetOpen}
+				title="Character Settings"
+				{activeLocalId}
+				activeCharacterName={character.name}
+				campaignId={activeCampaignId}
+				showSources={true}
+				canEditSources={canEdit}
+				{books}
+				selectedSourceIds={characterSourceIds}
+				{sourceScopeLabel}
+				{enabledSourceNames}
+				{syncLabel}
+				isOffline={catalogsOffline || serverStatus.offline}
+				{isCloudSynced}
+				campaignSourcesNote={campaignSourceIds !== null
+					? 'Campaign is assigned — active sources are intersected with campaign-enabled rulebooks.'
+					: null}
+				onSourcesChange={canEdit ? handleSourcesChange : undefined}
+				onExportSingle={() => void handleExportJson()}
+				onVaultChanged={() => {
+					void loadCharacterSheet(activeLocalId, activeCloudId);
+				}}
 			/>
 		</main>
 

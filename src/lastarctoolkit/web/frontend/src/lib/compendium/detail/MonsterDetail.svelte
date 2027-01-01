@@ -5,6 +5,7 @@
 	import { resolveMonsterAttackWeaponRange } from '#lib/shared/weaponRanges.js';
 	import { formatCommaSpacing, formatMonsterAttack, type MonsterEntry } from '../types.js';
 	import { entityLink, statPill } from './DetailPrimitives.svelte';
+	import MonsterLootSection from './MonsterLootSection.svelte';
 
 	interface Props {
 		monster: MonsterEntry;
@@ -16,6 +17,14 @@
 	let def = $derived(monster.defence ?? {});
 	let off = $derived(monster.offence ?? {});
 	let stats = $derived(monster.statistics ?? {});
+	let hasItems = $derived(
+		Boolean(
+			monster.items &&
+			((monster.items.equipped?.length ?? 0) > 0 ||
+				(monster.items.loot?.length ?? 0) > 0 ||
+				(monster.items.steal?.length ?? 0) > 0)
+		)
+	);
 </script>
 
 {#if h.description}
@@ -270,5 +279,13 @@
 				</Card.Root>
 			{/each}
 		</div>
+	</section>
+{/if}
+
+<!-- Items: Equipped, Loot & Steal -->
+{#if hasItems}
+	<section class="flex min-w-0 flex-col gap-3">
+		<h3 class="section-eyebrow section-eyebrow--muted">Items &amp; Loot</h3>
+		<MonsterLootSection items={monster.items} variant="compact" />
 	</section>
 {/if}

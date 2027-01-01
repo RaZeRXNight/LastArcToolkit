@@ -89,12 +89,43 @@ def create_class(
     else:
         base_class.name = name
 
+    raw_tier = str(data.get("class_tier") or "base").strip().lower()
+    base_class.class_tier = raw_tier if raw_tier in {"base", "advanced"} else "base"
     base_class.description = str(data.get("description") or "").strip()
     base_class.hit_points = str(data.get("hit_points") or "").strip()
     base_class.mana_points = str(data.get("mana_points") or "").strip()
     base_class.defence_bonuses = str(data.get("defence_bonuses") or "").strip()
     base_class.initiative = str(data.get("initiative") or "").strip()
     base_class.starting_gold = str(data.get("starting_gold") or "").strip()
+
+    raw_requirements = data.get("requirements")
+    base_class.requirements = (
+        dict(raw_requirements) if isinstance(raw_requirements, dict) else None
+    )
+    raw_class_features = data.get("class_features") or []
+    base_class.class_features = [
+        {
+            "name": str(feat.get("name") or "").strip(),
+            "description": str(feat.get("description") or "").strip(),
+        }
+        for feat in raw_class_features
+        if isinstance(feat, dict) and str(feat.get("name") or "").strip()
+    ]
+    raw_avail_trees = data.get("available_talent_trees") or []
+    base_class.available_talent_trees = [
+        str(tree_name).strip()
+        for tree_name in raw_avail_trees
+        if str(tree_name).strip()
+    ]
+    raw_extras = data.get("extra_sections") or []
+    base_class.extra_sections = [
+        {
+            "title": str(sec.get("title") or "").strip(),
+            "content": str(sec.get("content") or "").strip(),
+        }
+        for sec in raw_extras
+        if isinstance(sec, dict) and str(sec.get("title") or "").strip()
+    ]
 
     base_class.level_perks.clear()
     base_class.class_skills.clear()
@@ -263,6 +294,7 @@ def get_class_by_name(
 _CLASS_SORT_COLUMNS: dict[str, Any] = {
     "id": BaseClass.id,
     "name": BaseClass.name,
+    "class_tier": BaseClass.class_tier,
     "hit_points": BaseClass.hit_points,
     "mana_points": BaseClass.mana_points,
     "initiative": BaseClass.initiative,
@@ -275,6 +307,7 @@ def get_classes(
     *,
     query: str | None = None,
     name: str | None = None,
+    class_tier: str | None = None,
     hit_points: str | None = None,
     mana_points: str | None = None,
     sort_by: str = "id",
@@ -307,6 +340,7 @@ def get_classes(
             (BaseClass.hit_points, hit_points),
             (BaseClass.mana_points, mana_points),
         ),
+        exact_filters=((BaseClass.class_tier, class_tier),),
         sort_columns=_CLASS_SORT_COLUMNS,
         sort_by=sort_by,
         sort_order=sort_order,
@@ -337,7 +371,7 @@ def class_to_dict(base_class: BaseClass) -> dict[str, Any]:
         if link.grant_type == "bonus" and link.technick
     ]
 
-    return {
+    payload: dict[str, Any] = {
         "name": base_class.name,
         "description": base_class.description or "",
         "progression": [
@@ -371,6 +405,28 @@ def class_to_dict(base_class: BaseClass) -> dict[str, Any]:
         "bonus_technicks": bonus_technicks,
         "starting_gold": base_class.starting_gold or "",
     }
+
+    class_tier = getattr(base_class, "class_tier", None) or "base"
+    if (
+        class_tier != "base"
+        or base_class.requirements
+        or base_class.class_features
+        or base_class.available_talent_trees
+        or base_class.extra_sections
+    ):
+        payload["class_tier"] = class_tier
+        payload["requirements"] = (
+            dict(base_class.requirements)
+            if isinstance(base_class.requirements, dict)
+            else None
+        )
+        payload["class_features"] = list(base_class.class_features or [])
+        payload["available_talent_trees"] = list(
+            base_class.available_talent_trees or []
+        )
+        payload["extra_sections"] = list(base_class.extra_sections or [])
+
+    return payload
 
 
 __all__ = [

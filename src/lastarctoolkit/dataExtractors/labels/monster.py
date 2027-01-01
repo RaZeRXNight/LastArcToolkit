@@ -33,3 +33,11 @@ SectionNames = {
     "legendary abilities": "Abilities",
     "items": "Items",
 }
+
+ItemSubsections = {
+    "equipped": "equipped",
+    "equipment": "equipped",
+    "equip": "equipped",
+    "loot": "loot",
+    "steal": "steal",
+}
