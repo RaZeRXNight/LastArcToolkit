@@ -10,6 +10,8 @@
 	import {
 		ArrowRight01Icon,
 		BookOpen01Icon,
+		DiscordIcon,
+		GithubIcon,
 		Search01Icon,
 		Sword01Icon,
 		UserGroupIcon,
@@ -231,13 +233,54 @@
 
 	<!-- Minimal Footer -->
 	<footer class="page-footer">
-		<div class="page-container page-footer-inner">
-			<span class="text-xs text-muted-foreground">
-				Last Arc Nexus · Analogue Tactics Companion
-			</span>
-			<span class="font-mono text-xs text-muted-foreground tabular-nums">
-				SRD Lookup Free · No Account Required
-			</span>
+		<div class="page-container flex flex-col gap-2 py-4">
+			<div
+				class="flex flex-col items-center justify-between gap-2 text-center sm:flex-row sm:text-left"
+			>
+				<span class="text-xs text-muted-foreground">
+					Last Arc Nexus · Analogue Tactics Companion
+				</span>
+				<span class="font-mono text-xs text-muted-foreground tabular-nums">
+					SRD Lookup Free · No Account Required
+				</span>
+			</div>
+
+			<div
+				class="flex flex-col items-center justify-between gap-2 text-center sm:flex-row sm:text-left"
+			>
+				<p class="text-xs text-muted-foreground">
+					Credit to the <span class="font-medium text-foreground/80"
+						>Last Arc: Tactics Analogue</span
+					> team for creating the Last Arc TTRPG system and rulebooks.
+				</p>
+
+				<nav
+					aria-label="Community and project links"
+					class="flex shrink-0 flex-wrap items-center justify-center gap-4"
+				>
+					<a
+						href="https://discord.gg/cFJCJCRvvK"
+						target="_blank"
+						rel="external noopener noreferrer"
+						class="inline-flex items-center gap-1.5 rounded-md py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+					>
+						<HugeiconsIcon icon={DiscordIcon} strokeWidth={1.75} class="size-4 shrink-0" />
+						<span>Last Arc Discord</span>
+					</a>
+
+					<a
+						href="https://github.com/RaZeRXNight/LastArcToolkit"
+						target="_blank"
+						rel="external noopener noreferrer"
+						aria-label="Last Arc Toolkit on GitHub"
+						title="Last Arc Toolkit on GitHub"
+						class="inline-flex items-center gap-1.5 rounded-md py-1 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+					>
+						<HugeiconsIcon icon={GithubIcon} strokeWidth={1.75} class="size-4 shrink-0" />
+						<span>GitHub</span>
+					</a>
+				</nav>
+			</div>
 		</div>
 	</footer>
 </div>

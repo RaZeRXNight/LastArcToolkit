@@ -5,6 +5,7 @@ import {
 	buildCompendiumSearchParams,
 	collapseAllSourcesSelection,
 	CompendiumNavigationGuard,
+	getDefaultCategorySort,
 	getQueryFetchSignature,
 	loadSavedSourcesPreference,
 	parseCompendiumUrlParams,
@@ -86,6 +87,8 @@ describe('compendium URL state and source persistence', () => {
 		const fresh = parseCompendiumUrlParams(new URLSearchParams('type=classes'), savedPref);
 		expect(fresh.hasExplicitSourceParam).toBe(false);
 		expect(fresh.state.sourceIds).toEqual(['book-core']);
+		expect(fresh.state.sortBy).toBe('class_tier');
+		expect(fresh.state.sortOrder).toBe('desc');
 
 		// Explicit URL source_id wins over saved preference
 		const explicit = parseCompendiumUrlParams(
@@ -344,5 +347,35 @@ describe('compendium URL state and source persistence', () => {
 			skipFetch: false,
 			querySourceIds: undefined
 		});
+	});
+
+	it('defaults classes queries to Class Tier descending while honoring explicit sort overrides', () => {
+		expect(getDefaultCategorySort('classes')).toEqual({
+			sortBy: 'class_tier',
+			sortOrder: 'desc'
+		});
+		expect(getDefaultCategorySort('monsters')).toEqual({
+			sortBy: 'name',
+			sortOrder: 'asc'
+		});
+
+		// Default classes URL omits sort params -> sorts by class_tier desc (base classes first)
+		const defaultClasses = parseCompendiumUrlParams(new URLSearchParams('type=classes'));
+		expect(defaultClasses.state.sortBy).toBe('class_tier');
+		expect(defaultClasses.state.sortOrder).toBe('desc');
+
+		// Explicit sort_by=name without sort_order uses asc rather than inheriting desc
+		const classesByName = parseCompendiumUrlParams(
+			new URLSearchParams('type=classes&sort_by=name')
+		);
+		expect(classesByName.state.sortBy).toBe('name');
+		expect(classesByName.state.sortOrder).toBe('asc');
+
+		// Explicit sort_order=asc overrides class_tier default descending order
+		const classesTierAsc = parseCompendiumUrlParams(
+			new URLSearchParams('type=classes&sort_by=class_tier&sort_order=asc')
+		);
+		expect(classesTierAsc.state.sortBy).toBe('class_tier');
+		expect(classesTierAsc.state.sortOrder).toBe('asc');
 	});
 });

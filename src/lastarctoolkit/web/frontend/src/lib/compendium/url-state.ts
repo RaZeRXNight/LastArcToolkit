@@ -29,6 +29,19 @@ export const DEFAULT_SAVED_SOURCES_PREFERENCE: SavedSourcesPreference = {
 	sourceIds: null
 };
 
+export function getDefaultCategorySort(type: ElementType): {
+	sortBy: string;
+	sortOrder: 'asc' | 'desc';
+} {
+	const category = CATEGORY_MAP[type];
+	const sortBy =
+		category.defaultSortBy && category.sortFields.some((f) => f.value === category.defaultSortBy)
+			? category.defaultSortBy
+			: 'name';
+	const sortOrder: 'asc' | 'desc' = category.defaultSortOrder ?? 'asc';
+	return { sortBy, sortOrder };
+}
+
 export function normalizeSourceIds(ids: readonly string[]): string[] {
 	const seen = new Set<string>();
 	const result: string[] = [];
@@ -240,11 +253,19 @@ export function parseCompendiumUrlParams(
 		sourceIds = [...savedPreference.sourceIds];
 	}
 
+	const defaultSort = getDefaultCategorySort(type);
 	const rawSortBy = searchParams.get('sort_by')?.trim() ?? '';
-	const sortBy = category.sortFields.some((f) => f.value === rawSortBy) ? rawSortBy : 'name';
+	const sortBy = category.sortFields.some((f) => f.value === rawSortBy)
+		? rawSortBy
+		: defaultSort.sortBy;
 
 	const rawSortOrder = searchParams.get('sort_order')?.trim().toLowerCase();
-	const sortOrder: 'asc' | 'desc' = rawSortOrder === 'desc' ? 'desc' : 'asc';
+	const sortOrder: 'asc' | 'desc' =
+		rawSortOrder === 'asc' || rawSortOrder === 'desc'
+			? rawSortOrder
+			: sortBy === defaultSort.sortBy
+				? defaultSort.sortOrder
+				: 'asc';
 
 	const rawOffset = searchParams.get('offset')?.trim();
 	const parsedOffset = rawOffset ? Number.parseInt(rawOffset, 10) : 0;

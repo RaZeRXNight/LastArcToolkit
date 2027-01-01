@@ -156,6 +156,8 @@ export const COMPENDIUM_CATEGORIES: CategoryMeta[] = [
 		subtitle: 'Base & advanced progressions & talent trees',
 		blurb:
 			'Base and advanced callings with level progressions, prerequisites, class features, and talent trees.',
+		defaultSortBy: 'class_tier',
+		defaultSortOrder: 'desc',
 		sortFields: [
 			{ value: 'name', label: 'Name' },
 			{ value: 'class_tier', label: 'Class Tier' },

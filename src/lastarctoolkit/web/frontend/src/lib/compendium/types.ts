@@ -495,6 +495,8 @@ export interface CategoryMeta {
 	subtitle: string;
 	blurb: string;
 	sortFields: { value: string; label: string }[];
+	defaultSortBy?: string;
+	defaultSortOrder?: 'asc' | 'desc';
 	filters: FilterFieldDef[];
 }
 

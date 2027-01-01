@@ -38,6 +38,7 @@
 		collapseAllSourcesSelection,
 		CompendiumNavigationGuard,
 		DEFAULT_SAVED_SOURCES_PREFERENCE,
+		getDefaultCategorySort,
 		getQueryFetchSignature,
 		loadSavedSourcesPreference,
 		parseCompendiumUrlParams,
@@ -79,8 +80,11 @@
 	);
 	let books = $state.raw<CompendiumBook[]>(bootData?.books ?? []);
 	let filters = $state<Record<string, string>>(bootData ? { ...bootData.parsedState.filters } : {});
-	let sortBy = $state(bootData?.parsedState.sortBy ?? 'name');
-	let sortOrder = $state<'asc' | 'desc'>(bootData?.parsedState.sortOrder ?? 'asc');
+	const bootDefaultSort = getDefaultCategorySort(bootData?.parsedState.type ?? 'monsters');
+	let sortBy = $state(bootData?.parsedState.sortBy ?? bootDefaultSort.sortBy);
+	let sortOrder = $state<'asc' | 'desc'>(
+		bootData?.parsedState.sortOrder ?? bootDefaultSort.sortOrder
+	);
 	let offset = $state(bootData?.parsedState.offset ?? 0);
 	let viewMode = $state<'table' | 'cards'>(
 		typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches
@@ -476,9 +480,7 @@
 
 	function selectCategory(nextType: ElementType) {
 		navigationGuard.markInputEdit();
-		const validSort = CATEGORY_MAP[nextType].sortFields.some((s) => s.value === sortBy)
-			? sortBy
-			: 'name';
+		const defaultSort = getDefaultCategorySort(nextType);
 
 		filtersOpen = false;
 		navigateToState(
@@ -487,8 +489,8 @@
 				query: '',
 				sourceIds: selectedSourceIds,
 				filters: {},
-				sortBy: validSort,
-				sortOrder: 'asc',
+				sortBy: defaultSort.sortBy,
+				sortOrder: defaultSort.sortOrder,
 				offset: 0,
 				itemName: null,
 				itemId: null
@@ -645,8 +647,11 @@
 	function toggleSortColumn(field: string) {
 		const supported = activeCategory.sortFields.some((s) => s.value === field);
 		if (!supported) return;
+		const defaultSort = getDefaultCategorySort(activeType);
+		const initialOrder: 'asc' | 'desc' =
+			field === defaultSort.sortBy ? defaultSort.sortOrder : 'asc';
 		const nextOrder: 'asc' | 'desc' =
-			sortBy === field ? (sortOrder === 'asc' ? 'desc' : 'asc') : 'asc';
+			sortBy === field ? (sortOrder === 'asc' ? 'desc' : 'asc') : initialOrder;
 		navigateToState(
 			{
 				...currentQueryState(),
