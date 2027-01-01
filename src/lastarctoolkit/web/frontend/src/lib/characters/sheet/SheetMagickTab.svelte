@@ -309,7 +309,7 @@
 												{/if}
 												{#if spell.mp_cost != null}
 													<Badge variant="default" class="font-mono text-[10px] tabular-nums">
-														MP -{spell.mp_cost}
+														-{spell.mp_cost} MP
 													</Badge>
 												{/if}
 												{#if spell.time}
@@ -346,7 +346,6 @@
 													title={mpCurrent < spell.mp_cost
 														? `Need ${spell.mp_cost} MP (have ${mpCurrent} MP)`
 														: `Cast ${spell.name} and spend ${spell.mp_cost} MP`}
-													class="text-teal-700 dark:text-teal-400"
 												>
 													Cast
 												</Button>
